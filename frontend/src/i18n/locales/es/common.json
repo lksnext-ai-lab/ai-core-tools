@@ -1,5 +1,39 @@
 {
   "rerankEgressNotice": { "message": "El reranker recibe los fragmentos de tus documentos y la consulta del usuario. Con una API externa, estos datos salen de la infraestructura de tu organización; un reranker autoalojado (p. ej. Infinity) los mantiene dentro." },
+  "rerankControls": {
+    "label": "Rerank",
+    "none": "Ninguno",
+    "useService": "Servicio de rerank",
+    "service": "Servicio de rerank",
+    "defaultOption": "Por defecto ({{name}})",
+    "defaultOptionNone": "Por defecto (no configurado)",
+    "topN": "Top N",
+    "topNHelp": "Documentos que se conservan tras el rerank (1–50). Por defecto 30.",
+    "help": "Segunda etapa aplicada tras el método o métodos de búsqueda seleccionados: el reranker reevalúa los candidatos de «documentos a recuperar» y conserva los N mejores.",
+    "playgroundHelp": "Segunda etapa aplicada tras la búsqueda: el reranker reevalúa los candidatos y conserva los N mejores. Top K solo dimensiona la primera etapa, así que puede haber más resultados que Top K.",
+    "unavailable": "No hay ningún reranker configurado. Los administradores de la app pueden añadir uno en Ajustes de la app > Servicios de rerank; los administradores de la plataforma pueden definir uno por defecto.",
+    "resultScore": "Puntuación de rerank: {{score}}",
+    "status": {
+      "applied": "Reordenado por {{name}} ({{source}}) en {{ms}} ms",
+      "skipped": "Rerank omitido: {{reason}}",
+      "sources": {
+        "agent": "agente",
+        "request": "esta búsqueda",
+        "app_default": "predeterminado de la app",
+        "platform_default": "predeterminado de la plataforma"
+      },
+      "reasons": {
+        "not_configured": "no hay ningún reranker configurado",
+        "no_service_configured": "no hay ningún reranker configurado",
+        "service_unavailable": "el servicio de rerank no está disponible",
+        "service_retired": "el servicio de rerank está retirado",
+        "service_error": "el servicio de rerank devolvió un error",
+        "timeout": "el servicio de rerank agotó el tiempo de espera",
+        "no_candidates": "no había candidatos que reordenar",
+        "busy": "el servicio de rerank está ocupado"
+      }
+    }
+  },
   "save": "Guardar",
   "confirm": "Confirmar",
   "cancel": "Cancelar",
@@ -4223,6 +4257,8 @@
       "temperatureHelp": "Controla la aleatoriedad: 0 = determinista, 2 = muy creativo"
     },
     "ragConfig": {
+      "searchMethod": "Método de búsqueda",
+      "searchMethodHelp": "Selecciona ambos para recuperación híbrida (denso + léxico, fusionados con RRF).",
       "title": "Recuperación (RAG)",
       "subtitle": "Cómo busca este agente en su base de conocimiento",
       "documentsToRetrieve": "Documentos que recuperar (k)",
@@ -4580,6 +4616,12 @@
     }
   },
   "searchControls": {
+    "searchMethod": "Método de búsqueda",
+    "searchMethods": {
+      "dense": "Denso (similitud de embeddings)",
+      "bm25": "BM25 (léxico / palabras clave)",
+      "hybrid": "Híbrido (denso + BM25)"
+    },
     "topKResults": "Número de resultados (Top K)",
     "searchStrategy": "Estrategia de búsqueda",
     "searchTypes": {

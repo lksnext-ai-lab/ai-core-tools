@@ -6,6 +6,8 @@ import SearchControls from '../components/playground/SearchControls';
 import SiloAPISnippets from '../components/playground/SiloAPISnippets';
 import SearchFilters from '../components/playground/SearchFilters';
 import ResultCard from '../components/playground/ResultCard';
+import RerankStatusLine from '../components/playground/RerankStatusLine';
+import RerankSelector from '../components/services/RerankSelector';
 import Modal from '../components/ui/Modal';
 import { FormField } from '../components/ui/FormField';
 import ServiceLifecycleAlert from '../components/services/ServiceLifecycleAlert';
@@ -46,6 +48,8 @@ function SiloPlaygroundPage() {
     maxContentLength,
     setMaxContentLength,
     searchControls,
+    rerankOptions,
+    rerankStatus,
     setSearchControls,
     selectedIds,
     setSelectedIds,
@@ -144,6 +148,21 @@ function SiloPlaygroundPage() {
     panel: PanelState,
     setter: Dispatch<SetStateAction<PanelState>>,
   ) {
+    const panelSelectClass = 'min-w-0 flex-1 rounded-md border border-line bg-surface px-2 py-1.5 text-xs text-fg outline-none focus:border-accent disabled:opacity-60 dark:border-line-dark dark:bg-surface-dark dark:text-fg-dark dark:focus:border-accent-dark';
+    const effectiveMethod = panel.searchMethod ?? searchControls.searchMethod;
+    const panelRerank = {
+      enabled: panel.rerank ?? searchControls.rerank,
+      serviceId: panel.rerankServiceId === undefined ? searchControls.rerankServiceId : panel.rerankServiceId,
+      topN: panel.rerankTopN ?? searchControls.rerankTopN,
+    };
+    // The panel's own settings (not only the shared controls) drive its search, so A and B stay independent.
+    const runSearch = () => void searchPanel(panel.query, setter, {
+      searchMethod: effectiveMethod,
+      searchType: panel.searchType,
+      rerank: panelRerank.enabled,
+      rerankServiceId: panelRerank.serviceId,
+      rerankTopN: panelRerank.topN,
+    });
     const panelMax = panel.results.length > 0 ? Math.max(...panel.results.map((r) => r.score ?? 0)) : 0;
     const { searchMethod: effectiveSearchMethod, strategy: effectiveStrategy, searchType: effectiveSearchType,
       scoreThreshold: effectiveScoreThreshold, fetchK: effectiveFetchK, lambdaMult: effectiveLambdaMult } =
@@ -163,10 +182,37 @@ function SiloPlaygroundPage() {
         </div>
 
         <div className="flex gap-2">
-          <div className="flex-1">
-            <label htmlFor={`panel-${label}-method-select`} className="block text-xs text-gray-500 mb-0.5">
-              Method
-            </label>
+          <input
+            type="text"
+            value={panel.query}
+            onChange={(e) => setter((p) => ({ ...p, query: e.target.value }))}
+            onKeyDown={(e) => { if (e.key === 'Enter') runSearch(); }}
+            placeholder={t('siloPlayground.queryPlaceholder')}
+            aria-label={t('siloPlayground.queryForPanel', { label })}
+            className="min-w-0 flex-1 rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-fg placeholder:text-fg-tertiary outline-none focus:border-accent disabled:opacity-60 dark:border-line-dark dark:bg-surface-dark dark:text-fg-dark dark:placeholder:text-fg-tertiary-dark dark:focus:border-accent-dark"
+            disabled={panel.isSearching}
+          />
+          <ButtonApp
+            label={t('siloPlayground.search')}
+            onClick={runSearch}
+            loading={panel.isSearching}
+            size="small"
+          />
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <select
+            aria-label={`${label} ${t('searchControls.searchMethod')}`}
+            value={effectiveMethod}
+            onChange={(e) => setter((p) => ({ ...p, searchMethod: e.target.value as PanelState['searchMethod'] }))}
+            disabled={panel.isSearching}
+            className={panelSelectClass}
+          >
+            <option value="dense">{t('searchControls.searchMethods.dense')}</option>
+            <option value="bm25">{t('searchControls.searchMethods.bm25')}</option>
+            <option value="hybrid">{t('searchControls.searchMethods.hybrid')}</option>
+          </select>
+          {effectiveMethod !== 'bm25' && (
             <select
               id={`panel-${label}-method-select`}
               value={effectiveSearchMethod}
@@ -197,105 +243,26 @@ function SiloPlaygroundPage() {
           </div>
         </div>
 
-        {(effectiveSearchMethod === 'dense' || effectiveSearchMethod === 'hybrid') && (
-          <div className="flex gap-2">
-            <div className="flex-1">
-              <label htmlFor={`panel-${label}-search-type-select`} className="block text-xs text-gray-500 mb-0.5">
-                Search Type
-              </label>
-              <select
-                id={`panel-${label}-search-type-select`}
-                value={effectiveSearchType}
-                onChange={(e) => setter((p) => ({ ...p, searchType: e.target.value as PanelState['searchType'] }))}
-                disabled={panel.isSearching}
-                className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
-              >
-                <option value="similarity">Similarity</option>
-                <option value="similarity_score_threshold">Score Threshold</option>
-                <option value="mmr">MMR</option>
-              </select>
-            </div>
-            {effectiveSearchType === 'similarity_score_threshold' && (
-              <div className="flex-1">
-                <label htmlFor={`panel-${label}-score-threshold-input`} className="block text-xs text-gray-500 mb-0.5">
-                  Score Threshold
-                </label>
-                <input
-                  id={`panel-${label}-score-threshold-input`}
-                  type="number"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={effectiveScoreThreshold}
-                  onChange={(e) => {
-                    const parsed = Number(e.target.value);
-                    if (!Number.isNaN(parsed)) {
-                      setter((p) => ({ ...p, scoreThreshold: Math.min(1, Math.max(0, parsed)) }));
-                    }
-                  }}
-                  disabled={panel.isSearching}
-                  className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
-                />
-              </div>
-            )}
-            {effectiveSearchType === 'mmr' && (
-              <>
-                <div className="flex-1">
-                  <label htmlFor={`panel-${label}-fetch-k-input`} className="block text-xs text-gray-500 mb-0.5">
-                    Fetch K
-                  </label>
-                  <input
-                    id={`panel-${label}-fetch-k-input`}
-                    type="number"
-                    min={10}
-                    max={500}
-                    value={effectiveFetchK}
-                    onChange={(e) => {
-                      const parsed = Number(e.target.value);
-                      if (!Number.isNaN(parsed)) {
-                        setter((p) => ({ ...p, fetchK: Math.min(500, Math.max(10, parsed)) }));
-                      }
-                    }}
-                    disabled={panel.isSearching}
-                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
-                  />
-                </div>
-                <div className="flex-1">
-                  <label htmlFor={`panel-${label}-lambda-mult-input`} className="block text-xs text-gray-500 mb-0.5">
-                    Lambda (λ)
-                  </label>
-                  <input
-                    id={`panel-${label}-lambda-mult-input`}
-                    type="number"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={effectiveLambdaMult}
-                    onChange={(e) => {
-                      const parsed = Number(e.target.value);
-                      if (!Number.isNaN(parsed)) {
-                        setter((p) => ({ ...p, lambdaMult: Math.min(1, Math.max(0, parsed)) }));
-                      }
-                    }}
-                    disabled={panel.isSearching}
-                    className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
-                  />
-                </div>
-              </>
-            )}
-          </div>
-        )}
+        <RerankSelector
+          idPrefix={`compare-${label}-rerank`}
+          variant="compact"
+          labelPrefix={label}
+          value={panelRerank}
+          options={rerankOptions}
+          disabled={panel.isSearching}
+          onChange={(patch) =>
+            setter((p) => ({
+              ...p,
+              ...(patch.enabled !== undefined ? { rerank: patch.enabled } : {}),
+              ...(patch.serviceId !== undefined ? { rerankServiceId: patch.serviceId } : {}),
+              ...(patch.topN !== undefined ? { rerankTopN: patch.topN } : {}),
+            }))
+          }
+        />
 
-        {panel.error && <p className="text-xs text-red-600">{panel.error}</p>}
+        {panel.error && <p className="text-xs text-error dark:text-error-dark">{panel.error}</p>}
 
-        {panel.isSearching && (
-          <div className="flex items-center gap-2 text-xs text-gray-500 py-1">
-            <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-yellow-600 shrink-0"></div>
-            {effectiveStrategy === 'cross_encoder_rerank'
-              ? 'Searching… (cross-encoder rerank can take a few seconds, longer on first use)'
-              : 'Searching…'}
-          </div>
-        )}
+        <RerankStatusLine status={panel.rerankStatus} />
 
         {panel.results.length === 0 && !panel.isSearching && (
           <p className="text-xs italic text-fg-tertiary dark:text-fg-tertiary-dark">{t('siloPlayground.noResultsYet')}</p>
@@ -477,124 +444,47 @@ function SiloPlaygroundPage() {
             </div>
           </div>
 
-        {/* Phase 6 observability toolbar */}
-        {(lastClientMs !== null || queryHistory.length > 0 || appAgentsForSilo.length > 0) && (
-          <div className="flex flex-wrap items-center gap-3 mt-3">
-            {lastClientMs !== null && (
-              <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                <Clock className="w-3.5 h-3.5" />
-                <span>Client: <strong>{lastClientMs} ms</strong></span>
-                {lastServerMs !== null && (
-                  <span className="text-gray-400">· Server: <strong>{lastServerMs} ms</strong></span>
-                )}
-              </div>
-            )}
+          <RerankStatusLine status={rerankStatus} />
 
-            {queryHistory.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowHistory((v) => !v)}
-                className="flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700"
-              >
-                <History className="w-3.5 h-3.5" />
-                {showHistory ? 'Hide history' : `History (${queryHistory.length})`}
-              </button>
-            )}
-
-            {appAgentsForSilo.length > 0 && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowAgentShortcut((v) => !v)}
-                  className="flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 border border-gray-200 rounded px-2 py-1"
-                >
-                  <Bot className="w-3.5 h-3.5" />
-                  Test against agent
-                </button>
-                {showAgentShortcut && (
-                  <div className="absolute left-0 top-full mt-1 z-10 bg-white border border-gray-200 rounded shadow-md min-w-44">
-                    {appAgentsForSilo.map((agent) => (
-                      <button
-                        key={agent.id}
-                        type="button"
-                        onClick={() => handleNavigateToAgent(agent.id)}
-                        className="block w-full text-left px-3 py-2 text-sm hover:bg-gray-50 truncate"
-                      >
-                        {agent.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleToggleCompareMode}
-              className={`flex items-center gap-1 text-xs border rounded px-2 py-1 ${
-                compareMode
-                  ? 'border-yellow-500 text-yellow-700 bg-yellow-50'
-                  : 'border-gray-200 text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              <SplitSquareHorizontal className="w-3.5 h-3.5" />
-              {compareMode ? 'Exit compare' : 'Compare'}
-            </button>
-          </div>
-        )}
-
-        {showHistory && queryHistory.length > 0 && (
-          <div className="border border-gray-200 rounded-lg bg-gray-50 p-3 space-y-1 mt-3">
-            <p className="text-xs font-medium text-gray-600 mb-2">Recent queries</p>
-            {queryHistory.map((entry, i) => (
-              <div key={entry.timestamp} className="flex items-center gap-2 text-sm">
-                <button
-                  type="button"
-                  onClick={() => rerunHistoryEntry(entry)}
-                  className="flex-1 text-left truncate text-gray-800 hover:text-yellow-700 hover:underline"
-                  title={entry.query}
-                >
-                  {entry.query || '(empty query)'}
-                </button>
-                <span className="text-xs text-gray-400 shrink-0">
-                  {new Date(entry.timestamp).toLocaleTimeString()}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => deleteHistoryEntry(i)}
-                  className="text-gray-300 hover:text-red-400 shrink-0 text-base leading-none"
-                  title="Remove"
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* API snippet toggle + panel */}
-        <div className="mt-3">
-          <button
-            type="button"
-            onClick={() => setShowApiSnippets((v) => !v)}
-            className="text-sm text-gray-500 hover:text-gray-700 underline"
-          >
-            {showApiSnippets ? 'Hide API snippet' : 'Show as API call'}
-          </button>
-          {showApiSnippets && (
-            <div className="mt-3">
-              <SiloAPISnippets
-                appId={appId ?? ''}
-                siloId={siloId ?? ''}
-                siloName={silo?.name}
-                query={searchQuery}
-                limit={searchControls.limit}
-                filterMetadata={filterMetadata as Record<string, unknown> | undefined}
-                searchType={searchControls.searchType}
-                scoreThreshold={searchControls.searchType === 'similarity_score_threshold' ? searchControls.scoreThreshold : undefined}
-                fetchK={searchControls.searchType === 'mmr' ? searchControls.fetchK : undefined}
-                lambdaMult={searchControls.searchType === 'mmr' ? searchControls.lambdaMult : undefined}
-              />
+          {/* Response time + agent shortcut */}
+          {(lastClientMs !== null || appAgentsForSilo.length > 0) && (
+            <div className="flex min-h-[18px] flex-wrap items-center gap-3.5 text-[12.5px] text-fg-tertiary dark:text-fg-tertiary-dark">
+              {lastClientMs !== null && (
+                <div className="flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t('siloPlayground.clientTime')}: <strong className="font-medium text-fg-secondary dark:text-fg-secondary-dark">{lastClientMs} ms</strong></span>
+                  {lastServerMs !== null && (
+                    <span>· {t('siloPlayground.serverTime')}: <strong className="font-medium text-fg-secondary dark:text-fg-secondary-dark">{lastServerMs} ms</strong></span>
+                  )}
+                </div>
+              )}
+              
+              {appAgentsForSilo.length > 0 && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowAgentShortcut((v) => !v)}
+                    className="flex items-center gap-1 rounded-md border border-line px-2 py-1 text-fg-secondary hover:text-fg dark:border-line-dark dark:text-fg-secondary-dark dark:hover:text-fg-dark"
+                  >
+                    <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t('siloPlayground.testAgainstAgent')}
+                  </button>
+                  {showAgentShortcut && (
+                    <div className="absolute left-0 top-full z-10 mt-1 min-w-44 rounded-md border border-line bg-surface shadow-md dark:border-line-dark dark:bg-surface-dark">
+                      {appAgentsForSilo.map((agent) => (
+                        <button
+                          key={agent.id}
+                          type="button"
+                          onClick={() => handleNavigateToAgent(agent.id)}
+                          className="block w-full truncate px-3 py-2 text-left text-sm text-fg hover:bg-surface-hover dark:text-fg-dark dark:hover:bg-surface-hover-dark"
+                        >
+                          {agent.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -620,6 +510,7 @@ function SiloPlaygroundPage() {
                 siloId={siloId ?? ''}
                 value={searchControls}
                 onChange={setSearchControls}
+                rerankOptions={rerankOptions}
                 disabled={isSearching}
               />
 
