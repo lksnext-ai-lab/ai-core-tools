@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ArrowUpRight,
   CalendarClock,
+  FileText,
   LoaderCircle,
   Pause,
   Pencil,
@@ -197,6 +198,11 @@ export default function ScheduledTasksPage() {
           size="sm"
           actions={[
             {
+              label: t("scheduledTasksPage.actions.viewResults"),
+              onClick: () => navigate(`/apps/${appId}/scheduled-tasks/${task.id}`),
+              icon: <FileText className="h-4 w-4" />,
+            },
+            {
               label: t("scheduledTasksPage.actions.edit"),
               onClick: () => navigate(`/apps/${appId}/scheduled-tasks/${task.id}/edit`),
               icon: <Pencil className="h-4 w-4" />,
@@ -273,11 +279,7 @@ export default function ScheduledTasksPage() {
             side="right"
             onClose={handleClosePanel}
             title={t("scheduledTasksPage.title")}
-            headerActions={(
-              <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] normal-case tracking-normal text-fg-secondary dark:bg-surface-hover-dark dark:text-fg-secondary-dark">
-                {t("scheduledTasksPage.detailView")}
-              </span>
-            )}
+            headerActions={<Badge label={t("scheduledTasksPage.detailView")} className="normal-case tracking-normal" />}
             widthClassName="w-[640px] max-w-full"
           >
             <ScheduledTaskDetailPage key={selectedTaskId} taskId={selectedTaskId} variant="panel" />
