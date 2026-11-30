@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-30
+
+### Added
+
+- **`get_repository_file` agent tool**: agents whose silo is backed by a repository can fetch a whole file from it (by the `ref` or `name` in the search metadata, its path or its file name) instead of search passages only, e.g. a template the agent must fill in, so users no longer upload it every time. The tool returns the file's text (same extraction as chat uploads) and copies the file to the turn's `input/` folder, hidden from the user and also available to the code interpreter, or with `destination="output"` to the files panel for download. Scope is the repository of the agent's own silo; not offered in the App Chat. Note: it is on for every agent with a repository-backed silo, on every channel (marketplace, public API, MCP, A2A), so users of such an agent can get any file of that repository in full. No size limit yet. See `docs/ai/agent-system.md`.
+
+### Changed
+
+- **Marketplace chat uses the full width**: messages and the input box were capped at 760/808px while the streaming answer used the whole column; they now span the column and the streaming answer lines up with the saved messages.
+- **Text extraction for uploads** (PDF, `.docx`, txt/md/json/csv) now goes through a single helper shared with the new tool; upload behaviour is unchanged.
+
+### Fixed
+
+- **Login throttling**: during the last second of each minute a blocked login could get `Retry-After: 0` (an immediate retry); it is now rounded up, with a minimum of 1 second.
+
 ## [0.6.0] - 2026-11-27
 
 ### Breaking Changes
