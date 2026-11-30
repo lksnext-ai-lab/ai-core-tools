@@ -1,5 +1,5 @@
-import i18n from '../../i18n';
 import type { ScheduledTaskRun } from '../../services/api';
+import { formatDateTime as formatYmdHm } from '../../utils/dateFormat';
 
 type ScheduleTranslator = (
   key: string,
@@ -61,7 +61,7 @@ export function conversationModeLabel(mode: string): string {
 }
 
 export function formatDateTime(value?: string | null): string {
-  return value ? new Date(value).toLocaleString(i18n.resolvedLanguage ?? i18n.language) : '—';
+  return value ? formatYmdHm(value) : '—';
 }
 
 export function runDuration(run: ScheduledTaskRun): string | null {

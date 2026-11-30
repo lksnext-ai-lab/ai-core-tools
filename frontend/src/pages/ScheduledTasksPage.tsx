@@ -24,9 +24,10 @@ import { SidePanel } from "../components/ui/SidePanel";
 import ScheduledTaskDetailPage from "./ScheduledTaskDetailPage";
 import BackgroundImage from "../components/ui/BackgroundImage";
 import { useConfirm } from "../contexts/ConfirmContext";
+import { formatDateTime as formatYmdHm } from '../utils/dateFormat';
 
 export default function ScheduledTasksPage() {
-  const { t, i18n } = useTranslation("common");
+  const { t } = useTranslation("common");
   const { appId } = useParams();
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -170,7 +171,7 @@ export default function ScheduledTasksPage() {
         <span className="inline-flex items-center gap-2">
           <CalendarClock className="h-4 w-4 text-fg-tertiary dark:text-fg-tertiary-dark" />
           {task.next_run_at
-            ? new Date(task.next_run_at).toLocaleString(i18n.resolvedLanguage ?? i18n.language)
+            ? formatYmdHm(task.next_run_at)
             : t("scheduledTasksPage.noNextRun")}
         </span>
       ),

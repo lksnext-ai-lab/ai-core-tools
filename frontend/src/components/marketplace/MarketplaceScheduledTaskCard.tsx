@@ -4,6 +4,7 @@ import { ButtonCard } from '../ui/ButtonCard';
 import { RunStatusBadge } from '../scheduled-tasks/RunStatusBadge';
 import { describeSchedule } from '../scheduled-tasks/format';
 import { useTranslation } from 'react-i18next';
+import { formatDateTime as formatYmdHm } from '../../utils/dateFormat';
 
 interface Props {
   readonly task: MarketplaceScheduledTask;
@@ -12,7 +13,7 @@ interface Props {
 
 /** Card for a published scheduled task in the marketplace catalog. */
 export function MarketplaceScheduledTaskCard({ task, onClick }: Props) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   return (
     <ButtonCard
       onClick={() => onClick(task.id)}
@@ -41,7 +42,7 @@ export function MarketplaceScheduledTaskCard({ task, onClick }: Props) {
             <>
               <span>
                 {t('marketplacePage.lastRun')}: {task.last_run_at
-                  ? new Date(task.last_run_at).toLocaleString(i18n.resolvedLanguage ?? i18n.language)
+                  ? formatYmdHm(task.last_run_at)
                   : '—'}
               </span>
               <RunStatusBadge
