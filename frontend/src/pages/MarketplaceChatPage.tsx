@@ -30,6 +30,7 @@ import { errorMessage } from '../constants/messages';
 import type { MarketplaceAgentDetail, MarketplaceConversation } from '../types/marketplace';
 import CardApp from '../components/ui/CardApp';
 import { useTranslation } from 'react-i18next';
+import { formatDate as formatYmd, formatDateTime as formatYmdHm, formatTime as formatHm } from '../utils/dateFormat';
 
 interface ChatMessage {
   readonly id: string;
@@ -85,11 +86,11 @@ function groupConversationsByDate(conversations: MarketplaceConversation[]): His
   return groups.filter((g) => g.items.length > 0);
 }
 
-function formatHistoryTime(iso: string, isToday: boolean, locale: string): string {
+function formatHistoryTime(iso: string, isToday: boolean): string {
   const date = new Date(iso);
   return isToday
-    ? date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    ? formatHm(date)
+    : formatYmdHm(date);
 }
 
 /**
@@ -101,11 +102,10 @@ function formatHistoryTime(iso: string, isToday: boolean, locale: string): strin
 export default function MarketplaceChatPage() {
   const { conversationId } = useParams<{ conversationId: string }>();
   const navigate = useNavigate();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const userContext = useOptionalUser();
   const user = userContext?.user;
   const avatarUrl = userContext?.avatarUrl ?? null;
-  const locale = i18n.resolvedLanguage ?? i18n.language;
   const numericId = Number(conversationId);
 
   const [agentId, setAgentId] = useState<number | null>(null);
@@ -771,7 +771,7 @@ export default function MarketplaceChatPage() {
                       {conv.title || t('marketplaceChat.newConversation')}
                     </span>
                     <span className="flex-none text-[11.5px] text-fg-tertiary dark:text-fg-tertiary-dark">
-                      {formatHistoryTime(conv.updated_at, group.label === 'today', locale)}
+                      {formatHistoryTime(conv.updated_at, group.label === 'today')}
                     </span>
                   </span>
                   {conv.last_message && (
@@ -920,10 +920,7 @@ export default function MarketplaceChatPage() {
                     </div>
                     <div className="text-right mt-1">
                       <span className="text-[11.5px] text-fg-faint dark:text-fg-faint-dark">
-                        {message.timestamp.toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatHm(message.timestamp)}
                       </span>
                     </div>
                   </div>
@@ -965,10 +962,7 @@ export default function MarketplaceChatPage() {
                     </div>
                     <div className="mt-1">
                       <span className="text-[11.5px] text-fg-faint dark:text-fg-faint-dark">
-                        {message.timestamp.toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatHm(message.timestamp)}
                       </span>
                       {message.elapsedMs !== undefined && (
                         <span className="ml-2 inline-flex items-center gap-1 text-[11.5px] tabular-nums text-fg-faint dark:text-fg-faint-dark">
@@ -1218,7 +1212,7 @@ export default function MarketplaceChatPage() {
                   <div className="flex items-center justify-between gap-3">
                     <dt className="text-fg-tertiary dark:text-fg-tertiary-dark">{t('marketplaceChat.published')}</dt>
                     <dd className="font-medium text-fg dark:text-fg-dark">
-                      {new Date(agentDetail.published_at).toLocaleDateString()}
+                      {formatYmd(agentDetail.published_at)}
                     </dd>
                   </div>
                 )}

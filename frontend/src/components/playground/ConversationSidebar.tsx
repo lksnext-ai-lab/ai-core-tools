@@ -7,6 +7,7 @@ import { useConfirm } from '../../contexts/ConfirmContext';
 import Alert from '../ui/Alert';
 import { LoadingState } from '../ui/LoadingState';
 import { SidePanel } from '../ui/SidePanel';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 /** The Chat's conversations have no `agent_id` / `session_id`, and may have no title yet. */
 export interface SidebarConversation {
@@ -46,7 +47,6 @@ export const CONVERSATION_PANEL_ID = 'conversation-sidebar-panel';
 type FocusRequest = { readonly kind: 'row' | 'rename'; readonly id: number } | { readonly kind: 'panel' };
 
 interface DateFormatters {
-  readonly date: Intl.DateTimeFormat;
   readonly relative: Intl.RelativeTimeFormat;
 }
 
@@ -58,12 +58,11 @@ function getFormatters(language: string): DateFormatters {
   if (cached) return cached;
   let locale: string | undefined = language;
   try {
-    new Intl.DateTimeFormat(language);
+    new Intl.RelativeTimeFormat(language);
   } catch {
     locale = undefined;
   }
   const formatters: DateFormatters = {
-    date: new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }),
     relative: new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'long' }),
   };
   formattersByLanguage.set(language, formatters);
@@ -84,7 +83,7 @@ function formatDate(dateString: string, language: string, t: TFunction): Formatt
   const diffMins = Math.floor(diffMs / 60000);
   const diffHours = Math.floor(diffMs / 3600000);
   const diffDays = Math.floor(diffMs / 86400000);
-  const { date: dateFormat, relative } = getFormatters(language);
+  const { relative } = getFormatters(language);
 
   if (diffMins < 1) return { visible: t('conversationSidebar.justNow'), spoken: relative.format(0, 'second') };
   if (diffMins < 60) {
@@ -97,7 +96,7 @@ function formatDate(dateString: string, language: string, t: TFunction): Formatt
     return { visible: t('conversationSidebar.daysAgo', { value: diffDays }), spoken: relative.format(-diffDays, 'day') };
   }
 
-  const absolute = dateFormat.format(date);
+  const absolute = formatYmd(date);
   return { visible: absolute, spoken: absolute };
 }
 

@@ -18,6 +18,7 @@ import Title from '../components/ui/Title';
 import CardApp from '../components/ui/CardApp';
 import HelpRow from '../components/ui/HelpRow';
 import BackgroundImage from '../components/ui/BackgroundImage';
+import { formatDate as formatYmd, formatTime as formatHm } from '../utils/dateFormat';
 
 interface PlaygroundSectionProps {
   readonly title: string;
@@ -269,7 +270,7 @@ function SiloPlaygroundPage() {
           <div>
             <h3 className="text-xs text-bronze-dark uppercase tracking-wider mb-1">{t('siloPlayground.created')}</h3>
             <p className="text-md font-semibold text-fg dark:text-fg-dark">
-              {silo.created_at ? new Date(silo.created_at).toLocaleDateString(i18n.resolvedLanguage) : t('siloPlayground.unknown')}
+              {silo.created_at ? formatYmd(silo.created_at) : t('siloPlayground.unknown')}
             </p>
           </div>
         </div>
@@ -453,7 +454,7 @@ function SiloPlaygroundPage() {
                       {entry.query || t('siloPlayground.emptyQuery')}
                     </button>
                     <span className="shrink-0 text-xs text-fg-tertiary dark:text-fg-tertiary-dark">
-                      {new Date(entry.timestamp).toLocaleTimeString(i18n.resolvedLanguage)}
+                      {formatHm(entry.timestamp)}
                     </span>
                     <button
                       type="button"

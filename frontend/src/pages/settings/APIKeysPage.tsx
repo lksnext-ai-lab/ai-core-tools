@@ -21,6 +21,7 @@ import { errorMessage } from '../../constants/messages';
 import { LoadingState } from '../../components/ui/LoadingState';
 import Title from '../../components/ui/Title';
 import BackgroundImage from '../../components/ui/BackgroundImage';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 interface APIKey {
   key_id: number;
@@ -33,7 +34,7 @@ interface APIKey {
 
 function APIKeysPage() {
   const { appId } = useParams();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const settingsCache = useSettingsCache();
   const { hasMinRole, userRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.ADMINISTRATOR);
@@ -304,12 +305,12 @@ function APIKeysPage() {
             },
             {
               header: t('apiKeysPage.columns.created'),
-              render: (apiKey) => apiKey.created_at ? new Date(apiKey.created_at).toLocaleDateString(i18n.resolvedLanguage) : t('apiKeysPage.notAvailable'),
+              render: (apiKey) => apiKey.created_at ? formatYmd(apiKey.created_at) : t('apiKeysPage.notAvailable'),
               className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark'
             },
             {
               header: t('apiKeysPage.columns.lastUsed'),
-              render: (apiKey) => apiKey.last_used_at ? new Date(apiKey.last_used_at).toLocaleDateString(i18n.resolvedLanguage) : t('apiKeysPage.never'),
+              render: (apiKey) => apiKey.last_used_at ? formatYmd(apiKey.last_used_at) : t('apiKeysPage.never'),
               className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark'
             },
             {
