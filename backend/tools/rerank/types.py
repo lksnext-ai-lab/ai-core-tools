@@ -43,3 +43,8 @@ class RerankTarget:
 class RerankResult:
     index: int
     score: float
+
+
+class RerankResults(list):
+    """Parsed results (a plain list) plus the `model` the server says it used, when the response carries one."""
+    model: Optional[str] = None

@@ -449,6 +449,8 @@ Content-Type: application/json
 | POST | `/{service_id}/export` | Export (key removed) | viewer |
 | GET | `/{service_id}/used-by` | Agents/apps depending on it | viewer |
 
+The test connection (`POST /test-connection`, here and under `/internal/admin`) sends a two-document rerank request and also fails when the response names a different `model` than the configured one (namespace and case ignored), because single-model servers such as Infinity ignore the requested model.
+
 System routes under `/internal/admin` (all OMNIADMIN): `GET|POST /system-rerank-services`, `GET|PUT|DELETE /system-rerank-services/{service_id}`, `POST /system-rerank-services/test-connection`, `GET /system-rerank-services/{service_id}/used-by`, and `PUT /system-rerank-services/platform-default` with body `{"service_id": 3}` (or `null` to clear).
 
 The app default is set with `PUT /internal/apps/{id}` (`default_rerank_service_id`, administrator). Agents carry `rag_rerank_enabled`, `rag_rerank_service_id` (null inherits) and `rag_rerank_top_n` (1-50, null = 30).

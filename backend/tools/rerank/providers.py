@@ -6,7 +6,7 @@ from core.export_constants import PLACEHOLDER_API_KEY
 from models.rerank_service import RerankProvider
 from tools.rerank.endpoints import rerank_url
 from tools.rerank.errors import InvalidRerankResponseError, RerankError, UnknownRerankProviderError
-from tools.rerank.types import RerankResult, RerankTarget
+from tools.rerank.types import RerankResult, RerankResults, RerankTarget
 
 
 @dataclass(frozen=True)
@@ -76,4 +76,7 @@ def parse_response(status_code: int, body: Any, n_documents: int, top_n: int) ->
         seen.add(idx)
         parsed.append(RerankResult(index=idx, score=fscore))
     parsed.sort(key=lambda r: r.score, reverse=True)  # stable
-    return parsed[:top_n]
+    out = RerankResults(parsed[:top_n])
+    model = body.get("model")
+    out.model = model.strip()[:200] if isinstance(model, str) and model.strip() else None
+    return out

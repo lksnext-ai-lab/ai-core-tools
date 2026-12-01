@@ -213,6 +213,12 @@ async def rerank_async(target: RerankTarget, query: str, documents: list[str], t
     return _parse(target, status, bytes(buf), len(documents), top_n, start)
 
 
+def _same_model(answered: str, configured: str) -> bool:
+    """Case-insensitive, ignoring a namespace prefix ('BAAI/bge-reranker' == 'bge-reranker')."""
+    last = lambda m: m.strip().lower().rsplit("/", 1)[-1]
+    return last(answered) == last(configured)
+
+
 async def test_rerank_connection(target: RerankTarget) -> dict:
     """Minimal rerank request; returns {"status", "message"}. Never includes the key."""
     try:
@@ -232,6 +238,10 @@ async def test_rerank_connection(target: RerankTarget) -> dict:
     except Exception:
         logger.warning("rerank.test_connection unexpected failure service_id=%s", target.service_id)
         return {"status": "error", "message": "Unexpected error while testing the reranker."}
+    answered = getattr(results, "model", None)
+    if answered and not _same_model(answered, target.model):
+        # A single-model server (Infinity) ignores the requested model: a typo would otherwise pass the test.
+        return {"status": "error", "message": f"The reranker answered with model '{answered[:80]}', not '{target.model[:80]}'. Check the model name."}
     return {"status": "success", "message": f"Connection successful ({len(results)} results)."}
 
 

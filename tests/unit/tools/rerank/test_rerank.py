@@ -223,6 +223,18 @@ async def test_connection_messages_distinct_and_keyless():
 
 
 @pytest.mark.asyncio
+async def test_connection_flags_a_model_the_server_did_not_use():
+    body = {"results": [{"index": 0, "relevance_score": 0.9}, {"index": 1, "relevance_score": 0.1}]}
+    install(lambda r: httpx.Response(200, json={**body, "model": "BAAI/bge-reranker-v2-m3"}))
+    wrong = await test_rerank_connection(make_target())  # configured "m"
+    assert wrong["status"] == "error" and "BAAI/bge-reranker-v2-m3" in wrong["message"] and "'m'" in wrong["message"]
+    install(lambda r: httpx.Response(200, json={**body, "model": "ORG/M"}))  # namespace and case are ignored
+    assert (await test_rerank_connection(make_target()))["status"] == "success"
+    install(lambda r: httpx.Response(200, json=body))  # no model in the response (Cohere): nothing to compare
+    assert (await test_rerank_connection(make_target()))["status"] == "success"
+
+
+@pytest.mark.asyncio
 async def test_logs_never_contain_query_docs_or_key(caplog):
     caplog.set_level(logging.DEBUG)
     install(ok_handler())

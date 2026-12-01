@@ -384,6 +384,7 @@ function AgentList({ appId }) {
 | Change or clear the app's LangSmith API key | owner | `PUT /internal/apps/{id}` (403 for administrators; omitting the key keeps it) |
 | View rerank services, options, used-by; export one | viewer | `GET /internal/apps/{id}/rerank-services` (and `/options`, `/{sid}`, `/{sid}/used-by`), `POST .../{sid}/export` |
 | Create/update/delete, test connection or import a rerank service; set the app default | administrator | `POST` and `DELETE` on `/internal/apps/{id}/rerank-services/...`, `PUT /internal/apps/{id}` |
+| Search a silo in the playground, with or without rerank | viewer | `POST /internal/apps/{id}/silos/{sid}/search` (`rerank: true` needs no higher role than the plain search: whoever can search can rerank; the query and the candidate chunks are sent to the rerank service) |
 | Manage system rerank services and the platform default | omniadmin | `/internal/admin/system-rerank-services...` |
 | Generate API key | owner | `POST /internal/api_keys` |
 | Delete app | owner | `DELETE /internal/apps/{id}` |
