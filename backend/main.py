@@ -56,6 +56,7 @@ from routers.internal import internal_router
 from routers.public.v1 import public_v1_router
 from routers.mcp import mcp_router
 from routers.a2a_server import a2a_router
+from routers.health import health_router
 from utils.provider import initialize_provider, shutdown_provider, get_provider
 from lks_idprovider_fastapi.dependencies import get_default_provider
 
@@ -190,93 +191,94 @@ async def lifespan(app: FastAPI):
         print(f"❌ Error during startup: {e}")
         raise
 
-    yield
-
     try:
-        # LOW (fix round 1): each shutdown step gets its own try/except, so
-        # one failing step (e.g. a hung worker) never skips the rest --
-        # previously these shared one outer try, with only a handful of
-        # steps individually guarded.
+        yield
+    finally:
         try:
-            from scheduling.periodic_agent_task import shutdown_dbos
-            shutdown_dbos()
-        except Exception as exc:
-            logger.warning("DBOS shutdown failed: %s", exc, exc_info=True)
+            # LOW (fix round 1): each shutdown step gets its own try/except, so
+            # one failing step (e.g. a hung worker) never skips the rest --
+            # previously these shared one outer try, with only a handful of
+            # steps individually guarded.
+            try:
+                from scheduling.periodic_agent_task import shutdown_dbos
+                shutdown_dbos()
+            except Exception as exc:
+                logger.warning("DBOS shutdown failed: %s", exc, exc_info=True)
 
-        try:
-            crawl_tasks = getattr(app.state, 'crawl_tasks', None)
-            if crawl_tasks:
-                from services.crawl.worker import stop_crawl_workers
-                await stop_crawl_workers(crawl_tasks)
-        except Exception as exc:
-            logger.warning("Crawl worker shutdown failed: %s", exc, exc_info=True)
+            try:
+                crawl_tasks = getattr(app.state, 'crawl_tasks', None)
+                if crawl_tasks:
+                    from services.crawl.worker import stop_crawl_workers
+                    await stop_crawl_workers(crawl_tasks)
+            except Exception as exc:
+                logger.warning("Crawl worker shutdown failed: %s", exc, exc_info=True)
 
-        try:
-            file_cleanup_task = getattr(app.state, 'file_cleanup_task', None)
-            if file_cleanup_task is not None:
-                from services.file_cleanup_worker import stop_file_cleanup_worker
-                await stop_file_cleanup_worker(file_cleanup_task)
-        except Exception as exc:
-            logger.warning("File cleanup worker shutdown failed: %s", exc, exc_info=True)
+            try:
+                file_cleanup_task = getattr(app.state, 'file_cleanup_task', None)
+                if file_cleanup_task is not None:
+                    from services.file_cleanup_worker import stop_file_cleanup_worker
+                    await stop_file_cleanup_worker(file_cleanup_task)
+            except Exception as exc:
+                logger.warning("File cleanup worker shutdown failed: %s", exc, exc_info=True)
 
-        try:
-            from services.chat_attachment_service import shutdown_indexing_executor
-            shutdown_indexing_executor()  # wait=False, cancel_futures=True: a hung provider call must not block exit
-        except Exception as exc:
-            logger.warning("Chat indexing executor shutdown failed: %s", exc, exc_info=True)
+            try:
+                from services.chat_attachment_service import shutdown_indexing_executor
+                shutdown_indexing_executor()  # wait=False, cancel_futures=True: a hung provider call must not block exit
+            except Exception as exc:
+                logger.warning("Chat indexing executor shutdown failed: %s", exc, exc_info=True)
 
-        try:
-            sharepoint_tasks = getattr(app.state, 'sharepoint_tasks', None)
-            if sharepoint_tasks:
-                from services.sharepoint.worker import stop_sharepoint_worker
-                await stop_sharepoint_worker(sharepoint_tasks)
-        except Exception as exc:
-            logger.warning("SharePoint worker shutdown failed: %s", exc, exc_info=True)
+            try:
+                sharepoint_tasks = getattr(app.state, 'sharepoint_tasks', None)
+                if sharepoint_tasks:
+                    from services.sharepoint.worker import stop_sharepoint_worker
+                    await stop_sharepoint_worker(sharepoint_tasks)
+            except Exception as exc:
+                logger.warning("SharePoint worker shutdown failed: %s", exc, exc_info=True)
 
-        try:
-            from services.hitl_expiry_worker import stop_hitl_expiry_worker
-            await stop_hitl_expiry_worker(getattr(app.state, 'hitl_expiry_task', None))
-        except Exception as exc:
-            logger.warning("HITL expiry worker shutdown failed: %s", exc, exc_info=True)
+            try:
+                from services.hitl_expiry_worker import stop_hitl_expiry_worker
+                await stop_hitl_expiry_worker(getattr(app.state, 'hitl_expiry_task', None))
+            except Exception as exc:
+                logger.warning("HITL expiry worker shutdown failed: %s", exc, exc_info=True)
 
-        try:
-            a2a_maintenance_task = getattr(app.state, 'a2a_maintenance_task', None)
-            if a2a_maintenance_task is not None:
-                from services.a2a_server.maintenance_worker import stop_a2a_maintenance_worker
-                await stop_a2a_maintenance_worker(a2a_maintenance_task)
-        except Exception as exc:
-            logger.warning("A2A maintenance worker shutdown failed: %s", exc, exc_info=True)
+            try:
+                a2a_maintenance_task = getattr(app.state, 'a2a_maintenance_task', None)
+                if a2a_maintenance_task is not None:
+                    from services.a2a_server.maintenance_worker import stop_a2a_maintenance_worker
+                    await stop_a2a_maintenance_worker(a2a_maintenance_task)
+            except Exception as exc:
+                logger.warning("A2A maintenance worker shutdown failed: %s", exc, exc_info=True)
 
-        try:
-            from services.a2a_server.runtime import close_runtime
+            try:
+                from services.a2a_server.runtime import close_runtime
 
-            await close_runtime()
-        except Exception as exc:
-            logger.warning("A2A runtime shutdown (close_runtime) failed: %s", exc, exc_info=True)
+                await close_runtime()
+            except Exception as exc:
+                logger.warning("A2A runtime shutdown (close_runtime) failed: %s", exc, exc_info=True)
 
-        try:
-            from services.agent_cache_service import CheckpointerCacheService
-            await CheckpointerCacheService.close_pool()
-        except Exception as exc:
-            logger.warning("Checkpointer pool shutdown failed: %s", exc, exc_info=True)
+            try:
+                from services.agent_cache_service import CheckpointerCacheService
+                await CheckpointerCacheService.close_pool()
+            except Exception as exc:
+                logger.warning("Checkpointer pool shutdown failed: %s", exc, exc_info=True)
 
-        try:
-            from tools.langsmith_config import flush_langsmith_clients, clear_client_cache
-            flush_langsmith_clients()
-            clear_client_cache()
-        except Exception as exc:
-            logger.warning("LangSmith flush during shutdown failed: %s", exc)
+            try:
+                from tools.langsmith_config import flush_langsmith_clients, clear_client_cache
+                flush_langsmith_clients()
+                clear_client_cache()
+            except Exception as exc:
+                logger.warning("LangSmith flush during shutdown failed: %s", exc)
 
-        try:
-            if AuthConfig.LOGIN_MODE == "OIDC":
-                await shutdown_provider()
-                logger.info("✅ EntraID provider shutdown complete")
-        except Exception as exc:
-            logger.warning("OIDC provider shutdown failed: %s", exc, exc_info=True)
-        print("✅ Application shutdown complete")
-    except Exception as e:
-        logger.error(f"❌ Error during shutdown: {e}", exc_info=True)
-        print(f"❌ Error during shutdown: {e}")
+            try:
+                if AuthConfig.LOGIN_MODE == "OIDC":
+                    await shutdown_provider()
+                    logger.info("✅ EntraID provider shutdown complete")
+            except Exception as exc:
+                logger.warning("OIDC provider shutdown failed: %s", exc, exc_info=True)
+            print("✅ Application shutdown complete")
+        except Exception as e:
+            logger.error(f"❌ Error during shutdown: {e}", exc_info=True)
+            print(f"❌ Error during shutdown: {e}")
 
 
 app = FastAPI(
@@ -293,7 +295,13 @@ app_config = get_app_config()
 tmp_base_folder = app_config.get('TMP_BASE_FOLDER', 'data/tmp')
 os.makedirs(tmp_base_folder, exist_ok=True)
 
-@app.get("/static/{file_path:path}")
+@app.get(
+    "/static/{file_path:path}",
+    responses={
+        403: {"description": "Invalid signature, missing parameters, or invalid path."},
+        404: {"description": "File not found."},
+    },
+)
 async def get_static_file(
     file_path: str,
     user: str = None,
@@ -408,6 +416,7 @@ async def _service_retired_handler(_request: Request, exc: ServiceRetiredError) 
 
 
 # Mount routers - clean structure with no nesting
+app.include_router(health_router)
 app.include_router(internal_router, prefix="/internal")
 app.include_router(public_v1_router, prefix="/public/v1")
 app.include_router(mcp_router, prefix="/mcp/v1", tags=["MCP"])
