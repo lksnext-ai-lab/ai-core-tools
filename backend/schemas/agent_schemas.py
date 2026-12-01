@@ -270,6 +270,31 @@ class RuntimeSearchParamsSchema(BaseModel):
 
 # ==================== AGENT SCHEMAS ====================
 
+_MCP_TOOL_NAME_MAX_LEN = 200
+_MCP_MAX_TOOLS_PER_LINK = 500
+
+
+class McpToolRefSchema(BaseModel):
+    """Reference to one tool of an MCP connection: server key + original MCP tool name."""
+    server: str = Field(..., min_length=1, max_length=_MCP_TOOL_NAME_MAX_LEN)
+    tool: str = Field(..., min_length=1, max_length=_MCP_TOOL_NAME_MAX_LEN)
+
+
+class AgentMcpToolPolicySchema(BaseModel):
+    """Tool permission policy of one agent-MCP link."""
+    config_id: int
+    mode: Literal['all', 'none', 'custom']
+    tools: List[McpToolRefSchema] = []
+
+    @model_validator(mode="after")
+    def _validate_tools_for_mode(self) -> "AgentMcpToolPolicySchema":
+        if self.mode != 'custom' and self.tools:
+            raise ValueError("tools must be empty unless mode is 'custom'")
+        if len(self.tools) > _MCP_MAX_TOOLS_PER_LINK:
+            raise ValueError(f"tools must not exceed {_MCP_MAX_TOOLS_PER_LINK} entries")
+        return self
+
+
 class AgentListItemSchema(BaseModel):
     """Schema for agent list items"""
     agent_id: int
@@ -341,6 +366,7 @@ class AgentDetailSchema(BaseModel):
     output_parsers: List[Dict[str, Any]]
     tools: List[Dict[str, Any]]
     mcp_configs: List[Dict[str, Any]]
+    mcp_tool_policies: List[AgentMcpToolPolicySchema] = []
     skills: List[Dict[str, Any]]
     middlewares: List[Dict[str, Any]] = []
     marketplace_visibility: Optional[str] = None
@@ -389,6 +415,8 @@ class CreateUpdateAgentSchema(RagConfigFieldsMixin, ExposedChatFiltersMixin, A2A
     temperature: Optional[float] = DEFAULT_AGENT_TEMPERATURE
     tool_ids: Optional[List[int]] = []
     mcp_config_ids: Optional[List[int]] = []
+    # None = omitted = keep the tool policy of the existing links.
+    mcp_tool_policies: Optional[List[AgentMcpToolPolicySchema]] = None
     skill_ids: Optional[List[int]] = []
     # None = leave the agent's middlewares untouched; a list replaces them (order = chain order).
     middleware_ids: Optional[List[int]] = None

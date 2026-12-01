@@ -44,12 +44,22 @@ class AgentSkill(Base):
     skill = relationship('Skill', foreign_keys=[skill_id])
 
 
+# AgentMCP.tools_mode: which tools of a linked MCP connection the agent may use.
+MCP_TOOLS_MODE_ALL = 'all'
+MCP_TOOLS_MODE_NONE = 'none'
+MCP_TOOLS_MODE_CUSTOM = 'custom'
+MCP_TOOLS_MODES = (MCP_TOOLS_MODE_ALL, MCP_TOOLS_MODE_NONE, MCP_TOOLS_MODE_CUSTOM)
+
+
 class AgentMCP(Base):
     __tablename__ = 'agent_mcps'
     agent_id = Column(Integer, ForeignKey(AGENT_ID), primary_key=True)
     config_id = Column(Integer, ForeignKey('MCPConfig.config_id'), primary_key=True)
     description = Column(Text, nullable=True)  # Description of what this MCP is used for
-    
+    tools_mode = Column(String(16), nullable=False, default=MCP_TOOLS_MODE_ALL, server_default=MCP_TOOLS_MODE_ALL)
+    # [{"server": str, "tool": str}, ...]; only read when tools_mode == 'custom'
+    allowed_tools = Column(JSON, nullable=True)
+
     agent = relationship('Agent', foreign_keys=[agent_id], back_populates='mcp_associations')
     mcp = relationship('MCPConfig', foreign_keys=[config_id])
 

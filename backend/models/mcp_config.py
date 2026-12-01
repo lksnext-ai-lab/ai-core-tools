@@ -13,6 +13,9 @@ class MCPConfig(Base):
     description = Column(String(1000))
     config = Column(JSON, nullable=False)  # Full MCP server config as JSON
     ssl_verify = Column(Boolean, default=True, nullable=False, server_default='true')  # Whether to verify SSL certificates
+    # Admin-published snapshot: [{"server": str, "name": str, "description": str}, ...]
+    tools_catalog = Column(JSON, nullable=True)
+    tools_catalog_updated_at = Column(DateTime, nullable=True)
     
     # Timestamps
     create_date = Column(DateTime, default=datetime.now)
