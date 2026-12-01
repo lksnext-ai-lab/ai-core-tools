@@ -216,11 +216,12 @@ class _LazySandboxHandle:
     _is_lazy_sandbox_proxy = True
 
     def _take_turn_lease(self) -> None:
-        """Chat: hold an active-use lease on the session from its first materialisation to the end of the turn.
+        """Hold an active-use lease on the session from its first materialisation to the end of the turn.
 
         Lazy handles never hold the outer turn lease, so without this a sandbox looks idle between two tool calls
-        of a running turn (and could be evicted by the owner limits or reaped). Released exactly once by
-        :meth:`release_turn_lease` (``_end_sandbox_turn``), on every exit path.
+        of a running turn (and could be evicted by the owner limits or reaped — e.g. a slow model thinking longer
+        than ``SANDBOX_IDLE_TIMEOUT_S`` between two tool calls). Chat and agent turns alike. Released exactly once
+        by :meth:`release_turn_lease` (``_end_sandbox_turn``), on every exit path.
 
         The lease state has its OWN lock (``_lease_lock``), never held across I/O, and is separate from the
         proxy's ``_lock`` (held by ``get()`` during sandbox creation): the release path runs on the event loop and
@@ -442,7 +443,7 @@ class _LazySandboxHandle:
                             exc_info=not self._chat,
                         )
                         self._record_reactivation_failure("*", str(exc))
-            if self._chat and self._lease_state == "none" and not self._turn_closed and self._handle is not None:
+            if self._lease_state == "none" and not self._turn_closed and self._handle is not None:
                 self._take_turn_lease()
             return self._handle
 
@@ -1945,11 +1946,10 @@ class AgentExecutionService:
         await self._deliver_outputs_after_failure(ctx)
 
     def _release_turn_lease(self, ctx: AgentExecutionContext) -> None:
-        """Release the Chat turn's sandbox lease taken at first materialisation (see ``_take_turn_lease``).
+        """Release the turn's sandbox lease taken at first materialisation (see ``_take_turn_lease``).
 
         Idempotent and safe to call on every exit path (success, tool/model error, timeout, cancellation): it ends
-        the use exactly once, and does nothing where no lease was taken (never materialised, busy-rejected,
-        agents).
+        the use exactly once, and does nothing where no lease was taken (never materialised, busy-rejected).
         """
         handle = ctx.sandbox_handle
         if not isinstance(handle, _LazySandboxHandle) or not ctx.sandbox_session_key:
