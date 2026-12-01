@@ -2510,23 +2510,16 @@ class ApiService {
     const response = await fetch(url, { method: 'POST', body, credentials: 'include', headers });
 
     // Mirror request()'s silent-refresh-and-retry: this method bypasses request()
-    // to read the raw x-server-time-ms header, so it must repeat that 401 handling
-    // itself instead of surfacing a stale-cookie 401 straight to the caller.
-    if (response.status === 401 && _apiAuthMode !== 'oidc' && !_isRetryAfterRefresh) {
-      const refreshed = await this._doRefresh();
-      if (refreshed) {
-        return this.searchSiloDocumentsWithTiming(
-          appId,
-          siloId,
-          query,
-          limit,
-          filterMetadata,
-          searchOptions,
-          true,
-        );
+    // to read the raw x-server-time-ms header, so it must repeat the 401 handling.
+    if (response.status === 401) {
+      if (!_isRetryAfterRefresh) {
+        const renewed = await this.renewSession();
+        if (renewed) {
+          return this.searchSiloDocumentsWithTiming(appId, siloId, query, limit, filterMetadata, searchOptions, true);
+        }
       }
-      this.clearClientAuthAndRedirect();
-      throw new Error('Authentication required');
+      this.expireSession();
+      throw new ApiError('Your session has expired. Please sign in again.', 401);
     }
 
     if (!response.ok) {

@@ -83,6 +83,7 @@ interface Agent {
   rag_search_type?: RagSearchType;
   rag_score_threshold?: number | null;
   rag_max_retrieval_calls?: number | null;
+  rag_fixed_filters?: RagFixedFilter[];
   rag_search_method?: RagSearchMethod[];
   rag_rerank_enabled?: boolean;
   rag_rerank_service_id?: number | null;
@@ -135,6 +136,7 @@ interface AgentFormData {
   rag_search_type: RagSearchType;
   rag_score_threshold: number | null;
   rag_max_retrieval_calls: number | null;
+  rag_fixed_filters: RagFixedFilter[];
   rag_search_method: RagSearchMethod[];
   rag_rerank_enabled: boolean;
   rag_rerank_service_id: number | null;
@@ -350,6 +352,7 @@ function AgentFormPage() {
     rag_search_type: 'similarity',
     rag_score_threshold: null,
     rag_max_retrieval_calls: 4,
+    rag_fixed_filters: [],
     rag_search_method: ['dense'],
     rag_rerank_enabled: false,
     rag_rerank_service_id: null,
@@ -366,7 +369,9 @@ function AgentFormPage() {
     a2a_examples: [],
   });
   const [showOutputParser, setShowOutputParser] = useState(false);
-  const [embeddingServices, setEmbeddingServices] = useState<Array<{ service_id: number; name: string }>>([]);
+  const [siloMetadataFields, setSiloMetadataFields] = useState<SearchFilterMetadataField[]>([]);
+  const [loadingSiloMetadata, setLoadingSiloMetadata] = useState(false);
+  const [embeddingServices, setEmbeddingServices] = useState<ServiceOptionLike[]>([]);
 
   // Marketplace state
   const [showMarketplace, setShowMarketplace] = useState(false);
@@ -499,9 +504,6 @@ function AgentFormPage() {
         text_system_prompt: response.text_system_prompt || '',
         // RAG retrieval config
         rag_k: response.rag_k ?? 10,
-        rag_search_type: response.rag_search_type ?? 'similarity',
-        rag_score_threshold: response.rag_score_threshold ?? null,
-        rag_max_retrieval_calls: response.rag_max_retrieval_calls ?? 4,
         rag_search_method: response.rag_search_method?.length ? response.rag_search_method : ['dense'],
         rag_rerank_enabled: response.rag_rerank_enabled ?? false,
         rag_rerank_service_id: response.rag_rerank_service_id ?? null,
@@ -701,7 +703,7 @@ function AgentFormPage() {
       errors.service_id = t('agentFormPage.validation.aiServiceRequired');
     }
     // Mirror the backend invariant: a threshold strategy needs a threshold value.
-    if (formData.rag_search_type === 'similarity_score_threshold' && formData.rag_score_threshold == null) {
+    if (formData.rag_search_method.includes('dense') && formData.rag_search_type === 'similarity_score_threshold' && formData.rag_score_threshold == null) {
       errors.rag_score_threshold = t('agentFormPage.validation.scoreThresholdRequired');
     }
     // Mirror the backend 422: reranking is on but no service resolves (no explicit pick, no default).
@@ -731,10 +733,8 @@ function AgentFormPage() {
 
     if (!appId || !agentId) return;
 
-    // rag_search_type governs the dense component of retrieval — BM25 ignores it, so the
-    // threshold requirement/field is moot (and hidden) unless dense is among the selected methods.
-    const usesThreshold =
-      formData.rag_search_method.includes('dense') && formData.rag_search_type === 'similarity_score_threshold';
+    const hasSilo = !!formData.silo_id;
+    const usesThreshold = formData.rag_search_method.includes('dense') && formData.rag_search_type === 'similarity_score_threshold';
 
     setSubmitAttempted(true);
     const firstInvalid = (Object.keys(validationErrors) as AgentFieldKey[])[0];
@@ -743,6 +743,26 @@ function AgentFormPage() {
       goToField(firstInvalid);
       return;
     }
+
+    // Drop incomplete filter rows and the editor-only _key; clear the threshold unless the
+    // threshold strategy is selected so we never persist a dead value.
+    const cleanedFilters: RagFixedFilter[] = formData.rag_fixed_filters
+      .filter((f) => f.field && (Array.isArray(f.value) ? f.value.length > 0 : String(f.value ?? '').trim() !== ''))
+      .map(({ _key, ...rest }) => rest);
+
+    // The A2A tab is disabled for new agents, so only existing agents send these
+    // fields; a2a_card_visibility must never be sent as null (422 on the backend).
+    const isExistingAgent = Number.parseInt(agentId) !== 0;
+    const a2aFields = isExistingAgent
+      ? {
+          a2a_enabled: formData.a2a_enabled,
+          a2a_card_visibility: formData.a2a_card_visibility,
+          a2a_name_override: formData.a2a_name_override,
+          a2a_description_override: formData.a2a_description_override,
+          a2a_skill_tags: formData.a2a_skill_tags,
+          a2a_examples: formData.a2a_examples.map((example) => example.trim()).filter((example) => example.length > 0),
+        }
+      : {};
 
     const submitData = {
       name: formData.name,
@@ -774,6 +794,7 @@ function AgentFormPage() {
       rag_search_type: formData.rag_search_type,
       rag_score_threshold: usesThreshold ? formData.rag_score_threshold : null,
       rag_max_retrieval_calls: formData.rag_max_retrieval_calls,
+      rag_fixed_filters: hasSilo ? cleanedFilters : [],
       rag_search_method: formData.rag_search_method,
       // Rerank second stage (only with a silo). A null service id inherits the app/platform default.
       rag_rerank_enabled: hasSilo && formData.rag_rerank_enabled,

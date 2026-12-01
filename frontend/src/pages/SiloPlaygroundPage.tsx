@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction, FormEvent } from 'react';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Search, Clock, Bot } from 'lucide-react';
@@ -13,19 +13,49 @@ import { FormField } from '../components/ui/FormField';
 import ServiceLifecycleAlert from '../components/services/ServiceLifecycleAlert';
 import { useSiloSearch } from '../hooks/useSiloSearch';
 import type { PanelState } from '../hooks/useSiloSearch';
-import type { SearchControlsValue } from '../components/playground/SearchControls';
+import { LoadingState } from '../components/ui/LoadingState';
+import { ButtonApp } from '../components/ui/ButtonApp';
+import Alert from '../components/ui/Alert';
+import Title from '../components/ui/Title';
+import CardApp from '../components/ui/CardApp';
+import HelpRow from '../components/ui/HelpRow';
+import BackgroundImage from '../components/ui/BackgroundImage';
+import { formatDate as formatYmd, formatTime as formatHm } from '../utils/dateFormat';
 
-// A panel's own method/strategy/etc. override the shared SearchControls when set,
-// so each A/B panel can compare a different retrieval config for the same query.
-function getPanelOverrides(panel: PanelState, controls: SearchControlsValue) {
-  return {
-    searchMethod: panel.searchMethod ?? controls.searchMethod,
-    strategy: panel.strategy ?? controls.strategy,
-    searchType: panel.searchType ?? controls.searchType,
-    scoreThreshold: panel.scoreThreshold ?? controls.scoreThreshold,
-    fetchK: panel.fetchK ?? controls.fetchK,
-    lambdaMult: panel.lambdaMult ?? controls.lambdaMult,
-  };
+interface PlaygroundSectionProps {
+  readonly title: string;
+  /** Short text shown on the right of the header (e.g. current value). */
+  readonly summary?: ReactNode;
+  readonly children: ReactNode;
+}
+
+/**
+ * Collapsible section of the playground search area (filters, settings, API, history, compare).
+ * Single place for its look — same border/background as HelpRow, full width, starts closed.
+ */
+function PlaygroundSection({ title, summary, children }: PlaygroundSectionProps) {
+  return (
+    <details className="group rounded-md border border-bg-soft bg-canvas-alt dark:border-bronze-border-dark dark:bg-canvas-alt-dark">
+      <summary
+        className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-md px-4 py-3 text-fg dark:text-fg-dark
+                   [&::-webkit-details-marker]:hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus dark:focus-visible:outline-focus-dark"
+      >
+        <span className="text-sm font-medium">{title}</span>
+        <span className="flex min-w-0 items-center gap-2.5 text-[12.5px] text-fg-secondary dark:text-fg-secondary-dark">
+          {summary && <span className="truncate">{summary}</span>}
+          <span
+            aria-hidden="true"
+            className="text-lg leading-none text-fg-tertiary transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none dark:text-fg-tertiary-dark"
+          >
+            ›
+          </span>
+        </span>
+      </summary>
+      <div className="border-t border-bg-soft p-4 dark:border-bronze-border-dark">
+        {children}
+      </div>
+    </details>
+  );
 }
 
 function SiloPlaygroundPage() {
@@ -90,7 +120,6 @@ function SiloPlaygroundPage() {
     handleOpenDeleteByFilter,
     handleDeleteByFilterConfirmed,
     handleReindex,
-    handleToggleCompareMode,
     searchPanel,
     deleteHistoryEntry,
     rerunHistoryEntry,
@@ -164,20 +193,14 @@ function SiloPlaygroundPage() {
       rerankTopN: panelRerank.topN,
     });
     const panelMax = panel.results.length > 0 ? Math.max(...panel.results.map((r) => r.score ?? 0)) : 0;
-    const { searchMethod: effectiveSearchMethod, strategy: effectiveStrategy, searchType: effectiveSearchType,
-      scoreThreshold: effectiveScoreThreshold, fetchK: effectiveFetchK, lambdaMult: effectiveLambdaMult } =
-      getPanelOverrides(panel, searchControls);
     return (
       <div className="flex flex-col gap-3 rounded-md border border-line bg-surface p-4 dark:border-line-dark dark:bg-surface-dark">
         <div className="flex items-center gap-2">
           <span className="rounded bg-bronze-bg px-2 py-0.5 text-xs font-medium text-bronze dark:bg-bronze-bg-dark dark:text-bronze-dark">
             {t('siloPlayground.panelLabel', { label })}
           </span>
-          {panel.query && (
-            <span className="text-xs text-gray-400 truncate">“{panel.query}”</span>
-          )}
           {panel.clientMs !== null && (
-            <span className="text-xs text-gray-400 ml-auto">{panel.clientMs} ms</span>
+            <span className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{panel.clientMs} ms</span>
           )}
         </div>
 
@@ -214,33 +237,17 @@ function SiloPlaygroundPage() {
           </select>
           {effectiveMethod !== 'bm25' && (
             <select
-              id={`panel-${label}-method-select`}
-              value={effectiveSearchMethod}
-              onChange={(e) => setter((p) => ({ ...p, searchMethod: e.target.value as 'dense' | 'bm25' | 'hybrid' }))}
+              aria-label={`${label} ${t('searchControls.searchStrategy')}`}
+              value={panel.searchType ?? searchControls.searchType}
+              onChange={(e) => setter((p) => ({ ...p, searchType: e.target.value as PanelState['searchType'] }))}
               disabled={panel.isSearching}
-              className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
+              className={panelSelectClass}
             >
-              <option value="dense">Dense</option>
-              <option value="bm25">BM25</option>
-              <option value="hybrid">Hybrid</option>
+              <option value="similarity">{t('searchControls.searchTypes.similarity')}</option>
+              <option value="similarity_score_threshold">{t('searchControls.searchTypes.scoreThreshold')}</option>
+              <option value="mmr">{t('searchControls.searchTypes.mmr')}</option>
             </select>
-          </div>
-          <div className="flex-1">
-            <label htmlFor={`panel-${label}-strategy-select`} className="block text-xs text-gray-500 mb-0.5">
-              Strategy
-            </label>
-            <select
-              id={`panel-${label}-strategy-select`}
-              value={effectiveStrategy}
-              onChange={(e) => setter((p) => ({ ...p, strategy: e.target.value as '' | 'rerank' | 'cross_encoder_rerank' }))}
-              disabled={panel.isSearching}
-              className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
-            >
-              <option value="">None</option>
-              <option value="rerank">Rerank (embeddings)</option>
-              <option value="cross_encoder_rerank">Rerank (cross-encoder)</option>
-            </select>
-          </div>
+          )}
         </div>
 
         <RerankSelector
@@ -286,20 +293,6 @@ function SiloPlaygroundPage() {
         </div>
       </div>
     );
-  }
-
-  const isCompareSearching = panelA.isSearching || panelB.isSearching;
-
-  async function handleTopSearchSubmit(e: FormEvent) {
-    if (compareMode) {
-      e.preventDefault();
-      await Promise.all([
-        searchPanel(searchQuery, setPanelA, getPanelOverrides(panelA, searchControls)),
-        searchPanel(searchQuery, setPanelB, getPanelOverrides(panelB, searchControls)),
-      ]);
-      return;
-    }
-    await handleSearch(e);
   }
 
   return (
@@ -349,73 +342,16 @@ function SiloPlaygroundPage() {
       </CardApp>
 
       {/* Search Interface */}
-      <div className="bg-white shadow rounded-lg p-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-4">Search Documents</h2>
-        
-        <form onSubmit={handleTopSearchSubmit} className="space-y-4">
-          {/* Metadata Filters */}
-          <SearchFilters
-            metadataFields={silo.metadata_fields}
-            dbType={systemDBConfig}
-            disabled={isSearching}
-            onFilterMetadataChange={handleFilterMetadataChange}
-            appId={appId}
-            siloId={siloId}
-            siloStorageKey={siloId}
-          />
+      <section className="mb-6 mt-6" aria-labelledby="search-documents-title">
+        <h2 id="search-documents-title" className="mb-3 font-display text-[20px] tracking-[-0.02em] text-ink dark:text-ink-dark">
+          {t('siloPlayground.searchDocuments')}
+        </h2>
 
-          <SearchControls
-            siloId={siloId ?? ''}
-            value={searchControls}
-            onChange={setSearchControls}
-            disabled={isSearching}
-          />
-
-          {/* Content-length filter */}
-          <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-sm font-medium text-gray-700">Content length (chars):</span>
-            <div className="flex items-center gap-1">
-              <label htmlFor="minContentLength" className="text-xs text-gray-500">Min</label>
-              <input
-                type="number"
-                id="minContentLength"
-                min={0}
-                placeholder="–"
-                value={minContentLength ?? ''}
-                onChange={(e) => setMinContentLength(e.target.value === '' ? null : Number(e.target.value))}
-                className="w-20 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-yellow-400"
-                disabled={isSearching}
-              />
-            </div>
-            <div className="flex items-center gap-1">
-              <label htmlFor="maxContentLength" className="text-xs text-gray-500">Max</label>
-              <input
-                type="number"
-                id="maxContentLength"
-                min={0}
-                placeholder="–"
-                value={maxContentLength ?? ''}
-                onChange={(e) => setMaxContentLength(e.target.value === '' ? null : Number(e.target.value))}
-                className="w-20 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-yellow-400"
-                disabled={isSearching}
-              />
-            </div>
-            {(minContentLength != null || maxContentLength != null) && (
-              <button
-                type="button"
-                onClick={() => { setMinContentLength(null); setMaxContentLength(null); }}
-                className="text-xs text-gray-400 hover:text-gray-600 underline"
-              >
-                Clear
-              </button>
-            )}
-          </div>
-
-          {/* Search Query — shared by both A/B panels in compare mode, so the comparison
-              is always the same term across different retrieval configs. */}
-          <div>
-            <label htmlFor="searchQuery" className="block text-sm font-medium text-gray-700 mb-2">
-              Search Query
+        <form onSubmit={handleSearch} className="space-y-3">
+          {/* Search Query */}
+          <div className="relative">
+            <label htmlFor="searchQuery" className="sr-only">
+              {t('siloPlayground.searchQuery')}
             </label>
             <div className="flex gap-2.5">
               <FormField
@@ -423,24 +359,17 @@ function SiloPlaygroundPage() {
                 id="searchQuery"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={
-                  compareMode
-                    ? 'Enter the term to compare across panels A and B…'
-                    : 'Enter your search query (leave empty to browse all documents)...'
-                }
-                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
-                disabled={compareMode ? isCompareSearching : isSearching}
+                autoComplete="off"
+                placeholder={t('siloPlayground.searchPlaceholder')}
+                className="min-w-0 flex-1"
+                inputClassName="!px-[15px] !py-[13px] !text-[15px]"
+                disabled={isSearching}
               />
               <ButtonApp
                 type="submit"
-                disabled={compareMode ? isCompareSearching : isSearching}
-                className="px-6 py-2 bg-yellow-600 hover:bg-yellow-700 disabled:bg-yellow-400 text-white rounded-lg flex items-center"
-              >
-                {(compareMode ? isCompareSearching : isSearching) && (
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                )}
-                {(compareMode ? isCompareSearching : isSearching) ? 'Searching...' : 'Search'}
-              </button>
+                label={isSearching ? t('siloPlayground.searching') : t('siloPlayground.search')}
+                loading={isSearching}
+              />
             </div>
           </div>
 

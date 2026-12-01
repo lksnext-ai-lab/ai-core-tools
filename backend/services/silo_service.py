@@ -1986,6 +1986,7 @@ class SiloService:
         embedding_service = None
         if silo.embedding_service_id:
             embedding_service = SiloRepository.get_embedding_service_by_id(silo.embedding_service_id, db)
+        _ensure_embedding_active(embedding_service)
 
         results_limit = limit if limit and limit > 0 else DEFAULT_SEARCH_LIMIT
         if results_limit > MAX_SEARCH_LIMIT:
