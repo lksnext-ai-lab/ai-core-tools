@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Optional
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 from models.middleware import AgentMiddleware
 from models.agent import Agent, AgentTool, AgentSkill, AgentMCP
@@ -67,15 +68,23 @@ class AgentExecutionRepository:
     
     @staticmethod
     def update_agent_request_count(db: Session, agent_id: int) -> bool:
-        """Update agent request count"""
+        """Count one use of the agent: bump request_count and set last_used_date.
+
+        A single atomic UPDATE (not read-modify-write), so concurrent runs of the same agent,
+        e.g. a sub-agent called twice in parallel as a tool, never lose an increment.
+        """
         try:
-            db_agent = AgentRepository.get_by_id(db, agent_id)
-            if db_agent:
-                db_agent.request_count = (db_agent.request_count or 0) + 1
-                db_agent.last_used_date = datetime.now()
-                db.commit()
-                return True
-            return False
+            result = db.execute(
+                update(Agent)
+                .where(Agent.agent_id == agent_id)
+                .values(
+                    request_count=func.coalesce(Agent.request_count, 0) + 1,
+                    last_used_date=datetime.now(),
+                )
+                .execution_options(synchronize_session=False)
+            )
+            db.commit()
+            return result.rowcount > 0
         except Exception as e:
             logger.warning(f"Failed to update request count for agent {agent_id}: {e}")
             db.rollback()

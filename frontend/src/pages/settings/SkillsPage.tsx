@@ -32,6 +32,7 @@ import { ButtonApp } from '../../components/ui/ButtonApp';
 import { Spinner } from '../../components/ui/Spinner';
 import Title from '../../components/ui/Title';
 import BackgroundImage from '../../components/ui/BackgroundImage';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 function SkillsPage() {
   const { appId } = useParams();
@@ -291,7 +292,7 @@ function SkillsPage() {
       },
       {
         header: t('skillsPage.columns.created'),
-        render: (skill: Skill) => skill.created_at ? new Date(skill.created_at).toLocaleDateString(i18n.resolvedLanguage) : t('skillsPage.notAvailable'),
+        render: (skill: Skill) => skill.created_at ? formatYmd(skill.created_at) : t('skillsPage.notAvailable'),
         className: 'px-6 py-4 whitespace-nowrap text-xs text-secondary dark:text-secondary-dark'
       },
       {

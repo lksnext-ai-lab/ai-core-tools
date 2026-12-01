@@ -16,6 +16,7 @@ import { useConfirm } from '../contexts/ConfirmContext';
 import { useTranslation } from 'react-i18next';
 import AppAvatar from '../components/ui/AppAvatar';
 import { useAuthenticatedImage } from '../hooks/useAuthenticatedImage';
+import { formatDate as formatYmd } from '../utils/dateFormat';
 
 interface App {
   app_id: number;
@@ -59,7 +60,7 @@ function AppsPage() {
   const [success, setSuccess] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const confirm = useConfirm();
 
   useEffect(() => {
@@ -257,7 +258,7 @@ function AppsPage() {
                   <div className="flex min-w-0 flex-col items-start">
                     <span className="min-w-0 font-display text-[18px] leading-[1.3] tracking-[-0.02em] text-ink [overflow-wrap:anywhere] dark:text-ink-dark">{app.name}</span>
                     <p className="mt-0.5 whitespace-pre-line text-[12px] leading-[1.45] text-fg-tertiary dark:text-fg-tertiary-dark">
-                      {app.created_at ? new Date(app.created_at).toLocaleDateString(i18n.resolvedLanguage) : '-'}
+                      {app.created_at ? formatYmd(app.created_at) : '-'}
                     </p>
                   </div>
                 </div>

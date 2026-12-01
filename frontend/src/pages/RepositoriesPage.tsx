@@ -18,6 +18,7 @@ import BackgroundImage from '../components/ui/BackgroundImage';
 import { LoadingState } from '../components/ui/LoadingState';
 import type { ServiceLifecycleWarning } from '../types/services';
 import ServiceLifecycleAlert from '../components/services/ServiceLifecycleAlert';
+import { formatDate as formatYmd } from '../utils/dateFormat';
 
 interface Repository {
   repository_id: number;
@@ -33,7 +34,7 @@ const RepositoriesPage: React.FC = () => {
   const canEdit = hasMinRole(AppRole.EDITOR);
   const confirm = useConfirm();
   const mutate = useApiMutation();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
 
   const navigate = useNavigate();
   const [repositories, setRepositories] = useState<Repository[]>([]);
@@ -95,7 +96,7 @@ const RepositoriesPage: React.FC = () => {
   };
 
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString(i18n.resolvedLanguage);
+    return formatYmd(dateString);
   };
 
   if (loading) {
