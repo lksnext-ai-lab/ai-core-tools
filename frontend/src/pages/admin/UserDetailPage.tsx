@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, SubmitEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Ban,
   Link2,
+  LockKeyhole,
   RefreshCcw,
   Shield,
   Trash2,
   UserCheck,
+  UnlockKeyhole,
 } from 'lucide-react';
 import Alert from '../../components/ui/Alert';
 import Badge from '../../components/ui/Badge';
@@ -73,6 +76,89 @@ function unavailable(value: string | null | undefined): string {
 
 function appLabel(appName: string | null, appId: number): string {
   return appName || `app ${appId}`;
+}
+
+interface AppAvailabilityBadgeProps {
+  readonly isBlocked: boolean;
+  readonly isFrozen: boolean;
+  readonly blockedLabel: string;
+  readonly frozenLabel: string;
+}
+
+function AppAvailabilityBadge({
+  isBlocked,
+  isFrozen,
+  blockedLabel,
+  frozenLabel,
+}: AppAvailabilityBadgeProps) {
+  let label = 'Available';
+  let variant: 'warning' | 'success' = 'success';
+
+  if (isBlocked) {
+    label = blockedLabel;
+    variant = 'warning';
+  } else if (isFrozen) {
+    label = frozenLabel;
+    variant = 'warning';
+  }
+
+  return <Badge label={label} variant={variant} />;
+}
+
+interface ApiKeyStatusBadgeProps {
+  readonly apiKey: UserDetail['api_keys'][number];
+  readonly blockedLabel: string;
+}
+
+function ApiKeyStatusBadge({ apiKey, blockedLabel }: ApiKeyStatusBadgeProps) {
+  let label = 'Inactive';
+  let variant: 'warning' | 'success' | 'default' = 'default';
+
+  if (apiKey.app_is_admin_blocked) {
+    label = blockedLabel;
+    variant = 'warning';
+  } else if (apiKey.is_active) {
+    label = 'Active';
+    variant = 'success';
+  }
+
+  return <Badge label={label} variant={variant} />;
+}
+
+interface ApiKeyActionsCellProps {
+  readonly apiKey: UserDetail['api_keys'][number];
+  readonly actionsRestricted: boolean;
+  readonly pendingAction: string | null;
+  readonly keysPausedLabel: string;
+  readonly onSetAPIKeyStatus: ApiKeysSectionProps['onSetAPIKeyStatus'];
+}
+
+function ApiKeyActionsCell({
+  apiKey,
+  actionsRestricted,
+  pendingAction,
+  keysPausedLabel,
+  onSetAPIKeyStatus,
+}: ApiKeyActionsCellProps) {
+  if (apiKey.app_is_admin_blocked) {
+    return <span className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{keysPausedLabel}</span>;
+  }
+  if (actionsRestricted) {
+    return <span className="text-fg-tertiary dark:text-fg-tertiary-dark">Unavailable</span>;
+  }
+
+  const actionLabel = apiKey.is_active ? 'Deactivate' : 'Reactivate';
+  return (
+    <ButtonApp
+      type="button"
+      onClick={() => { void onSetAPIKeyStatus(apiKey.key_id, apiKey.name, !apiKey.is_active); }}
+      disabled={pendingAction !== null}
+      ariaLabel={`${actionLabel} API key ${apiKey.name}`}
+      label={actionLabel}
+      variant={apiKey.is_active ? 'danger' : 'secondary'}
+      size="small"
+    />
+  );
 }
 
 function AdminAppMetricsModal({
@@ -164,13 +250,66 @@ function DetailFallback({ state, onRetry }: { readonly state: DetailFallbackStat
   );
 }
 
+interface AppAdminActionsProps {
+  readonly appId: number;
+  readonly appName: string | null;
+  readonly isBlocked: boolean;
+  readonly disabled: boolean;
+  readonly onToggleBlock: (appId: number, appName: string | null, blocked: boolean) => void;
+  readonly onDelete: (appId: number, appName: string | null) => void;
+}
+
+function AppAdminActions({
+  appId,
+  appName,
+  isBlocked,
+  disabled,
+  onToggleBlock,
+  onDelete,
+}: AppAdminActionsProps) {
+  const { t } = useTranslation('common');
+  return (
+    <div className="relative z-20 mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3 dark:border-line-dark">
+      <ButtonApp
+        type="button"
+        onClick={() => onToggleBlock(appId, appName, !isBlocked)}
+        label={t(isBlocked ? 'adminAppManagement.unblock' : 'adminAppManagement.block')}
+        variant={isBlocked ? 'secondary' : 'danger'}
+        size="small"
+        icon={isBlocked
+          ? <UnlockKeyhole className="h-4 w-4" aria-hidden="true" />
+          : <LockKeyhole className="h-4 w-4" aria-hidden="true" />}
+        disabled={disabled}
+      />
+      <ButtonApp
+        type="button"
+        onClick={() => onDelete(appId, appName)}
+        label={t('adminAppManagement.delete')}
+        variant="danger"
+        size="small"
+        icon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
+        disabled={disabled}
+      />
+    </div>
+  );
+}
+
 function OwnedAppsSection({
   apps,
+  actionsRestricted,
+  pendingAction,
   onOpenMetrics,
+  onToggleBlock,
+  onDelete,
 }: {
   readonly apps: UserDetail['owned_apps'];
+  readonly actionsRestricted: boolean;
+  readonly pendingAction: string | null;
   readonly onOpenMetrics: (appId: number, appName: string | null) => void;
+  readonly onToggleBlock: AppAdminActionsProps['onToggleBlock'];
+  readonly onDelete: AppAdminActionsProps['onDelete'];
 }) {
+  const { t } = useTranslation('common');
   return (
     <SectionCard
       title={`Owned apps (${apps.length})`}
@@ -193,13 +332,35 @@ function OwnedAppsSection({
                 <div><dt className={labelClass}>App ID</dt><dd className={valueClass}>{app.app_id}</dd></div>
                 <div>
                   <dt className={labelClass}>App availability</dt>
-                  <dd className="mt-1"><Badge label={app.is_frozen ? 'Paused by plan limit' : 'Available'} variant={app.is_frozen ? 'warning' : 'success'} /></dd>
+                  <dd className="mt-1">
+                    <AppAvailabilityBadge
+                      isBlocked={app.is_admin_blocked}
+                      isFrozen={app.is_frozen}
+                      blockedLabel={t('adminAppManagement.blocked')}
+                      frozenLabel="Paused by plan limit"
+                    />
+                  </dd>
                 </div>
               </dl>
+              {app.is_admin_blocked && (
+                <p className="mt-3 text-xs leading-5 text-bronze-strong dark:text-bronze-strong-dark">
+                  {t('adminAppManagement.blockedDescription')}
+                </p>
+              )}
               {app.is_frozen && (
                 <p className="mt-3 text-xs leading-5 text-bronze-strong dark:text-bronze-strong-dark">
                   This app is paused because the owner's plan allows fewer apps than they currently own.
                 </p>
+              )}
+              {!actionsRestricted && (
+                <AppAdminActions
+                  appId={app.app_id}
+                  appName={app.name}
+                  isBlocked={app.is_admin_blocked}
+                  disabled={pendingAction !== null}
+                  onToggleBlock={onToggleBlock}
+                  onDelete={onDelete}
+                />
               )}
             </li>
           ))}
@@ -226,6 +387,8 @@ interface AppMembershipsSectionProps {
   readonly onGrantAccess: (event: SubmitEvent<HTMLFormElement>) => Promise<void>;
   readonly onSetAppRole: (appId: number, role: AppAccessRole) => Promise<void>;
   readonly onRemoveAppAccess: (appId: number, appName: string | null) => Promise<void>;
+  readonly onToggleBlock: AppAdminActionsProps['onToggleBlock'];
+  readonly onDeleteApp: AppAdminActionsProps['onDelete'];
 }
 
 function AppMembershipsSection({
@@ -245,7 +408,10 @@ function AppMembershipsSection({
   onGrantAccess,
   onSetAppRole,
   onRemoveAppAccess,
+  onToggleBlock,
+  onDeleteApp,
 }: AppMembershipsSectionProps) {
+  const { t } = useTranslation('common');
   return (
     <SectionCard
       title={`App memberships (${collaborations.length})`}
@@ -330,7 +496,14 @@ function AppMembershipsSection({
                 <div><dt className={labelClass}>Status</dt><dd className="mt-1"><Badge label={membership.status} variant={membership.status === 'accepted' ? 'success' : 'warning'} /></dd></div>
                 <div>
                   <dt className={labelClass}>Member access</dt>
-                  <dd className="mt-1"><Badge label={membership.is_frozen ? 'Paused by app plan limit' : 'Available'} variant={membership.is_frozen ? 'warning' : 'success'} /></dd>
+                  <dd className="mt-1">
+                    <AppAvailabilityBadge
+                      isBlocked={membership.app_is_admin_blocked}
+                      isFrozen={membership.is_frozen}
+                      blockedLabel={t('adminAppManagement.blocked')}
+                      frozenLabel="Paused by app plan limit"
+                    />
+                  </dd>
                 </div>
                 <div><dt className={labelClass}>Invited</dt><dd className={valueClass}>{formatDate(membership.invited_at)}</dd></div>
                 <div><dt className={labelClass}>Accepted</dt><dd className={valueClass}>{formatDate(membership.accepted_at)}</dd></div>
@@ -340,7 +513,21 @@ function AppMembershipsSection({
                   This member's access is paused because the app has exceeded its plan's collaborator limit.
                 </p>
               )}
+              {membership.app_is_admin_blocked && (
+                <p className="mt-3 text-xs leading-5 text-bronze-strong dark:text-bronze-strong-dark">
+                  {t('adminAppManagement.blockedDescription')}
+                </p>
+              )}
               {!actionsRestricted && (
+                <>
+                <AppAdminActions
+                  appId={membership.app_id}
+                  appName={membership.app_name}
+                  isBlocked={membership.app_is_admin_blocked}
+                  disabled={pendingAction !== null}
+                  onToggleBlock={onToggleBlock}
+                  onDelete={onDeleteApp}
+                />
                 <div className="relative z-20 mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3 dark:border-line-dark">
                   <label className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
                     <span className="mr-2">Set role</span>
@@ -372,6 +559,7 @@ function AppMembershipsSection({
                     disabled={pendingAction !== null}
                   />
                 </div>
+                </>
               )}
             </li>
           ))}
@@ -389,6 +577,7 @@ interface ApiKeysSectionProps {
 }
 
 function ApiKeysSection({ apiKeys, actionsRestricted, pendingAction, onSetAPIKeyStatus }: ApiKeysSectionProps) {
+  const { t } = useTranslation('common');
   return (
     <SectionCard
       title={`API keys (${apiKeys.length})`}
@@ -412,23 +601,19 @@ function ApiKeysSection({ apiKeys, actionsRestricted, pendingAction, onSetAPIKey
                   <td className="px-3 py-3 text-sm font-medium text-fg dark:text-fg-dark">{key.name}</td>
                   <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{key.key_id}</td>
                   <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{unavailable(key.app_name)} (ID {key.app_id})</td>
-                  <td className="px-3 py-3 text-sm"><Badge label={key.is_active ? 'Active' : 'Inactive'} variant={key.is_active ? 'success' : 'default'} /></td>
+                  <td className="px-3 py-3 text-sm">
+                    <ApiKeyStatusBadge apiKey={key} blockedLabel={t('adminAppManagement.blocked')} />
+                  </td>
                   <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{formatDate(key.created_at)}</td>
                   <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{key.last_used_at ? formatDate(key.last_used_at) : 'Never used'}</td>
                   <td className="px-3 py-3 text-sm">
-                    {actionsRestricted ? (
-                      <span className="text-fg-tertiary dark:text-fg-tertiary-dark">Unavailable</span>
-                    ) : (
-                      <ButtonApp
-                        type="button"
-                        onClick={() => { void onSetAPIKeyStatus(key.key_id, key.name, !key.is_active); }}
-                        disabled={pendingAction !== null}
-                        ariaLabel={`${key.is_active ? 'Deactivate' : 'Reactivate'} API key ${key.name}`}
-                        label={key.is_active ? 'Deactivate' : 'Reactivate'}
-                        variant={key.is_active ? 'danger' : 'secondary'}
-                        size="small"
-                      />
-                    )}
+                    <ApiKeyActionsCell
+                      apiKey={key}
+                      actionsRestricted={actionsRestricted}
+                      pendingAction={pendingAction}
+                      keysPausedLabel={t('adminAppManagement.keysPaused')}
+                      onSetAPIKeyStatus={onSetAPIKeyStatus}
+                    />
                   </td>
                 </tr>
               ))}
@@ -751,6 +936,7 @@ function buildDeleteDialogUser(identity: DetailIdentity, source: UserDetail): Us
 
 function UserDetailPage() {
   const { userId: routeUserId } = useParams<{ userId: string }>();
+  const { t } = useTranslation('common');
   const parsedUserId = Number(routeUserId);
   const userId = Number.isSafeInteger(parsedUserId) && parsedUserId > 0 ? parsedUserId : null;
   const confirm = useConfirm();
@@ -964,6 +1150,44 @@ function UserDetailPage() {
     );
   }
 
+  async function handleToggleAppBlock(
+    appId: number,
+    appName: string | null,
+    blocked: boolean,
+  ): Promise<void> {
+    if (!identity || actionsRestricted) return;
+    const targetApp = appLabel(appName, appId);
+    await runMutation(
+      identity.user_id,
+      t(blocked ? 'adminAppManagement.blocking' : 'adminAppManagement.unblocking'),
+      () => adminService.setAppBlocked(appId, blocked),
+      t(blocked ? 'adminAppManagement.blockedSuccess' : 'adminAppManagement.unblockedSuccess'),
+      blocked ? {
+        title: t('adminAppManagement.blockConfirmTitle'),
+        message: t('adminAppManagement.blockConfirmMessage', { app: targetApp }),
+        variant: 'warning',
+        confirmLabel: t('adminAppManagement.block'),
+      } : undefined,
+    );
+  }
+
+  async function handleDeleteApp(appId: number, appName: string | null): Promise<void> {
+    if (!identity || actionsRestricted) return;
+    const targetApp = appLabel(appName, appId);
+    await runMutation(
+      identity.user_id,
+      t('adminAppManagement.deleting'),
+      () => adminService.deleteApp(appId),
+      t('adminAppManagement.deletedSuccess'),
+      {
+        title: t('adminAppManagement.deleteConfirmTitle'),
+        message: t('adminAppManagement.deleteConfirmMessage', { app: targetApp }),
+        variant: 'danger',
+        confirmLabel: t('adminAppManagement.delete'),
+      },
+    );
+  }
+
   async function handleSetAPIKeyStatus(keyId: number, keyName: string, isActive: boolean): Promise<void> {
     if (!identity) return;
     await runMutation(
@@ -1141,7 +1365,14 @@ function UserDetailPage() {
 
       <IdentitySection identity={identity} />
 
-      <OwnedAppsSection apps={detail.owned_apps} onOpenMetrics={openAppMetrics} />
+      <OwnedAppsSection
+        apps={detail.owned_apps}
+        actionsRestricted={actionsRestricted}
+        pendingAction={pendingAction}
+        onOpenMetrics={openAppMetrics}
+        onToggleBlock={(appId, appName, blocked) => { void handleToggleAppBlock(appId, appName, blocked); }}
+        onDelete={(appId, appName) => { void handleDeleteApp(appId, appName); }}
+      />
 
       <AppMembershipsSection
         identity={identity}
@@ -1160,6 +1391,8 @@ function UserDetailPage() {
         onGrantAccess={handleGrantAppAccess}
         onSetAppRole={handleSetAppRole}
         onRemoveAppAccess={handleRemoveAppAccess}
+        onToggleBlock={(appId, appName, blocked) => { void handleToggleAppBlock(appId, appName, blocked); }}
+        onDeleteApp={(appId, appName) => { void handleDeleteApp(appId, appName); }}
       />
 
       <ApiKeysSection

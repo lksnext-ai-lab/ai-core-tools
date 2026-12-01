@@ -16,13 +16,17 @@ class AppCollaborationRepository:
     
     def get_user_accessible_apps(self, user_id: int) -> List[App]:
         """Return all apps a user can access: owned + accepted collaborations."""
-        owned_apps = self.db.query(App).options(joinedload(App.owner)).filter(App.owner_id == user_id).all()
+        owned_apps = self.db.query(App).options(joinedload(App.owner)).filter(
+            App.owner_id == user_id,
+            App.is_admin_blocked.is_(False),
+        ).all()
 
         collaborations = self.db.query(AppCollaborator).options(
             joinedload(AppCollaborator.app).joinedload(App.owner)
         ).filter(
             AppCollaborator.user_id == user_id,
-            AppCollaborator.status == CollaborationStatus.ACCEPTED
+            AppCollaborator.status == CollaborationStatus.ACCEPTED,
+            AppCollaborator.app.has(App.is_admin_blocked.is_(False)),
         ).all()
         
         collaborated_apps = [collab.app for collab in collaborations if collab.app]

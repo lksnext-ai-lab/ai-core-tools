@@ -30,6 +30,7 @@ class UserDetailOwnedApp(BaseModel):
     app_id: int
     name: Optional[str] = None
     is_frozen: bool
+    is_admin_blocked: bool
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -43,6 +44,7 @@ class UserDetailCollaboration(BaseModel):
     invited_at: datetime
     accepted_at: Optional[datetime] = None
     is_frozen: bool
+    app_is_admin_blocked: bool
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -53,6 +55,7 @@ class UserDetailAPIKey(BaseModel):
     app_id: int
     app_name: Optional[str] = None
     is_active: bool
+    app_is_admin_blocked: bool
     created_at: datetime
     last_used_at: Optional[datetime] = None
 
@@ -99,6 +102,16 @@ class SetUserAPIKeyStatusRequest(BaseModel):
     is_active: bool
 
 
+class AdminAppBlockRequest(BaseModel):
+    is_admin_blocked: bool
+
+
+class AdminAppManagementResponse(BaseModel):
+    message: str
+    app_id: int
+    is_admin_blocked: bool
+
+
 class UserAPIKeyStatusResponse(BaseModel):
     message: str
     key_id: int
@@ -136,7 +149,7 @@ class UserAdminRead(BaseModel):
     """Extended user info for OMNIADMIN SaaS dashboard."""
     user_id: int
     email: str
-    name: Optional[str]
+    name: Optional[str] = None
     is_active: bool
     auth_method: Optional[str] = 'oidc'
     email_verified: bool = True

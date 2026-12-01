@@ -41,11 +41,13 @@ class APIKeyRepository:
         """
         return (
             db.query(APIKey)
+            .join(App, APIKey.app_id == App.app_id)
             .options(joinedload(APIKey.app).joinedload(App.owner))
             .filter(
                 APIKey.app_id == app_id,
                 APIKey.key == api_key,
-                APIKey.is_active.is_(True)
+                APIKey.is_active.is_(True),
+                App.is_admin_blocked.is_(False),
             )
             .first()
         )

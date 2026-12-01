@@ -1725,6 +1725,8 @@
     "loadingWorkspace": "Loading workspace...",
     "appNotFound": "App Not Found",
     "requestedAppNotFound": "The requested app could not be found.",
+    "appBlockedTitle": "App blocked by administrator",
+    "appBlockedMessage": "This app has been blocked by an administrator. Please contact the administrator for more information.",
     "backToApps": "Back to Apps",
     "subtitle": "Manage your AI components and data resources",
     "workspace": "Workspace",
@@ -3900,6 +3902,24 @@
     "roleUpdated": "Role updated",
     "updateRoleFailed": "Failed to update role",
     "passwordResetLinkTitle": "Password reset link"
+  },
+  "adminAppManagement": {
+    "block": "Block app",
+    "unblock": "Unblock app",
+    "delete": "Delete app",
+    "blocked": "Blocked by admin",
+    "blockedDescription": "Access is blocked for all members. API keys that were active before the block are disabled and will be restored when the app is unblocked.",
+    "keysPaused": "Unavailable while the app is blocked",
+    "blockConfirmTitle": "Block app?",
+    "blockConfirmMessage": "Block {{app}}? This removes access for all members and disables its active API keys. Unblocking restores keys disabled by this block.",
+    "deleteConfirmTitle": "Delete app permanently?",
+    "deleteConfirmMessage": "Delete {{app}} and all its associated resources, data, API keys, and memberships? This cannot be undone.",
+    "blocking": "Blocking app...",
+    "unblocking": "Unblocking app...",
+    "deleting": "Deleting app...",
+    "blockedSuccess": "App blocked. Its members have lost access and its active API keys have been disabled.",
+    "unblockedSuccess": "App unblocked. API keys disabled by the block have been restored.",
+    "deletedSuccess": "App and its associated data deleted."
   },
   "deleteUserDialog": {
     "title": "Delete user: {{name}}",

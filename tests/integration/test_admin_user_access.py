@@ -163,3 +163,59 @@ def test_admin_changes_api_key_status_only_for_key_owner(client, admin_headers, 
     assert response.status_code == 404
     db.refresh(other_key)
     assert other_key.is_active is True
+
+
+def test_admin_blocking_app_removes_access_and_restores_previously_active_keys(
+    client, admin_headers, auth_headers, fake_app, fake_api_key, db
+):
+    from models.api_key import APIKey
+    from datetime import datetime
+
+    inactive_key = APIKey(
+        key="inactive-before-block",
+        name="Already inactive",
+        app_id=fake_app.app_id,
+        user_id=fake_api_key.user_id,
+        created_at=datetime.utcnow(),
+        is_active=False,
+    )
+    db.add(inactive_key)
+    db.flush()
+
+    response = client.patch(
+        f"/internal/admin/apps/{fake_app.app_id}/block",
+        json={"is_admin_blocked": True},
+        headers=admin_headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["is_admin_blocked"] is True
+    db.refresh(fake_api_key)
+    db.refresh(inactive_key)
+    assert fake_api_key.is_active is False
+    assert fake_api_key.disabled_by_app is True
+    assert inactive_key.is_active is False
+    assert inactive_key.disabled_by_app is False
+
+    response = client.get(
+        f"/internal/apps/{fake_app.app_id}",
+        headers=auth_headers,
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "APP_ADMIN_BLOCKED"
+    assert "contact the administrator" in response.json()["detail"]["message"]
+    response = client.get("/internal/apps/", headers=auth_headers)
+    assert response.status_code == 200
+    assert fake_app.app_id not in {app["app_id"] for app in response.json()}
+
+    response = client.patch(
+        f"/internal/admin/apps/{fake_app.app_id}/block",
+        json={"is_admin_blocked": False},
+        headers=admin_headers,
+    )
+    assert response.status_code == 200
+    db.refresh(fake_api_key)
+    db.refresh(inactive_key)
+    assert fake_api_key.is_active is True
+    assert fake_api_key.disabled_by_app is False
+    assert inactive_key.is_active is False
+    assert inactive_key.disabled_by_app is False

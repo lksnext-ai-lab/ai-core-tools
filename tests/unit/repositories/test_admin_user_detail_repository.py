@@ -19,6 +19,7 @@ def test_get_collaborations_returns_selected_membership_fields():
             invited_at,
             accepted_at,
             False,
+            True,
         )
     ]
 
@@ -33,3 +34,4 @@ def test_get_collaborations_returns_selected_membership_fields():
     assert collaborations[0].invited_at == invited_at
     assert collaborations[0].accepted_at == accepted_at
     assert collaborations[0].is_frozen is False
+    assert collaborations[0].app_is_admin_blocked is True

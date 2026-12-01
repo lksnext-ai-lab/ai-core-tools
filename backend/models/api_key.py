@@ -15,6 +15,7 @@ class APIKey(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_used_at = Column(DateTime)
     is_active = Column(Boolean, default=True, nullable=False)
+    disabled_by_app = Column(Boolean, default=False, nullable=False, server_default='false')
     
     # Relationships
     app = relationship("App", back_populates="api_keys")

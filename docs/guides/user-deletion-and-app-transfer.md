@@ -191,6 +191,35 @@ DELETE /internal/apps/{app_id}/ownership/offer
 
 ---
 
+## Platform-Admin App Access and Deletion
+
+Platform administrators can manage an app from the user-detail view without first deleting its owner. Blocking is reversible and removes app access for members; deleting the app performs the existing cascade removal of the app and its associated data and resources.
+
+### Block or unblock an app
+
+```http
+PATCH /internal/admin/apps/{app_id}/block
+Content-Type: application/json
+
+{
+  "is_admin_blocked": true
+}
+```
+
+Set `is_admin_blocked` to `true` to block the app, or `false` to unblock it. Blocking removes app access for its members and disables API keys that were active when the app was blocked.
+
+Unblocking restores only API keys disabled by that block. Keys that were already inactive before the block remain inactive.
+
+### Delete an app
+
+```http
+DELETE /internal/admin/apps/{app_id}
+```
+
+This performs the existing cascade removal of the app and its associated data and resources. If deletion fails, the app remains blocked; retry the DELETE request to safely try again.
+
+---
+
 ## Migration: `userdel001`
 
 **Revision**: `userdel001`  **Base revision**: `localauth001`

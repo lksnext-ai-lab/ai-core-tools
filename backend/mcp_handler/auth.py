@@ -142,6 +142,12 @@ def _authenticate_with_api_key(
     api_key: str
 ) -> MCPAuthResult:
     """Authenticate using API key"""
+    if app.is_admin_blocked:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or inactive API key",
+        )
+
     # Validate API key belongs to this app
     api_key_obj = session.query(APIKey).filter(
         APIKey.app_id == app.app_id,
@@ -182,6 +188,12 @@ def _authenticate_with_bearer_token(
     auth_header: str
 ) -> MCPAuthResult:
     """Authenticate using Bearer token (JWT)"""
+    if app.is_admin_blocked:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid bearer token",
+        )
+
     if not auth_header.startswith("Bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

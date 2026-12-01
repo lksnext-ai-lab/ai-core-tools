@@ -749,13 +749,11 @@ class ApiService {
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
-    } else {
-      if (MUTATING_METHODS.has(effectiveMethod)) {
+    } else if (MUTATING_METHODS.has(effectiveMethod)){
         const csrf = getCsrfToken();
         if (csrf) {
           headers['X-CSRF-Token'] = csrf;
         }
-      }
     }
 
     return headers;
@@ -793,9 +791,15 @@ class ApiService {
       if (errorData && typeof errorData === 'object' && 'detail' in (errorData as Record<string, unknown>)) {
         detail = (errorData as Record<string, unknown>)['detail'];
       }
-      const rawCode = errorData && typeof errorData === 'object'
-        ? (errorData as Record<string, unknown>)['error_code']
+      const errorRecord = errorData && typeof errorData === 'object'
+        ? errorData as Record<string, unknown>
         : undefined;
+      const detailRecord = detail && typeof detail === 'object'
+        ? detail as Record<string, unknown>
+        : undefined;
+      const rawCode = errorRecord?.['error_code']
+        ?? detailRecord?.['error_code']
+        ?? detailRecord?.['code'];
       if (typeof rawCode === 'string') {
         errorCode = rawCode;
       }
@@ -2365,7 +2369,7 @@ class ApiService {
       await this.handleResponseError(response);
     }
     const serverMsHeader = response.headers.get('x-server-time-ms');
-    const serverMs = serverMsHeader !== null ? parseInt(serverMsHeader, 10) : null;
+    const serverMs = serverMsHeader !== null ? Number.parseInt(serverMsHeader, 10) : null;
     const data: { results: SearchResult[] } = await response.json();
     return { data, serverMs };
   }

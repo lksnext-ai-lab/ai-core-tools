@@ -234,5 +234,10 @@ class APIKeyService:
         if api_key is None:
             return None
 
+        if is_active and api_key.app is not None and api_key.app.is_admin_blocked:
+            raise ValueError("API keys cannot be activated while their app is blocked.")
+
         api_key.is_active = is_active
+        if not is_active:
+            api_key.disabled_by_app = False
         return self.api_key_repository.update(db, api_key).is_active

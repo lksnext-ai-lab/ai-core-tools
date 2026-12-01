@@ -20,6 +20,7 @@ class OwnedAppDetailRecord:
     app_id: int
     name: Optional[str]
     is_frozen: bool
+    is_admin_blocked: bool
 
 
 @dataclass
@@ -34,6 +35,7 @@ class CollaborationDetailRecord:
     invited_at: datetime
     accepted_at: Optional[datetime]
     is_frozen: bool
+    app_is_admin_blocked: bool
 
 
 @dataclass
@@ -45,6 +47,7 @@ class APIKeyDetailRecord:
     app_id: int
     app_name: Optional[str]
     is_active: bool
+    app_is_admin_blocked: bool
     created_at: datetime
     last_used_at: Optional[datetime]
 
@@ -72,7 +75,7 @@ class AdminUserDetailRepository:
     def get_owned_apps(self, user_id: int) -> List[OwnedAppDetailRecord]:
         """Return apps owned by the requested user."""
         rows = self.db.execute(
-            select(App.app_id, App.name, App.is_frozen)
+            select(App.app_id, App.name, App.is_frozen, App.is_admin_blocked)
             .where(App.owner_id == user_id)
             .order_by(App.app_id)
         ).all()
@@ -90,6 +93,7 @@ class AdminUserDetailRepository:
                 AppCollaborator.invited_at,
                 AppCollaborator.accepted_at,
                 AppCollaborator.is_frozen,
+                App.is_admin_blocked,
             )
             .join(App, App.app_id == AppCollaborator.app_id)
             .where(AppCollaborator.user_id == user_id)
@@ -106,6 +110,7 @@ class AdminUserDetailRepository:
                 APIKey.app_id,
                 App.name,
                 APIKey.is_active,
+                App.is_admin_blocked,
                 APIKey.created_at,
                 APIKey.last_used_at,
             )

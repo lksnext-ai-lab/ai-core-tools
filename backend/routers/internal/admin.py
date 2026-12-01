@@ -14,6 +14,8 @@ from models.app import App
 from routers.internal.auth_utils import get_current_user_oauth
 from schemas.admin_schemas import (
     AdminAppOption,
+    AdminAppBlockRequest,
+    AdminAppManagementResponse,
     AppTransferSummary,
     DeleteUserRequest,
     MarketplaceQuotaResetResponse,
@@ -37,6 +39,7 @@ from schemas.admin_schemas import (
 from schemas.system_setting_schemas import SystemSettingRead, SystemSettingUpdate
 from services.marketplace_quota_service import MarketplaceQuotaService
 from services.admin_user_detail_service import AdminUserDetailService
+from services.admin_app_management_service import AdminAppManagementService
 from services.api_key_service import APIKeyService
 from services.app_collaboration_service import AppCollaborationService
 from schemas.service_lifecycle_schemas import ServiceUsageSchema
@@ -146,6 +149,7 @@ async def get_user(
                 app_id=app.app_id,
                 name=app.name,
                 is_frozen=app.is_frozen,
+                is_admin_blocked=app.is_admin_blocked,
             )
             for app in detail.owned_apps
         ],
@@ -159,6 +163,7 @@ async def get_user(
                 invited_at=collaboration.invited_at,
                 accepted_at=collaboration.accepted_at,
                 is_frozen=collaboration.is_frozen,
+                app_is_admin_blocked=collaboration.app_is_admin_blocked,
             )
             for collaboration in detail.collaborations
         ],
@@ -169,6 +174,7 @@ async def get_user(
                 app_id=api_key.app_id,
                 app_name=api_key.app_name,
                 is_active=api_key.is_active,
+                app_is_admin_blocked=api_key.app_is_admin_blocked,
                 created_at=api_key.created_at,
                 last_used_at=api_key.last_used_at,
             )
@@ -189,6 +195,57 @@ async def list_admin_apps(
     """List apps available to platform admins when assigning user access."""
     apps = await run_in_threadpool(AdminUserDetailService.get_apps, db)
     return [AdminAppOption(app_id=app_id, name=name) for app_id, name in apps]
+
+
+@router.patch(
+    "/apps/{app_id}/block",
+    responses={404: {"description": "App not found"}},
+)
+async def set_admin_app_blocked(
+    app_id: int,
+    body: AdminAppBlockRequest,
+    auth_context: Annotated[AuthContext, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AdminAppManagementResponse:
+    app = await run_in_threadpool(
+        AdminAppManagementService(db).set_blocked,
+        app_id,
+        body.is_admin_blocked,
+    )
+    if app is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+    logger.info(
+        "admin:set_app_blocked app_id=%s blocked=%s actor=%s",
+        app_id,
+        body.is_admin_blocked,
+        auth_context.identity.email,
+    )
+    return AdminAppManagementResponse(
+        message="App blocked." if body.is_admin_blocked else "App unblocked.",
+        app_id=app_id,
+        is_admin_blocked=app.is_admin_blocked,
+    )
+
+
+@router.delete(
+    "/apps/{app_id}",
+    responses={404: {"description": "App not found"}, 500: {"description": "App deletion failed"}},
+)
+async def delete_admin_app(
+    app_id: int,
+    auth_context: Annotated[AuthContext, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> UserAppAccessResponse:
+    deleted = await run_in_threadpool(AdminAppManagementService(db).delete_app, app_id)
+    if deleted is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="App deletion failed. The app remains blocked; retry the deletion.",
+        )
+    logger.info("admin:delete_app app_id=%s actor=%s", app_id, auth_context.identity.email)
+    return UserAppAccessResponse(message="App deleted.", app_id=app_id)
 
 
 @router.put(
@@ -304,14 +361,17 @@ async def set_user_api_key_status(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     if target_user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND)
-    is_active = await run_in_threadpool(
-        lambda: APIKeyService().set_status_for_user(
-            db,
-            user_id,
-            key_id,
-            body.is_active,
+    try:
+        is_active = await run_in_threadpool(
+            lambda: APIKeyService().set_status_for_user(
+                db,
+                user_id,
+                key_id,
+                body.is_active,
+            )
         )
-    )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     if is_active is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

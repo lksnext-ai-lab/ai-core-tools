@@ -41,6 +41,7 @@ export interface UserDetailOwnedApp {
   readonly app_id: number;
   readonly name: string | null;
   readonly is_frozen: boolean;
+  readonly is_admin_blocked: boolean;
 }
 
 export interface UserDetailCollaboration {
@@ -52,6 +53,7 @@ export interface UserDetailCollaboration {
   readonly invited_at: string;
   readonly accepted_at: string | null;
   readonly is_frozen: boolean;
+  readonly app_is_admin_blocked: boolean;
 }
 
 /** Secret-free API-key metadata returned by the admin user-detail endpoint. */
@@ -61,6 +63,7 @@ export interface UserDetailApiKey {
   readonly app_id: number;
   readonly app_name: string | null;
   readonly is_active: boolean;
+  readonly app_is_admin_blocked: boolean;
   readonly created_at: string;
   readonly last_used_at: string | null;
 }
@@ -74,6 +77,12 @@ export interface UserDetailUsage {
 export interface AdminAppOption {
   readonly app_id: number;
   readonly name: string | null;
+}
+
+export interface AdminAppManagementResult {
+  readonly message: string;
+  readonly app_id: number;
+  readonly is_admin_blocked: boolean;
 }
 
 export type AppAccessRole = 'administrator' | 'editor' | 'viewer';
@@ -168,6 +177,17 @@ class AdminService {
 
   async getApps(): Promise<AdminAppOption[]> {
     return await apiService.request(`${this.baseUrl}/apps`);
+  }
+
+  async setAppBlocked(appId: number, isAdminBlocked: boolean): Promise<AdminAppManagementResult> {
+    return await apiService.request(`${this.baseUrl}/apps/${appId}/block`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_admin_blocked: isAdminBlocked }),
+    });
+  }
+
+  async deleteApp(appId: number): Promise<{ message: string; app_id: number }> {
+    return await apiService.request(`${this.baseUrl}/apps/${appId}`, { method: 'DELETE' });
   }
 
   async setUserAppRole(userId: number, appId: number, role: AppAccessRole): Promise<{ message: string; app_id: number; role: string }> {

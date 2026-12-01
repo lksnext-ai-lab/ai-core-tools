@@ -1749,6 +1749,8 @@
     "loadingWorkspace": "Lan-eremua kargatzen...",
     "appNotFound": "Ez da aplikazioa aurkitu",
     "requestedAppNotFound": "Eskatutako aplikazioa ezin izan da aurkitu.",
+    "appBlockedTitle": "Administratzaileak aplikazioa blokeatu du",
+    "appBlockedMessage": "Administratzaile batek aplikazio hau blokeatu du. Jarri harremanetan administratzailearekin informazio gehiago lortzeko.",
     "backToApps": "Itzuli aplikazioetara",
     "subtitle": "Kudeatu zure AA osagaiak eta datu-baliabideak",
     "workspace": "Lan-eremua",
@@ -3924,6 +3926,24 @@
     "roleUpdated": "Rola eguneratu da",
     "updateRoleFailed": "Ezin izan da rola eguneratu",
     "passwordResetLinkTitle": "Pasahitza berrezartzeko esteka"
+  },
+  "adminAppManagement": {
+    "block": "Blokeatu aplikazioa",
+    "unblock": "Desblokeatu aplikazioa",
+    "delete": "Ezabatu aplikazioa",
+    "blocked": "Administratzaileak blokeatuta",
+    "blockedDescription": "Kide guztien sarbidea blokeatuta dago. Blokeatu aurretik aktibo zeuden API gakoak desaktibatu dira, eta aplikazioa desblokeatzean berraktibatuko dira.",
+    "keysPaused": "Ezin da erabili aplikazioa blokeatuta dagoen bitartean",
+    "blockConfirmTitle": "Aplikazioa blokeatu?",
+    "blockConfirmMessage": "{{app}} blokeatu? Kide guztien sarbidea kenduko da eta haren API gako aktiboak desaktibatuko dira. Desblokeatzean, blokeoak desaktibatutako gakoak berrezarriko dira.",
+    "deleteConfirmTitle": "Aplikazioa betiko ezabatu?",
+    "deleteConfirmMessage": "{{app}} eta hari lotutako baliabide, datu, API gako eta kide guztiak ezabatu? Ekintza hau ezin da desegin.",
+    "blocking": "Aplikazioa blokeatzen...",
+    "unblocking": "Aplikazioa desblokeatzen...",
+    "deleting": "Aplikazioa ezabatzen...",
+    "blockedSuccess": "Aplikazioa blokeatu da. Kideek sarbidea galdu dute eta API gako aktiboak desaktibatu dira.",
+    "unblockedSuccess": "Aplikazioa desblokeatu da. Blokeoak desaktibatutako API gakoak berrezarri dira.",
+    "deletedSuccess": "Aplikazioa eta hari lotutako datuak ezabatu dira."
   },
   "deleteUserDialog": {
     "title": "Ezabatu erabiltzailea: {{name}}",

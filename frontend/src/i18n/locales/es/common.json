@@ -1725,6 +1725,8 @@
     "loadingWorkspace": "Cargando espacio de trabajo...",
     "appNotFound": "No se encontró la aplicación",
     "requestedAppNotFound": "No se pudo encontrar la aplicación solicitada.",
+    "appBlockedTitle": "Aplicación bloqueada por el administrador",
+    "appBlockedMessage": "Esta aplicación ha sido bloqueada por un administrador. Contacta con el administrador para obtener más información.",
     "backToApps": "Volver a las aplicaciones",
     "subtitle": "Administra tus componentes de IA y recursos de datos",
     "workspace": "Espacio de trabajo",
@@ -3900,6 +3902,24 @@
     "roleUpdated": "Rol actualizado",
     "updateRoleFailed": "No se pudo actualizar el rol",
     "passwordResetLinkTitle": "Enlace para restablecer contraseña"
+  },
+  "adminAppManagement": {
+    "block": "Bloquear aplicación",
+    "unblock": "Desbloquear aplicación",
+    "delete": "Eliminar aplicación",
+    "blocked": "Bloqueada por admin",
+    "blockedDescription": "El acceso está bloqueado para todos los miembros. Las claves API que estaban activas antes del bloqueo se desactivan y se restaurarán al desbloquear la aplicación.",
+    "keysPaused": "No disponible mientras la aplicación esté bloqueada",
+    "blockConfirmTitle": "¿Bloquear aplicación?",
+    "blockConfirmMessage": "¿Bloquear {{app}}? Se retirará el acceso a todos sus miembros y se desactivarán sus claves API activas. Al desbloquearla se restaurarán las claves desactivadas por este bloqueo.",
+    "deleteConfirmTitle": "¿Eliminar aplicación permanentemente?",
+    "deleteConfirmMessage": "¿Eliminar {{app}} y todos sus recursos, datos, claves API y miembros asociados? Esta acción no se puede deshacer.",
+    "blocking": "Bloqueando aplicación...",
+    "unblocking": "Desbloqueando aplicación...",
+    "deleting": "Eliminando aplicación...",
+    "blockedSuccess": "Aplicación bloqueada. Sus miembros han perdido el acceso y sus claves API activas se han desactivado.",
+    "unblockedSuccess": "Aplicación desbloqueada. Se han restaurado las claves API desactivadas por el bloqueo.",
+    "deletedSuccess": "Aplicación y datos asociados eliminados."
   },
   "deleteUserDialog": {
     "title": "Eliminar usuario: {{name}}",

@@ -54,6 +54,7 @@ class App(Base):
     sharepoint_sources = relationship('SharePointSource', back_populates='app', cascade='all, delete-orphan', lazy=True)
     onboarding_dismissed = Column(Boolean, default=False, nullable=False, server_default='false')
     is_frozen = Column(Boolean, default=False, nullable=False)
+    is_admin_blocked = Column(Boolean, default=False, nullable=False, server_default='false')
     enable_openai_api = Column(Boolean, default=False, nullable=False, server_default='false')
 
     # Sandbox configuration.
