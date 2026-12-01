@@ -295,6 +295,18 @@ en el log (`services/auth/omniadmin_bootstrap.py`):
 .\mattin.ps1 invite dev              # saca el enlace del log
 ```
 
+Si no tienes acceso a ese log o el enlace ha caducado, puedes emitir uno nuevo
+desde el contenedor. El comando solo acepta correos incluidos en
+`AICT_OMNIADMINS`, requiere que la cuenta aún no tenga contraseña y deja
+inválido cualquier enlace pendiente anterior:
+
+```bash
+docker compose exec -T backend python -m utils.print_setup_link admin@example.com
+```
+
+El enlace nuevo caduca según `LOCAL_SET_PASSWORD_TOKEN_MAX_AGE_HOURS` (48 horas
+por defecto).
+
 Si el enlace ya se usó o caducó, la ruta de recuperación que soporta el propio
 backend (`backend/utils/seed_dev_users.py`, funciona también sobre imágenes del
 registry):
