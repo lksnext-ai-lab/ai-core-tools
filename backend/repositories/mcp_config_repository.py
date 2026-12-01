@@ -1,4 +1,5 @@
 from typing import Optional, List
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from models.mcp_config import MCPConfig
 from models.agent import AgentMCP
@@ -33,6 +34,15 @@ class MCPConfigRepository:
             MCPConfig.app_id == app_id
         )
         return [id for (id,) in query]
+
+    @staticmethod
+    def lock_for_catalog_publish(db: Session, app_id: int, config_id: int) -> MCPConfig | None:
+        return db.scalar(
+            select(MCPConfig)
+            .where(MCPConfig.app_id == app_id, MCPConfig.config_id == config_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
 
     @staticmethod
     def create(db: Session, config: MCPConfig) -> MCPConfig:

@@ -1,5 +1,5 @@
-from pydantic import BaseModel, ConfigDict, field_validator
-from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from typing import Optional, Literal
 from datetime import datetime
 
 
@@ -41,3 +41,22 @@ class CreateUpdateMCPConfigSchema(BaseModel):
         # but cleans up trailing newlines from copy-paste of multi-line configs.
         # Inner credentials embedded in the JSON keep their original form.
         return v.strip() if isinstance(v, str) else v
+
+
+class MCPCatalogToolSchema(BaseModel):
+    name: str
+    description: str = ""
+
+
+class MCPCatalogServerSchema(BaseModel):
+    server: str
+    source: Literal["live", "published"]
+    status: Literal["complete", "empty", "failed", "unpublished"]
+    tools: list[MCPCatalogToolSchema] = Field(default_factory=list)
+
+
+class MCPConfigCatalogSchema(BaseModel):
+    config_id: int
+    status: Literal["complete", "empty", "partial", "failed", "unpublished"]
+    servers: list[MCPCatalogServerSchema]
+    published_at: datetime | None = None

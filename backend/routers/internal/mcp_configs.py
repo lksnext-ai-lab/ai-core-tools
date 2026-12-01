@@ -1,6 +1,6 @@
 from fastapi import (
     APIRouter, Depends, HTTPException, status,
-    UploadFile, File, Query
+    UploadFile, File, Query, Response
 )
 from fastapi.responses import JSONResponse
 from typing import List, Optional, Annotated
@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 # Import schemas and auth
 from schemas.mcp_config_schemas import (
     MCPConfigListItemSchema, MCPConfigDetailSchema,
-    CreateUpdateMCPConfigSchema
+    CreateUpdateMCPConfigSchema, MCPConfigCatalogSchema,
 )
 from schemas.import_schemas import ConflictMode, ImportResponseSchema
 from schemas.export_schemas import MCPConfigExportFileSchema
@@ -19,7 +19,7 @@ from routers.controls.role_authorization import require_min_role, AppRole
 
 # Import database and service
 from db.database import get_db
-from services.mcp_config_service import MCPConfigService
+from services.mcp_config_service import MCPCatalogConfigChangedError, MCPConfigService
 from services.mcp_config_export_service import MCPConfigExportService
 from services.mcp_config_import_service import MCPConfigImportService
 
@@ -323,6 +323,42 @@ async def export_mcp_config(
     except Exception as e:
         logger.error(f"Export error: {str(e)}", exc_info=True)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Export failed")
+
+
+@mcp_configs_router.get(
+    "/{config_id}/tools-catalog", summary="Get saved MCP tool catalog", tags=["MCP Configs"],
+)
+async def get_mcp_tools_catalog(
+    app_id: int,
+    config_id: int,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    role: Annotated[AppRole, Depends(require_min_role(AppRole.EDITOR))],
+) -> MCPConfigCatalogSchema:
+    catalog = await MCPConfigService.get_tools_catalog(db, app_id, config_id)
+    if catalog is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MCP_CONFIG_NOT_FOUND_ERROR)
+    response.headers["Cache-Control"] = "no-store"
+    return catalog
+
+
+@mcp_configs_router.post(
+    "/{config_id}/tools-catalog/refresh", summary="Discover and publish saved MCP tools",
+    tags=["MCP Configs"],
+)
+async def refresh_mcp_tools_catalog(
+    app_id: int,
+    config_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    role: Annotated[AppRole, Depends(require_min_role(AppRole.ADMINISTRATOR))],
+) -> MCPConfigCatalogSchema:
+    try:
+        catalog = await MCPConfigService.get_tools_catalog(db, app_id, config_id, publish=True)
+    except MCPCatalogConfigChangedError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "MCP config changed during discovery") from None
+    if catalog is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MCP_CONFIG_NOT_FOUND_ERROR)
+    return catalog
 
 
 @mcp_configs_router.post("/{config_id}/test",
