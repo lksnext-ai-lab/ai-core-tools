@@ -4186,8 +4186,7 @@
       "summaryTitle_one": "Check {{count}} field",
       "summaryTitle_other": "Check {{count}} fields",
       "promptTemplateQuestion": "The Prompt Template must include {question} before saving.",
-      "scoreThresholdRequired": "A score threshold is required when using similarity score threshold search.",
-      "mediaEmbeddingRequired": "Conversational agents require a media embedding service in Media Processing."
+      "scoreThresholdRequired": "A score threshold is required when using similarity score threshold search."
     },
     "noAiServices": {
       "title": "No AI Services Configured",
@@ -4253,7 +4252,7 @@
       "description": "Default configuration used when uploading audio/video or YouTube URLs in the playground. Set it here once so uploads only require choosing the file or URL.",
       "embeddingService": "Embedding Service",
       "noTemporaryKnowledgeBase": "None (no temporary knowledge base)",
-      "embeddingServiceHelp": "Model used to vectorize uploaded media/documents into the conversation's temporary knowledge base for retrieval. Required for conversational agents; optional otherwise (documents are then sent in full to the agent, and audio/video uploads are unavailable).",
+      "embeddingServiceHelp": "Optional. Used to vectorize uploaded media/documents into the conversation's temporary knowledge base for retrieval. Without it, uploaded documents are sent in full to the agent, and audio/video uploads are unavailable.",
       "transcriptionService": "Transcription Service",
       "selectTranscriptionService": "Select Transcription Service",
       "transcriptionHelp": "Speech-to-text model used to transcribe media.",

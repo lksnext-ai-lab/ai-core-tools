@@ -247,7 +247,6 @@ const AGENT_FIELDS = {
   prompt_template: { tab: 'prompts', id: 'prompt_template' },
   service_id: { tab: 'configuration', id: 'ai_service' },
   rag_score_threshold: { tab: 'configuration', id: 'rag_score_threshold' },
-  media_embedding_service_id: { tab: 'configuration', id: 'media_embedding_service' },
 } as const;
 type AgentFieldKey = keyof typeof AGENT_FIELDS;
 /** Field -> message. Insertion order follows tab order, then visual order within the tab. */
@@ -666,11 +665,6 @@ function AgentFormPage() {
     // Mirror the backend invariant: a threshold strategy needs a threshold value.
     if (formData.rag_search_type === 'similarity_score_threshold' && formData.rag_score_threshold == null) {
       errors.rag_score_threshold = t('agentFormPage.validation.scoreThresholdRequired');
-    }
-    // Mirror the backend invariant: conversational agents keep uploaded documents in a
-    // per-conversation temp silo, which needs an embedding service.
-    if (formData.has_memory && !formData.media_embedding_service_id) {
-      errors.media_embedding_service_id = t('agentFormPage.validation.mediaEmbeddingRequired');
     }
     return errors;
   };
@@ -1294,7 +1288,6 @@ function AgentFormPage() {
                         label={t('agentFormPage.media.embeddingService')}
                         id="media_embedding_service"
                         ariaDescribedBy={serviceStatusId(embeddingServices, formData.media_embedding_service_id, "media_embedding_service")}
-                        required={formData.has_memory}
                         value={formData.media_embedding_service_id || ''}
                         onChange={(e) => handleInputChange('media_embedding_service_id', e.target.value ? Number.parseInt(e.target.value) : undefined)}
                         options={[
@@ -1305,7 +1298,6 @@ function AgentFormPage() {
                           })),
                         ]}
                         helpText={t('agentFormPage.media.embeddingServiceHelp')}
-                        error={fieldErrors.media_embedding_service_id}
                       />
                       <ServiceOptionStatus selectId="media_embedding_service" options={embeddingServices} selectedId={formData.media_embedding_service_id} />
                     </div>

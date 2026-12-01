@@ -4210,8 +4210,7 @@
       "summaryTitle_one": "Egiaztatu {{count}} eremu",
       "summaryTitle_other": "Egiaztatu {{count}} eremu",
       "promptTemplateQuestion": "Prompt-txantiloiak {question} izan behar du gorde aurretik.",
-      "scoreThresholdRequired": "Puntuazio-atalasea beharrezkoa da antzekotasun-puntuazioaren atalaseko bilaketa erabiltzean.",
-      "mediaEmbeddingRequired": "Elkarrizketa-agenteek multimedia embedding zerbitzu bat behar dute Multimedia prozesamenduan."
+      "scoreThresholdRequired": "Puntuazio-atalasea beharrezkoa da antzekotasun-puntuazioaren atalaseko bilaketa erabiltzean."
     },
     "noAiServices": {
       "title": "Ez dago AA zerbitzurik konfiguratuta",
@@ -4277,7 +4276,7 @@
       "description": "Proba-inguruneko audio/bideoa edo YouTube URLak igotzean erabiltzen den konfigurazio lehenetsia. Ezarri hemen behin, igotzeko fitxategia edo URLa aukeratzea soilik behar izan dadin.",
       "embeddingService": "Embedding zerbitzua",
       "noTemporaryKnowledgeBase": "Bat ere ez (ezagutza-base aldibaterik ez)",
-      "embeddingServiceHelp": "Igotako multimedia/dokumentuak elkarrizketaren ezagutza-base aldibaterako bektorizatzeko erabiltzen den eredua, berreskuratzeko. Elkarrizketa-agenteentzat beharrezkoa; bestela aukerakoa (orduan dokumentuak osorik bidaltzen zaizkio agenteari, eta audio/bideo igoerak ez daude erabilgarri).",
+      "embeddingServiceHelp": "Aukerakoa. Igotako multimedia/dokumentuak elkarrizketaren ezagutza-base aldibaterako bektorizatzeko erabiltzen den eredua, berreskuratzeko. Konfiguratu ezean, dokumentuak osorik bidaltzen zaizkio agenteari, eta audio/bideo igoerak ez daude erabilgarri.",
       "transcriptionService": "Transkripzio-zerbitzua",
       "selectTranscriptionService": "Hautatu transkripzio-zerbitzua",
       "transcriptionHelp": "Multimedia transkribatzeko erabiltzen den ahotsetik testurako eredua.",

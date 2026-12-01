@@ -289,8 +289,8 @@ class PlaygroundMediaService:
         """Create the temp repository + silo (call under ``_temp_repo_creation_lock``, after a miss)."""
         # Resolve embedding service: explicit request value > the agent's
         # configured media embedding service. There is NO arbitrary app/system
-        # fallback — the embedding service is required on the agent so media is
-        # never vectorized with a wrong/misconfigured model.
+        # fallback — creating a temp silo requires an explicit, configured
+        # embedding service so media is never vectorized with a wrong model.
         if not embedding_service_id:
             agent = db.query(Agent).filter(Agent.agent_id == agent_id).first()
             embedding_service_id = getattr(agent, "media_embedding_service_id", None)
@@ -538,9 +538,10 @@ class PlaygroundMediaService:
     ) -> bool:
         """Whether the session has (or can create) a temp silo.
 
-        The media embedding service is optional for non-conversational agents:
-        without one (and no temp silo already created) documents are sent in
-        full in the prompt instead of being retrieved via RAG.
+        The media embedding service is optional for document attachments:
+        without one (and no temp silo already created) documents stay in the
+        prompt instead of being indexed for retrieval. Media uploads that need
+        a temp repository require an embedding service.
         """
         if embedding_service_id:
             return True

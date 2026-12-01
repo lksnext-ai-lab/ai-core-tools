@@ -399,9 +399,8 @@ class CreateUpdateAgentSchema(RagConfigFieldsMixin, ExposedChatFiltersMixin, A2A
     # Media processing configuration (playground media upload)
     transcription_service_id: Optional[int] = None
     video_ai_service_id: Optional[int] = None
-    # Embedding service used to vectorize media/documents into the session's
-    # temp playground silo. Required for conversational agents (has_memory),
-    # which rely on that silo to recall documents across turns.
+    # Optional embedding service used to vectorize uploads into the session's
+    # temp playground silo.
     media_embedding_service_id: Optional[int] = None
     media_forced_language: Optional[str] = None
     media_chunk_min_duration: Optional[int] = Field(default=30, ge=1, le=3600)
@@ -420,10 +419,6 @@ class CreateUpdateAgentSchema(RagConfigFieldsMixin, ExposedChatFiltersMixin, A2A
         if ov is not None and mx is not None and ov >= mx:
             raise ValueError(
                 "media_chunk_overlap must be smaller than media_chunk_max_duration"
-            )
-        if self.type == "agent" and self.has_memory and not self.media_embedding_service_id:
-            raise ValueError(
-                "media_embedding_service_id is required for conversational agents (has_memory)"
             )
         return self
 

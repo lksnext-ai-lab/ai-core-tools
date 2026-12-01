@@ -127,9 +127,9 @@ class Agent(Base):
         ForeignKey('AIService.service_id', ondelete='SET NULL'),
         nullable=True,
     )
-    # Embedding service used to vectorize media/documents into the session's
-    # temp playground silo. Required at agent level (enforced by the API schema)
-    # so uploads never fall back to an arbitrary/misconfigured app service.
+    # Optional agent-level embedding service for vectorizing uploads into the
+    # session's temp playground silo. Audio/video uploads require it; without
+    # one, document attachments stay in the prompt instead of being indexed.
     media_embedding_service_id = Column(
         Integer,
         ForeignKey('embedding_service.service_id', ondelete='SET NULL'),

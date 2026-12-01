@@ -4186,8 +4186,7 @@
       "summaryTitle_one": "Revisa {{count}} campo",
       "summaryTitle_other": "Revisa {{count}} campos",
       "promptTemplateQuestion": "La plantilla del prompt debe incluir {question} antes de guardar.",
-      "scoreThresholdRequired": "Se requiere un umbral de puntuación al usar la búsqueda por umbral de similitud.",
-      "mediaEmbeddingRequired": "Los agentes conversacionales requieren un servicio de embeddings de medios en Procesamiento multimedia."
+      "scoreThresholdRequired": "Se requiere un umbral de puntuación al usar la búsqueda por umbral de similitud."
     },
     "noAiServices": {
       "title": "No hay servicios de IA configurados",
@@ -4253,7 +4252,7 @@
       "description": "Configuración predeterminada para cargar audio, vídeo o URL de YouTube en el entorno de pruebas. Configúrala aquí para que al cargar solo tengas que elegir el archivo o la URL.",
       "embeddingService": "Servicio de embeddings",
       "noTemporaryKnowledgeBase": "Ninguno (sin base de conocimiento temporal)",
-      "embeddingServiceHelp": "Modelo que convierte los medios y documentos cargados en vectores para consultarlos en la base de conocimiento temporal de la conversación. Es obligatorio para agentes conversacionales; en los demás casos es opcional (los documentos se envían completos al agente y no se pueden cargar audios ni vídeos).",
+      "embeddingServiceHelp": "Opcional. Modelo que convierte los medios y documentos cargados en vectores para consultarlos en la base de conocimiento temporal de la conversación. Sin configurarlo, los documentos se envían completos al agente y no se pueden cargar audios ni vídeos.",
       "transcriptionService": "Servicio de transcripción",
       "selectTranscriptionService": "Selecciona un servicio de transcripción",
       "transcriptionHelp": "Modelo de voz a texto usado para transcribir medios.",
