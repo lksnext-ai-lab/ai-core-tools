@@ -2,18 +2,18 @@
 
 from typing import Optional, List
 from sqlalchemy.orm import Session
-from models.agent import Agent, AgentMCP, AgentTool
+from core.export_constants import MCP_POLICY_EXPORT_VERSION
 from schemas.export_schemas import (
     ExportAgentSchema,
     AgentExportFileSchema,
     ExportAgentToolRefSchema,
-    ExportAgentMCPRefSchema,
 )
 from services.base_export_service import BaseExportService
 from services.ai_service_export_service import AIServiceExportService
 from services.silo_export_service import SiloExportService
 from services.output_parser_export_service import OutputParserExportService
 from services.mcp_config_export_service import MCPConfigExportService
+from services.mcp_policy_portability import MCPPortabilityError, export_mcp_reference, find_unique_mcp_connection
 from services.middleware_export_service import MiddlewareExportService
 from repositories.agent_repository import AgentRepository
 import logging
@@ -120,15 +120,12 @@ class AgentExportService(BaseExportService):
                 )
 
         # Get MCP references
-        agent_mcp_refs = []
         mcp_associations = AgentRepository.get_agent_mcp_associations(
             self.session, agent_id
         )
-        for assoc in mcp_associations:
-            if assoc.mcp:
-                agent_mcp_refs.append(
-                    ExportAgentMCPRefSchema(mcp_name=assoc.mcp.name)
-                )
+        agent_mcp_refs = [export_mcp_reference(assoc, app_id) for assoc in mcp_associations]
+        for ref in agent_mcp_refs:
+            find_unique_mcp_connection(self.session, ref.mcp_name, app_id)
 
         # Create export schema
         export_agent = ExportAgentSchema(
@@ -166,6 +163,7 @@ class AgentExportService(BaseExportService):
 
         # Create metadata
         metadata = self.create_metadata(user_id, app_id)
+        metadata.export_version = MCP_POLICY_EXPORT_VERSION
 
         # Optionally bundle dependencies
         bundled_ai_service = None
@@ -229,18 +227,9 @@ class AgentExportService(BaseExportService):
         # Bundle MCP Configs
         if include_mcp_configs:
             for assoc in mcp_associations:
-                if assoc.mcp:
-                    try:
-                        mcp_export = MCPConfigExportService(self.session)
-                        mcp_export_file = mcp_export.export_mcp_config(
-                            assoc.mcp.config_id, app_id, user_id
-                        )
-                        bundled_mcp_configs.append(mcp_export_file.mcp_config)
-                    except Exception as e:
-                        logger.warning(
-                            f"Failed to bundle MCP config "
-                            f"{assoc.mcp.config_id}: {e}"
-                        )
+                mcp_export = MCPConfigExportService(self.session)
+                mcp_export_file = mcp_export.export_mcp_config(assoc.config_id, app_id, user_id)
+                bundled_mcp_configs.append(mcp_export_file.mcp_config)
 
         # Bundle Agent Tools (other agents)
         if include_agent_tools:
@@ -256,16 +245,26 @@ class AgentExportService(BaseExportService):
                             include_ai_service=True,
                             include_silo=False,
                             include_output_parser=True,
-                            include_mcp_configs=False,
+                            include_mcp_configs=include_mcp_configs,
                             include_agent_tools=False,  # Prevent recursion
                             include_middlewares=include_middlewares,
                         )
                         bundled_agent_tools.append(tool_agent_export.agent)
+                        known_configs = {config.name: config for config in bundled_mcp_configs}
+                        for config in tool_agent_export.mcp_configs:
+                            if config.name not in known_configs:
+                                bundled_mcp_configs.append(config)
+                            elif config != known_configs[config.name]:
+                                raise MCPPortabilityError(
+                                    f"MCP connection '{config.name}' is ambiguous across bundled agents; rename it before exporting"
+                                )
                         # Tool agents run their own middlewares too.
                         known = {m.name for m in bundled_middlewares}
                         bundled_middlewares.extend(
                             m for m in tool_agent_export.middlewares if m.name not in known
                         )
+                    except MCPPortabilityError:
+                        raise
                     except Exception as e:
                         logger.warning(
                             f"Failed to bundle agent tool "

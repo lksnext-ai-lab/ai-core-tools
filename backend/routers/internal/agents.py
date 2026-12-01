@@ -9,6 +9,7 @@ import json
 from services.agent_service import AgentService
 from services.agent_export_service import AgentExportService
 from services.agent_import_service import AgentImportService
+from services.mcp_policy_portability import MCPPortabilityError
 from services.mcp_server_service import MCPServerService
 from services.marketplace_service import MarketplaceService
 from services.marketplace_quota_service import MarketplaceQuotaService
@@ -349,6 +350,8 @@ async def export_agent(
             include_agent_tools=include_agent_tools,
         )
         return export_data
+    except MCPPortabilityError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
     except ValueError as e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(e))
     except Exception as e:

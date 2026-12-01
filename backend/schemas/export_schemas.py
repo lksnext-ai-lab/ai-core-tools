@@ -7,10 +7,10 @@ These schemas define the structure of exported data with:
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
 
-from schemas.agent_schemas import A2AAgentFieldsMixin
+from schemas.agent_schemas import A2AAgentFieldsMixin, McpToolRefSchema
 from schemas.service_lifecycle_schemas import ServiceLifecycleFieldsMixin
 
 
@@ -88,6 +88,7 @@ class ExportMCPConfigSchema(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     description: Optional[str] = None
     config: Optional[str] = None  # JSON string (sanitized - no auth tokens)
+    ssl_verify: bool = True
 
 
 # ==================== SILO ====================
@@ -176,7 +177,10 @@ class ExportAgentToolRefSchema(BaseModel):
 class ExportAgentMCPRefSchema(BaseModel):
     """Agent-to-MCP reference"""
 
-    mcp_name: str  # Reference by name
+    mcp_name: str
+    connection_fingerprint: Optional[str] = None
+    tools_mode: Optional[Literal["all", "none", "custom"]] = None
+    allowed_tools: Optional[List[McpToolRefSchema]] = None
 
 
 class ExportAgentSchema(A2AAgentFieldsMixin):

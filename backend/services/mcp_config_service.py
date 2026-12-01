@@ -104,6 +104,15 @@ def _read_published_servers(snapshot: Any, identity: str) -> dict[str, MCPCatalo
     return {server.server: server for server in servers if server.source == "published"}
 
 
+def get_published_tool_names(config: MCPConfig) -> dict[str, set[str]]:
+    """Return exact names only for current saved servers with conclusive results."""
+    return {
+        key: {tool.name for tool in server.tools}
+        for key, server in _read_published_servers(config.tools_catalog, _connection_identity(config)).items()
+        if server.status in {"complete", "empty"}
+    }
+
+
 def _catalog_result(
     config_id: int, servers: list[MCPCatalogServerSchema], published_at: datetime | None = None,
 ) -> MCPConfigCatalogSchema:

@@ -1,7 +1,7 @@
 """Service for exporting MCP Configurations."""
 
 import json
-from typing import Optional
+from typing import Any, Optional
 from sqlalchemy.orm import Session
 from models.mcp_config import MCPConfig
 from schemas.export_schemas import (
@@ -38,42 +38,22 @@ class MCPConfigExportService(BaseExportService):
         super().__init__(session)
         self.mcp_config_repo = MCPConfigRepository()
 
-    def _sanitize_config_json(self, config_data: dict) -> dict:
-        """Remove sensitive data from MCP config JSON recursively.
+    @classmethod
+    def _sanitize_config_json(cls, value: Any) -> Any:
+        """Copy MCP configuration JSON without sensitive keys."""
+        if isinstance(value, dict):
+            return cls.sanitize_connections(value)
+        if isinstance(value, list):
+            return [cls._sanitize_config_json(item) for item in value]
+        return value
 
-        Args:
-            config_data: Configuration dictionary
-
-        Returns:
-            dict: Sanitized configuration (copy)
-        """
-        if not isinstance(config_data, dict):
-            return config_data
-
-        # Create a copy to avoid modifying original
-        sanitized = {}
-        sensitive_lower = [key.lower() for key in self.SENSITIVE_KEYS]
-
-        for key, value in config_data.items():
-            # Check if key is sensitive (case-insensitive)
-            if key.lower() in sensitive_lower:
-                # Skip sensitive keys entirely
-                continue
-            elif isinstance(value, dict):
-                # Recursively sanitize nested dicts
-                sanitized[key] = self._sanitize_config_json(value)
-            elif isinstance(value, list):
-                # Sanitize list items
-                sanitized[key] = [
-                    self._sanitize_config_json(item) if isinstance(item, dict)
-                    else item
-                    for item in value
-                ]
-            else:
-                # Keep non-sensitive values
-                sanitized[key] = value
-
-        return sanitized
+    @classmethod
+    def sanitize_connections(cls, connections: dict) -> dict:
+        return {
+            key: cls._sanitize_config_json(value)
+            for key, value in connections.items()
+            if key.lower() not in cls.SENSITIVE_KEYS
+        }
 
     def export_mcp_config(
         self, config_id: int, app_id: int, user_id: Optional[int] = None
@@ -127,6 +107,7 @@ class MCPConfigExportService(BaseExportService):
             name=mcp_config.name,
             description=mcp_config.description,
             config=config_str,
+            ssl_verify=mcp_config.ssl_verify is not False,
         )
 
         # Create export file with metadata

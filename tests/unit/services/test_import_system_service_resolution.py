@@ -32,13 +32,14 @@ def _agent_export(service_name="gpt-5.4") -> MagicMock:
     export.agent.name = "A"
     export.agent.service_name = service_name
     export.ai_service = None
+    export.mcp_configs = []
+    export.agent_tools = []
     return export
 
 
 def _agent_importer(name_results=()):
     """Importer whose name lookup yields ``name_results`` in order (app scope first, then system)."""
-    imp = AgentImportService.__new__(AgentImportService)
-    imp.session = MagicMock()
+    imp = AgentImportService(MagicMock())
     imp.session.query.return_value.filter.return_value.order_by.return_value.first.side_effect = list(name_results)
     return imp
 

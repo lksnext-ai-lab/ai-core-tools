@@ -24,6 +24,10 @@ from services.silo_import_service import SiloImportService
 from services.repository_import_service import RepositoryImportService
 from services.domain_import_service import DomainImportService
 from services.agent_import_service import AgentImportService
+from core.export_constants import validate_export_version
+from services.mcp_policy_portability import (
+    MCPBinding, MCPPortabilityError, PreparedMCPImport, mcp_policy_version, plan_mcp_bindings, run_mcp_import,
+)
 from repositories.app_repository import AppRepository
 from models.app import App
 import logging
@@ -92,7 +96,6 @@ class FullAppImportService:
         Returns:
             AppImportPreviewSchema: Full preview of what will happen
         """
-        from core.export_constants import validate_export_version
         from models.app import App
 
         validate_export_version(
@@ -374,8 +377,6 @@ class FullAppImportService:
         Raises:
             ValueError: If validation fails or app name conflict
         """
-        start_time = time.time()
-
         # Filter export_data based on component_selection
         if component_selection is not None:
             _TYPE_TO_FIELD: Dict[str, str] = {
@@ -423,7 +424,30 @@ class FullAppImportService:
                     )
                 )
 
-        # Create new app
+        validate_export_version(export_data.metadata.export_version)
+        plans = plan_mcp_bindings(export_data.agents, export_data.mcp_configs, mcp_policy_version(export_data.metadata))
+        agent_mcp_plans = {id(agent): plan for agent, plan in zip(export_data.agents, plans, strict=True)}
+        if export_data.mcp_configs or any(plans):
+            return run_mcp_import(
+                self.session,
+                lambda scoped: FullAppImportService(scoped)._import_validated_app(
+                    export_data, user_id, conflict_mode, new_name, api_keys, agent_mcp_plans, atomic=True,
+                ),
+            )
+        return self._import_validated_app(export_data, user_id, conflict_mode, new_name, api_keys, agent_mcp_plans)
+
+    def _import_validated_app(
+        self,
+        export_data: AppExportFileSchema,
+        user_id: int,
+        conflict_mode: ConflictMode,
+        new_name: str | None,
+        api_keys: dict[str, str] | None,
+        agent_mcp_plans: dict[int, list[MCPBinding]],
+        *,
+        atomic: bool = False,
+    ) -> FullAppImportSummarySchema:
+        start_time = time.time()
         app_id, app_name = self._create_new_app(
             export_data, user_id, conflict_mode, new_name
         )
@@ -444,6 +468,7 @@ class FullAppImportService:
             "output_parsers": {},  # name -> new parser_id
             "silos": {},  # name -> new silo_id
             "middlewares": {},  # name -> new middleware_id
+            "mcp_configs": {},  # file connection name -> destination config_id
         }
 
         # Import ALL components in dependency order (wrapped in try-except for rollback)
@@ -455,6 +480,7 @@ class FullAppImportService:
                     count, warnings, mappings = self._import_component_type(
                         component_type, export_data, app_id, conflict_mode,
                         component_id_mappings, api_keys=api_keys,
+                        agent_mcp_plans=agent_mcp_plans,
                     )
                     components_imported[component_type] = count
                     all_warnings.extend(warnings)
@@ -463,6 +489,8 @@ class FullAppImportService:
                         component_id_mappings[component_type].update(mappings)
                     logger.info(f"Successfully imported {count}/{len(component_data)} {component_type}")
                 except Exception as e:
+                    if atomic:
+                        raise
                     error_msg = f"{component_type}: {str(e)}"
                     all_errors.append(error_msg)
                     logger.error(f"Failed to import {component_type}: {e}", exc_info=True)
@@ -598,6 +626,7 @@ class FullAppImportService:
         conflict_mode: ConflictMode,
         component_id_mappings: dict,
         api_keys: Optional[Dict[str, str]] = None,
+        agent_mcp_plans: dict[int, list[MCPBinding]] | None = None,
     ) -> Tuple[int, List[str], dict]:
         """Import all components of a specific type.
 
@@ -742,6 +771,7 @@ class FullAppImportService:
                     conflict_mode=conflict_mode,
                 )
                 warnings.extend(result.warnings)
+                new_mappings[item.name] = result.component_id
                 count += 1
 
         elif component_type == "silos":
@@ -850,9 +880,15 @@ class FullAppImportService:
                 item_export = AgentExportFileSchema(
                     metadata=export_data.metadata, agent=item
                 )
+                mcp_plan = (agent_mcp_plans or {}).get(id(item), [])
                 logger.debug(f"Importing agent: {item.name}")
                 try:
-                    result = self.agent_import.import_agent(
+                    agent_import = self.agent_import
+                    if agent_mcp_plans is not None:
+                        agent_import = AgentImportService(self.session, prepared_mcp=PreparedMCPImport(
+                            [mcp_plan], component_id_mappings.get("mcp_configs"),
+                        ))
+                    result = agent_import.import_agent(
                         export_data=item_export,
                         app_id=app_id,
                         conflict_mode=conflict_mode,
@@ -862,6 +898,8 @@ class FullAppImportService:
                     warnings.extend(result.warnings)
                     count += 1
                 except Exception as e:
+                    if mcp_plan or isinstance(e, MCPPortabilityError):
+                        raise
                     # Log error but continue with next agent (allows partial import)
                     logger.warning(
                         f"Failed to import agent '{item.name}': {e}", 

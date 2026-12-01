@@ -217,6 +217,8 @@ class MCPConfigImportService:
             existing_config.name = final_name
             existing_config.description = export_data.mcp_config.description
             existing_config.config = config_json
+            if "ssl_verify" in export_data.mcp_config.model_fields_set:
+                existing_config.ssl_verify = export_data.mcp_config.ssl_verify
             existing_config.update_date = datetime.now()
 
             self.mcp_config_repo.update(self.session, existing_config)
@@ -235,6 +237,7 @@ class MCPConfigImportService:
                 name=final_name,
                 description=export_data.mcp_config.description,
                 config=config_json,
+                ssl_verify=export_data.mcp_config.ssl_verify,
             )
 
             created_config = self.mcp_config_repo.create(self.session, new_config)

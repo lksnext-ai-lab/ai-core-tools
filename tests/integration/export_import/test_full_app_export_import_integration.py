@@ -216,7 +216,7 @@ class TestFullAppExportIntegration:
         
         # Verify export structure
         assert isinstance(export_data, AppExportFileSchema)
-        assert export_data.metadata.export_version == "1.0.0"
+        assert export_data.metadata.export_version == "1.1.0"
         assert export_data.metadata.source_app_id == app.app_id
         assert export_data.app.name == app.name
         

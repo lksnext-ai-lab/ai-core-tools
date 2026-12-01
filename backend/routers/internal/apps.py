@@ -1064,6 +1064,7 @@ async def export_full_app(
 ) -> AppExportFileSchema:
     """Export complete app configuration to JSON (API keys and secrets stripped)."""
     from services.full_app_export_service import FullAppExportService
+    from services.mcp_policy_portability import MCPPortabilityError
 
     user_id = int(auth_context.identity.id)
 
@@ -1074,6 +1075,8 @@ async def export_full_app(
         logger.info(f"User {user_id} exported app {app_id}")
         return export_data
 
+    except MCPPortabilityError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(e)

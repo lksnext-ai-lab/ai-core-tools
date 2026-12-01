@@ -3,14 +3,14 @@
 from typing import Optional, List, Dict
 from datetime import datetime
 from sqlalchemy.orm import Session
-from models.agent import Agent, AgentMCP, AgentTool
+from models.agent import Agent, AgentTool
 from models.ai_service import AIService
 from models.silo import Silo
 from models.output_parser import OutputParser
-from models.mcp_config import MCPConfig
 from schemas.export_schemas import (
     AgentExportFileSchema,
     ExportAgentSchema,
+    ExportMCPConfigSchema,
     MCPConfigExportFileSchema,
 )
 from schemas.import_schemas import (
@@ -27,12 +27,15 @@ from services.ai_service_import_service import AIServiceImportService
 from services.silo_import_service import SiloImportService
 from services.output_parser_import_service import OutputParserImportService
 from services.mcp_config_import_service import MCPConfigImportService
+from services.mcp_policy_portability import (
+    MCPBinding, MCPPortabilityError, PreparedMCPImport, find_unique_mcp_connection, mcp_policy_version,
+    plan_mcp_bindings, run_mcp_import,
+)
 from services.middleware_import_service import MiddlewareImportService
 from repositories.agent_repository import AgentRepository
 from repositories.ai_service_repository import AIServiceRepository
 from repositories.silo_repository import SiloRepository
 from repositories.output_parser_repository import OutputParserRepository
-from repositories.mcp_config_repository import MCPConfigRepository
 from utils.schema_utils import sanitize_identifier
 from utils.service_lifecycle import SERVICE_KIND_AI, RetiredServiceAssignmentError, ensure_assignable
 import logging
@@ -107,13 +110,14 @@ class AgentImportService:
                 return service
         return None
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session, *, prepared_mcp: PreparedMCPImport | None = None):
         """Initialize Agent import service.
 
         Args:
             session: SQLAlchemy database session
         """
         self.session = session
+        self._prepared_mcp = prepared_mcp
 
         # Import services for bundled dependencies
         self.ai_service_import = AIServiceImportService(session)
@@ -469,7 +473,7 @@ class AgentImportService:
         - AI service (mandatory): Must be bundled or selected
         - Silo (optional): Bundled, existing, or selected
         - Output parser (optional): Bundled, existing, or selected
-        - MCP configs (optional): Bundled or matched by name
+        - MCP configs: Bundled or resolved against an existing connection
         - Agent tools (optional): Bundled or matched by name
 
         Args:
@@ -495,6 +499,25 @@ class AgentImportService:
         # Validate version
         validate_export_version(export_data.metadata.export_version)
 
+        bundled_configs = export_data.mcp_configs if import_bundled_mcp_configs else []
+        bundled_tools = export_data.agent_tools if import_bundled_agent_tools else []
+        if self._prepared_mcp is None:
+            mcp_plans = self._plan_mcp_import(export_data, app_id, bundled_configs, bundled_tools)
+            if bundled_configs or any(mcp_plans):
+                return run_mcp_import(
+                    self.session,
+                    lambda scoped: AgentImportService(scoped, prepared_mcp=PreparedMCPImport(mcp_plans)).import_agent(
+                        export_data, app_id, conflict_mode, new_name, selected_ai_service_id,
+                        selected_silo_id, selected_output_parser_id, ai_service_id_map,
+                        import_bundled_silo, import_bundled_output_parser, import_bundled_mcp_configs,
+                        import_bundled_agent_tools, middleware_id_map,
+                    ),
+                )
+            imported_mcp_ids = {}
+        else:
+            mcp_plans = self._prepared_mcp.plans
+            imported_mcp_ids = dict(self._prepared_mcp.config_ids or {})
+
         # Step 0: Determine agent's final name (needed for dependency naming)
         agent_name = export_data.agent.name
         existing_agent = self.get_by_name_and_app(agent_name, app_id)
@@ -516,6 +539,9 @@ class AgentImportService:
         elif new_name:
             # No conflict but user provided a custom name
             agent_name = new_name
+
+        if existing_agent and conflict_mode == ConflictMode.OVERRIDE:
+            self._reject_legacy_mcp_replacement(existing_agent, mcp_plans[0])
 
         # Step 1: Import or resolve AI service (MANDATORY)
         service_id = None
@@ -727,55 +753,28 @@ class AgentImportService:
                 )
 
         # Step 4: Import bundled MCP configs
-        imported_mcp_ids = {}
-        _mcp_list = export_data.mcp_configs if import_bundled_mcp_configs else []
-        for mcp_config in _mcp_list:
-            try:
-                mcp_file = MCPConfigExportFileSchema(
-                    metadata=export_data.metadata,
-                    mcp_config=mcp_config,
-                )
-                mcp_import_result = self.mcp_import.import_mcp_config(
-                    mcp_file,
-                    app_id,
-                    ConflictMode.RENAME,
-                )
-                imported_mcp = (
-                    self.session.query(MCPConfig)
-                    .filter(
-                        MCPConfig.name == mcp_import_result.component_name,
-                        MCPConfig.app_id == app_id,
-                    )
-                    .first()
-                )
-                if imported_mcp:
-                    imported_mcp_ids[mcp_config.name] = (
-                        imported_mcp.config_id
-                    )
-                    warnings.extend(mcp_import_result.warnings)
-            except Exception as e:
-                logger.warning(f"Failed to import MCP config: {e}")
-                warnings.append(f"Failed to import MCP config: {e}")
+        for mcp_config in bundled_configs:
+            mcp_file = MCPConfigExportFileSchema(metadata=export_data.metadata, mcp_config=mcp_config)
+            result = self.mcp_import.import_mcp_config(mcp_file, app_id, ConflictMode.RENAME)
+            imported_mcp_ids[mcp_config.name] = result.component_id
+            warnings.extend(result.warnings)
 
         # Step 5: Import bundled agent tools
         imported_tool_ids = {}
         tool_renames: Dict[str, str] = {}
-        _tool_list = export_data.agent_tools if import_bundled_agent_tools else []
-        for tool_agent in _tool_list:
+        for tool_agent, tool_mcp_plan in zip(bundled_tools, mcp_plans[1:], strict=True):
             try:
                 # Create a minimal export file for the tool agent
-                from schemas.export_schemas import (
-                    AgentExportFileSchema,
-                    ExportMetadataSchema,
-                )
-
                 tool_export_data = AgentExportFileSchema(
                     metadata=export_data.metadata,
                     agent=tool_agent,
                     ai_service=export_data.ai_service,  # Share AI service
                     middlewares=export_data.middlewares,
                 )
-                tool_import_result = self.import_agent(
+                tool_import = AgentImportService(
+                    self.session, prepared_mcp=PreparedMCPImport([tool_mcp_plan], imported_mcp_ids),
+                )
+                tool_import_result = tool_import.import_agent(
                     tool_export_data,
                     app_id,
                     ConflictMode.RENAME,
@@ -797,6 +796,8 @@ class AgentImportService:
                     tool_renames[sanitize_identifier(tool_agent.name)] = sanitize_identifier(imported_tool.name)
                     warnings.extend(tool_import_result.warnings)
             except Exception as e:
+                if tool_mcp_plan:
+                    raise
                 logger.warning(f"Failed to import tool agent: {e}")
                 warnings.append(f"Failed to import tool agent: {e}")
 
@@ -873,9 +874,8 @@ class AgentImportService:
                 # Update MCP associations
                 self._update_agent_mcps(
                     existing_agent.agent_id,
-                    export_data.agent.agent_mcp_refs,
+                    mcp_plans[0],
                     imported_mcp_ids,
-                    app_id,
                 )
 
                 if export_data.agent.middleware_names:
@@ -991,9 +991,8 @@ class AgentImportService:
         # Step 9: Create MCP associations
         self._update_agent_mcps(
             new_agent.agent_id,
-            export_data.agent.agent_mcp_refs,
+            mcp_plans[0],
             imported_mcp_ids,
-            app_id,
         )
 
         # Step 10: Middlewares
@@ -1107,44 +1106,52 @@ class AgentImportService:
                     self.session, agent_id, tool_id
                 )
 
+    def _plan_mcp_import(
+        self,
+        export_data: AgentExportFileSchema,
+        app_id: int,
+        configs: list[ExportMCPConfigSchema],
+        tools: list[ExportAgentSchema],
+    ) -> list[list[MCPBinding]]:
+        return plan_mcp_bindings(
+            [export_data.agent, *tools], configs, mcp_policy_version(export_data.metadata),
+            lambda name: find_unique_mcp_connection(self.session, name, app_id, lock=True),
+        )
+
+    def _reject_legacy_mcp_replacement(self, agent: Agent, bindings: list[MCPBinding]) -> None:
+        replacements = {binding.name for binding in bindings if binding.mode is None and binding.config_id is None}
+        if not replacements:
+            return
+        for assoc in AgentRepository.get_agent_mcp_associations(self.session, agent.agent_id):
+            if assoc.mcp is not None and assoc.mcp.name in replacements and assoc.tools_mode != "all":
+                raise MCPPortabilityError(
+                    f"Legacy import would replace restricted MCP connection '{assoc.mcp.name}'; "
+                    "reuse the saved connection or re-export with an explicit policy"
+                )
+
     def _update_agent_mcps(
         self,
         agent_id: int,
-        mcp_refs: List,
+        bindings: list[MCPBinding],
         imported_mcp_ids: Dict[str, int],
-        app_id: int,
-    ):
+    ) -> None:
         """Update agent MCP associations."""
-        # Remove existing associations
-        existing_assocs = AgentRepository.get_agent_mcp_associations(
-            self.session, agent_id
-        )
-        for assoc in existing_assocs:
-            AgentRepository.delete_agent_mcp_association(
-                self.session, assoc
-            )
+        resolved = {}
+        for binding in bindings:
+            config_id = binding.config_id if binding.config_id is not None else imported_mcp_ids.get(binding.name)
+            if config_id is None or config_id in resolved:
+                raise MCPPortabilityError(f"MCP connection '{binding.name}' could not be mapped uniquely; check the import selection")
+            resolved[config_id] = binding
 
-        # Create new associations
-        for mcp_ref in mcp_refs:
-            mcp_id = None
-
-            # Check if MCP was imported
-            if mcp_ref.mcp_name in imported_mcp_ids:
-                mcp_id = imported_mcp_ids[mcp_ref.mcp_name]
-            else:
-                # Try to find by name
-                mcp_config = (
-                    self.session.query(MCPConfig)
-                    .filter(
-                        MCPConfig.name == mcp_ref.mcp_name,
-                        MCPConfig.app_id == app_id,
-                    )
-                    .first()
-                )
-                if mcp_config:
-                    mcp_id = mcp_config.config_id
-
-            if mcp_id:
+        existing = {assoc.config_id: assoc for assoc in AgentRepository.get_agent_mcp_associations(self.session, agent_id)}
+        for config_id, assoc in existing.items():
+            binding = resolved.get(config_id)
+            if binding is None:
+                AgentRepository.delete_agent_mcp_association(self.session, assoc)
+            elif binding.mode is not None:
+                assoc.tools_mode, assoc.allowed_tools = binding.mode, binding.tools
+        for config_id, binding in resolved.items():
+            if config_id not in existing:
                 AgentRepository.create_agent_mcp_association(
-                    self.session, agent_id, mcp_id
+                    self.session, agent_id, config_id, tools_mode=binding.mode or "all", allowed_tools=binding.tools,
                 )

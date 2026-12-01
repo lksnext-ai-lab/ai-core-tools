@@ -13,6 +13,13 @@ class MCPConfigRepository:
         return db.query(MCPConfig).filter(MCPConfig.app_id == app_id).all()
 
     @staticmethod
+    def find_by_name(db: Session, name: str, app_id: int, *, lock: bool = False) -> list[MCPConfig]:
+        stmt = select(MCPConfig).where(MCPConfig.name == name, MCPConfig.app_id == app_id)
+        if lock:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return list(db.scalars(stmt.limit(2)))
+
+    @staticmethod
     def get_by_id_and_app_id(db: Session, config_id: int, app_id: int) -> Optional[MCPConfig]:
         """Get a specific MCP config by ID and app ID"""
         return db.query(MCPConfig).filter(

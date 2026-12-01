@@ -26,6 +26,8 @@ from services.silo_export_service import SiloExportService
 from services.repository_export_service import RepositoryExportService
 from services.domain_export_service import DomainExportService
 from services.agent_export_service import AgentExportService
+from core.export_constants import MCP_POLICY_EXPORT_VERSION
+from services.mcp_policy_portability import MCPPortabilityError, plan_mcp_bindings
 from services.middleware_export_service import MiddlewareExportService
 from repositories.app_repository import AppRepository
 import logging
@@ -111,6 +113,8 @@ class FullAppExportService(BaseExportService):
 
         # Build export metadata
         metadata = self.create_metadata(user_id, app_id)
+        metadata.export_version = MCP_POLICY_EXPORT_VERSION
+        plan_mcp_bindings(agents, mcp_configs, metadata.export_version)
 
         # Construct full export file
         export_file = AppExportFileSchema(
@@ -374,17 +378,19 @@ class FullAppExportService(BaseExportService):
         exported = []
         for agent in valid_agents:
             try:
-                # Export agent with all dependencies enabled
                 export_file = self.agent_export.export_agent(
                     agent.agent_id,
                     app_id,
-                    include_ai_service=True,
-                    include_silo=True,
-                    include_output_parser=True,
-                    include_mcp_configs=True,
-                    include_agent_tools=True,
+                    include_ai_service=False,
+                    include_silo=False,
+                    include_output_parser=False,
+                    include_mcp_configs=False,
+                    include_agent_tools=False,
+                    include_middlewares=False,
                 )
                 exported.append(export_file.agent)
+            except MCPPortabilityError:
+                raise
             except Exception as e:
                 logger.warning(
                     f"Failed to export agent {agent.agent_id}: {e}",

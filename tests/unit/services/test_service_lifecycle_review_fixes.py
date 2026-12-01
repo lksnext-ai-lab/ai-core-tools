@@ -114,13 +114,13 @@ def _agent_export(service_name="svc1"):
     export.agent.name = "A"
     export.agent.service_name = service_name
     export.ai_service = None
+    export.mcp_configs = []
+    export.agent_tools = []
     return export
 
 
 def _agent_importer():
-    imp = AgentImportService.__new__(AgentImportService)
-    imp.session = MagicMock()
-    return imp
+    return AgentImportService(MagicMock())
 
 
 class TestAgentImportRetired:
