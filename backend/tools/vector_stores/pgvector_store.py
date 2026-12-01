@@ -7,6 +7,7 @@ wrapping LangChain's PGVector functionality while conforming to our abstract int
 
 import json
 import logging
+import threading
 import numpy as np
 from typing import List, Optional, Dict, Any
 from sqlalchemy import text
@@ -18,6 +19,17 @@ from tools.vector_stores.vector_store_interface import VectorStoreInterface
 from tools.embeddingTools import get_embeddings_model
 
 logger = logging.getLogger(__name__)
+
+# langchain_postgres.vectorstores caches its CollectionStore/EmbeddingStore ORM
+# classes in a module-level global (`_classes`) the first time a PGVector instance
+# is constructed, with a check-then-create that isn't thread-safe: two threads
+# racing to build the first-ever PGVector in this process can both declare the
+# same SQLAlchemy table, raising "Table '...' is already defined for this
+# MetaData instance". Retrieval now runs off the event loop via asyncio.to_thread
+# (real concurrent threads), so this narrow first-construction window is guarded
+# here instead of relying on the upstream library to be thread-safe.
+_pgvector_first_build_lock = threading.Lock()
+_pgvector_primed = False
 
 
 # PGVector-style operator -> SQL fragment for numeric comparisons
@@ -116,9 +128,23 @@ class PGVectorStore(VectorStoreInterface):
             Configured PGVector instance
         """
         connection = self.async_engine if (use_async and self.async_engine) else self.engine
-        
+        embeddings = get_embeddings_model(embedding_service)
+
+        global _pgvector_primed
+        if not _pgvector_primed:
+            with _pgvector_first_build_lock:
+                if not _pgvector_primed:
+                    vs = PGVector(
+                        embeddings=embeddings,
+                        collection_name=collection_name,
+                        connection=connection,
+                        use_jsonb=True,
+                    )
+                    _pgvector_primed = True
+                    return vs
+
         return PGVector(
-            embeddings=get_embeddings_model(embedding_service),
+            embeddings=embeddings,
             collection_name=collection_name,
             connection=connection,
             use_jsonb=True,
@@ -442,6 +468,56 @@ class PGVectorStore(VectorStoreInterface):
                 return int(result.rowcount or 0)
         except Exception as exc:
             logger.error("PGVector update_documents_metadata error: %s", exc)
+            raise
+
+    def get_all_documents(
+        self,
+        collection_name: str,
+        filter_metadata: Optional[Dict[str, Any]] = None,
+        limit: Optional[int] = None,
+    ) -> List[Document]:
+        """
+        Fetch the full set of documents stored in a PGVector collection.
+
+        Performs a direct SELECT over ``langchain_pg_embedding`` scoped to the
+        collection (via the same engine used by search/delete), applying
+        ``filter_metadata`` with the same JSONB WHERE translation as the rest
+        of this class. No embeddings are generated.
+
+        Args:
+            collection_name: Name of the collection.
+            filter_metadata: Optional PGVector-style metadata filter.
+            limit: Optional cap on the number of rows returned.
+
+        Returns:
+            List of Document objects (page_content + metadata + `_id`).
+        """
+        params: Dict[str, Any] = {"name": collection_name}
+        where_extra = self._build_filter_sql(filter_metadata, params) if filter_metadata else ""
+
+        limit_clause = ""
+        if limit is not None:
+            limit_clause = " LIMIT :limit"
+            params["limit"] = limit
+
+        sql = text(
+            "SELECT e.id, e.document, e.cmetadata FROM langchain_pg_embedding AS e "
+            "WHERE e.collection_id = (SELECT uuid FROM langchain_pg_collection WHERE name = :name)"
+            f"{where_extra}{limit_clause}"
+        )
+
+        try:
+            with self.engine.connect() as connection:
+                rows = connection.execute(sql, params).fetchall()
+                return [
+                    Document(
+                        page_content=row[1] or "",
+                        metadata={**(row[2] or {}), "_id": str(row[0])},
+                    )
+                    for row in rows
+                ]
+        except Exception as exc:
+            logger.error("PGVector get_all_documents error: %s", exc)
             raise
 
     def get_distinct_metadata_values(

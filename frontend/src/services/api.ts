@@ -2310,6 +2310,10 @@ class ApiService {
       lambdaMult?: number;
       minContentLength?: number;
       maxContentLength?: number;
+      searchMethod?: string;
+      strategy?: string;
+      topN?: number;
+      similarityThreshold?: number;
     },
   ): Promise<{ results: SearchResult[] }> {
     return this.request(`/internal/apps/${appId}/silos/${siloId}/search`, {
@@ -2324,6 +2328,10 @@ class ApiService {
         ...(searchOptions?.lambdaMult !== undefined ? { lambda_mult: searchOptions.lambdaMult } : {}),
         ...(searchOptions?.minContentLength != null && { min_content_length: searchOptions.minContentLength }),
         ...(searchOptions?.maxContentLength != null && { max_content_length: searchOptions.maxContentLength }),
+        ...(searchOptions?.searchMethod !== undefined ? { search_method: searchOptions.searchMethod } : {}),
+        ...(searchOptions?.strategy ? { strategy: searchOptions.strategy } : {}),
+        ...(searchOptions?.topN !== undefined ? { top_n: searchOptions.topN } : {}),
+        ...(searchOptions?.similarityThreshold !== undefined ? { similarity_threshold: searchOptions.similarityThreshold } : {}),
       }),
     });
   }
@@ -2341,8 +2349,13 @@ class ApiService {
       lambdaMult?: number;
       minContentLength?: number;
       maxContentLength?: number;
+      searchMethod?: string;
+      strategy?: string;
+      topN?: number;
+      similarityThreshold?: number;
     },
-  ): Promise<{ data: { results: SearchResult[] }; serverMs: number | null }> {
+    _isRetryAfterRefresh = false,
+  ): Promise<{ data: unknown; serverMs: number | null }> {
     const url = `${this.baseURL}/internal/apps/${appId}/silos/${siloId}/search`;
     const body = JSON.stringify({
       query,
@@ -2358,9 +2371,34 @@ class ApiService {
       ...(searchOptions?.lambdaMult !== undefined ? { lambda_mult: searchOptions.lambdaMult } : {}),
       ...(searchOptions?.minContentLength != null && { min_content_length: searchOptions.minContentLength }),
       ...(searchOptions?.maxContentLength != null && { max_content_length: searchOptions.maxContentLength }),
+      ...(searchOptions?.searchMethod !== undefined ? { search_method: searchOptions.searchMethod } : {}),
+      ...(searchOptions?.strategy ? { strategy: searchOptions.strategy } : {}),
+      ...(searchOptions?.topN !== undefined ? { top_n: searchOptions.topN } : {}),
+      ...(searchOptions?.similarityThreshold !== undefined ? { similarity_threshold: searchOptions.similarityThreshold } : {}),
     });
     const headers = this.buildAuthHeaders('POST', false);
     const response = await fetch(url, { method: 'POST', body, credentials: 'include', headers });
+
+    // Mirror request()'s silent-refresh-and-retry: this method bypasses request()
+    // to read the raw x-server-time-ms header, so it must repeat that 401 handling
+    // itself instead of surfacing a stale-cookie 401 straight to the caller.
+    if (response.status === 401 && _apiAuthMode !== 'oidc' && !_isRetryAfterRefresh) {
+      const refreshed = await this._doRefresh();
+      if (refreshed) {
+        return this.searchSiloDocumentsWithTiming(
+          appId,
+          siloId,
+          query,
+          limit,
+          filterMetadata,
+          searchOptions,
+          true,
+        );
+      }
+      this.clearClientAuthAndRedirect();
+      throw new Error('Authentication required');
+    }
+
     if (!response.ok) {
       await this.handleResponseError(response);
     }

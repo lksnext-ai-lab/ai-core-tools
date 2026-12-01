@@ -168,6 +168,10 @@ class RagConfigFieldsMixin(BaseModel):
     rag_score_threshold: Optional[float] = None
     rag_max_retrieval_calls: Optional[int] = None
     rag_fixed_filters: Optional[List[dict]] = None
+    rag_search_method: Optional[List[str]] = None
+    rag_strategy: Optional[List[str]] = None
+    rag_rerank_top_n: Optional[int] = None
+    rag_rerank_similarity_threshold: Optional[float] = None
 
     @field_validator("rag_k")
     @classmethod
@@ -209,6 +213,61 @@ class RagConfigFieldsMixin(BaseModel):
             validated.append(clause.model_dump())
         return validated
 
+    @field_validator("rag_search_method")
+    @classmethod
+    def validate_rag_search_method(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        from tools.retrieval.search_methods.search_method_factory import SearchMethodFactory
+        if v is None:
+            return v
+        if not v:
+            raise ValueError("rag_search_method must contain at least one search method")
+        deduped = list(dict.fromkeys(v))
+        unknown = [m for m in deduped if m not in SearchMethodFactory.MULTISELECT_SEARCH_METHODS]
+        if unknown:
+            raise ValueError(
+                f"rag_search_method must only contain {sorted(SearchMethodFactory.MULTISELECT_SEARCH_METHODS)}, "
+                f"got unknown value(s): {sorted(unknown)}"
+            )
+        return deduped
+
+    @field_validator("rag_strategy")
+    @classmethod
+    def validate_rag_strategy(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        from tools.retrieval.strategies.strategy_factory import StrategyFactory
+        if not v:
+            return None
+        deduped = list(dict.fromkeys(v))
+        unknown = [s for s in deduped if s not in StrategyFactory.IMPLEMENTED_STRATEGIES]
+        if unknown:
+            raise ValueError(
+                f"rag_strategy must only contain {sorted(StrategyFactory.IMPLEMENTED_STRATEGIES)}, "
+                f"got unknown value(s): {sorted(unknown)}"
+            )
+        # 'rerank' and 'cross_encoder_rerank' both re-score and truncate the same
+        # candidate set to top_n; chaining them would silently double-rerank with
+        # no way to control or observe the order, so only one may be selected.
+        rerank_strategies = {"rerank", "cross_encoder_rerank"}
+        selected_rerank = [s for s in deduped if s in rerank_strategies]
+        if len(selected_rerank) > 1:
+            raise ValueError(
+                f"rag_strategy must not combine {sorted(rerank_strategies)} — choose one reranker"
+            )
+        return deduped
+
+    @field_validator("rag_rerank_top_n")
+    @classmethod
+    def validate_rag_rerank_top_n(cls, v: Optional[int]) -> Optional[int]:
+        if v is not None and not (1 <= v <= 50):
+            raise ValueError("rag_rerank_top_n must be between 1 and 50")
+        return v
+
+    @field_validator("rag_rerank_similarity_threshold")
+    @classmethod
+    def validate_rag_rerank_similarity_threshold(cls, v: Optional[float]) -> Optional[float]:
+        if v is not None and not (0.0 <= v <= 1.0):
+            raise ValueError("rag_rerank_similarity_threshold must be between 0 and 1")
+        return v
+
 
 class ExposedChatFiltersMixin(BaseModel):
     """Shared ``exposed_chat_filters`` field + validator.
@@ -237,8 +296,12 @@ class RuntimeSearchParamsSchema(BaseModel):
 
     Acts as a validation gate only: a DoS guard so an API-key holder cannot force a
     huge retrieval (k/fetch_k) per turn. Tuning fields share the agent-config bounds;
-    `filter` values are whitelisted later in the retrieval pipeline. Unknown keys are
-    ignored here (they are dropped by ``resolve_search_params`` anyway).
+    `filter` values are whitelisted later in the retrieval pipeline. Fields not declared
+    here (e.g. search_method/strategy/top_n/similarity_threshold, which are agent-config
+    -only and never caller-overridable) MUST be stripped by the caller of this schema
+    (see ``_validate_search_params`` in ``routers/public/v1/chat.py``, which rebuilds its
+    return value from ``model_dump(exclude_unset=True)`` rather than the raw input dict)
+    before reaching ``resolve_search_params``.
     """
     k: Optional[int] = None
     search_type: Optional[str] = None
@@ -352,17 +415,10 @@ class AgentDetailSchema(BaseModel):
     rag_score_threshold: Optional[float] = None
     rag_max_retrieval_calls: Optional[int] = None
     rag_fixed_filters: Optional[List[dict]] = None
-    exposed_chat_filters: List[str] = []
-    # A2A (Agent2Agent protocol) configuration (step_009, FR-3)
-    a2a_enabled: bool = False
-    a2a_card_visibility: Literal["public", "api_key"] = "public"
-    a2a_name_override: Optional[str] = None
-    a2a_description_override: Optional[str] = None
-    a2a_skill_tags: List[str] = []
-    a2a_examples: List[str] = []
-    a2a_card_url: Optional[str] = None
-    a2a_rpc_url: Optional[str] = None
-    lifecycle_warnings: List[ServiceLifecycleWarningSchema] = []
+    rag_search_method: Optional[List[str]] = None
+    rag_strategy: Optional[List[str]] = None
+    rag_rerank_top_n: Optional[int] = None
+    rag_rerank_similarity_threshold: Optional[float] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -483,6 +539,10 @@ class PublicAgentDetailSchema(BaseModel):
     rag_score_threshold: Optional[float] = None
     rag_max_retrieval_calls: Optional[int] = None
     rag_fixed_filters: Optional[List[dict]] = None
+    rag_search_method: Optional[List[str]] = None
+    rag_strategy: Optional[List[str]] = None
+    rag_rerank_top_n: Optional[int] = None
+    rag_rerank_similarity_threshold: Optional[float] = None
 
 
 class CreateAgentRequestSchema(RagConfigFieldsMixin):

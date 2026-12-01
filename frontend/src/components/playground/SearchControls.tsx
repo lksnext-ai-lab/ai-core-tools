@@ -8,6 +8,10 @@ export interface SearchControlsValue {
   scoreThreshold: number;
   fetchK: number;
   lambdaMult: number;
+  searchMethod: 'dense' | 'bm25' | 'hybrid';
+  strategy: '' | 'rerank' | 'cross_encoder_rerank';
+  topN: number;
+  similarityThreshold: number | null;
 }
 
 export const DEFAULT_SEARCH_CONTROLS: SearchControlsValue = {
@@ -16,7 +20,22 @@ export const DEFAULT_SEARCH_CONTROLS: SearchControlsValue = {
   scoreThreshold: 0.7,
   fetchK: 100,
   lambdaMult: 0.5,
+  searchMethod: 'dense',
+  strategy: '',
+  topN: 5,
+  similarityThreshold: null,
 };
+
+const SEARCH_METHODS: Array<{ value: SearchControlsValue['searchMethod']; label: string }> = [
+  { value: 'dense', label: 'Dense (embeddings similarity)' },
+  { value: 'bm25', label: 'BM25 (lexical / keyword)' },
+];
+
+const STRATEGIES: Array<{ value: SearchControlsValue['strategy']; label: string }> = [
+  { value: '', label: 'None' },
+  { value: 'rerank', label: 'Rerank (embeddings-based)' },
+  { value: 'cross_encoder_rerank', label: 'Rerank (cross-encoder)' },
+];
 
 interface SearchControlsProps {
   siloId: string | number;
@@ -162,31 +181,182 @@ export default function SearchControls({ siloId, value, onChange, disabled }: Re
             />
           </div>
 
+          {/* Search Method */}
           <div>
-            <label htmlFor="lambda-mult-range" className={labelClass}>
-              <span>{t('searchControls.diversity')} <span className={hintClass}>· λ</span></span>
-              <span>{value.lambdaMult.toFixed(2)}</span>
-            </label>
-            <input
-              id="lambda-mult-range"
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={value.lambdaMult}
+            <label htmlFor="search-method-select" className="block text-sm text-gray-700 mb-1">Search Method</label>
+            <select
+              id="search-method-select"
+              value={value.searchMethod}
               disabled={disabled}
-              onChange={(e) => handleChange({ lambdaMult: Number(e.target.value) })}
-              className={rangeClass}
-            />
-            <div className={scaleClass}>
-              <span>0.0</span>
-              <span>1.0</span>
-            </div>
-            <p className={helpClass}>
-              0 = {t('searchControls.maxDiversity')} · 1 = {t('searchControls.maxRelevance')}
-            </p>
+              onChange={(e) => handleChange({ searchMethod: e.target.value as SearchControlsValue['searchMethod'] })}
+              className="w-full px-3 py-2 border border-yellow-300 rounded-lg bg-white text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
+            >
+              {SEARCH_METHODS.map((m) => (
+                <option key={m.value} value={m.value}>{m.label}</option>
+              ))}
+            </select>
           </div>
-        </>
+
+          {/* Search Type only governs the dense method (similarity/mmr/threshold); BM25
+              ignores it entirely, so it's hidden rather than shown as a dead control. */}
+          {(value.searchMethod === 'dense' || value.searchMethod === 'hybrid') && (
+            <div>
+              <label htmlFor="search-type-select" className="block text-sm text-gray-700 mb-1">Search Type</label>
+              <select
+                id="search-type-select"
+                value={value.searchType}
+                disabled={disabled}
+                onChange={(e) => handleSearchTypeChange(e.target.value as SearchControlsValue['searchType'])}
+                className="w-full px-3 py-2 border border-yellow-300 rounded-lg bg-white text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
+              >
+                <option value="similarity">Cosine Similarity</option>
+                <option value="similarity_score_threshold">Score Threshold</option>
+                <option value="mmr">Max Marginal Relevance (MMR)</option>
+              </select>
+            </div>
+          )}
+
+          {/* Strategy */}
+          <div>
+            <label htmlFor="strategy-select" className="block text-sm text-gray-700 mb-1">Strategy</label>
+            <select
+              id="strategy-select"
+              value={value.strategy}
+              disabled={disabled}
+              onChange={(e) => handleChange({ strategy: e.target.value as SearchControlsValue['strategy'] })}
+              className="w-full px-3 py-2 border border-yellow-300 rounded-lg bg-white text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
+            >
+              {STRATEGIES.map((s) => (
+                <option key={s.value} value={s.value}>{s.label}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Rerank top N — shared by both rerank strategies */}
+          {(value.strategy === 'rerank' || value.strategy === 'cross_encoder_rerank') && (
+            <div>
+              <label htmlFor="rerank-top-n-input" className="block text-sm text-gray-700 mb-1">
+                Rerank top N
+              </label>
+              <input
+                id="rerank-top-n-input"
+                type="number"
+                min={1}
+                max={50}
+                value={value.topN}
+                disabled={disabled}
+                onChange={(e) => {
+                  const parsed = Number(e.target.value);
+                  if (!Number.isNaN(parsed)) {
+                    handleChange({ topN: Math.min(50, Math.max(1, parsed)) });
+                  }
+                }}
+                className="w-full px-3 py-2 border border-yellow-300 rounded-lg bg-white text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
+              />
+              <p className="text-xs text-gray-500 mt-1">Documents kept after reranking (1-50).</p>
+            </div>
+          )}
+
+          {/* Similarity threshold — only the embeddings-based rerank supports it */}
+          {value.strategy === 'rerank' && (
+            <div>
+              <label htmlFor="rerank-similarity-threshold-input" className="block text-sm text-gray-700 mb-1">
+                Rerank similarity threshold
+              </label>
+              <input
+                id="rerank-similarity-threshold-input"
+                type="number"
+                step={0.01}
+                min={0}
+                max={1}
+                value={value.similarityThreshold ?? ''}
+                placeholder="Optional"
+                disabled={disabled}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  handleChange({ similarityThreshold: raw === '' ? null : Number(raw) });
+                }}
+                className="w-full px-3 py-2 border border-yellow-300 rounded-lg bg-white text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
+              />
+              <p className="text-xs text-gray-500 mt-1">Optional minimum similarity score, 0-1, applied after reranking.</p>
+            </div>
+          )}
+
+          {/* Score threshold — only when similarity_score_threshold */}
+          {(value.searchMethod === 'dense' || value.searchMethod === 'hybrid') && value.searchType === 'similarity_score_threshold' && (
+            <div>
+              <label className="block text-sm text-gray-700 mb-1">
+                Score threshold: <span className="font-semibold">{value.scoreThreshold.toFixed(2)}</span>
+              </label>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={value.scoreThreshold}
+                disabled={disabled}
+                onChange={(e) => handleChange({ scoreThreshold: Number(e.target.value) })}
+                className="w-full accent-yellow-600 disabled:opacity-60"
+              />
+              <div className="flex justify-between text-xs text-gray-500 mt-1">
+                <span>0.0</span>
+                <span>1.0</span>
+              </div>
+              <p className="text-xs text-gray-500 mt-1">
+                Only documents with score ≥ threshold are returned.
+              </p>
+            </div>
+          )}
+
+          {/* Fetch K + Lambda — only when mmr */}
+          {(value.searchMethod === 'dense' || value.searchMethod === 'hybrid') && value.searchType === 'mmr' && (
+            <>
+              <div>
+                <label htmlFor="fetch-k-input" className="block text-sm text-gray-700 mb-1">
+                  Candidate pool (fetch_k)
+                </label>
+                <input
+                  id="fetch-k-input"
+                  type="number"
+                  min={10}
+                  max={500}
+                  value={value.fetchK}
+                  disabled={disabled}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    if (!Number.isNaN(parsed)) {
+                      handleChange({ fetchK: Math.min(500, Math.max(10, parsed)) });
+                    }
+                  }}
+                  className="w-full px-3 py-2 border border-yellow-300 rounded-lg bg-white text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm text-gray-700 mb-1">
+                  Diversity (λ): <span className="font-semibold">{value.lambdaMult.toFixed(2)}</span>
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={value.lambdaMult}
+                  disabled={disabled}
+                  onChange={(e) => handleChange({ lambdaMult: Number(e.target.value) })}
+                  className="w-full accent-yellow-600 disabled:opacity-60"
+                />
+                <div className="flex justify-between text-xs text-gray-500 mt-1">
+                  <span>0.0</span>
+                  <span>1.0</span>
+                </div>
+                <p className="text-xs text-gray-500 mt-1">
+                  0 = max diversity · 1 = max relevance
+                </p>
+              </div>
+            </>
+          )}
+        </div>
       )}
     </div>
   );

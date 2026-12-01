@@ -1,40 +1,46 @@
 import { useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
-import { Target, Trash2 } from 'lucide-react';
-import type { MetadataOperator, SearchFilterMetadataField } from '../playground/SearchFilters';
-import { randomId } from '../../utils/randomId';
-import CardApp from '../ui/CardApp';
-import FormField, { FormSelect } from '../ui/FormField';
-import ButtonApp from '../ui/ButtonApp';
+import { Target } from 'lucide-react';
 
 export type RagSearchType = 'similarity' | 'mmr' | 'similarity_score_threshold';
-
-export interface RagFixedFilter {
-  field: string;
-  op: MetadataOperator;
-  value: unknown;
-  _key?: string;
-}
+// Atomic search methods only. Combining dense + bm25 (what used to be the single
+// value "hybrid") is now expressed by selecting both — the pipeline fuses them via
+// Reciprocal Rank Fusion.
+export type RagSearchMethod = 'dense' | 'bm25';
 
 export interface RagConfigValue {
   rag_k: number;
   rag_search_type: RagSearchType;
   rag_score_threshold: number | null;
   rag_max_retrieval_calls: number | null;
-  rag_fixed_filters: RagFixedFilter[];
+  rag_search_method: RagSearchMethod[];
+  rag_strategy: string[] | null;
+  rag_rerank_top_n: number | null;
+  rag_rerank_similarity_threshold: number | null;
 }
 
 interface RagConfigSectionProps {
   value: RagConfigValue;
   onChange: (patch: Partial<RagConfigValue>) => void;
-  metadataFields: SearchFilterMetadataField[];
-  loadingMetadata?: boolean;
 }
 
-// Mirrors backend SYSTEM_METADATA_FIELDS — always filterable regardless of metadata_definition.
-const SYSTEM_FIELDS = ['name', 'file_type', 'url', 'page'];
+const SEARCH_TYPES: Array<{ value: RagSearchType; label: string }> = [
+  { value: 'similarity', label: 'Similarity (default)' },
+  { value: 'mmr', label: 'MMR — diverse results' },
+  { value: 'similarity_score_threshold', label: 'Similarity + score threshold' },
+];
 
-const MAX_FIXED_FILTERS = 10;
+const SEARCH_METHODS: Array<{ value: RagSearchMethod; label: string }> = [
+  { value: 'dense', label: 'Dense (embeddings similarity)' },
+  { value: 'bm25', label: 'BM25 (lexical / keyword)' },
+];
+
+const STRATEGIES: Array<{ value: 'rerank' | 'cross_encoder_rerank'; label: string }> = [
+  { value: 'rerank', label: 'Rerank (embeddings-based)' },
+  { value: 'cross_encoder_rerank', label: 'Rerank (cross-encoder)' },
+];
+
+// Mutually exclusive — see toggleStrategy below.
+const RERANK_STRATEGIES = new Set<string>(['rerank', 'cross_encoder_rerank']);
 
 // Shared between the inline field error and the form-level submit guard.
 export const SCORE_THRESHOLD_REQUIRED_MSG =
@@ -46,46 +52,40 @@ function clampInt(raw: string, min: number, max: number, fallback: number): numb
   return Math.min(max, Math.max(min, n));
 }
 
-/** Render a stored filter value for editing: $in arrays become a comma-separated string. */
-function filterValueToInput(value: unknown): string {
-  if (Array.isArray(value)) return value.join(', ');
-  if (value === null || value === undefined) return '';
-  return String(value);
-}
-
-/** Convert the edited string back to the stored shape ($in → list, others → scalar string). */
-function inputToFilterValue(op: MetadataOperator, raw: string): unknown {
-  if (op === '$in') {
-    return raw.split(',').map((v) => v.trim()).filter(Boolean);
-  }
-  return raw;
-}
-
 /**
- * Per-agent RAG retrieval configuration. Only meaningful when the agent has a silo;
- * the caller renders this conditionally. Values are persisted on the Agent and resolved
- * at execution time (caller > agent > system).
+ * Per-agent RAG retrieval configuration. Always rendered — the tuning knobs (k, search
+ * method/type, strategy) can be pre-configured before a silo is assigned. Values are
+ * persisted on the Agent and resolved at execution time (caller > agent > system).
  */
-function RagConfigSection({ value, onChange, metadataFields, loadingMetadata = false }: Readonly<RagConfigSectionProps>) {
-  const { t } = useTranslation('common');
-  const fieldOptions = [...SYSTEM_FIELDS, ...metadataFields.map((f) => f.name)];
-  const filters = value.rag_fixed_filters;
-  const searchTypes: Array<{ value: RagSearchType; label: string }> = [
-    { value: 'similarity', label: t('agentFormPage.ragConfig.searchTypes.similarity') },
-    { value: 'mmr', label: t('agentFormPage.ragConfig.searchTypes.mmr') },
-    { value: 'similarity_score_threshold', label: t('agentFormPage.ragConfig.searchTypes.similarityScoreThreshold') },
-  ];
-  const operators: Array<{ value: MetadataOperator; label: string }> = [
-    { value: '$eq', label: t('agentFormPage.ragConfig.operators.equals') },
-    { value: '$ne', label: t('agentFormPage.ragConfig.operators.notEquals') },
-    { value: '$gt', label: t('agentFormPage.ragConfig.operators.greaterThan') },
-    { value: '$gte', label: t('agentFormPage.ragConfig.operators.greaterThanOrEqual') },
-    { value: '$lt', label: t('agentFormPage.ragConfig.operators.lessThan') },
-    { value: '$lte', label: t('agentFormPage.ragConfig.operators.lessThanOrEqual') },
-    { value: '$in', label: t('agentFormPage.ragConfig.operators.in') },
-  ];
+function RagConfigSection({ value, onChange }: Readonly<RagConfigSectionProps>) {
+  // Search Type only governs the dense component of retrieval (similarity/mmr/threshold);
+  // BM25 ignores it entirely, so it's hidden rather than shown as a dead control.
+  const searchTypeApplies = value.rag_search_method.includes('dense');
+
+  const toggleSearchMethod = (method: RagSearchMethod, checked: boolean) => {
+    const next = checked
+      ? [...value.rag_search_method, method]
+      : value.rag_search_method.filter((m) => m !== method);
+    // At least one method must remain selected.
+    if (next.length > 0) onChange({ rag_search_method: next });
+  };
+
+  const toggleStrategy = (strategy: string, checked: boolean) => {
+    const current = value.rag_strategy ?? [];
+    // 'rerank' and 'cross_encoder_rerank' both re-score/truncate to top_n — chaining them
+    // would silently double-rerank with no way to control the order, so only one may be
+    // active at a time (mirrors the backend rejection in validate_rag_strategy).
+    const withoutOtherRerankers = checked
+      ? current.filter((s) => !RERANK_STRATEGIES.has(s) || s === strategy)
+      : current;
+    const next = checked
+      ? [...withoutOtherRerankers, strategy]
+      : withoutOtherRerankers.filter((s) => s !== strategy);
+    onChange({ rag_strategy: next.length > 0 ? next : null });
+  };
+
   const thresholdMissing =
-    value.rag_search_type === 'similarity_score_threshold' && value.rag_score_threshold == null;
+    searchTypeApplies && value.rag_search_type === 'similarity_score_threshold' && value.rag_score_threshold == null;
 
   // Local text buffer for the decimal threshold: lets the user type "0,6"/"0." freely
   // (comma normalized to dot) without the controlled-number-input swallowing keystrokes.
@@ -115,24 +115,34 @@ function RagConfigSection({ value, onChange, metadataFields, loadingMetadata = f
     setThresholdText(String(clamped));
   };
 
-  const updateFilter = (index: number, patch: Partial<RagFixedFilter>) => {
-    onChange({
-      rag_fixed_filters: filters.map((f, i) => (i === index ? { ...f, ...patch } : f)),
-    });
+  // Local text buffer for the decimal rerank similarity threshold, mirroring rag_score_threshold's
+  // comma-decimal handling above.
+  const [rerankThresholdText, setRerankThresholdText] = useState(
+    value.rag_rerank_similarity_threshold == null ? '' : String(value.rag_rerank_similarity_threshold),
+  );
+
+  useEffect(() => {
+    const parsed =
+      rerankThresholdText.trim() === '' ? null : Number.parseFloat(rerankThresholdText.replace(',', '.'));
+    const normalized = Number.isFinite(parsed as number) ? parsed : null;
+    if ((value.rag_rerank_similarity_threshold ?? null) !== normalized) {
+      setRerankThresholdText(
+        value.rag_rerank_similarity_threshold == null ? '' : String(value.rag_rerank_similarity_threshold),
+      );
+    }
+  }, [value.rag_rerank_similarity_threshold]);
+
+  const handleRerankThresholdChange = (raw: string) => {
+    setRerankThresholdText(raw);
+    const n = Number.parseFloat(raw.replace(',', '.'));
+    onChange({ rag_rerank_similarity_threshold: Number.isFinite(n) ? n : null });
   };
 
-  const addFilter = () => {
-    if (filters.length >= MAX_FIXED_FILTERS) return;
-    onChange({
-      rag_fixed_filters: [
-        ...filters,
-        { _key: randomId(), field: fieldOptions[0] ?? '', op: '$eq', value: '' },
-      ],
-    });
-  };
-
-  const removeFilter = (index: number) => {
-    onChange({ rag_fixed_filters: filters.filter((_, i) => i !== index) });
+  const handleRerankThresholdBlur = () => {
+    if (value.rag_rerank_similarity_threshold == null) return;
+    const clamped = Math.min(1, Math.max(0, value.rag_rerank_similarity_threshold));
+    if (clamped !== value.rag_rerank_similarity_threshold) onChange({ rag_rerank_similarity_threshold: clamped });
+    setRerankThresholdText(String(clamped));
   };
 
   return (
@@ -174,108 +184,155 @@ function RagConfigSection({ value, onChange, metadataFields, loadingMetadata = f
           />
         </div>
 
-        <FormSelect
-          label={t('agentFormPage.ragConfig.searchStrategy')}
-            id="rag_search_type"
-            value={value.rag_search_type}
-          options={searchTypes}
-            onChange={(e) => onChange({ rag_search_type: e.target.value as RagSearchType })}
-        />
+        <div>
+          <span className="block text-sm font-medium text-gray-700 mb-2">Search Method</span>
+          <div className="space-y-2">
+            {SEARCH_METHODS.map((m) => {
+              const checked = value.rag_search_method.includes(m.value);
+              const isLastChecked = checked && value.rag_search_method.length === 1;
+              return (
+                <div key={m.value}>
+                  <label htmlFor={`rag_search_method_${m.value}`} className="flex items-center gap-2">
+                    <input
+                      id={`rag_search_method_${m.value}`}
+                      type="checkbox"
+                      checked={checked}
+                      disabled={isLastChecked}
+                      onChange={(e) => toggleSearchMethod(m.value, e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="text-sm text-gray-700">{m.label}</span>
+                  </label>
 
-        {value.rag_search_type === 'similarity_score_threshold' && (
-          <div>
-            <FormField
-              label={t('agentFormPage.ragConfig.scoreThreshold')}
-              id="rag_score_threshold"
-              type="text"
-              inputMode="decimal"
-              required
-              value={thresholdText}
-              placeholder="0.75"
-              error={thresholdMissing ? t('agentFormPage.ragConfig.scoreThresholdRequired') : undefined}
-              helpText={thresholdMissing ? undefined : t('agentFormPage.ragConfig.scoreThresholdHelp')}
-              onChange={(e) => handleThresholdChange(e.target.value)}
-              onBlur={handleThresholdBlur}
-            />
-          </div>
-        )}
-      </div>
+                  {/* Search Type only governs the dense component of retrieval, so it's nested
+                      under the Dense checkbox instead of shown as an unrelated top-level field. */}
+                  {m.value === 'dense' && checked && (
+                    <div className="ml-6 mt-2 pl-3 border-l-2 border-gray-100 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <label htmlFor="rag_search_type" className="text-xs text-gray-500 whitespace-nowrap">
+                          Search type
+                        </label>
+                        <select
+                          id="rag_search_type"
+                          value={value.rag_search_type}
+                          onChange={(e) => onChange({ rag_search_type: e.target.value as RagSearchType })}
+                          className="flex-1 px-2 py-1.5 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                        >
+                          {SEARCH_TYPES.map((t) => (
+                            <option key={t.value} value={t.value}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-      {/* Fixed filters — always-applied scoping the caller cannot loosen */}
-      <div className="mt-8">
-        <div className="flex items-center justify-between mb-3">
-          <div>
-            <h4 className="text-sm font-semibold text-fg dark:text-fg-dark">{t('agentFormPage.ragConfig.fixedMetadataFilters')}</h4>
-            <p className="text-xs text-fg-secondary dark:text-fg-secondary-dark">{t('agentFormPage.ragConfig.fixedMetadataFiltersHelp')}</p>
+                      {value.rag_search_type === 'similarity_score_threshold' && (
+                        <div>
+                          <label htmlFor="rag_score_threshold" className="flex items-center text-xs text-gray-600 mb-1">
+                            Score threshold
+                            <span className="text-red-500 ml-1" aria-hidden="true">*</span>
+                            <span className="sr-only"> (required)</span>
+                          </label>
+                          <input
+                            id="rag_score_threshold"
+                            type="text"
+                            inputMode="decimal"
+                            required
+                            value={thresholdText}
+                            placeholder="0.75"
+                            aria-invalid={thresholdMissing}
+                            aria-describedby="rag_score_threshold_help"
+                            onChange={(e) => handleThresholdChange(e.target.value)}
+                            onBlur={handleThresholdBlur}
+                            className={`w-full px-2 py-1.5 text-xs border rounded-lg focus:ring-2 transition-all duration-200 ${
+                              thresholdMissing
+                                ? 'border-red-300 focus:ring-red-500 focus:border-red-500'
+                                : 'border-gray-300 focus:ring-blue-500 focus:border-blue-500'
+                            }`}
+                          />
+                          {thresholdMissing ? (
+                            <p id="rag_score_threshold_help" role="alert" className="text-xs text-red-600 mt-1">
+                              Required for the threshold strategy (0–1).
+                            </p>
+                          ) : (
+                            <p id="rag_score_threshold_help" className="text-xs text-gray-500 mt-1">
+                              Minimum relevance score, 0–1. Lower returns more, higher is stricter.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
-          <ButtonApp
-            label={t('agentFormPage.ragConfig.addFilter')}
-            type="button"
-            onClick={addFilter}
-            disabled={filters.length >= MAX_FIXED_FILTERS}
-            variant="primary"
-            size="medium"
-          />
+          <p className="text-xs text-gray-500 mt-1">
+            How the knowledge base is searched. Select both for hybrid retrieval (dense + lexical, fused via RRF).
+          </p>
         </div>
 
-        {loadingMetadata && <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{t('agentFormPage.ragConfig.loadingMetadataFields')}</p>}
-
-        {filters.length > 0 && (
+        <div>
+          <span className="block text-sm font-medium text-gray-700 mb-2">Strategy</span>
           <div className="space-y-2">
-            {filters.map((filter, index) => (
-              <div key={filter._key ?? `${filter.field}-${index}`} className="grid grid-cols-12 gap-2 items-start">
-                <FormSelect
-                  id={`rag-filter-field-${index}`}
-                  label={t('agentFormPage.ragConfig.filterField', { row: index + 1 })}
-                  labelClassName="sr-only"
-                  value={filter.field}
-                  className="col-span-4"
-                  options={[
-                    ...(!fieldOptions.includes(filter.field) && filter.field
-                      ? [{ value: filter.field, label: filter.field }]
-                      : []),
-                    ...fieldOptions.map((name) => ({ value: name, label: name })),
-                  ]}
-                  onChange={(e) => updateFilter(index, { field: e.target.value })}
+            {STRATEGIES.map((s) => (
+              <label key={s.value} htmlFor={`rag_strategy_${s.value}`} className="flex items-center gap-2">
+                <input
+                  id={`rag_strategy_${s.value}`}
+                  type="checkbox"
+                  checked={value.rag_strategy?.includes(s.value) ?? false}
+                  onChange={(e) => toggleStrategy(s.value, e.target.checked)}
+                  className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                 />
-
-                <FormSelect
-                  id={`rag-filter-operator-${index}`}
-                  label={t('agentFormPage.ragConfig.filterOperator', { row: index + 1 })}
-                  labelClassName="sr-only"
-                  value={filter.op}
-                  className="col-span-3"
-                  options={operators}
-                  onChange={(e) => {
-                    const op = e.target.value as MetadataOperator;
-                    updateFilter(index, { op, value: inputToFilterValue(op, filterValueToInput(filter.value)) });
-                  }}
-                />
-
-                <FormField
-                  id={`rag-filter-value-${index}`}
-                  type="text"
-                  ariaLabel={t('agentFormPage.ragConfig.filterValue', { row: index + 1 })}
-                  value={filterValueToInput(filter.value)}
-                  placeholder={filter.op === '$in'
-                    ? t('agentFormPage.ragConfig.valuesAnyPlaceholder')
-                    : t('agentFormPage.ragConfig.valuePlaceholder')}
-                  className="col-span-4"
-                  inputClassName="text-sm"
-                  onChange={(e) => updateFilter(index, { value: inputToFilterValue(filter.op, e.target.value) })}
-                />
-
-                <button
-                  type="button"
-                  onClick={() => removeFilter(index)}
-                  title={t('agentFormPage.ragConfig.removeFilter')}
-                  aria-label={t('agentFormPage.ragConfig.removeFilterRow', { row: index + 1 })}
-                  className="col-span-1 flex justify-center text-red-600 hover:text-red-800 transition-colors p-2 rounded focus:outline-none focus:ring-2 focus:ring-red-500"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
+                <span className="text-sm text-gray-700">{s.label}</span>
+              </label>
             ))}
+          </div>
+          <p className="text-xs text-gray-500 mt-1">Optional post-retrieval reordering applied to the search results.</p>
+        </div>
+
+        {(value.rag_strategy?.includes('rerank') || value.rag_strategy?.includes('cross_encoder_rerank')) && (
+          <div>
+            <label htmlFor="rag_rerank_top_n" className="block text-sm font-medium text-gray-700 mb-2">
+              Rerank top N
+            </label>
+            <input
+              id="rag_rerank_top_n"
+              type="number"
+              min={1}
+              max={50}
+              value={value.rag_rerank_top_n ?? ''}
+              placeholder="5"
+              onChange={(e) =>
+                onChange({
+                  rag_rerank_top_n: e.target.value ? clampInt(e.target.value, 1, 50, 5) : null,
+                })
+              }
+              className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-200"
+            />
+            <p className="text-xs text-gray-500 mt-1">Documents kept after reranking (1–50). Empty uses the server default.</p>
+          </div>
+        )}
+
+        {value.rag_strategy?.includes('rerank') && (
+          <div>
+            <label htmlFor="rag_rerank_similarity_threshold" className="block text-sm font-medium text-gray-700 mb-2">
+              Rerank similarity threshold
+            </label>
+            <input
+              id="rag_rerank_similarity_threshold"
+              type="text"
+              inputMode="decimal"
+              value={rerankThresholdText}
+              placeholder="0.75"
+              aria-describedby="rag_rerank_similarity_threshold_help"
+              onChange={(e) => handleRerankThresholdChange(e.target.value)}
+              onBlur={handleRerankThresholdBlur}
+              className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-200"
+            />
+            <p id="rag_rerank_similarity_threshold_help" className="text-xs text-gray-500 mt-1">
+              Optional minimum similarity score, 0–1, applied after reranking.
+            </p>
           </div>
         )}
       </div>

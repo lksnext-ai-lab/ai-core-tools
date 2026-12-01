@@ -375,9 +375,14 @@ async def search_silo_documents(
         logger.info(f"Getting silo {silo_id} for validation")
         
         t0 = time.perf_counter()
-        result = SiloService.search_silo_documents_router(
-            silo_id, 
-            search_query.query, 
+        # Reranking (especially the cross-encoder strategy, which runs local CPU-bound
+        # model inference) can take long enough to starve the event loop of every other
+        # request on this worker, so this runs off-loop like the other retrieval paths
+        # (see tools/agentTools.py's _run_retrieval and reindex_silo_resource above).
+        result = await asyncio.to_thread(
+            SiloService.search_silo_documents_router,
+            silo_id,
+            search_query.query,
             search_query.filter_metadata,
             search_query.limit,
             search_query.search_type,
@@ -387,6 +392,10 @@ async def search_silo_documents(
             search_query.min_content_length,
             search_query.max_content_length,
             db,
+            search_method=search_query.search_method,
+            strategy=search_query.strategy,
+            top_n=search_query.top_n,
+            similarity_threshold=search_query.similarity_threshold,
         )
         elapsed_ms = round((time.perf_counter() - t0) * 1000)
         

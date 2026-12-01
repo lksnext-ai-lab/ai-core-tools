@@ -252,17 +252,10 @@ class AgentService:
             rag_score_threshold=getattr(agent, 'rag_score_threshold', None) if isinstance(getattr(agent, 'rag_score_threshold', None), (float, int, type(None))) else None,
             rag_max_retrieval_calls=getattr(agent, 'rag_max_retrieval_calls', None) if isinstance(getattr(agent, 'rag_max_retrieval_calls', None), (int, type(None))) else None,
             rag_fixed_filters=getattr(agent, 'rag_fixed_filters', None) if isinstance(getattr(agent, 'rag_fixed_filters', None), (list, type(None))) else None,
-            exposed_chat_filters=getattr(agent, 'exposed_chat_filters', None) or [],
-            # A2A (Agent2Agent protocol) configuration (step_009, FR-3)
-            a2a_enabled=bool(_typed_attr(agent, 'a2a_enabled', bool, False)),
-            a2a_card_visibility=_typed_attr(agent, 'a2a_card_visibility', str, 'public') or 'public',
-            a2a_name_override=_typed_attr(agent, 'a2a_name_override', str),
-            a2a_description_override=_typed_attr(agent, 'a2a_description_override', str),
-            a2a_skill_tags=_typed_attr(agent, 'a2a_skill_tags', list, []) or [],
-            a2a_examples=_typed_attr(agent, 'a2a_examples', list, []) or [],
-            a2a_card_url=a2a_card_url,
-            a2a_rpc_url=a2a_rpc_url,
-            lifecycle_warnings=lifecycle_warnings,
+            rag_search_method=getattr(agent, 'rag_search_method', None) if isinstance(getattr(agent, 'rag_search_method', None), (list, type(None))) else None,
+            rag_strategy=getattr(agent, 'rag_strategy', None) if isinstance(getattr(agent, 'rag_strategy', None), (list, type(None))) else None,
+            rag_rerank_top_n=getattr(agent, 'rag_rerank_top_n', None) if isinstance(getattr(agent, 'rag_rerank_top_n', None), (int, type(None))) else None,
+            rag_rerank_similarity_threshold=getattr(agent, 'rag_rerank_similarity_threshold', None) if isinstance(getattr(agent, 'rag_rerank_similarity_threshold', None), (float, int, type(None))) else None,
         )
 
     def _get_agent_for_detail(self, db: Session, agent_id: int, app_id: Optional[int] = None):
@@ -925,36 +918,25 @@ class AgentService:
         if data.get('rag_search_type') is not None:
             agent.rag_search_type = data['rag_search_type']
 
+        if data.get('rag_search_method') is not None:
+            agent.rag_search_method = data['rag_search_method']
+        elif is_new:
+            agent.rag_search_method = ['dense']
+
         # score_threshold and fixed_filters: clear-able via explicit None/empty
         if 'rag_score_threshold' in data:
             agent.rag_score_threshold = data['rag_score_threshold']
         if 'rag_fixed_filters' in data:
             agent.rag_fixed_filters = data['rag_fixed_filters']
 
-        # exposed_chat_filters (orchestrator-level chat dropdown whitelist): the
-        # column is NOT NULL, so always coerce to a list, clearing via explicit [].
-        if 'exposed_chat_filters' in data:
-            agent.exposed_chat_filters = data.get('exposed_chat_filters') or []
-        # A2A (Agent2Agent protocol) configuration (step_009, FR-3). Values are already
-        # trimmed/capped/deduped by the schema validators; only persist here.
-        # Presence-gated (not "truthy"-gated): the schema already validated/normalized
-        # each value (including rejecting an explicit null a2a_card_visibility with a
-        # 422), so a key present in ``data`` is always safe to assign verbatim. A key
-        # the caller never sent is absent from ``data`` entirely (see the router), so
-        # it is never touched here — no `or <default>` fallback that could mask an
-        # explicit, intentional value.
-        if 'a2a_enabled' in data:
-            agent.a2a_enabled = bool(data['a2a_enabled'])
-        if 'a2a_card_visibility' in data:
-            agent.a2a_card_visibility = data['a2a_card_visibility']
-        if 'a2a_name_override' in data:
-            agent.a2a_name_override = data['a2a_name_override']
-        if 'a2a_description_override' in data:
-            agent.a2a_description_override = data['a2a_description_override']
-        if 'a2a_skill_tags' in data:
-            agent.a2a_skill_tags = data['a2a_skill_tags'] or []
-        if 'a2a_examples' in data:
-            agent.a2a_examples = data['a2a_examples'] or []
+        # strategy and rerank tuning: clear-able via explicit None, so a caller can
+        # deactivate the rerank strategy by sending rag_strategy=None explicitly.
+        if 'rag_strategy' in data:
+            agent.rag_strategy = data['rag_strategy']
+        if 'rag_rerank_top_n' in data:
+            agent.rag_rerank_top_n = data['rag_rerank_top_n']
+        if 'rag_rerank_similarity_threshold' in data:
+            agent.rag_rerank_similarity_threshold = data['rag_rerank_similarity_threshold']
 
     def update_agent_tools(self, db: Session, agent_id: int, tool_ids: list, form_data: dict = None):
         """Update agent tools associations"""
