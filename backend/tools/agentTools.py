@@ -1,7 +1,14 @@
 from langchain.messages import HumanMessage, SystemMessage, AnyMessage
 from langchain.agents import create_agent as create_langchain_agent, AgentState
 from utils.schema_utils import sanitize_identifier, ensure_json_schema_types
-from models.agent import Agent, DEFAULT_AGENT_TEMPERATURE, DEFAULT_MEMORY_SUMMARIZE_THRESHOLD
+from models.agent import (
+    Agent,
+    DEFAULT_AGENT_TEMPERATURE,
+    DEFAULT_MEMORY_SUMMARIZE_THRESHOLD,
+    MCP_TOOLS_MODE_ALL,
+    MCP_TOOLS_MODE_NONE,
+)
+from tools.mcp_tool_policy import McpToolPolicy, policy_from_association
 from models.silo import Silo
 from langchain.tools import BaseTool, tool
 from tools.outputParserTools import get_parser_model_by_id
@@ -18,9 +25,10 @@ from db.database import SessionLocal
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from services.agent_cache_service import CheckpointerCacheService
 from langchain_core.documents import Document
-from langchain_core.tools import StructuredTool
+from langchain_core.tools import StructuredTool, ToolException
 from services.agent_metrics_collector import METRICS_SUB_AGENT_ID_KEY, METRICS_TOOL_TYPE_KEY
 import copy
+from collections import Counter
 from dataclasses import dataclass
 import json
 import asyncio
@@ -153,11 +161,25 @@ def _sandbox_id_for_log(sandbox_handle: Any) -> str:
     return getattr(sandbox_handle, "sandbox_id", "<unknown>")
 
 
-def _specs_from_agent(agent: Agent) -> List[McpConnectionSpec]:
-    """Build connection specs from ``agent.mcp_associations`` (the non-override path)."""
-    specs: List[McpConnectionSpec] = []
+def _links_from_agent(agent: Agent) -> List[Tuple[McpConnectionSpec, McpToolPolicy]]:
+    """Build (connection spec, tool policy) pairs from ``agent.mcp_associations`` (the non-override path).
+
+    Links whose policy is ``none`` (or unreadable / inconsistent: fail closed) yield no spec, so
+    no connection is ever opened for them.
+    """
+    specs: List[Tuple[McpConnectionSpec, McpToolPolicy]] = []
     for mcp_assoc in agent.mcp_associations:
         mcp_config = mcp_assoc.mcp
+        try:
+            policy = policy_from_association(mcp_assoc)
+        except AttributeError:
+            logger.warning("MCP link has no readable tool policy; denying all its tools")
+            continue
+        if policy.config_id != mcp_config.config_id:
+            logger.warning("MCP link policy does not match its config; denying all its tools")
+            continue
+        if policy.mode == MCP_TOOLS_MODE_NONE:
+            continue
         try:
             connection_config = mcp_config.to_connection_dict()
         except ValueError as e:
@@ -165,14 +187,15 @@ def _specs_from_agent(agent: Agent) -> List[McpConnectionSpec]:
             continue
         if not connection_config:
             continue
-        specs.append(
+        specs.append((
             McpConnectionSpec(
                 config_id=mcp_config.config_id,
                 name=mcp_config.name,
                 connections=connection_config,
                 ssl_verify=mcp_config.ssl_verify if mcp_config.ssl_verify is not None else True,
-            )
-        )
+            ),
+            policy,
+        ))
     return specs
 
 
@@ -213,6 +236,97 @@ def _connections_from_specs(
     return connections
 
 
+class McpToolNotPermittedError(ToolException):
+    """An MCP call was refused by the link's tool policy; raised before anything reaches the server."""
+
+
+def _policy_interceptor(policy: McpToolPolicy):
+    """Tool-call interceptor re-checking the link policy right before each MCP request.
+
+    The identity checked is what the adapter sends: the original server key and original MCP tool
+    name, never the model-facing tool name.
+    """
+
+    async def enforce(request, handler):
+        if not policy.permits(request.server_name, request.name):
+            logger.warning(
+                "Blocked MCP call not permitted by its link policy (config_id=%s, server=%s, tool=%s)",
+                policy.config_id, request.server_name, request.name,
+            )
+            raise McpToolNotPermittedError("This tool is not permitted for this agent.")
+        return await handler(request)
+
+    return enforce
+
+
+@dataclass(frozen=True, slots=True)
+class _McpLink:
+    policy: McpToolPolicy
+    client: Any  # MultiServerMCPClient holding only this link's connections
+    servers: Tuple[str, ...]  # server keys worth connecting to for this policy
+
+
+class _PolicyScopedMcpClient:
+    """MCP tools of an agent's links, filtered by each link's policy.
+
+    One ``MultiServerMCPClient`` per link keeps (MCPConfig, server key, original tool name) as the
+    permission identity: server keys of different configs can clash and are never merged.
+    """
+
+    def __init__(self, links: Sequence[_McpLink]) -> None:
+        self._links = tuple(links)
+
+    async def get_tools(self) -> List[Any]:
+        batches = await asyncio.gather(
+            *(self._load_server(link, server) for link in self._links for server in link.servers)
+        )
+        permitted = [tool for batch in batches for tool in batch]
+        counts = Counter(tool.name for tool in permitted)
+        clashes = sorted(name for name, count in counts.items() if count > 1)
+        if clashes:
+            logger.warning("MCP tool name(s) %s exposed more than once; none of them is registered", clashes)
+            permitted = [tool for tool in permitted if counts[tool.name] == 1]
+        return permitted
+
+    @staticmethod
+    async def _load_server(link: _McpLink, server: str) -> List[Any]:
+        try:
+            tools = await link.client.get_tools(server_name=server)
+            return [tool for tool in tools if link.policy.permits(server, tool.name)]
+        except Exception as exc:
+            logger.warning(
+                "Omitting failed MCP server discovery batch (config_id=%s, error_type=%s)",
+                link.policy.config_id,
+                type(exc).__name__,
+            )
+            return []
+
+
+def _scoped_client_from_agent(
+    agent: Agent, user_context: Optional[Dict]
+) -> Optional[_PolicyScopedMcpClient]:
+    links: List[_McpLink] = []
+    for spec, policy in _links_from_agent(agent):
+        connections = _connections_from_specs([spec], user_context)
+        if policy.mode == MCP_TOOLS_MODE_ALL:
+            servers = tuple(connections)
+        else:
+            servers = tuple(sorted({server for server, _tool in policy.allowed} & set(connections)))
+        if not servers:
+            continue
+        logger.info(
+            "Creating new MCP client with connections: %s", _summarize_mcp_connections(connections)
+        )
+        client = MultiServerMCPClient(
+            connections=connections, tool_interceptors=[_policy_interceptor(policy)]
+        )
+        links.append(_McpLink(policy=policy, client=client, servers=servers))
+    if not links:
+        logger.warning("No valid MCP configurations found for agent")
+        return None
+    return _PolicyScopedMcpClient(links)
+
+
 class MCPClientManager:
     """Factory of per-execution ``MultiServerMCPClient`` instances.
 
@@ -243,17 +357,17 @@ class MCPClientManager:
                 agent's associations (an empty sequence means "no MCP").
 
         Returns:
-            MultiServerMCPClient or None
+            A ``MultiServerMCPClient`` for ``connections_override`` (per-turn Chat selection, no
+            per-link policy), a policy-scoped client for the agent's associations, or None.
         """
         # Always create a new client for each agent execution to avoid ClosedResourceError.
-        if connections_override is not None:
-            specs: Sequence[McpConnectionSpec] = connections_override
-        elif agent is not None:
-            specs = _specs_from_agent(agent)
-        else:
-            return None
+        if connections_override is None:
+            if agent is None:
+                return None
+            return _scoped_client_from_agent(agent, user_context)
 
-        if connections_override is not None and not specs:
+        specs: Sequence[McpConnectionSpec] = connections_override
+        if not specs:
             # Normal for the flexible chat: no MCP selected.
             return None
 
@@ -1933,7 +2047,9 @@ class IACTOCRTool(BaseTool):
         """
         instance = cls(agent, user_context=user_context, attached_files=attached_files)
         try:
-            return await cls._build(instance, agent, user_context, attached_files, user_message)
+            return await cls._build(
+                instance, agent, user_context, attached_files, user_message, caller_filter=caller_filter,
+            )
         except ServiceRetiredError as exc:
             # Deferred to invocation (see IACTTool.create); already logged once by the guard.
             instance.deferred_error = exc
@@ -1947,6 +2063,7 @@ class IACTOCRTool(BaseTool):
         user_context: Optional[Dict],
         attached_files: Optional[List[Dict]],
         user_message: Optional[str],
+        caller_filter: Optional[Dict[str, Any]] = None,
     ) -> "IACTOCRTool":
         try:
             instance._ensure_llm()
