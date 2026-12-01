@@ -23,10 +23,11 @@ import { errorMessage } from '../../constants/messages';
 import { BackgroundImage } from '../../components/ui/BackgroundImage';
 import { LoadingState } from '../../components/ui/LoadingState';
 import Title from '../../components/ui/Title';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 function MiddlewaresPage() {
     const { appId } = useParams();
-    const { t, i18n } = useTranslation('common');
+    const { t } = useTranslation('common');
     const { hasMinRole, userRole } = useAppRole(appId);
     const canEdit = hasMinRole(AppRole.ADMINISTRATOR);
     const confirm = useConfirm();
@@ -317,7 +318,7 @@ function MiddlewaresPage() {
                     {
                         header: t('middlewaresPage.columns.created'),
                         render: (mw) => mw.created_at
-                            ? new Date(mw.created_at).toLocaleDateString(i18n.resolvedLanguage)
+                            ? formatYmd(mw.created_at)
                             : t('middlewaresPage.notAvailable'),
                         className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark'
                     },

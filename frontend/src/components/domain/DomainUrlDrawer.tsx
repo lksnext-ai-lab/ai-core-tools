@@ -9,6 +9,7 @@ import { ButtonApp } from '../ui/ButtonApp';
 import { LoadingState } from '../ui/LoadingState';
 import { Spinner } from '../ui/Spinner';
 import { Badge, type BadgeVariant } from '../ui/Badge';
+import { formatDateTime as formatYmdHm } from '../../utils/dateFormat';
 
 interface DomainUrlDrawerProps {
   appId: number;
@@ -31,9 +32,8 @@ function statusBadgeVariant(status: DomainUrlStatus): BadgeVariant {
   }
 }
 
-function formatDate(iso: string | null | undefined, language?: string): string {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleString(language);
+function formatDate(iso: string | null | undefined): string {
+  return iso ? formatYmdHm(iso) : '—';
 }
 
 function Field({ label, value }: Readonly<{ label: string; value: React.ReactNode }>) {
@@ -52,7 +52,7 @@ export default function DomainUrlDrawer({
   canEdit,
   onClose,
 }: Readonly<DomainUrlDrawerProps>) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const [urlDetail, setUrlDetail] = useState<DomainUrlDetail | null>(null);
   const [content, setContent] = useState<string | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(false);
@@ -151,11 +151,11 @@ export default function DomainUrlDrawer({
             <dl className="grid grid-cols-2 md:grid-cols-3 gap-4">
               <Field label={t('domainDetailPage.urlDrawer.discoveredVia')} value={t(`domainDetailPage.urls.sources.${String(urlDetail.discovered_via).toLowerCase()}`, { defaultValue: urlDetail.discovered_via as DiscoverySource })} />
               <Field label={t('domainDetailPage.urlDrawer.depth')} value={urlDetail.depth} />
-              <Field label={t('domainDetailPage.urlDrawer.lastCrawled')} value={formatDate(urlDetail.last_crawled_at, i18n.resolvedLanguage)} />
-              <Field label={t('domainDetailPage.urlDrawer.lastIndexed')} value={formatDate(urlDetail.last_indexed_at, i18n.resolvedLanguage)} />
+              <Field label={t('domainDetailPage.urlDrawer.lastCrawled')} value={formatDate(urlDetail.last_crawled_at)} />
+              <Field label={t('domainDetailPage.urlDrawer.lastIndexed')} value={formatDate(urlDetail.last_indexed_at)} />
               <Field label={t('domainDetailPage.urlDrawer.nextCrawl')} value={
                 <span title={urlDetail.consecutive_skips > 1 ? t('domainDetailPage.urlDrawer.backoffTooltip', { count: urlDetail.consecutive_skips }) : undefined}>
-                  {formatDate(urlDetail.next_crawl_at, i18n.resolvedLanguage)}
+                  {formatDate(urlDetail.next_crawl_at)}
                   {urlDetail.consecutive_skips > 1 && (
                     <span className="ml-1 text-orange-500 text-xs">{t('domainDetailPage.urlDrawer.backoffShort', { count: urlDetail.consecutive_skips })}</span>
                   )}
@@ -179,7 +179,7 @@ export default function DomainUrlDrawer({
               <dl className="grid grid-cols-2 md:grid-cols-3 gap-4">
                 <Field label={t('domainDetailPage.urlDrawer.etagHeader')} value={urlDetail.http_etag ?? '—'} />
                 <Field label={t('domainDetailPage.urlDrawer.lastModifiedHeader')} value={urlDetail.http_last_modified ?? '—'} />
-                <Field label={t('domainDetailPage.urlDrawer.sitemapLastmod')} value={formatDate(urlDetail.sitemap_lastmod, i18n.resolvedLanguage)} />
+                <Field label={t('domainDetailPage.urlDrawer.sitemapLastmod')} value={formatDate(urlDetail.sitemap_lastmod)} />
               </dl>
             </div>
 

@@ -26,10 +26,11 @@ import { Spinner } from '../../components/ui/Spinner';
 import { Title } from '../../components/ui/Title';
 import ButtonApp from '../../components/ui/ButtonApp';
 import BackgroundImage from '../../components/ui/BackgroundImage';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 function MCPConfigsPage() {
   const { appId } = useParams();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const settingsCache = useSettingsCache();
   const { hasMinRole, userRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.ADMINISTRATOR);
@@ -380,7 +381,7 @@ function MCPConfigsPage() {
             },
             {
               header: t('mcpConfigsPage.columns.created'),
-              render: (config) => config.created_at ? new Date(config.created_at).toLocaleDateString(i18n.resolvedLanguage) : t('mcpConfigsPage.notAvailable'),
+              render: (config) => config.created_at ? formatYmd(config.created_at) : t('mcpConfigsPage.notAvailable'),
               className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark'
             },
             {

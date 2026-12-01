@@ -1,5 +1,6 @@
 import type { LifecycleStatus } from '../types/services';
 import i18n from '../i18n';
+import { formatDate as formatYmd } from './dateFormat';
 
 /**
  * End-of-service helpers and centralised strings (NFR-6: no hardcoded copy in components).
@@ -11,7 +12,7 @@ import i18n from '../i18n';
 export function formatEndOfServiceDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleDateString(i18n.resolvedLanguage, { timeZone: 'UTC' });
+  return formatYmd(date, { timeZone: 'UTC' });
 }
 
 /** ISO datetime -> `YYYY-MM-DD` (UTC) for `<input type="date">`. Empty string when unset. */

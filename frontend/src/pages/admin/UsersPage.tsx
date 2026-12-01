@@ -20,6 +20,7 @@ import { useDeploymentMode } from '../../contexts/DeploymentModeContext';
 import { errorMessage } from '../../constants/messages';
 import { LoadingState } from '../../components/ui/LoadingState';
 import Title from '../../components/ui/Title';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 
 interface ResetLinkState {
@@ -28,7 +29,7 @@ interface ResetLinkState {
 }
 
 function UsersPage() {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const confirm = useConfirm();
   const mutate = useApiMutation();
   const { authMode, isLoading: modeLoading } = useDeploymentMode();
@@ -355,7 +356,7 @@ function UsersPage() {
             },
             {
               header: t('userManagement.created'),
-              render: (user) => new Date(user.created_at).toLocaleDateString(i18n.language),
+              render: (user) => formatYmd(user.created_at),
               className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark',
             },
             {

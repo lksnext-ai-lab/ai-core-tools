@@ -5,6 +5,7 @@ import Modal from './Modal';
 import Alert from './Alert';
 import FormField from './FormField';
 import { ButtonApp } from './ButtonApp';
+import { formatDateTime as formatYmdHm } from '../../utils/dateFormat';
 
 export interface OneTimeLinkModalProps {
   readonly isOpen: boolean;
@@ -22,19 +23,13 @@ function buildSetPasswordLink(token: string): string {
   return `${window.location.origin}/set-password?token=${encodeURIComponent(token)}`;
 }
 
-function formatExpiry(isoString: string, language: string): string {
-  try {
-    return new Date(isoString).toLocaleString(language, {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    });
-  } catch {
-    return isoString;
-  }
+function formatExpiry(isoString: string): string {
+  const formatted = formatYmdHm(isoString);
+  return formatted === '—' ? isoString : formatted;
 }
 
 function OneTimeLinkModal({ isOpen, onClose, token, expiresAt, title }: OneTimeLinkModalProps) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -119,7 +114,7 @@ function OneTimeLinkModal({ isOpen, onClose, token, expiresAt, title }: OneTimeL
           title={t('oneTimeLink.shownOnce')}
           message={(
             <ul className="list-disc list-inside space-y-0.5">
-              <li>{t('oneTimeLink.expiresOn')} <strong>{formatExpiry(expiresAt, i18n.language)}</strong>.</li>
+              <li>{t('oneTimeLink.expiresOn')} <strong>{formatExpiry(expiresAt)}</strong>.</li>
               <li>{t('oneTimeLink.sendSecurely')}</li>
               <li>{t('oneTimeLink.singleUse')}</li>
             </ul>

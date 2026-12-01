@@ -80,6 +80,7 @@ function mount(overrides = {}) {
     '../components/ui/ConfirmationModal': () => null,
     '../components/ui/SidePanel': { SidePanel: 'SidePanel' },
     './ScheduledTaskDetailPage': { __esModule: true, default: 'ScheduledTaskDetailPage' },
+    '../components/ui/Badge': { __esModule: true, default: 'Badge' },
   };
   const exports = {};
   vm.runInNewContext(compiled, { exports, require: (name) => {

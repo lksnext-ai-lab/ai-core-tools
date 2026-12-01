@@ -2,6 +2,7 @@ import { AlertTriangle, XCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { LifecycleStatus } from '../../types/services';
 import { SERVICE_LIFECYCLE_STRINGS, formatEndOfServiceDate } from '../../utils/serviceLifecycle';
+import { formatDateTime as formatYmdHm } from '../../utils/dateFormat';
 
 interface ServiceStatusBadgeProps {
   needsApiKey?: boolean;
@@ -26,10 +27,10 @@ function ServiceStatusBadge({
   endOfServiceAt,
   deprecationNotice,
 }: Readonly<ServiceStatusBadgeProps>) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const date = endOfServiceAt ? formatEndOfServiceDate(endOfServiceAt) : '';
   const formattedLastErrorAt = lastErrorAt
-    ? new Date(lastErrorAt).toLocaleString(i18n.resolvedLanguage ?? i18n.language)
+    ? formatYmdHm(lastErrorAt)
     : '';
   const notice = deprecationNotice ? (
     <p className="mt-1 text-xs text-fg-secondary dark:text-fg-secondary-dark whitespace-normal">{deprecationNotice}</p>

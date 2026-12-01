@@ -3,6 +3,7 @@ import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { apiService } from '../services/api';
 import ButtonApp from './ui/ButtonApp';
 import { useTranslation } from 'react-i18next';
+import { formatDate as formatYmd } from '../utils/dateFormat';
 
 interface PendingInvitation {
   id: number;
@@ -15,7 +16,7 @@ interface PendingInvitation {
 }
 
 function PendingInvitationsNotification() {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const [invitations, setInvitations] = useState<PendingInvitation[]>([]);
   const [loading, setLoading] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
@@ -164,9 +165,7 @@ function PendingInvitationsNotification() {
                         </p>
                       )}
                       <p className="text-xs text-fg-secondary dark:text-fg-secondary-dark mt-1">
-                        {new Date(invitation.invited_at).toLocaleDateString(
-                          i18n.resolvedLanguage ?? i18n.language,
-                        )}
+                        {formatYmd(invitation.invited_at)}
                       </p>
                     </div>
 

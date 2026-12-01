@@ -15,6 +15,7 @@ import Title from '../components/ui/Title';
 import CardApp from '../components/ui/CardApp';
 import { Tabs } from '../components/ui/Tabs';
 import { SegmentedTabs } from '../components/ui/SegmentedTabs';
+import { formatDateTime as formatYmdHm } from '../utils/dateFormat';
 
 type PanelTab = 'general' | 'endpoints' | 'connection';
 type ClientTab = 'claude' | 'cursor' | 'curl';
@@ -23,8 +24,8 @@ const PANEL_CARD_TITLE = 'font-display text-[17px] font-medium text-fg dark:text
 const PANEL_DT = 'text-sm text-fg-tertiary dark:text-fg-tertiary-dark';
 const PANEL_DD = 'text-sm font-medium text-fg dark:text-fg-dark';
 
-function formatDate(value: string | undefined, locale: string | undefined, notAvailable: string): string {
-  return value ? new Date(value).toLocaleString(locale) : notAvailable;
+function formatDate(value: string | undefined, notAvailable: string): string {
+  return value ? formatYmdHm(value) : notAvailable;
 }
 
 function clientSnippet(hints: MCPConnectionHints, client: ClientTab): string {
@@ -68,7 +69,7 @@ interface PanelViewProps {
 
 /** Compact single-column MCP server detail shown in the MCP servers side panel. */
 function MCPServerPanelView({ server, appId, canEdit, onDelete }: Readonly<PanelViewProps>) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const [tab, setTab] = useState<PanelTab>('general');
   const [client, setClient] = useState<ClientTab>('claude');
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -181,11 +182,11 @@ function MCPServerPanelView({ server, appId, canEdit, onDelete }: Readonly<Panel
               <div className="grid grid-cols-2 gap-4 border-t border-line pt-3.5 dark:border-line-dark">
                 <div>
                   <dt className={PANEL_DT}>{t('mcpServerDetailPage.fields.created')}</dt>
-                  <dd className={`${PANEL_DD} mt-1`}>{formatDate(server.create_date, i18n.resolvedLanguage, t('mcpServerDetailPage.notAvailable'))}</dd>
+                  <dd className={`${PANEL_DD} mt-1`}>{formatDate(server.create_date, t('mcpServerDetailPage.notAvailable'))}</dd>
                 </div>
                 <div>
                   <dt className={PANEL_DT}>{t('mcpServerDetailPage.fields.updated')}</dt>
-                  <dd className={`${PANEL_DD} mt-1`}>{formatDate(server.update_date, i18n.resolvedLanguage, t('mcpServerDetailPage.notAvailable'))}</dd>
+                  <dd className={`${PANEL_DD} mt-1`}>{formatDate(server.update_date, t('mcpServerDetailPage.notAvailable'))}</dd>
                 </div>
               </div>
             </dl>
@@ -298,7 +299,7 @@ interface DetailPageProps {
 
 function MCPServerDetailPage({ serverId: serverIdProp, variant = 'page', onDelete }: Readonly<DetailPageProps>) {
   const { appId, serverId: serverIdParam } = useParams();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const serverId = serverIdProp === undefined ? serverIdParam : String(serverIdProp);
   const isPanel = variant === 'panel';
   const navigate = useNavigate();
@@ -461,13 +462,13 @@ function MCPServerDetailPage({ serverId: serverIdProp, variant = 'page', onDelet
             <div>
               <dt className="text-sm text-gray-500">{t('mcpServerDetailPage.fields.created')}</dt>
               <dd className="text-sm font-medium text-gray-900">
-                {formatDate(server.create_date, i18n.resolvedLanguage, t('mcpServerDetailPage.notAvailable'))}
+                {formatDate(server.create_date, t('mcpServerDetailPage.notAvailable'))}
               </dd>
             </div>
             <div>
               <dt className="text-sm text-gray-500">{t('mcpServerDetailPage.fields.updated')}</dt>
               <dd className="text-sm font-medium text-gray-900">
-                {formatDate(server.update_date, i18n.resolvedLanguage, t('mcpServerDetailPage.notAvailable'))}
+                {formatDate(server.update_date, t('mcpServerDetailPage.notAvailable'))}
               </dd>
             </div>
           </dl>
