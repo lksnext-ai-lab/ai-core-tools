@@ -26,7 +26,7 @@ class FakeMCPClient:
 def make_agent(connection_config):
     return SimpleNamespace(
         mcp_associations=[
-            SimpleNamespace(mcp=FakeMCPConfig(connection_config)),
+            SimpleNamespace(mcp=FakeMCPConfig(connection_config), config_id=1, tools_mode="all"),
         ],
     )
 
@@ -35,7 +35,7 @@ def make_agent(connection_config):
 async def test_mcp_client_preserves_configured_authorization_header(monkeypatch):
     captured = {}
 
-    def fake_client(connections):
+    def fake_client(connections, *, tool_interceptors):
         captured["connections"] = connections
         return FakeMCPClient(connections)
 
@@ -63,7 +63,7 @@ async def test_mcp_client_preserves_configured_authorization_header(monkeypatch)
 async def test_mcp_client_adds_authorization_when_not_configured(monkeypatch):
     captured = {}
 
-    def fake_client(connections):
+    def fake_client(connections, *, tool_interceptors):
         captured["connections"] = connections
         return FakeMCPClient(connections)
 
@@ -90,7 +90,7 @@ async def test_mcp_client_adds_authorization_when_not_configured(monkeypatch):
 async def test_mcp_client_preserves_lowercase_authorization_header(monkeypatch):
     captured = {}
 
-    def fake_client(connections):
+    def fake_client(connections, *, tool_interceptors):
         captured["connections"] = connections
         return FakeMCPClient(connections)
 
@@ -117,7 +117,7 @@ async def test_mcp_client_preserves_lowercase_authorization_header(monkeypatch):
 async def test_mcp_client_does_not_add_authorization_when_url_has_api_key(monkeypatch):
     captured = {}
 
-    def fake_client(connections):
+    def fake_client(connections, *, tool_interceptors):
         captured["connections"] = connections
         return FakeMCPClient(connections)
 

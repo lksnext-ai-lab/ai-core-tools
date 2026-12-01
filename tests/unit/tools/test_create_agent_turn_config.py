@@ -105,11 +105,12 @@ class _Harness:
                 h.mcp_connections.append(connections)
                 self._c = connections
 
-            async def get_tools(self):
+            async def get_tools(self, *, server_name=None):
                 if h.mcp_entered is not None:
                     await asyncio.wait_for(h.mcp_entered.wait(), timeout=5)
                 await asyncio.sleep(0)
-                return [_tool("mcp_" + "_".join(self._c))]
+                servers = self._c if server_name is None else (server_name,)
+                return [_tool("mcp_" + "_".join(servers))]
 
         def fake_retriever(silo, *a, **k):
             h.retriever_silos.append(silo)
@@ -154,7 +155,7 @@ def _tool_names(call):
 async def test_concurrent_turns_are_isolated_and_agent_is_untouched():
     mcp_cfg = SimpleNamespace(name="own", ssl_verify=True, config_id=1,
                               to_connection_dict=lambda: {"own": {"url": "https://o", "headers": {"k": "v"}}})
-    agent = _agent(mcp_associations=[SimpleNamespace(mcp=mcp_cfg)])
+    agent = _agent(mcp_associations=[SimpleNamespace(mcp=mcp_cfg, config_id=1, tools_mode="all")])
     before = copy.copy(vars(agent))
     nested_before = copy.deepcopy(mcp_cfg.to_connection_dict())
     with _Harness() as h:
@@ -207,7 +208,7 @@ async def test_turn_config_without_silo_or_mcp_builds_neither_retriever_nor_mcp(
     agent = _agent(
         ai_service=SimpleNamespace(name="agent-svc", provider="OpenAI"),
         silo_id=3, silo=SimpleNamespace(silo_id=3, name="agent-silo"),
-        mcp_associations=[SimpleNamespace(mcp=SimpleNamespace(
+        mcp_associations=[SimpleNamespace(config_id=9, tools_mode="all", mcp=SimpleNamespace(
             name="x", ssl_verify=True, config_id=9,
             to_connection_dict=lambda: {"agent-mcp": {"url": "https://a", "transport": "sse"}}))],
         output_parser_id=5, enable_code_interpreter=True,
@@ -241,7 +242,7 @@ async def test_without_turn_config_agent_values_are_used():
     agent = _agent(
         ai_service=SimpleNamespace(name="agent-svc", provider="OpenAI"), silo_id=3, silo=silo,
         skill_associations=[SimpleNamespace(skill=_skill(1, "agent-skill"))],
-        mcp_associations=[SimpleNamespace(mcp=SimpleNamespace(
+        mcp_associations=[SimpleNamespace(config_id=2, tools_mode="all", mcp=SimpleNamespace(
             name="m", ssl_verify=True, config_id=2,
             to_connection_dict=lambda: {"agent-mcp": {"url": "https://a", "transport": "sse"}}))],
     )
@@ -253,6 +254,7 @@ async def test_without_turn_config_agent_values_are_used():
     assert "agent-skill" in call["system_prompt"]
     assert h.retriever_silos == [silo]
     assert list(h.mcp_connections[0]) == ["agent-mcp"]
+    assert "mcp_agent-mcp" in _tool_names(call)
     assert h.skill_loader_names == [["agent-skill"]]
 
 
@@ -311,9 +313,10 @@ async def test_mcp_override_ssl_and_empty_override():
         assert "httpx_client_factory" in captured["c"]["s"]
         assert "httpx_client_factory" not in spec.connections["s"]
         # Empty override means "no MCP", never the agent's own associations.
-        agent = _agent(mcp_associations=[SimpleNamespace(mcp=SimpleNamespace(
-            name="m", ssl_verify=True, to_connection_dict=lambda: {"a": {"url": "u"}}))])
+        agent = _agent(mcp_associations=[SimpleNamespace(config_id=2, tools_mode="all", mcp=SimpleNamespace(
+            name="m", ssl_verify=True, config_id=2, to_connection_dict=lambda: {"a": {"url": "u"}}))])
         assert await MCPClientManager().get_client(agent, None, connections_override=()) is None
+        assert set(captured["c"]) == {"s"}
 
 
 def test_compute_thread_id_require_session():
@@ -448,19 +451,21 @@ async def test_legacy_mcp_path_merges_headers_ssl_and_skips_bad_config():
         raise ValueError("boom")
 
     def cfg(fn, ssl, cid):
-        return SimpleNamespace(mcp=SimpleNamespace(
+        return SimpleNamespace(config_id=cid, tools_mode="all", mcp=SimpleNamespace(
             name=f"c{cid}", ssl_verify=ssl, config_id=cid, to_connection_dict=fn))
 
     agent = _agent(mcp_associations=[cfg(good, True, 1), cfg(insecure, False, 2), cfg(bad, True, 3)])
-    captured = {}
+    captured = []
 
     class FakeClient:
-        def __init__(self, connections=None, **_):
-            captured["c"] = connections
+        def __init__(self, connections, *, tool_interceptors):
+            assert len(tool_interceptors) == 1
+            captured.append(connections)
 
     with patch("tools.agentTools.MultiServerMCPClient", FakeClient):
         await MCPClientManager().get_client(agent, {"oauth": True, "token": "t"})
-    c = captured["c"]
+    assert [set(connections) for connections in captured] == [{"secure"}, {"insecure"}]
+    c = {name: connection for connections in captured for name, connection in connections.items()}
     assert set(c) == {"secure", "insecure"}
     for name in c:
         assert "Authorization" in c[name]["headers"]

@@ -10,14 +10,18 @@ All external dependencies are mocked — no LLM, MCP server or database is touch
 
 import json
 import types
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pydantic import BaseModel
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_mcp_adapters import tools as mcp_adapter_tools
+from mcp import types as mcp_types
 
-from models.agent import Agent, AgentTool
+from models.agent import Agent, AgentMCP, AgentTool
 from models.ai_service import AIService
+from models.mcp_config import MCPConfig
 from models.ocr_agent import OCRAgent
 from models.silo import Silo
 from tools import agentTools
@@ -460,7 +464,8 @@ async def test_iact_tool_create_no_caller_filter_never_touches_silo_or_scoping()
 
 
 @pytest.mark.asyncio
-async def test_iact_tool_create_forwards_caller_filter_to_nested_tool_agents():
+@pytest.mark.parametrize("builder", ["iact", "ocr"])
+async def test_agent_as_tool_forwards_caller_filter_to_nested_tool_agents(builder):
     """A nested sub-agent-of-a-sub-agent receives the same already-whitelisted
     caller_filter unchanged — no re-derivation against a nested exposed_chat_filters.
 
@@ -471,7 +476,8 @@ async def test_iact_tool_create_forwards_caller_filter_to_nested_tool_agents():
     grandchild.silo_id = 99
     grandchild.silo = _make_silo_stub(fields=[{"name": "machine_model", "type": "str"}])
 
-    child = _make_agent("Child")
+    child = _make_ocr_agent("Child") if builder == "ocr" else _make_agent("Child")
+    create_tool = agentTools.IACTOCRTool.create if builder == "ocr" else agentTools.IACTTool.create
     child.silo_id = None  # no retriever of its own — just wraps the grandchild
     assoc = AgentTool()
     assoc.tool = grandchild
@@ -490,12 +496,246 @@ async def test_iact_tool_create_forwards_caller_filter_to_nested_tool_agents():
         ) as mock_resolve,
         patch("tools.agentTools.get_retriever_tool", return_value=MagicMock()),
     ):
-        await agentTools.IACTTool.create(child, caller_filter={"machine_model": "X100"})
+        await create_tool(child, caller_filter={"machine_model": "X100"})
 
     # resolve_search_params was reached for the grandchild with the filter intact.
     mock_resolve.assert_called_once()
     assert mock_resolve.call_args.args[0] is grandchild
     assert mock_resolve.call_args.args[1] == {"filter": {"machine_model": "X100"}}
+
+
+def _mcp_link(config_id, mode, servers, *allowed):
+    connections = {
+        server: {"url": f"https://mcp.invalid/{config_id}/{server}", "transport": "streamable_http"}
+        for server in servers
+    }
+    return AgentMCP(
+        config_id=config_id,
+        tools_mode=mode,
+        allowed_tools=[{"server": server, "tool": tool} for server, tool in allowed],
+        mcp=MCPConfig(
+            config_id=config_id, name=f"mcp-{config_id}", ssl_verify=True,
+            config=connections,
+        ),
+    )
+
+
+@pytest.fixture
+def simulated_mcp(monkeypatch, mocker):
+    catalogs = {}
+    open_errors = {}
+    opened = []
+    called = []
+
+    @asynccontextmanager
+    async def create_session(connection, *, mcp_callbacks):
+        endpoint = connection["url"].removeprefix("https://mcp.invalid/")
+        opened.append(endpoint)
+        if endpoint in open_errors:
+            raise open_errors[endpoint]
+
+        async def list_tools(*, cursor):
+            catalog = catalogs[endpoint]
+            if isinstance(catalog, Exception):
+                raise catalog
+            return mcp_types.ListToolsResult(tools=[
+                mcp_types.Tool(name=name, inputSchema={"type": "object"}) for name in catalog
+            ])
+
+        async def call_tool(name, arguments, *, progress_callback):
+            called.append((endpoint, name))
+            return mcp_types.CallToolResult(content=[mcp_types.TextContent(type="text", text="ok")])
+
+        yield types.SimpleNamespace(initialize=AsyncMock(), list_tools=list_tools, call_tool=call_tool)
+
+    monkeypatch.setattr(mcp_adapter_tools, "create_session", create_session)
+    clients = []
+    real_client = agentTools.MultiServerMCPClient
+
+    def build_client(**kwargs):
+        client = real_client(**kwargs)
+        clients.append(client)
+        return client
+
+    mocker.patch.object(agentTools, "MultiServerMCPClient", side_effect=build_client)
+    mocker.patch.object(agentTools, "get_llm", return_value=object())
+    graph = mocker.patch.object(agentTools, "create_langchain_agent")
+    return types.SimpleNamespace(
+        catalogs=catalogs, open_errors=open_errors, opened=opened, called=called,
+        clients=clients, graph=graph,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("builder", ["normal", "iact", "ocr"])
+async def test_mcp_builders_register_only_permitted_tools_and_recheck_calls(builder, simulated_mcp):
+    mcp = simulated_mcp
+    mcp.catalogs.update({"1/main": ["read", "write"], "2/off": ["hidden"]})
+    agent = _make_ocr_agent() if builder == "ocr" else _make_agent()
+    agent.mcp_associations = [
+        _mcp_link(1, "custom", ["main"], ("main", "read")),
+        _mcp_link(2, "none", ["off"]),
+    ]
+    build = {
+        "normal": agentTools.create_agent,
+        "iact": agentTools.IACTTool.create,
+        "ocr": agentTools.IACTOCRTool.create,
+    }[builder]
+
+    await build(agent)
+
+    mcp.graph.assert_called_once()
+    registered = {tool.name: tool for tool in mcp.graph.call_args.kwargs["tools"]}
+    assert set(registered) & {"read", "write", "hidden"} == {"read"}
+    assert len(mcp.clients) == 1
+    assert mcp.opened == ["1/main"]
+    await registered["read"].ainvoke({})
+    assert mcp.called == [("1/main", "read")]
+
+    raw_tools = await mcp.clients[0].get_tools(server_name="main")
+    denied = next(tool for tool in raw_tools if tool.name == "write")
+    opened_before = list(mcp.opened)
+    for model_name in ("write", "read"):
+        denied.name = model_name
+        with pytest.raises(agentTools.McpToolNotPermittedError, match="not permitted"):
+            await denied.ainvoke({})
+    assert mcp.opened == opened_before
+    assert mcp.called == [("1/main", "read")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("child_kind", ["iact", "ocr"])
+async def test_mcp_nested_agent_uses_its_own_link_policy(child_kind, simulated_mcp):
+    mcp = simulated_mcp
+    mcp.catalogs["1/main"] = ["read", "write"]
+    child = _make_ocr_agent() if child_kind == "ocr" else _make_agent()
+    parent = _make_orchestrator(tool_agents=[child])
+    parent_link = _mcp_link(1, "custom", ["main"], ("main", "read"))
+    child_link = AgentMCP(
+        mcp=parent_link.mcp, config_id=1, tools_mode="custom",
+        allowed_tools=[{"server": "main", "tool": "write"}],
+    )
+    parent.mcp_associations = [parent_link]
+    child.mcp_associations = [child_link]
+
+    await agentTools.create_agent(parent)
+
+    child_graph, parent_graph = mcp.graph.call_args_list
+    child_tools = {tool.name: tool for tool in child_graph.kwargs["tools"]}
+    parent_tools = {tool.name: tool for tool in parent_graph.kwargs["tools"]}
+    assert set(child_tools) & {"read", "write"} == {"write"}
+    assert set(parent_tools) & {"read", "write"} == {"read"}
+    assert mcp.opened == ["1/main", "1/main"]
+    await child_tools["write"].ainvoke({})
+    await parent_tools["read"].ainvoke({})
+    assert mcp.called == [("1/main", "write"), ("1/main", "read")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode,expected", [("all", {"read", "new"}), ("custom", {"read"})])
+async def test_mcp_catalog_growth_only_expands_all(mode, expected, simulated_mcp):
+    agent = _make_agent()
+    agent.mcp_associations = [_mcp_link(1, mode, ["main"], ("main", "read"))]
+    simulated_mcp.catalogs["1/main"] = ["read"]
+    client = await agentTools.MCPClientManager().get_client(agent)
+    assert {tool.name for tool in await client.get_tools()} == {"read"}
+
+    simulated_mcp.catalogs["1/main"].append("new")
+
+    assert {tool.name for tool in await client.get_tools()} == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shared_scope", ["config", "server"])
+@pytest.mark.parametrize("allow_duplicate", [False, True])
+async def test_mcp_same_name_permissions_are_isolated(shared_scope, allow_duplicate, simulated_mcp):
+    mcp = simulated_mcp
+    second_config, second_server = (1, "other") if shared_scope == "config" else (2, "main")
+    second_ref = [(second_server, "shared")] if allow_duplicate else []
+    second_endpoint = f"{second_config}/{second_server}"
+    mcp.catalogs.update({"1/main": ["shared"], second_endpoint: ["shared", "other_only"]})
+    agent = _make_agent()
+    if shared_scope == "config":
+        agent.mcp_associations = [_mcp_link(
+            1, "custom", ["main", second_server],
+            ("main", "shared"), (second_server, "other_only"), *second_ref,
+        )]
+    else:
+        agent.mcp_associations = [
+            _mcp_link(1, "custom", ["main"], ("main", "shared")),
+            _mcp_link(2, "custom", [second_server], (second_server, "other_only"), *second_ref),
+        ]
+
+    client = await agentTools.MCPClientManager().get_client(agent)
+    tools = await client.get_tools()
+
+    expected_names = ["other_only"] if allow_duplicate else ["other_only", "shared"]
+    assert sorted(tool.name for tool in tools) == expected_names
+    assert sorted(mcp.opened) == sorted(["1/main", second_endpoint])
+    for tool in tools:
+        await tool.ainvoke({})
+    expected_calls = [(second_endpoint, "other_only")]
+    if not allow_duplicate:
+        expected_calls.append(("1/main", "shared"))
+        raw_client = mcp.clients[0 if shared_scope == "config" else 1]
+        raw_tools = await raw_client.get_tools(server_name=second_server)
+        denied = next(tool for tool in raw_tools if tool.name == "shared")
+        with pytest.raises(agentTools.McpToolNotPermittedError):
+            await denied.ainvoke({})
+    assert sorted(mcp.called) == sorted(expected_calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", ["none", "empty", "unknown", "malformed", "mismatch", "missing"])
+async def test_mcp_invalid_or_empty_permissions_open_no_sessions(policy, simulated_mcp):
+    link = _mcp_link(1, "custom", ["main"])
+    if policy == "none":
+        link.tools_mode = "none"
+        link.allowed_tools = [{"server": "main", "tool": "read"}]
+    elif policy == "unknown":
+        link.tools_mode = "unknown"
+    elif policy == "malformed":
+        link.allowed_tools = [{"server": "main", "tool": "read"}, {"server": "main"}]
+    elif policy == "mismatch":
+        link.config_id = 2
+        link.tools_mode = "all"
+    elif policy == "missing":
+        link = types.SimpleNamespace(mcp=link.mcp, config_id=1)
+
+    client = await agentTools.MCPClientManager().get_client(types.SimpleNamespace(mcp_associations=[link]))
+
+    assert client is None
+    assert simulated_mcp.clients == []
+    assert simulated_mcp.opened == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["empty", "retired", "connection_error", "list_error", "timeout"])
+async def test_mcp_unavailable_catalog_never_broadens_policy(outcome, simulated_mcp):
+    mcp = simulated_mcp
+    mcp.catalogs.update({"1/main": [], "2/healthy": ["healthy_read", "healthy_write"]})
+    if outcome == "retired":
+        mcp.catalogs["1/main"] = ["replacement"]
+    elif outcome == "connection_error":
+        mcp.open_errors["1/main"] = ConnectionError()
+    elif outcome == "list_error":
+        mcp.catalogs["1/main"] = RuntimeError()
+    elif outcome == "timeout":
+        mcp.catalogs["1/main"] = TimeoutError()
+    agent = _make_agent()
+    agent.mcp_associations = [
+        _mcp_link(1, "custom", ["main"], ("main", "read")),
+        _mcp_link(2, "custom", ["healthy"], ("healthy", "healthy_read")),
+    ]
+
+    await agentTools.create_agent(agent)
+
+    mcp.graph.assert_called_once()
+    names = {tool.name for tool in mcp.graph.call_args.kwargs["tools"]}
+    assert sorted(mcp.opened) == ["1/main", "2/healthy"]
+    assert not names & {"read", "replacement", "healthy_write"}
+    assert "healthy_read" in names
+    assert mcp.called == []
 
 
 # ---------------------------------------------------------------------------
