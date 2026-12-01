@@ -456,6 +456,9 @@ async def create_or_update_agent(
             # Chain not sent: it stays as is, but must still fit the agent's new settings
             # (e.g. memory cannot be turned off under a human-approval middleware).
             AgentService.validate_current_middlewares(db, app_id, agent_id, bool(agent_data.has_memory))
+        mcp_policies = AgentService.validate_mcp_tool_policies(
+            db, app_id, agent_data.mcp_config_ids, agent_data.mcp_tool_policies
+        )
         # Create or update agent
         created_agent_id = agent_service.create_or_update_agent(db, agent_dict, agent_data.type)
     except ValueError as exc:
@@ -463,7 +466,7 @@ async def create_or_update_agent(
     
     # Update tools, MCPs, and skills (always call to handle empty arrays for unselecting)
     agent_service.update_agent_tools(db, created_agent_id, agent_data.tool_ids, {})
-    agent_service.update_agent_mcps(db, created_agent_id, agent_data.mcp_config_ids, {})
+    agent_service.update_agent_mcps(db, created_agent_id, agent_data.mcp_config_ids, {}, mcp_policies)
     agent_service.update_agent_skills(db, created_agent_id, agent_data.skill_ids, {})
     if middleware_ids is not None:
         agent_service.update_agent_middlewares(db, created_agent_id, middleware_ids)

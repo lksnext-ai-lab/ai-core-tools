@@ -1,7 +1,7 @@
 from typing import Optional, List, Dict, Any, Set
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from models.agent import Agent, AgentMCP, AgentTool, AgentSkill
+from models.agent import Agent, AgentMCP, AgentTool, AgentSkill, MCP_TOOLS_MODES, MCP_TOOLS_MODE_CUSTOM
 from models.middleware import AgentMiddleware
 from models.ocr_agent import OCRAgent
 from models.ai_service import AIService
@@ -240,12 +240,23 @@ class AgentRepository:
         return association
     
     @staticmethod
-    def create_agent_mcp_association(db: Session, agent_id: int, config_id: int, description: Optional[str] = None) -> AgentMCP:
-        """Create a new agent MCP association"""
+    def create_agent_mcp_association(
+        db: Session,
+        agent_id: int,
+        config_id: int,
+        description: Optional[str] = None,
+        tools_mode: str = 'none',
+        allowed_tools: Optional[List[Dict[str, str]]] = None,
+    ) -> AgentMCP:
+        """Create a new agent MCP association (no tools allowed unless ``tools_mode`` says otherwise)."""
+        if tools_mode not in MCP_TOOLS_MODES:
+            raise ValueError("Invalid MCP tools mode")
         association = AgentMCP(
             agent_id=agent_id,
             config_id=config_id,
-            description=description
+            description=description,
+            tools_mode=tools_mode,
+            allowed_tools=list(allowed_tools or []) if tools_mode == MCP_TOOLS_MODE_CUSTOM else None,
         )
         db.add(association)
         return association
@@ -457,7 +468,7 @@ class AgentRepository:
     def get_agent_associations_dict(db: Session, agent_id: int) -> Dict[str, List]:
         """Get agent's current associations as a dictionary"""
         if agent_id == 0:
-            return {'tool_ids': [], 'mcp_ids': [], 'skill_ids': [], 'middleware_ids': []}
+            return {'tool_ids': [], 'mcp_ids': [], 'mcp_associations': [], 'skill_ids': [], 'middleware_ids': []}
 
         # Get tool associations
         tool_assocs = AgentRepository.get_agent_tool_associations(db, agent_id)
@@ -480,4 +491,10 @@ class AgentRepository:
         )
         agent_middleware_ids = [assoc.middleware_id for assoc in middleware_assocs]
 
-        return {'tool_ids': agent_tool_ids, 'mcp_ids': agent_mcp_ids, 'skill_ids': agent_skill_ids, 'middleware_ids': agent_middleware_ids}
+        return {
+            'tool_ids': agent_tool_ids,
+            'mcp_ids': agent_mcp_ids,
+            'mcp_associations': mcp_assocs,
+            'skill_ids': agent_skill_ids,
+            'middleware_ids': agent_middleware_ids,
+        }
