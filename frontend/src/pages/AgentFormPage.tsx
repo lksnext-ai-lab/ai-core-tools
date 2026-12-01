@@ -2,12 +2,13 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Settings, FileText, Lightbulb, Zap, Search, Image, Terminal, FolderSearch,  Target, Plus, Tv, MessageSquare, Plug, Wrench, Store } from 'lucide-react';
-import { apiService, ApiError, type ScheduledTask } from '../services/api';
+import { apiService, ApiError, type AgentMcpToolPolicy, type ScheduledTask } from '../services/api';
 import { useApiMutation } from '../hooks/useApiMutation';
 import { errorMessage } from '../constants/messages';
 import { DEFAULT_AGENT_TEMPERATURE, DEFAULT_PROMPT_TEMPLATE } from '../constants/agentConstants';
 import Alert from '../components/ui/Alert';
 import AgentMiddlewaresCard, { type AgentMiddlewareOption } from '../components/forms/AgentMiddlewaresCard';
+import { AgentMcpToolPolicyEditor } from '../components/forms/AgentMcpToolPolicyEditor.tsx';
 import { Badge,ProviderBadge } from '../components/ui/Badge';
 import { TagInput } from '../components/ui/TagInput';
 import { Tabs } from '../components/ui/Tabs';
@@ -118,6 +119,7 @@ interface AgentFormData {
   temperature: number;
   tool_ids: number[];
   mcp_config_ids: number[];
+  mcp_tool_policies: AgentMcpToolPolicy[];
   skill_ids: number[];
   exposed_chat_filters: string[];
   middleware_ids: number[];
@@ -332,6 +334,7 @@ function AgentFormPage() {
     temperature: DEFAULT_AGENT_TEMPERATURE,
     tool_ids: [],
     mcp_config_ids: [],
+    mcp_tool_policies: [],
     skill_ids: [],
     exposed_chat_filters: [],
     middleware_ids: [],
@@ -460,6 +463,7 @@ function AgentFormPage() {
         temperature: response.temperature ?? DEFAULT_AGENT_TEMPERATURE,
         tool_ids: response.tool_ids || [],
         mcp_config_ids: response.mcp_config_ids || [],
+        mcp_tool_policies: response.mcp_tool_policies ?? [],
         skill_ids: response.skill_ids || [],
         exposed_chat_filters: response.exposed_chat_filters || [],
         middleware_ids: response.middleware_ids || [],
@@ -555,12 +559,17 @@ function AgentFormPage() {
   };
 
   const handleMCPToggle = (configId: number) => {
-    setFormData(prev => ({
-      ...prev,
-      mcp_config_ids: prev.mcp_config_ids.includes(configId)
-        ? prev.mcp_config_ids.filter(id => id !== configId)
-        : [...prev.mcp_config_ids, configId]
-    }));
+    setFormData(prev => {
+      const linked = prev.mcp_config_ids.includes(configId);
+      const otherPolicies = prev.mcp_tool_policies.filter(policy => policy.config_id !== configId);
+      return {
+        ...prev,
+        mcp_config_ids: linked
+          ? prev.mcp_config_ids.filter(id => id !== configId)
+          : [...prev.mcp_config_ids, configId],
+        mcp_tool_policies: linked ? otherPolicies : [...otherPolicies, { config_id: configId, mode: 'none', tools: [] }],
+      };
+    });
   };
 
   const handleSkillToggle = (skillId: number) => {
@@ -569,6 +578,13 @@ function AgentFormPage() {
       skill_ids: prev.skill_ids.includes(skillId)
         ? prev.skill_ids.filter(id => id !== skillId)
         : [...prev.skill_ids, skillId]
+    }));
+  };
+
+  const handleMcpPolicyChange = (policy: AgentMcpToolPolicy) => {
+    setFormData(prev => ({
+      ...prev,
+      mcp_tool_policies: [...prev.mcp_tool_policies.filter(item => item.config_id !== policy.config_id), policy],
     }));
   };
 
@@ -739,6 +755,7 @@ function AgentFormPage() {
       temperature: formData.temperature,
       tool_ids: formData.tool_ids,
       mcp_config_ids: formData.mcp_config_ids,
+      mcp_tool_policies: formData.mcp_tool_policies.filter(policy => formData.mcp_config_ids.includes(policy.config_id)),
       skill_ids: formData.skill_ids,
       exposed_chat_filters: formData.exposed_chat_filters,
       middleware_ids: formData.middleware_ids,
@@ -1581,10 +1598,22 @@ function AgentFormPage() {
                             key={mcp.config_id}
                             variant="selectable-check"
                             selected={formData.mcp_config_ids.includes(mcp.config_id)}
-                            ariaLabel={`Toggle ${mcp.name}`}
+                            ariaLabel={t('agentFormPage.capabilities.toggle', { item: mcp.name })}
                             checkboxLabel={mcp.name}
                             onClick={() => handleMCPToggle(mcp.config_id)}
                             className="w-full"
+                          />
+                        ))}
+                      </div>
+                      <div className="mt-4 space-y-4">
+                        {agent.mcp_configs.filter(mcp => formData.mcp_config_ids.includes(mcp.config_id)).map(mcp => (
+                          <AgentMcpToolPolicyEditor
+                            key={mcp.config_id}
+                            appId={Number(appId)}
+                            configId={mcp.config_id}
+                            name={mcp.name}
+                            policy={formData.mcp_tool_policies.find(policy => policy.config_id === mcp.config_id)}
+                            onChange={handleMcpPolicyChange}
                           />
                         ))}
                       </div>

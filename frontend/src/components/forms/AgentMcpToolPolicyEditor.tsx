@@ -1,0 +1,147 @@
+import { useId, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { apiService, type AgentMcpToolPolicy, type McpToolCatalog, type McpToolRef } from '../../services/api';
+import Alert from '../ui/Alert';
+import ButtonApp from '../ui/ButtonApp';
+import { FormCheckbox, FormSelect } from '../ui/FormField';
+
+const modes = ['all', 'none', 'custom'] as const;
+const toolKey = ({ server, tool }: McpToolRef) => JSON.stringify([server, tool]);
+
+type CatalogState =
+  | { readonly status: 'idle' | 'loading' | 'failed' }
+  | { readonly status: 'loaded'; readonly catalog: McpToolCatalog };
+
+export interface AgentMcpToolPolicyEditorProps {
+  readonly appId: number;
+  readonly configId: number;
+  readonly name: string;
+  readonly policy?: AgentMcpToolPolicy;
+  readonly onChange: (policy: AgentMcpToolPolicy) => void;
+}
+
+export function AgentMcpToolPolicyEditor({ appId, configId, name, policy, onChange }: AgentMcpToolPolicyEditorProps) {
+  const { t } = useTranslation('common', { keyPrefix: 'agentFormPage.advanced.mcpPolicy' });
+  const id = useId();
+  const mode = policy?.mode ?? 'none';
+
+  return (
+    <div className="min-w-0 space-y-3 border-t border-line pt-4 dark:border-line-dark">
+      <FormSelect
+        id={id}
+        label={t('label', { name })}
+        value={mode}
+        options={modes.map(value => ({ value, label: t(value) }))}
+        onChange={event => {
+          const nextMode = modes.find(option => option === event.target.value);
+          if (nextMode && nextMode !== mode) onChange({ config_id: configId, mode: nextMode, tools: [] });
+        }}
+      />
+      {mode === 'custom' && (
+        <McpCustomTools
+          key={`${appId}:${configId}`}
+          appId={appId}
+          configId={configId}
+          tools={policy?.tools ?? []}
+          onChange={tools => onChange({ config_id: configId, mode: 'custom', tools })}
+        />
+      )}
+    </div>
+  );
+}
+
+interface McpCustomToolsProps {
+  readonly appId: number;
+  readonly configId: number;
+  readonly tools: readonly McpToolRef[];
+  readonly onChange: (tools: readonly McpToolRef[]) => void;
+}
+
+function McpCustomTools({ appId, configId, tools, onChange }: McpCustomToolsProps) {
+  const { t } = useTranslation('common', { keyPrefix: 'agentFormPage.advanced.mcpPolicy' });
+  const id = useId();
+  const [state, setState] = useState<CatalogState>({ status: 'idle' });
+  const catalog = state.status === 'loaded' ? state.catalog : undefined;
+  const selected = new Set(tools.map(toolKey));
+  const servers = catalog?.servers.map(server => ({
+    ...server,
+    refs: server.status === 'complete'
+      ? server.tools.map(tool => ({ server: server.server, tool: tool.name }))
+      : [],
+  })) ?? [];
+  const visible = new Set(servers.flatMap(server => server.refs.map(toolKey)));
+  const unlisted = tools.filter(tool => !visible.has(toolKey(tool)));
+  const status = catalog?.status ?? state.status;
+  const canRetry = status === 'failed' || status === 'partial' || status === 'unpublished';
+  let action: 'load' | 'retry' | 'reload' = 'reload';
+  if (state.status === 'idle') action = 'load';
+  if (canRetry) action = 'retry';
+
+  async function handleLoadCatalog() {
+    setState({ status: 'loading' });
+    try {
+      const catalog = await apiService.getMCPToolsCatalog(appId, configId);
+      setState({ status: 'loaded', catalog });
+    } catch {
+      setState({ status: 'failed' });
+    }
+  }
+
+  function handleToolChange(tool: McpToolRef, checked: boolean) {
+    onChange(checked ? [...tools, tool] : tools.filter(item => toolKey(item) !== toolKey(tool)));
+  }
+
+  return (
+    <div className="space-y-3">
+      <ButtonApp
+        label={t(action)}
+        variant="secondary"
+        size="small"
+        icon={<RefreshCw size={14} aria-hidden="true" />}
+        loading={state.status === 'loading'}
+        onClick={() => void handleLoadCatalog()}
+      />
+      {status === 'loading' && <Alert type="info" message={t('loading')} />}
+      {status === 'empty' && <Alert type="info" message={t('empty')} />}
+      {status === 'failed' && <Alert type="error" message={t('failed')} />}
+      {status === 'partial' && <Alert type="warning" polite message={t('partial')} />}
+      {status === 'unpublished' && <Alert type="warning" polite message={t('unpublished')} />}
+      {servers.map((server, serverIndex) => (
+        <fieldset key={server.server} className="min-w-0 space-y-1">
+          <legend className="break-all text-sm font-medium text-fg dark:text-fg-dark">{server.server}</legend>
+          {server.refs.map((tool, toolIndex) => (
+            <FormCheckbox
+              key={toolKey(tool)}
+              id={`${id}-${serverIndex}-${toolIndex}`}
+              className="break-all"
+              label={tool.tool}
+              checked={selected.has(toolKey(tool))}
+              onChange={event => handleToolChange(tool, event.target.checked)}
+            />
+          ))}
+          {server.status !== 'complete' && (
+            <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
+              {t(`server.${server.status}`)}
+            </p>
+          )}
+        </fieldset>
+      ))}
+      {unlisted.length > 0 && (
+        <fieldset className="min-w-0 space-y-1">
+          <legend className="text-sm font-medium text-fg dark:text-fg-dark">{t('unlisted')}</legend>
+          {unlisted.map((tool, index) => (
+            <FormCheckbox
+              key={toolKey(tool)}
+              id={`${id}-unlisted-${index}`}
+              className="break-all"
+              label={t('toolReference', { server: tool.server, tool: tool.tool })}
+              checked
+              onChange={event => handleToolChange(tool, event.target.checked)}
+            />
+          ))}
+        </fieldset>
+      )}
+    </div>
+  );
+}

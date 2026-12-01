@@ -151,6 +151,29 @@ export interface AgentRagFixedFilter {
   _key?: string;
 }
 
+export interface McpToolRef {
+  readonly server: string;
+  readonly tool: string;
+}
+
+export interface AgentMcpToolPolicy {
+  readonly config_id: number;
+  readonly mode: 'all' | 'none' | 'custom';
+  readonly tools: readonly McpToolRef[];
+}
+
+export interface McpToolCatalog {
+  readonly config_id: number;
+  readonly status: 'complete' | 'empty' | 'partial' | 'failed' | 'unpublished';
+  readonly servers: readonly {
+    readonly server: string;
+    readonly source: 'live' | 'published';
+    readonly status: 'complete' | 'empty' | 'failed' | 'unpublished';
+    readonly tools: readonly { readonly name: string; readonly description: string }[];
+  }[];
+  readonly published_at?: string | null;
+}
+
 export interface Agent {
   lifecycle_warnings?: ServiceLifecycleWarning[];
   agent_id: number;
@@ -175,6 +198,7 @@ export interface Agent {
   temperature: number;
   tool_ids?: number[];
   mcp_config_ids?: number[];
+  mcp_tool_policies?: AgentMcpToolPolicy[];
   skill_ids?: number[];
   exposed_chat_filters?: string[];
   middleware_ids?: number[];
@@ -1581,6 +1605,10 @@ class ApiService {
 
   async getMCPConfig(appId: number, configId: number): Promise<MCPConfig> {
     return this.request(`/internal/apps/${appId}/mcp-configs/${configId}`);
+  }
+
+  async getMCPToolsCatalog(appId: number, configId: number): Promise<McpToolCatalog> {
+    return this.request(`/internal/apps/${appId}/mcp-configs/${configId}/tools-catalog`);
   }
 
   async createMCPConfig(appId: number, data: any): Promise<MCPConfig> {
