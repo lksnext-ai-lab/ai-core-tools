@@ -281,7 +281,7 @@ class TestRawLookupAllowList:
     """New `AgentRepository.get_by_id(` call sites must be a conscious decision (raw lookup includes internal)."""
 
     ALLOWED = {
-        "services/agent_service.py": 4,  # update_agent_tools/mcps/skills (each guarded) + delete_agent (cascade)
+        "services/agent_service.py": 5,  # update_agent_tools/mcps/skills (each guarded) + delete_agent (cascade) + System One type-change check (after _ensure_not_internal)
         "repositories/agent_repository.py": 1,  # delete_by_id (cascade deletion)
     }
 
