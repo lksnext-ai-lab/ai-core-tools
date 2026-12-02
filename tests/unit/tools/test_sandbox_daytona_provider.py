@@ -207,6 +207,64 @@ class TestDaytonaRunCode:
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.strip() == str(tmp_path / "workspace")
 
+    def test_python_sees_user_site_packages_installed_after_the_interpreter_started(
+        self, provider_and_sandbox, tmp_path
+    ):
+        """Regression: skill bootstraps `pip install --user` into ~/.local AFTER Daytona's stateful interpreter
+        started, so python_repl raised ModuleNotFoundError (e.g. `docx`) while bash could import it."""
+        provider, _, sandbox = provider_and_sandbox
+        handle = provider.create_sandbox(str(tmp_path))
+        sandbox.code_interpreter.run_code.return_value = SimpleNamespace(result="ok", exit_code=0)
+
+        provider.run_code(handle, "import mattin_fake_pkg", language="python")
+
+        sent_code = sandbox.code_interpreter.run_code.call_args.args[0]
+        preamble = sent_code.rsplit("import mattin_fake_pkg", 1)[0]
+        # The interpreter is already running; only then does the "bootstrap" create the user site dir.
+        bootstrap = (
+            "import os, site\n"
+            "d = site.getusersitepackages()\n"
+            "os.makedirs(d, exist_ok=True)\n"
+            "open(os.path.join(d, 'mattin_fake_pkg.py'), 'w').write('VALUE = 42')\n"
+        )
+        script = "\n".join([bootstrap, preamble, preamble, "import mattin_fake_pkg; print(mattin_fake_pkg.VALUE)"])
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUSERBASE", "PYTHONNOUSERSITE")}
+        proc = subprocess.run(
+            ["python3", "-c", script],
+            capture_output=True,
+            text=True,
+            cwd=str(tmp_path),
+            env={**env, "HOME": str(tmp_path)},
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.strip() == "42"
+
+    def test_deleted_sandbox_raises_expired_so_the_tool_layer_recreates_it(self, provider_and_sandbox, tmp_path):
+        """Regression: a reaped sandbox made run_code return an error string, so the tools never recovered and the
+        model retried against the dead sandbox until the agent's step limit."""
+        provider, _, sandbox = provider_and_sandbox
+        handle = provider.create_sandbox(str(tmp_path))
+
+        class DaytonaNotFoundError(Exception):
+            pass
+
+        sandbox.set_autostop_interval.side_effect = DaytonaNotFoundError(
+            "Failed to set auto-stop interval: Sandbox with ID or name daytona-sbx not found"
+        )
+
+        with pytest.raises(SandboxExpiredError):
+            provider.run_code(handle, "print('x')", language="python")
+        sandbox.code_interpreter.run_code.assert_not_called()
+
+    def test_other_execution_failures_still_return_an_error_string(self, provider_and_sandbox, tmp_path):
+        provider, _, sandbox = provider_and_sandbox
+        handle = provider.create_sandbox(str(tmp_path))
+        sandbox.code_interpreter.run_code.side_effect = RuntimeError("boom")
+
+        result = provider.run_code(handle, "print('x')", language="python")
+
+        assert result.startswith("[Error] Code execution failed: boom")
+
     def test_python_exception_is_reported_not_swallowed(self, provider_and_sandbox, tmp_path):
         """Daytona's ExecutionResult always carries an (empty) ``stderr`` next to ``error``; the
         error must still reach the agent (regression: every Python exception came back as '')."""
