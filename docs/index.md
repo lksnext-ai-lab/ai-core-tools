@@ -46,6 +46,8 @@
 
 ### Guides
 - [Deployment Guide](guides/deployment.md) — Docker, Docker Compose, and Kubernetes deployment
+- [Agent Configuration](guides/chat-bot/kb-agents.md) — Create and configure agents, including Advanced capabilities
+- [MCP Client and Agent Tool Selection](guides/chat-bot/kb-mcp.md) — Configure MCP connections and choose per-agent tools in Advanced
 - [Authentication Guide](guides/authentication.md) — OIDC (Entra ID) and LOCAL (admin-provisioned email+password) modes, cookie transport, provisioning workflow, and FAKE-mode migration
 - [App Export and Import](guides/app-export-import.md) — Export app configuration and import into a new workspace
 - [Agent Marketplace](guides/marketplace.md) — Publish agents to the platform-wide marketplace, manage profiles, ratings, and quotas

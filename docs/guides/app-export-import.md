@@ -27,7 +27,7 @@ This guide documents the internal API endpoints and the export file contents use
 - Silos
 - Repositories (structure only)
 - Domains (structure and URLs only)
-- Agents (configuration only, no conversations)
+- Agents (configuration only, no conversations; includes per-MCP-link tool policies)
 - App metadata (name, rate limit, LangSmith enabled)
 
 **Export excludes**:
@@ -160,6 +160,8 @@ api_keys_json={"GPT-4 Service":"sk-..."}
 - Export files use **name-based references** instead of database IDs.
 - All API keys are removed from exports. Supply them on import using `api_keys_json`.
 - MCP configs are sanitized to remove auth tokens.
+- Agent MCP links carry their **All**, **None** or **Custom** policy. Custom selections preserve the exact server-entry key and original MCP tool name; when an MCP Config is bundled, its link is remapped to the destination config. A connection that is not bundled must resolve to a compatible connection, not just one with a similar name. Missing or incompatible connections and server entries fail rather than broaden a restricted policy. If a current published catalog conclusively lists a server's tools, a custom reference missing from that list also fails. Import does not contact remote MCP servers.
+- Recognized legacy `1.0.0` exports without policy fields retain legacy import behavior. Policy-aware `1.1.0` exports require an explicit policy and connection identity; incomplete policy data is rejected. An explicit empty Custom list means no tools.
 - Vectors, file contents, and conversations are not exported.
 - AI and embedding services carry their `end_of_service_at` and `deprecation_notice` through export and import (see [Service End of Service](chat-bot/kb-ai-services.md#service-end-of-service)). Sandbox service export/import is not implemented yet (the endpoints return `501`), so sandbox lifecycle fields are not carried.
 

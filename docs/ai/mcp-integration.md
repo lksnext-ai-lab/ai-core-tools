@@ -134,7 +134,7 @@ def get_user_token_from_context(user_context: Dict) -> Optional[str]:
 
 ### MCP Config Model
 
-Legacy model for MCP configuration (being deprecated in favor of MCPServer):
+`MCPConfig` stores a saved client-side connection that an agent can use to call external MCP tools. It is distinct from `MCPServer`, which publishes Mattin AI agents as tools for external clients.
 
 ```python
 class MCPConfig(Base):
@@ -143,8 +143,8 @@ class MCPConfig(Base):
     config_id = Column(Integer, primary_key=True)
     app_id = Column(Integer, ForeignKey('App.app_id'))
     name = Column(String(255))
-    protocol_version = Column(String(45))
-    config_data = Column(JSON)  # Connection configuration
+    config = Column(JSON)       # One or more server entries and their connection settings
+    ssl_verify = Column(Boolean, default=True)
 ```
 
 ### Per-App MCP Settings
@@ -294,12 +294,22 @@ class AgentMCP(Base):
     description = Column(Text)  # What this MCP is used for
 ```
 
-**Multi-server support**: An agent can be associated with multiple MCP servers, gaining access to all their tools.
+**Multi-server support**: An agent can be associated with multiple MCP Configs. Each config can contain multiple server entries; per-agent tool policy is stored on each `AgentMCP` association.
 
 **Example**: An agent connected to both GitHub MCP and Filesystem MCP can:
 - Create GitHub issues
 - Read local files
-- All in the same conversation
+- Allow all, none, or selected tools independently for each link
+
+### Per-agent tool policy and catalog
+
+Each `AgentMCP` association stores a policy for one agent-to-`MCPConfig` link. Permission identity is the MCPConfig, the server key within its saved connection JSON, and the original MCP tool name. The policy modes are **All**, **None**, and **Custom**; Custom is an exact list, so selecting all currently visible tools does not include future tools. Existing associations default to All for migration compatibility; new links default to None. Updates omitting policy fields preserve policies on retained links.
+
+Runtime filters tools before registration and checks authorization again immediately before invocation. Unknown or malformed policies fail closed, and None does not open a client for that link. Discovery failures do not broaden policy or affect healthy server results. A custom reference that disappears remains unlisted in the editor and is not registered unless its exact identity is available again.
+
+Catalog reads use the saved, App-scoped MCPConfig. Editors can discover supported HTTP/SSE connections live; `stdio` and other transports that are unsafe to start from the editor use administrator-published snapshots, which only Administrators can refresh. Empty, failed, partial and unpublished states remain distinct, and catalog activity does not modify the agent's selection. Reusable profiles are not implemented; they are planned for delivery 2 as an editor convenience, not an administrative cap.
+
+See [Choosing tools for an agent](../guides/chat-bot/kb-mcp.md#choosing-tools-for-an-agent) for the Advanced workflow and security limitations.
 
 ## Available MCP Servers
 

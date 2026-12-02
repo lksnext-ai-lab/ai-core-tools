@@ -65,6 +65,12 @@ class Agent(Base):
 - `tool_associations`: AgentTool (self-referential, agents as tools)
 - `marketplace_profile`: `AgentMarketplaceProfile` (1:1, optional) — marketplace catalog metadata
 
+### MCP tool policies
+
+An agent's MCP permissions belong to each `AgentMCP` link to an `MCPConfig`. The link can allow **All**, **None**, or an exact **Custom** set keyed by the server entry in that saved connection and the original MCP tool name. The runtime filters tools before registering them with LangGraph and checks the same identity and policy again immediately before invocation. This applies to regular agents and agents used as tools; aliases shown to the model are not permission identities.
+
+Existing links migrated to the policy fields default to All for compatibility. A newly added link defaults to None. Updates from clients that omit policy fields preserve policies on links they retain. See the [MCP guide](../guides/chat-bot/kb-mcp.md#choosing-tools-for-an-agent) for Advanced selection, catalog transport and role behavior, and limitations.
+
 ### Creating an Agent
 
 Via Internal API:
