@@ -66,10 +66,20 @@ def test_chat_lease_is_taken_at_materialisation_and_the_sandbox_is_never_idle_mi
     assert svc._own_idle_sessions((1, 7), set()) == []
 
 
-def test_agents_take_no_lease(svc):
+def test_agents_also_hold_the_lease_so_a_slow_model_cannot_get_the_sandbox_reaped_mid_turn(svc):
+    """Regression: a sandbox created mid-turn (e.g. by load_skill) was reaped while a slow local model thought for
+    longer than SANDBOX_IDLE_TIMEOUT_S between two tool calls of an agent turn."""
     h = lazy(Prov(), chat=False)
     h.get()
-    assert svc._sessions["conv_1_5"].active_uses == 0
+    entry = svc._sessions["conv_1_5"]
+    assert entry.active_uses == 1
+    entry.last_used -= 10_000
+    svc._reap_stale()
+    assert "conv_1_5" in svc._sessions
+
+    ex = AgentExecutionService.__new__(AgentExecutionService)
+    ex._release_turn_lease(ctx_for(h))
+    assert entry.active_uses == 0
 
 
 def test_the_lease_is_released_exactly_once_and_the_reaper_can_then_collect_it(svc):
