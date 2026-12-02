@@ -8,6 +8,7 @@ import CredentialsStep, { type CredentialsState } from './steps/CredentialsStep'
 import ModelSelectionStep from './steps/ModelSelectionStep';
 import ConfirmStep from './steps/ConfirmStep';
 import { getProviderDescriptor } from './providers';
+import { getEffectiveModelId } from './effectiveModel';
 import ServiceLifecycleInputs from '../ServiceLifecycleInputs';
 import { isoFromDateInput } from '../../../utils/serviceLifecycle';
 import { getServiceApiClient } from '../serviceApi';
@@ -130,6 +131,18 @@ function ServiceWizard({
   }, [isOpen, mode, initialService]);
 
   const descriptor = getProviderDescriptor(provider);
+  const effectiveModelId = getEffectiveModelId(selectedModel, manualModelName);
+
+  // Picking a listed model and typing an id are exclusive, so a stale value
+  // from the other input can never be saved.
+  const handleSelectModel = (model: ProviderModelInfo) => {
+    setSelectedModel(model);
+    setManualModelName('');
+  };
+  const handleManualModelNameChange = (value: string) => {
+    setManualModelName(value);
+    setSelectedModel(null);
+  };
 
   // Sandbox services have no "model" concept — the Model step is skipped
   // entirely (see `steps` below), so a model name never drives the name.
@@ -151,13 +164,11 @@ function ServiceWizard({
     if (kind === 'sandbox') {
       return ensureUnique(descriptor?.label || provider, existingNames);
     }
-    const modelPart = descriptor?.supportsModelListing
-      ? selectedModel?.display_name || selectedModel?.id || ''
-      : manualModelName;
+    const modelPart = selectedModel?.display_name || effectiveModelId;
     if (!modelPart) return '';
     const base = `${descriptor?.label || provider} - ${modelPart}`;
     return ensureUnique(base, existingNames);
-  }, [provider, kind, descriptor, selectedModel, manualModelName, existingNames]);
+  }, [provider, kind, descriptor, selectedModel, effectiveModelId, existingNames]);
   const serviceName = serviceNameOverride ?? autoName;
 
   const stepDisabled = useMemo(() => {
@@ -167,14 +178,13 @@ function ServiceWizard({
       case 'credentials':
         return isCredentialsStepDisabled(descriptor, credentials);
       case 'model':
-        if (!descriptor?.supportsModelListing) return !manualModelName.trim();
-        return !selectedModel;
+        return !effectiveModelId;
       case 'confirm':
         return !serviceName.trim();
       default:
         return false;
     }
-  }, [steps, currentStep, provider, descriptor, credentials, selectedModel, manualModelName, serviceName]);
+  }, [steps, currentStep, provider, descriptor, credentials, effectiveModelId, serviceName]);
 
   const handleNext = async () => {
     const stepId = steps[currentStep].id;
@@ -219,13 +229,10 @@ function ServiceWizard({
       };
       return sandboxPayload;
     }
-    const modelName = descriptor?.supportsModelListing
-      ? selectedModel?.id || ''
-      : manualModelName.trim();
     return {
-      name: serviceName.trim() || `${provider} - ${modelName}`,
+      name: serviceName.trim() || `${provider} - ${effectiveModelId}`,
       provider,
-      model_name: modelName,
+      model_name: effectiveModelId,
       api_key: credentials.api_key,
       base_url: credentials.base_url,
       api_version: credentials.api_version || undefined,
@@ -349,9 +356,9 @@ function ServiceWizard({
                 provider={provider}
                 credentials={credentials}
                 selected={selectedModel}
-                onSelect={setSelectedModel}
+                onSelect={handleSelectModel}
                 manualModelName={manualModelName}
-                onManualModelNameChange={setManualModelName}
+                onManualModelNameChange={handleManualModelNameChange}
               />
             )}
             {steps[currentStep].id === 'confirm' && (
