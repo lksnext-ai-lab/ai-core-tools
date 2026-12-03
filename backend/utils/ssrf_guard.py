@@ -44,7 +44,7 @@ import ipaddress
 import socket
 import ssl
 import urllib.parse
-from typing import Iterable, Literal
+from typing import Iterable, Literal, Mapping
 
 import httpcore
 import httpx
@@ -140,6 +140,13 @@ class FetchInvalidURLError(FetchError):
     """
 
 
+class FetchInvalidHeaderError(FetchError):
+    """Raised when a caller-supplied request header is malformed (CR/LF/NUL, non-latin-1).
+
+    The message never contains the header value, which may be a credential.
+    """
+
+
 @dataclasses.dataclass(frozen=True)
 class FetchedFile:
     """Result of a guarded fetch."""
@@ -199,6 +206,137 @@ def is_blocked_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
     )
 
 
+# Ranges that sit inside otherwise-permittable private/CGNAT space but must never
+# be reachable, even when a policy allowlists the surrounding range: "this
+# network" (0.0.0.0/8), IETF protocol assignments (192.0.0.0/24), the Alibaba
+# metadata address, and the AWS IPv6 metadata range.
+_HARD_BLOCKED_NETWORKS = (
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("192.0.0.0/24"),
+    ipaddress.ip_network("100.100.100.200/32"),
+    ipaddress.ip_network("fd00:ec2::/64"),
+)
+# IPv6 transition forms beyond ``_EXTRA_BLOCKED_V6_NETWORKS``: 6to4 and IPv4-mapped.
+# Hard-blocking deliberately does NOT unwrap IPv4-mapped/6to4/Teredo addresses
+# (unlike ``is_blocked_ip``): the whole form is refused, so an allowlisted
+# private IPv4 address cannot be reached through its embedded IPv6 encoding.
+_HARD_BLOCKED_V6_NETWORKS = _EXTRA_BLOCKED_V6_NETWORKS + (
+    ipaddress.ip_network("2002::/16"),
+    ipaddress.ip_network("::ffff:0:0/96"),
+)
+
+# Request headers a caller may never set: they control routing/framing/hop-by-hop
+# behaviour. ``proxy-*`` is matched by prefix.
+_FORBIDDEN_REQUEST_HEADERS = frozenset(
+    {"host", "content-length", "transfer-encoding", "connection", "te", "upgrade", "trailer", "accept-encoding"}
+)
+
+
+def _normalize_host(hostname: str | None) -> str:
+    return (hostname or "").strip().lower().rstrip(".")
+
+
+def is_forbidden_request_header(name: str) -> bool:
+    """Return True if *name* must not be set by callers (host, framing, hop-by-hop, ``proxy-*``)."""
+    lowered = name.strip().lower()
+    return lowered in _FORBIDDEN_REQUEST_HEADERS or lowered.startswith("proxy-")
+
+
+def is_hard_blocked_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True for addresses no policy allowlist may ever permit.
+
+    Loopback, link-local (incl. 169.254.169.254), multicast, unspecified,
+    reserved, ``0.0.0.0/8``, ``192.0.0.0/24``, the cloud-metadata ranges, and
+    every IPv6 transition form (NAT64, Teredo, 6to4, IPv4-mapped,
+    IPv4-compatible, site-local). An unparseable value is treated as hard-blocked.
+
+    This set only overrides a policy's allowlist. It does not itself block
+    anything under the default policy, which follows :func:`is_blocked_ip`
+    (e.g. 192.0.0.9/10, which the stdlib deems global, stay as ``is_blocked_ip``
+    decides).
+    """
+    if isinstance(ip, str):
+        try:
+            ip = ipaddress.ip_address(ip)
+        except ValueError:
+            return True
+    if any(ip in network for network in _HARD_BLOCKED_NETWORKS):
+        return True
+    if ip.version == 6 and any(ip in network for network in _HARD_BLOCKED_V6_NETWORKS):
+        return True
+    return ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved
+
+
+@dataclasses.dataclass(frozen=True)
+class SsrfPolicy:
+    """A parameterized SSRF policy. ``SsrfPolicy()`` reproduces the historical behaviour.
+
+    Attributes:
+        allowed_private_hosts: Hostnames (exact, case-insensitive, no wildcards)
+            that may resolve to non-hard-blocked private addresses.
+        allowed_private_networks: Networks whose non-hard-blocked addresses are permitted.
+        allowed_schemes: URL schemes accepted by :meth:`check_url`.
+        plain_http_only_for_allowlisted: When True, ``http`` is accepted only for
+            an allowlisted hostname or an IP literal inside a listed network.
+    """
+
+    allowed_private_hosts: frozenset[str] = frozenset()
+    allowed_private_networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+    allowed_schemes: tuple[str, ...] = _ALLOWED_SCHEMES
+    plain_http_only_for_allowlisted: bool = False
+
+    def __post_init__(self) -> None:
+        for field_name in ("allowed_private_hosts", "allowed_private_networks", "allowed_schemes"):
+            if isinstance(getattr(self, field_name), str):
+                raise TypeError(f"{field_name} must be an iterable, not a bare string")
+        hosts = frozenset(h for h in (_normalize_host(h) for h in self.allowed_private_hosts) if h)
+        object.__setattr__(self, "allowed_private_hosts", hosts)
+        networks = tuple(ipaddress.ip_network(n) for n in self.allowed_private_networks)
+        object.__setattr__(self, "allowed_private_networks", networks)
+        object.__setattr__(self, "allowed_schemes", tuple(self.allowed_schemes))
+
+    def _host_allowed(self, hostname: str | None) -> bool:
+        return _normalize_host(hostname) in self.allowed_private_hosts
+
+    def _in_allowed_networks(self, ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        return any(ip in network for network in self.allowed_private_networks)
+
+    def permits_ip(self, ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address, hostname: str | None) -> bool:
+        """Return True if connecting to *ip* (resolved from *hostname*) is permitted."""
+        if not is_blocked_ip(ip):
+            return True
+        if is_hard_blocked_ip(ip):
+            return False
+        if self._host_allowed(hostname):
+            return True
+        if isinstance(ip, str):
+            ip = ipaddress.ip_address(ip)  # Parseable: is_blocked_ip/is_hard_blocked_ip passed above.
+        return self._in_allowed_networks(ip)
+
+    def check_url(self, url: str) -> SsrfResult | None:
+        """Scheme/host/port check (no DNS) under this policy."""
+        result = check_scheme_and_host(url, self.allowed_schemes)
+        if result is not None:
+            return result
+        if self.plain_http_only_for_allowlisted:
+            parsed = urllib.parse.urlparse(url)
+            if parsed.scheme == "http" and not self._http_allowed(parsed.hostname):
+                return SsrfResult("scheme", "Plain http is only allowed for allowlisted hosts")
+        return None
+
+    def _http_allowed(self, hostname: str | None) -> bool:
+        normalized = _normalize_host(hostname)
+        try:
+            ip = ipaddress.ip_address(normalized)
+        except ValueError:
+            return normalized in self.allowed_private_hosts
+        # IP literal: never a hard-blocked one, otherwise listed as a host or inside a listed network.
+        return not is_hard_blocked_ip(ip) and (self._host_allowed(normalized) or self._in_allowed_networks(ip))
+
+
+DEFAULT_POLICY = SsrfPolicy()
+
+
 def resolve_host(host: str) -> list[str]:
     """Resolve *host* to its IP literals via ``socket.getaddrinfo``.
 
@@ -254,20 +392,40 @@ def check_scheme_and_host(
     return None
 
 
+def _classify_resolved(
+    hostname: str,
+    ips: list[str],
+    policy: SsrfPolicy,
+    *,
+    allow_unresolvable: bool,
+) -> SsrfResult | None:
+    """Pure post-resolution check shared by :func:`validate_url` and :func:`validate_url_async`."""
+    if not ips:
+        return None if allow_unresolvable else SsrfResult("unresolvable", "Could not resolve host")
+    for ip_str in ips:
+        if not policy.permits_ip(ip_str, hostname):
+            return SsrfResult("blocked", f"Refusing to reach disallowed host: {hostname}")
+    return None
+
+
 def validate_url(
     url: str,
     *,
-    allowed_schemes: Iterable[str] = _ALLOWED_SCHEMES,
+    allowed_schemes: Iterable[str] | None = None,
     allow_unresolvable: bool = False,
+    policy: SsrfPolicy = DEFAULT_POLICY,
 ) -> SsrfResult | None:
     """Validate a candidate URL's scheme and resolved host.
 
     Args:
         url: The URL to validate before it is fetched.
-        allowed_schemes: Schemes that may be used. Defaults to http/https.
+        allowed_schemes: Schemes that may be used. Defaults to the policy's
+            schemes (http/https for the default policy). When given explicitly,
+            only the scheme/host/port check is applied with these schemes.
         allow_unresolvable: If True, a DNS resolution failure is not an error
             (used by callers where an unresolvable host is not itself an SSRF
             signal, since the real request will fail naturally afterwards).
+        policy: The SSRF policy deciding which resolved addresses are permitted.
 
     Returns:
         A :class:`SsrfResult` if the URL must be rejected, otherwise ``None``.
@@ -275,30 +433,49 @@ def validate_url(
     Note:
         This performs a blocking DNS resolution (``socket.getaddrinfo``). It is
         meant for callers validating a URL on their own time budget (e.g. a
-        synchronous tool), not for use inside an async deadline — ``fetch_bytes``
-        resolves asynchronously, inside the pinned backend, instead of calling
-        this function per hop.
+        synchronous tool), not for use inside an async deadline — see
+        :func:`validate_url_async`.
     """
-    scheme_result = check_scheme_and_host(url, allowed_schemes)
+    if allowed_schemes is None:
+        scheme_result = policy.check_url(url)
+    else:
+        scheme_result = check_scheme_and_host(url, allowed_schemes)
     if scheme_result is not None:
         return scheme_result
 
-    parsed = urllib.parse.urlparse(url)
+    hostname = urllib.parse.urlparse(url).hostname
     try:
-        resolved_ips = resolve_host(parsed.hostname)
+        resolved_ips = resolve_host(hostname)
     except socket.gaierror as exc:
         if allow_unresolvable:
             return None
         return SsrfResult("unresolvable", f"Could not resolve host: {exc}")
-    if not resolved_ips:
-        if allow_unresolvable:
-            return None
-        return SsrfResult("unresolvable", "Could not resolve host")
+    return _classify_resolved(hostname, resolved_ips, policy, allow_unresolvable=allow_unresolvable)
 
-    for ip_str in resolved_ips:
-        if is_blocked_ip(ip_str):
-            return SsrfResult("blocked", f"Refusing to reach disallowed host: {parsed.hostname}")
-    return None
+
+async def validate_url_async(
+    url: str,
+    *,
+    policy: SsrfPolicy = DEFAULT_POLICY,
+    timeout_s: float = _MAX_CONNECT_TIMEOUT_S,
+) -> SsrfResult | None:
+    """Async variant of :func:`validate_url` under *policy*; DNS never blocks the loop.
+
+    DNS resolution is bounded by *timeout_s*; on expiry an ``unresolvable``
+    result is returned.
+    """
+    result = policy.check_url(url)
+    if result is not None:
+        return result
+    hostname = urllib.parse.urlparse(url).hostname
+    try:
+        async with asyncio.timeout(timeout_s):
+            resolved_ips = await resolve_host_async(hostname)
+    except TimeoutError:
+        return SsrfResult("unresolvable", "DNS resolution timed out")
+    except (socket.gaierror, UnicodeError) as exc:
+        return SsrfResult("unresolvable", f"Could not resolve host: {exc}")
+    return _classify_resolved(hostname, resolved_ips, policy, allow_unresolvable=False)
 
 
 def endpoint_is_disallowed(endpoint: str | None, *, allow_unresolvable: bool) -> bool:
@@ -363,7 +540,8 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
     independently of which backend performed the TCP connect.
     """
 
-    def __init__(self, *, connect_timeout_s: float = _MAX_CONNECT_TIMEOUT_S) -> None:
+    def __init__(self, *, connect_timeout_s: float = _MAX_CONNECT_TIMEOUT_S, policy: SsrfPolicy = DEFAULT_POLICY) -> None:
+        self._policy = policy
         self._inner = httpcore.AnyIOBackend()
         # Bounds each individual IP's connect attempt so a single blackholed
         # candidate (one that neither refuses nor completes) can't by itself
@@ -378,15 +556,19 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options=None,
     ) -> httpcore.AsyncNetworkStream:
+        dns_timeout_s = self._connect_timeout_s if timeout is None else timeout
         try:
-            resolved_ips = await resolve_host_async(host)
+            async with asyncio.timeout(dns_timeout_s):
+                resolved_ips = await resolve_host_async(host)
+        except TimeoutError as exc:
+            raise httpcore.ConnectTimeout(f"DNS resolution timed out for host: {host}") from exc
         except socket.gaierror as exc:
             raise FetchUnresolvableError(f"Could not resolve host: {host}") from exc
         if not resolved_ips:
             raise FetchUnresolvableError(f"Could not resolve host: {host}")
 
         for ip_str in resolved_ips:
-            if is_blocked_ip(ip_str):
+            if not self._policy.permits_ip(ip_str, host):
                 raise SsrfBlockedError(f"Refusing to connect to disallowed address for host: {host}")
 
         # De-dup, preserving resolver order, then try IPv4 literals before IPv6.
@@ -423,7 +605,9 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
-def pinned_async_transport(*, connect_timeout_s: float = _MAX_CONNECT_TIMEOUT_S) -> httpx.AsyncHTTPTransport:
+def pinned_async_transport(
+    *, connect_timeout_s: float = _MAX_CONNECT_TIMEOUT_S, policy: SsrfPolicy = DEFAULT_POLICY
+) -> httpx.AsyncHTTPTransport:
     """An ``httpx`` transport whose connections go through :class:`_PinnedBackend`.
 
     For callers that need ``httpx`` (streamed request bodies, its exception
@@ -438,7 +622,7 @@ def pinned_async_transport(*, connect_timeout_s: float = _MAX_CONNECT_TIMEOUT_S)
     # private attribute across httpx upgrades.
     transport._pool = httpcore.AsyncConnectionPool(
         ssl_context=_SSL_CONTEXT,
-        network_backend=_PinnedBackend(connect_timeout_s=connect_timeout_s),
+        network_backend=_PinnedBackend(connect_timeout_s=connect_timeout_s, policy=policy),
     )
     return transport
 
@@ -471,21 +655,78 @@ def _header_value(headers: list[tuple[bytes, bytes]], name: bytes) -> bytes | No
     return None
 
 
-async def _fetch_bytes_inner(url: str, *, max_bytes: int, max_redirects: int, timeout_s: float) -> FetchedFile:
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parsed = urllib.parse.urlparse(url)
+    port = parsed.port
+    if port is None:
+        port = {"http": 80, "https": 443}.get(parsed.scheme)
+    return (parsed.scheme, _normalize_host(parsed.hostname), port)
+
+
+def _encode_request_headers(headers: Mapping[str, str] | None) -> list[tuple[bytes, bytes]]:
+    """Validate and encode caller headers once; forbidden names are dropped.
+
+    Raises:
+        FetchInvalidHeaderError: a name or value contains CR/LF/NUL or is not latin-1.
+            The message never includes the value.
+    """
+    encoded: list[tuple[bytes, bytes]] = []
+    for name, value in (headers or {}).items():
+        if is_forbidden_request_header(name):
+            continue
+        try:
+            name_bytes = name.strip().lower().encode("latin-1")
+            value_bytes = value.encode("latin-1")
+        except (UnicodeEncodeError, AttributeError) as exc:
+            raise FetchInvalidHeaderError("Request header is not valid latin-1 text") from exc
+        if not name_bytes or any(c in name_bytes for c in b"\r\n\x00: \t"):
+            raise FetchInvalidHeaderError("Request header contains forbidden characters")
+        # Mirror h11's field-value rule: no leading/trailing SP/HTAB, and no control
+        # characters other than an internal HTAB (h11 would echo the value in its error).
+        if value_bytes != value_bytes.strip(b" \t") or any(
+            (c < 0x20 and c != 0x09) or c == 0x7F for c in value_bytes
+        ):
+            raise FetchInvalidHeaderError("Request header contains forbidden characters")
+        encoded.append((name_bytes, value_bytes))
+    return encoded
+
+
+async def _fetch_bytes_inner(
+    url: str,
+    *,
+    max_bytes: int,
+    max_redirects: int,
+    timeout_s: float,
+    policy: SsrfPolicy = DEFAULT_POLICY,
+    headers: Mapping[str, str] | None = None,
+) -> FetchedFile:
     connect_timeout_s = min(_MAX_CONNECT_TIMEOUT_S, timeout_s / 2)
-    backend = _PinnedBackend(connect_timeout_s=connect_timeout_s)
+    backend = _PinnedBackend(connect_timeout_s=connect_timeout_s, policy=policy)
     current_url = url
+    caller_headers = _encode_request_headers(headers)
+    # Sticky: once a hop leaves the original origin, headers are never re-sent
+    # (not even on a later redirect back to it).
+    send_headers = bool(caller_headers)
+    original_origin: tuple[str, str, int | None] | None = None
 
     async with httpcore.AsyncConnectionPool(network_backend=backend, ssl_context=_SSL_CONTEXT) as pool:
         for _hop in range(max_redirects + 1):
-            scheme_result = check_scheme_and_host(current_url)
+            scheme_result = policy.check_url(current_url)
             if scheme_result is not None:
                 raise SsrfBlockedError(scheme_result.message)
+
+            if original_origin is None:
+                original_origin = _origin(current_url)
+            if send_headers and _origin(current_url) != original_origin:
+                send_headers = False
+            request_headers = [(b"accept-encoding", b"identity")]
+            if send_headers:
+                request_headers.extend(caller_headers)
 
             # Ask for an unencoded body: we size-cap on raw bytes as they stream in,
             # and a compressed body would let a small transfer decompress far past
             # the cap downstream.
-            async with pool.stream(b"GET", current_url, headers=[(b"accept-encoding", b"identity")]) as response:
+            async with pool.stream(b"GET", current_url, headers=request_headers) as response:
                 if response.status in _REDIRECT_STATUSES:
                     location = _header_value(response.headers, b"location")
                     if not location:
@@ -544,6 +785,8 @@ async def fetch_bytes(
     max_bytes: int,
     timeout_s: float = _DEFAULT_TIMEOUT_S,
     max_redirects: int = _DEFAULT_MAX_REDIRECTS,
+    policy: SsrfPolicy = DEFAULT_POLICY,
+    headers: Mapping[str, str] | None = None,
 ) -> FetchedFile:
     """Fetch *url*, following redirects manually with SSRF re-validation at each hop.
 
@@ -554,6 +797,10 @@ async def fetch_bytes(
     ``Content-Length`` is pre-checked when present (a malformed header is
     ignored rather than trusted). The whole fetch, including every redirect
     hop and DNS resolution, is bounded by a single *timeout_s* deadline.
+
+    *policy* selects the SSRF policy (default: the historical one). *headers*
+    are sent only while a hop's origin (scheme, host, port) equals the original
+    URL's; they are dropped after a cross-origin redirect.
 
     Every error this function can raise is a :class:`FetchError`:
 
@@ -574,7 +821,14 @@ async def fetch_bytes(
     """
     try:
         async with asyncio.timeout(timeout_s):
-            return await _fetch_bytes_inner(url, max_bytes=max_bytes, max_redirects=max_redirects, timeout_s=timeout_s)
+            return await _fetch_bytes_inner(
+                url,
+                max_bytes=max_bytes,
+                max_redirects=max_redirects,
+                timeout_s=timeout_s,
+                policy=policy,
+                headers=headers,
+            )
     except FetchError:
         # Already one of ours (including SsrfBlockedError/FetchUnresolvableError
         # raised from inside _PinnedBackend.connect_tcp) — propagate as-is.
@@ -585,6 +839,9 @@ async def fetch_bytes(
         raise FetchTimeoutError(f"Fetch of {url!r} exceeded {timeout_s}s") from exc
     except ssl.SSLError as exc:
         raise FetchTransportError(f"TLS error: {exc}") from exc
+    except httpcore.LocalProtocolError as exc:
+        # h11's message can echo the offending header value (a credential): never forward it.
+        raise FetchTransportError("Invalid request") from exc
     except (
         httpcore.NetworkError,
         httpcore.TimeoutException,
