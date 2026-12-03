@@ -267,6 +267,34 @@ def is_hard_blocked_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) 
     return ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved
 
 
+# Address blocks equivalent to the stdlib classification (loopback, link-local,
+# multicast, unspecified, reserved) that ``is_hard_blocked_ip`` applies, expressed as
+# CIDRs so a whole network can be tested with ``subnet_of`` (checking only its first
+# and last address is wrong for ranges like 0.0.0.0/0).
+_STDLIB_HARD_BLOCKED_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
+        "::1/128", "::/128", "fe80::/10", "ff00::/8",
+        "::/8", "100::/8", "200::/7", "400::/6", "800::/5", "1000::/4", "4000::/3",
+        "6000::/3", "8000::/3", "a000::/3", "c000::/3", "e000::/4", "f000::/5", "f800::/6", "fe00::/9",
+    )
+)
+_ALL_HARD_BLOCKED_NETWORKS = _HARD_BLOCKED_NETWORKS + _HARD_BLOCKED_V6_NETWORKS + _STDLIB_HARD_BLOCKED_NETWORKS
+
+
+def is_hard_blocked_network(network: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
+    """Return True if every address of *network* is hard-blocked (see :func:`is_hard_blocked_ip`).
+
+    True only when the network is a subnet of a hard-blocked block, so an over-broad
+    network such as ``0.0.0.0/0`` (which merely has hard-blocked endpoints) is False.
+    """
+    return any(
+        candidate.version == network.version and network.subnet_of(candidate)
+        for candidate in _ALL_HARD_BLOCKED_NETWORKS
+    )
+
+
 @dataclasses.dataclass(frozen=True)
 class SsrfPolicy:
     """A parameterized SSRF policy. ``SsrfPolicy()`` reproduces the historical behaviour.
