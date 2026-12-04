@@ -1,6 +1,7 @@
 from typing import Optional, List, Dict, Any, Set
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from repositories.a2a_connection_repository import A2AConnectionRepository
 from models.agent import Agent, AgentMCP, AgentTool, AgentSkill
 from models.middleware import AgentMiddleware
 from models.ocr_agent import OCRAgent
@@ -457,7 +458,7 @@ class AgentRepository:
     def get_agent_associations_dict(db: Session, agent_id: int) -> Dict[str, List]:
         """Get agent's current associations as a dictionary"""
         if agent_id == 0:
-            return {'tool_ids': [], 'mcp_ids': [], 'skill_ids': [], 'middleware_ids': []}
+            return {'tool_ids': [], 'mcp_ids': [], 'skill_ids': [], 'middleware_ids': [], 'a2a_connection_ids': []}
 
         # Get tool associations
         tool_assocs = AgentRepository.get_agent_tool_associations(db, agent_id)
@@ -480,4 +481,12 @@ class AgentRepository:
         )
         agent_middleware_ids = [assoc.middleware_id for assoc in middleware_assocs]
 
-        return {'tool_ids': agent_tool_ids, 'mcp_ids': agent_mcp_ids, 'skill_ids': agent_skill_ids, 'middleware_ids': agent_middleware_ids}
+        a2a_connection_ids = A2AConnectionRepository.links_for_agent(db, agent_id)
+
+        return {
+            'tool_ids': agent_tool_ids,
+            'mcp_ids': agent_mcp_ids,
+            'skill_ids': agent_skill_ids,
+            'middleware_ids': agent_middleware_ids,
+            'a2a_connection_ids': a2a_connection_ids,
+        }

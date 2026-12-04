@@ -6,6 +6,7 @@ from lks_idprovider import AuthContext
 from sqlalchemy.orm import Session
 import json
 
+from services.a2a_client.errors import A2AClientAppError, safe_message
 from services.agent_service import AgentService
 from services.agent_export_service import AgentExportService
 from services.agent_import_service import AgentImportService
@@ -36,16 +37,19 @@ from services.file_management_service import FileManagementService
 from services.playground_media_service import PlaygroundMediaService
 from routers.internal.auth_utils import get_current_user_oauth
 from routers.controls.file_size_limit import enforce_file_size_limit
+from routers.controls.app_error_route import app_error_route
 from routers.controls.role_authorization import require_min_role, AppRole
 from models.agent import MarketplaceVisibility
 
 from utils.logger import get_logger
-from utils.error_handlers import ValidationError
+from utils.error_handlers import ConflictError, NotFoundError, ValidationError
 from utils.service_lifecycle import ServiceRetiredError
 
 logger = get_logger(__name__)
 
-agents_router = APIRouter()
+agents_router = APIRouter(
+    route_class=app_error_route(A2AClientAppError, ConflictError, NotFoundError, message_for=safe_message)
+)
 
 AGENT_NOT_FOUND_ERROR = "Agent not found"
 INTERNAL_SERVER_ERROR = "Internal server error"
@@ -456,11 +460,14 @@ async def create_or_update_agent(
             # Chain not sent: it stays as is, but must still fit the agent's new settings
             # (e.g. memory cannot be turned off under a human-approval middleware).
             AgentService.validate_current_middlewares(db, app_id, agent_id, bool(agent_data.has_memory))
-        # Create or update agent
-        created_agent_id = agent_service.create_or_update_agent(db, agent_dict, agent_data.type)
+        # Create or update the agent; A2A connection ids are validated first (400, nothing saved) and
+        # linked after the save (None = unchanged).
+        created_agent_id = agent_service.save_agent(
+            db, app_id, agent_dict, agent_data.type, a2a_connection_ids=agent_data.a2a_connection_ids
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    
+
     # Update tools, MCPs, and skills (always call to handle empty arrays for unselecting)
     agent_service.update_agent_tools(db, created_agent_id, agent_data.tool_ids, {})
     agent_service.update_agent_mcps(db, created_agent_id, agent_data.mcp_config_ids, {})

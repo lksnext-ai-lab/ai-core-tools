@@ -25,16 +25,11 @@ from schemas.a2a_connection_schemas import (
     UsageResponse,
 )
 from services.a2a_client.connection_service import A2AConnectionService
-from services.a2a_client.errors import MESSAGES, A2AClientAppError
+from services.a2a_client.errors import A2AClientAppError, safe_message
 from services.a2a_client.factory import build_a2a_connection_service
 from sqlalchemy.orm import Session
 from utils.a2a_client_config import A2AClientConfig, get_a2a_client_config
 from utils.error_handlers import ConflictError, NotFoundError, ValidationError
-
-
-def _safe_message(exc: Exception) -> str | None:
-    """The fixed, URL-free message of an A2A code, whatever text the raiser attached (None = default)."""
-    return MESSAGES[exc.code] if isinstance(exc, A2AClientAppError) else None
 
 
 _A2ARoute = app_error_route(
@@ -44,7 +39,7 @@ _A2ARoute = app_error_route(
     ConflictError,
     RateLimitExceededError,
     scrub_validation_errors=True,
-    message_for=_safe_message,
+    message_for=safe_message,
 )
 
 

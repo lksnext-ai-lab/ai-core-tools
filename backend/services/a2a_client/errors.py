@@ -14,6 +14,7 @@ __all__ = [
     "A2AClientAppError",
     "A2AErrorCode",
     "RemoteCallError",
+    "safe_message",
 ]
 
 
@@ -25,6 +26,11 @@ class A2AClientAppError(AppError):
         super().__init__(
             message or MESSAGES[code], str(code), HTTP_STATUS.get(code, 502)
         )
+
+
+def safe_message(exc: Exception) -> str | None:
+    """The fixed catalogue message of an A2A error, whatever text the raiser attached (None = default)."""
+    return MESSAGES[exc.code] if isinstance(exc, A2AClientAppError) else None
 
 
 class RemoteCallError(Exception):
