@@ -12,7 +12,11 @@ Decisions worth knowing (each one is also covered by a test):
   (4 s: its shielded client cleanup). It is therefore given
   ``deadline_s = max(remaining - cancel_timeout_s - CLEANUP_MARGIN_S, MIN_SEND_DEADLINE_S)`` and is never
   wrapped in an outer timeout. Only the waits for the continuity lock and the process semaphore are bounded
-  by the budget. Real worst case: ``call_timeout_s`` when the budget is large enough; when the wait left
+  by the budget. The budget is ``min(call_timeout_s, turn.turn_deadline - now)``: ``turn_deadline`` is the agent
+  run timeout minus ``TURN_DEADLINE_MARGIN_S``, so late calls end (A2A_TIMEOUT + CancelTask) before the turn guard
+  fires; a call started after the deadline is refused locally. Known limit: the deadline is measured from
+  ``create_agent``, so a streaming turn that spends more than ``TURN_DEADLINE_MARGIN_S`` before it (e.g. long
+  legacy attachment indexing) can still be cut by the stream guard during a call. Real worst case: ``call_timeout_s`` when the budget is large enough; when the wait left
   less than ``MIN_SEND_DEADLINE_S + cancel_timeout_s + CLEANUP_MARGIN_S`` the call can overrun the budget by
   at most that sum (about 15 s with the defaults). An outer guard (step_016) must be at least
   ``call_timeout_s + MIN_SEND_DEADLINE_S + cancel_timeout_s + CLEANUP_MARGIN_S``. The context-rejected retry
@@ -121,6 +125,25 @@ _OUTCOME_OF_STATE = {
 # ------------------------------------------------------------------ turn context
 
 
+TURN_DEADLINE_MARGIN_S = 30.0  # turn work before create_agent + a call's cancel/cleanup overrun
+
+
+def turn_budget_s() -> float:
+    """Seconds of the agent-run guard a turn can still use for A2A calls (run timeout minus a margin)."""
+    from tools.stream_guard import AGENT_RUN_TIMEOUT_SECONDS
+
+    return max(float(AGENT_RUN_TIMEOUT_SECONDS) - TURN_DEADLINE_MARGIN_S, 1.0)
+
+
+def _list_output(working_dir: str | None) -> frozenset[str]:
+    if not working_dir:
+        return frozenset()
+    try:
+        return frozenset(os.listdir(os.path.join(working_dir, "output")))
+    except OSError:
+        return frozenset()
+
+
 @dataclass(frozen=True, eq=False)
 class A2ATurnContext:
     """Server-side facts of one agent turn, shared by the root agent's and its sub-agents' A2A tools.
@@ -141,6 +164,31 @@ class A2ATurnContext:
     warned: set = field(default_factory=set, compare=False, repr=False)
     # App Chat: the conversation's session_id at turn start (fences the continuity write against a reset).
     expected_session_id: str | None = None
+    # ``time.monotonic()`` instant after which the agent-run guard may cut the turn; ``None`` = unbounded.
+    turn_deadline: float | None = None
+
+    @classmethod
+    async def abuild(
+        cls,
+        agent: Any,
+        user_context: dict | None,
+        working_dir: str | None,
+        conversation_id: int | None,
+        cfg: A2AClientConfig,
+        *,
+        session_id: str | None = None,
+    ) -> A2ATurnContext:
+        """``build`` with the output-directory listing done off the event loop."""
+        pre = await asyncio.to_thread(_list_output, working_dir)
+        return cls.build(
+            agent,
+            user_context=user_context,
+            working_dir=working_dir,
+            conversation_id=conversation_id,
+            cfg=cfg,
+            session_id=session_id,
+            pre_turn_output=pre,
+        )
 
     @classmethod
     def build(
@@ -152,6 +200,7 @@ class A2ATurnContext:
         cfg: A2AClientConfig,
         *,
         session_id: str | None = None,
+        pre_turn_output: frozenset[str] | None = None,
     ) -> A2ATurnContext:
         """Build the context once per turn. ``agent`` is the ROOT agent of the turn.
 
@@ -159,12 +208,7 @@ class A2ATurnContext:
         ``hop`` is read (validated) from ``user_context[A2A_HOP_CONTEXT_KEY]``; a malformed value reads as
         above any limit, so outgoing calls are refused.
         """
-        pre: frozenset[str] = frozenset()
-        if working_dir:
-            try:
-                pre = frozenset(os.listdir(os.path.join(working_dir, "output")))
-            except OSError:
-                pre = frozenset()
+        pre = pre_turn_output if pre_turn_output is not None else _list_output(working_dir)
         hop = 0
         if user_context and A2A_HOP_CONTEXT_KEY in user_context:
             hop = read_hop_value(user_context[A2A_HOP_CONTEXT_KEY])
@@ -180,6 +224,7 @@ class A2ATurnContext:
             pre_turn_output=pre,
             hop=hop,
             expected_session_id=session_id,
+            turn_deadline=time.monotonic() + turn_budget_s(),
         )
 
 
@@ -316,7 +361,13 @@ class RemoteAgentCall:
                 A2AErrorCode.A2A_FILE_REJECTED,
                 [(f, A2AErrorCode.A2A_FILE_REJECTED) for f in files],
             )
-        end = started + cfg.call_timeout_s
+        budget = cfg.call_timeout_s
+        if turn.turn_deadline is not None:
+            # The agent-run guard cuts the whole turn: end this call (with its CancelTask) before it does.
+            budget = min(budget, turn.turn_deadline - started)
+        if budget <= 0:
+            return self._refuse(rec, "timeout", A2AErrorCode.A2A_TIMEOUT)
+        end = started + budget
 
         async with AsyncExitStack() as held:
             if turn.continuity_enabled:

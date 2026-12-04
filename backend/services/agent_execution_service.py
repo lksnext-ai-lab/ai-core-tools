@@ -1163,6 +1163,7 @@ class AgentExecutionService:
                     resume=GraphResume.for_approval(resume_approval, resume_decisions),
                     turn_config=ctx.turn_config,
                     turn_outcome=turn_outcome,
+                    conversation_id=ctx.effective_conv_id,
                 )
             except RunPausedForApproval as paused:
                 return await self._handle_pause(ctx, paused, db, channel)
@@ -3091,6 +3092,7 @@ class AgentExecutionService:
         resume: "GraphResume | None" = None,
         turn_config: Optional["ResolvedChatConfig"] = None,
         turn_outcome: Optional[TurnOutcome] = None,
+        conversation_id: Optional[int] = None,
     ) -> Any:
         """Execute agent in FastAPI's event loop using shared checkpointer pool.
 
@@ -3137,6 +3139,7 @@ class AgentExecutionService:
                 temp_silo_ids=temp_silo_ids,
                 user_message=message,
                 turn_config=turn_config,
+                conversation_id=conversation_id,
             )
 
             # Prepare configuration

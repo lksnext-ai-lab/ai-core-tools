@@ -544,30 +544,3 @@ def test_agent_delete_with_loaded_links_emits_no_sa_warning(db, world):
         warnings.simplefilter("error", SAWarning)
         assert AgentService().delete_agent(db, agent.agent_id)
     assert _count(db, AgentA2AConnection, agent_id=agent.agent_id) == 0
-
-
-def test_execution_loader_eager_loads_a2a_associations_including_tool_subagents(
-    db, world
-):
-    from models.agent import AgentTool
-    from repositories.agent_execution_repository import AgentExecutionRepository
-    from sqlalchemy import inspect as sa_inspect
-
-    w = world
-    sub = AgentFactory(app=w["app"], name="sub", is_tool=True)
-    db.flush()
-    db.add(AgentTool(agent_id=w["agent"].agent_id, tool_id=sub.agent_id))
-    db.flush()
-    svc = AgentService()
-    svc.update_agent_a2a_connections(db, w["agent"].agent_id, [w["a"].id])
-    svc.update_agent_a2a_connections(db, sub.agent_id, [w["b"].id])
-    db.expire_all()
-
-    agent = AgentExecutionRepository.get_agent_with_relationships(
-        db, w["agent"].agent_id
-    )
-    assert "a2a_associations" not in sa_inspect(agent).unloaded
-    assert "connection" not in sa_inspect(agent.a2a_associations[0]).unloaded
-    tool = agent.tool_associations[0].tool
-    assert "a2a_associations" not in sa_inspect(tool).unloaded
-    assert "connection" not in sa_inspect(tool.a2a_associations[0]).unloaded

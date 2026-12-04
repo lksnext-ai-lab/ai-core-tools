@@ -1,7 +1,7 @@
 """Rows -> runtime snapshots (plan.md AD-2). Never keeps ORM objects.
 
 ``card_snapshot`` JSON layout (written by ``A2AConnectionService``): ``{"info": <AgentCardInfo.to_dict()>,
-"raw": <raw card JSON>}``. ``specs_for_agent`` builds the runtime snapshots of an agent.
+"raw": <raw card JSON>}``. ``load_specs_for_agent`` builds the runtime snapshots of an agent.
 """
 
 from __future__ import annotations
@@ -10,14 +10,19 @@ import dataclasses
 from collections.abc import Mapping
 from typing import Any
 
+from db.database import SessionLocal
 from models.a2a_connection import A2AConnection
+from repositories.a2a_connection_repository import A2AConnectionRepository
 from services.a2a_client.card_policy import UnusableReason, usability
+from utils.logger import get_logger
 from services.a2a_client.types import (
     A2AConnectionSpec,
     AgentCardInfo,
     AuthScheme,
     ConnectionAuth,
 )
+
+logger = get_logger(__name__)
 
 SNAPSHOT_INFO_KEY = "info"
 SNAPSHOT_RAW_KEY = "raw"
@@ -57,7 +62,7 @@ def snapshot_info(snapshot: Mapping[str, Any] | None) -> AgentCardInfo | None:
         return None
     try:
         return AgentCardInfo.from_dict(info)
-    except (TypeError, ValueError, KeyError):
+    except (TypeError, ValueError, KeyError, AttributeError):
         return None
 
 
@@ -146,16 +151,29 @@ def spec_from_connection(conn: A2AConnection) -> A2AConnectionSpec | None:
     )
 
 
-def specs_for_agent(agent: Any) -> list[A2AConnectionSpec]:
-    """Plain-value snapshots of the connections linked to ``agent`` (reads ``agent.a2a_associations``).
+def _safe_spec(conn: A2AConnection) -> A2AConnectionSpec | None:
+    """``spec_from_connection`` behind an exception barrier: a corrupt row is skipped, never fatal."""
+    try:
+        return spec_from_connection(conn)
+    except Exception as exc:  # noqa: BLE001 - one bad row must not break the agent's turn
+        logger.warning(
+            "a2a.client.specs skipped connection_id=%s error=%s",
+            getattr(conn, "id", None),
+            type(exc).__name__,
+        )
+        return None
 
-    A pure mapping: no gating and no logging. Rows without a readable stored card are skipped quietly;
-    everything else is returned, including unverified or credential-less rows. ``build_a2a_tools`` applies
-    the gates (``usability_of_spec``, same-App check) and warns once per (turn, connection).
+
+def load_specs_for_agent(agent_id: int) -> list[A2AConnectionSpec]:
+    """Specs of the connections linked to ``agent_id``, read with its OWN short session (blocking).
+
+    Meant for ``asyncio.to_thread``: the request session is never used from a worker thread, one query
+    loads every link and rows are mapped to plain specs before the session closes. Order: ``build_a2a_tools`` sorts.
     """
-    specs: list[A2AConnectionSpec] = []
-    for assoc in getattr(agent, "a2a_associations", None) or ():
-        spec = spec_from_connection(assoc.connection) if assoc.connection else None
-        if spec is not None:
-            specs.append(spec)
+    db = SessionLocal()
+    try:
+        rows = A2AConnectionRepository.links_with_connections_for_agent(db, agent_id)
+        specs = [sp for sp in (_safe_spec(row) for row in rows) if sp is not None]
+    finally:
+        db.close()
     return specs

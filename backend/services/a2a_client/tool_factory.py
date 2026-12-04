@@ -4,10 +4,9 @@
 :class:`A2ATurnContext` per turn.
 
 Name order contract (wired by the caller, step_016): ``taken_names`` must already hold every platform tool
-name; platform and A2A tools reserve their names first and A2A tools update ``taken_names`` as they claim
-one. External MCP tools are assembled AFTER the A2A tools, so a colliding external MCP tool is the one that
-gets renamed or dropped, never an A2A tool (a remote MCP tool named ``a2a_x`` cannot shadow the tool of
-connection ``x``).
+name; A2A tools update ``taken_names`` as they claim one. The caller builds A2A tools BEFORE loading external
+MCP tools and drops any MCP tool named like an A2A tool, so a remote MCP tool named ``a2a_x`` cannot shadow
+the tool of connection ``x``. Every connection is built behind an exception barrier.
 """
 
 from __future__ import annotations
@@ -62,24 +61,42 @@ def build_a2a_tools(
         for spec in specs:
             _warn_once(turn, spec.connection_id, "client_disabled")
         return []
-    call: RemoteAgentCall | None = None
+    holder: list[RemoteAgentCall] = []
     tools: list[BaseTool] = []
-    for spec in specs:
-        if spec.app_id != turn.app_id:
-            _warn_once(turn, spec.connection_id, "foreign_app")
+    # The only sort: tool order (and name de-duplication) is deterministic by connection id.
+    for spec in sorted(specs, key=lambda sp: sp.connection_id):
+        try:
+            tool = _build_one(spec, turn, taken_names, cfg, call_factory, holder)
+        except Exception as exc:  # noqa: BLE001 - one bad connection must not break the agent's turn
+            _warn_once(turn, spec.connection_id, f"build_error_{type(exc).__name__}")
             continue
-        usable, reason = usability_of_spec(spec)
-        if not usable:
-            _warn_once(turn, spec.connection_id, str(reason))
-            continue
-        if call is None:
-            call = (call_factory or (lambda: build_remote_agent_call(cfg)))()
-        name = dedupe_tool_name(
-            spec.tool_name or tool_name_for(spec.name), spec.connection_id, taken_names
-        )
-        taken_names.add(name)
-        description = build_tool_description(
-            spec, accepted_input_modes(spec.card_info, spec.selected_skill_ids)
-        )
-        tools.append(make_tool(spec, turn, call, name, description))
+        if tool is not None:
+            tools.append(tool)
     return tools
+
+
+def _build_one(
+    spec: A2AConnectionSpec,
+    turn: A2ATurnContext,
+    taken_names: set[str],
+    cfg: A2AClientConfig,
+    call_factory: Callable[[], RemoteAgentCall] | None,
+    holder: list[RemoteAgentCall],
+) -> BaseTool | None:
+    if spec.app_id != turn.app_id:
+        _warn_once(turn, spec.connection_id, "foreign_app")
+        return None
+    usable, reason = usability_of_spec(spec)
+    if not usable:
+        _warn_once(turn, spec.connection_id, str(reason))
+        return None
+    description = build_tool_description(
+        spec, accepted_input_modes(spec.card_info, spec.selected_skill_ids)
+    )
+    if not holder:
+        holder.append((call_factory or (lambda: build_remote_agent_call(cfg)))())
+    name = dedupe_tool_name(
+        spec.tool_name or tool_name_for(spec.name), spec.connection_id, taken_names
+    )
+    taken_names.add(name)
+    return make_tool(spec, turn, holder[0], name, description)

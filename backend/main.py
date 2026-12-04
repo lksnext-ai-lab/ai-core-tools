@@ -76,7 +76,8 @@ async def lifespan(app: FastAPI):
         # A malformed A2A_CLIENT_ALLOWED_PRIVATE_HOSTS entry raises here and fails startup (AC-55),
         # before any side effect (DBOS, seeding).
         from utils.a2a_client_config import get_a2a_client_config, log_effective_a2a_client_config
-        log_effective_a2a_client_config(get_a2a_client_config())
+        from tools.stream_guard import AGENT_RUN_TIMEOUT_SECONDS
+        log_effective_a2a_client_config(get_a2a_client_config(), AGENT_RUN_TIMEOUT_SECONDS)
 
         from scheduling.periodic_agent_task import initialize_dbos
         app.state.dbos_enabled = await initialize_dbos()

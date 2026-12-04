@@ -208,7 +208,18 @@ def _is_over_broad(network: IPNetwork) -> bool:
     )
 
 
-def log_effective_a2a_client_config(cfg: A2AClientConfig) -> None:
+def _warn_if_call_exceeds_run_timeout(cfg: A2AClientConfig, run_timeout_s: float | None) -> None:
+    """One WARNING when a single call may outlast the agent-run timeout (the turn guard would cut it)."""
+    if run_timeout_s is not None and cfg.call_timeout_s >= run_timeout_s:
+        logger.warning(
+            "A2A_CLIENT_CALL_TIMEOUT_S=%s is not below AICT_AGENT_RUN_TIMEOUT_SECONDS=%s: late calls are "
+            "ended early to fit the turn",
+            cfg.call_timeout_s,
+            run_timeout_s,
+        )
+
+
+def log_effective_a2a_client_config(cfg: A2AClientConfig, run_timeout_s: float | None = None) -> None:
     """Log the effective config once at INFO, plus a WARNING per useless allowlist network.
 
     A listed network whose first and last addresses are both hard-blocked (e.g.
@@ -255,6 +266,7 @@ def log_effective_a2a_client_config(cfg: A2AClientConfig) -> None:
                 _ALLOWLIST_VAR,
                 network,
             )
+    _warn_if_call_exceeds_run_timeout(cfg, run_timeout_s)
     if cfg.max_concurrent_calls == 0:
         logger.warning("A2A_CLIENT_MAX_CONCURRENT_CALLS=0: concurrent remote calls are unlimited (protection off)")
     if cfg.admin_rate_limit_per_minute == 0:

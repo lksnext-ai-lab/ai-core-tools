@@ -22,6 +22,16 @@ logger = get_logger(__name__)
 
 class A2AConnectionRepository:
     @staticmethod
+    def links_with_connections_for_agent(db: Session, agent_id: int) -> list[A2AConnection]:
+        """The connections linked to ``agent_id`` in ONE query (join); the caller orders."""
+        stmt = (
+            select(A2AConnection)
+            .join(AgentA2AConnection, AgentA2AConnection.connection_id == A2AConnection.id)
+            .where(AgentA2AConnection.agent_id == agent_id)
+        )
+        return list(db.execute(stmt).scalars())
+
+    @staticmethod
     def list_by_app(db: Session, app_id: int) -> list[A2AConnection]:
         stmt = (
             select(A2AConnection)

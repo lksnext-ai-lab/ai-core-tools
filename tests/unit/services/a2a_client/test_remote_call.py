@@ -952,3 +952,61 @@ def test_read_hop_value_matches_read_hop():
     for value in (0, 3, 3.0, 3.5, True, "2", None, -1, float("nan"), 10**6):
         assert read_hop_value(value) == read_hop({A2A_HOP_METADATA_KEY: value})
     assert read_hop_value("x") == A2A_HOP_MALFORMED
+
+
+# ------------------------------------------------------------- turn deadline
+
+
+def test_turn_build_sets_a_deadline_inside_the_agent_run_timeout():
+    import time
+
+    from tools.stream_guard import AGENT_RUN_TIMEOUT_SECONDS
+
+    before = time.monotonic()
+    turn = A2ATurnContext.build(_Agent(), None, None, 5, CFG)
+    left = turn.turn_deadline - before
+    assert left <= AGENT_RUN_TIMEOUT_SECONDS - rc.TURN_DEADLINE_MARGIN_S + 1.0
+    assert left > 0
+
+
+def test_abuild_lists_the_output_dir_off_the_loop(tmp_path):
+    (tmp_path / "output").mkdir()
+    (tmp_path / "output" / "a.txt").write_text("x")
+    turn = asyncio.run(A2ATurnContext.abuild(_Agent(), None, str(tmp_path), 5, CFG))
+    assert turn.pre_turn_output == frozenset({"a.txt"})
+
+
+def test_call_budget_is_capped_by_the_turn_deadline():
+    import time
+
+    adapter = FakeAdapter(done())
+    cfg = replace(CFG, call_timeout_s=120.0, cancel_timeout_s=1.0)
+    turn = make_turn(cfg, turn_deadline=time.monotonic() + 20.0)
+    run(make_call(adapter, cfg=cfg), turn=turn)
+    # remaining ~20 s minus cancel + cleanup reserve, never the 120 s call timeout
+    assert adapter.calls[0][2] <= 20.0 - cfg.cancel_timeout_s - rc.CLEANUP_MARGIN_S
+
+
+def test_call_after_the_turn_deadline_is_refused_without_network():
+    import time
+
+    adapter = FakeAdapter(done())
+    turn = make_turn(turn_deadline=time.monotonic() - 1.0)
+    out = run(make_call(adapter), turn=turn)
+    assert adapter.calls == [] and "A2A_TIMEOUT" in out
+
+
+def test_config_logs_one_warning_when_call_timeout_reaches_the_run_timeout(caplog):
+    from tools.stream_guard import AGENT_RUN_TIMEOUT_SECONDS
+    from utils import a2a_client_config as cc
+
+    caplog.set_level("WARNING", logger=cc.logger.name)
+    cc.logger.addHandler(caplog.handler)
+    try:
+        cc._warn_if_call_exceeds_run_timeout(
+            replace(CFG, call_timeout_s=AGENT_RUN_TIMEOUT_SECONDS + 1.0), AGENT_RUN_TIMEOUT_SECONDS
+        )
+        cc._warn_if_call_exceeds_run_timeout(replace(CFG, call_timeout_s=10.0), AGENT_RUN_TIMEOUT_SECONDS)
+    finally:
+        cc.logger.removeHandler(caplog.handler)
+    assert sum("A2A_CLIENT_CALL_TIMEOUT_S" in r.getMessage() for r in caplog.records) == 1

@@ -1,4 +1,4 @@
-"""build_a2a_tools gating/naming, specs_for_agent and the thin A2ARemoteAgentTool."""
+"""build_a2a_tools gating/naming, spec mapping and the thin A2ARemoteAgentTool."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from services.a2a_client.remote_call import A2ATurnContext, RemoteAgentCall
 from services.a2a_client.runtime_specs import (
     build_snapshot,
     spec_from_connection,
-    specs_for_agent,
     usability_of_row,
 )
 from services.a2a_client.tool_factory import build_a2a_tools
@@ -218,7 +217,7 @@ def test_tool_is_async_only_and_hides_spec_and_call_from_serialization():
     assert not {"spec", "turn", "call"} & set(dumped)
 
 
-# ----------------------------------------------------------------- specs_for_agent
+# ----------------------------------------------------------------- spec mapping
 
 
 def conn(**kw):
@@ -276,19 +275,16 @@ def test_spec_gate_equals_row_gate(kw):
     assert usability_of_spec(spec_from_connection(row)) == usability_of_row(row)
 
 
-def test_specs_for_agent_is_a_pure_mapping(caplog):
-    good = conn()
-    no_snap = conn(id=12, card_snapshot=None)
-    foreign = conn(id=13, app_id=2)
-    out = specs_for_agent(agent(good, no_snap, foreign))
-    assert [s.connection_id for s in out] == [11, 13]  # no gating here, no logging
-    assert all(isinstance(s, A2AConnectionSpec) for s in out)
-    assert warnings(caplog) == []
-
-
-def test_unverified_rows_flow_through_specs_for_agent_but_not_into_tools():
-    out = specs_for_agent(agent(conn(card_fetched_at=None)))
+def test_unverified_rows_map_to_specs_but_never_into_tools():
+    out = [spec_from_connection(conn(card_fetched_at=None))]
     assert len(out) == 1 and build(out)[0] == []
+
+
+def test_tool_order_and_names_are_sorted_by_connection_id():
+    a = spec(connection_id=9, tool_name="a2a_same")
+    b = spec(connection_id=4, tool_name="a2a_same")
+    tools, _, _ = build([a, b])
+    assert [t.name for t in tools] == ["a2a_same", "a2a_same_9"]  # id 4 claims the plain name
 
 
 # ---------------------------------------------------------- validation messages

@@ -42,6 +42,10 @@ _MAX_LISTED_PATHS = 50
 _wrap_untrusted = wrap_untrusted
 
 
+LOAD_SKILL_TOOL_NAME = "load_skill"
+READ_SKILL_FILE_TOOL_NAME = "read_skill_file"
+
+
 @dataclass(frozen=True)
 class SkillSnapshot:
     """Immutable, thread-safe snapshot of the ``Skill`` fields tool closures need (H1).
@@ -606,7 +610,7 @@ def create_skill_loader_tool(
         and payload_provider is not None
     )
 
-    @tool
+    @tool(LOAD_SKILL_TOOL_NAME)
     def load_skill(skill_name: str) -> str:
         """Load specialized instructions for a skill.
 
@@ -796,7 +800,7 @@ def create_skill_file_reader_tool(
         shown = paths[:_MAX_LISTED_PATHS]
         return f"{', '.join(shown)}, ... and {len(paths) - _MAX_LISTED_PATHS} more"
 
-    @tool
+    @tool(READ_SKILL_FILE_TOOL_NAME)
     def read_skill_file(skill_name: str, path: str) -> str:
         """Read one resource file bundled with a skill attached to this agent.
 
