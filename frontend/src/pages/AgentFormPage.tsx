@@ -58,6 +58,7 @@ interface Agent {
   temperature: number;
   tool_ids?: number[];
   mcp_config_ids?: number[];
+  a2a_connection_ids?: number[];
   skill_ids?: number[];
   exposed_chat_filters?: string[];
   created_at: string;
@@ -118,6 +119,7 @@ interface AgentFormData {
   temperature: number;
   tool_ids: number[];
   mcp_config_ids: number[];
+  a2a_connection_ids: number[];
   skill_ids: number[];
   exposed_chat_filters: string[];
   middleware_ids: number[];
@@ -332,6 +334,7 @@ function AgentFormPage() {
     temperature: DEFAULT_AGENT_TEMPERATURE,
     tool_ids: [],
     mcp_config_ids: [],
+    a2a_connection_ids: [],
     skill_ids: [],
     exposed_chat_filters: [],
     middleware_ids: [],
@@ -460,6 +463,7 @@ function AgentFormPage() {
         temperature: response.temperature ?? DEFAULT_AGENT_TEMPERATURE,
         tool_ids: response.tool_ids || [],
         mcp_config_ids: response.mcp_config_ids || [],
+        a2a_connection_ids: response.a2a_connection_ids || [],
         skill_ids: response.skill_ids || [],
         exposed_chat_filters: response.exposed_chat_filters || [],
         middleware_ids: response.middleware_ids || [],
