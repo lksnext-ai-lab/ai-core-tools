@@ -51,6 +51,12 @@ export interface PanelState {
   lambdaMult?: number;
 }
 
+/** Per-panel search settings that override the shared controls (the compare panels). */
+export type PanelOverrides = Pick<
+  PanelState,
+  'searchMethod' | 'rerank' | 'rerankServiceId' | 'rerankTopN' | 'searchType' | 'scoreThreshold' | 'fetchK' | 'lambdaMult'
+>;
+
 export interface SiloSearchState {
   // Silo data
   silo: Silo | null;
@@ -142,16 +148,7 @@ export interface SiloSearchState {
   searchPanel: (
     panelQuery: string,
     setter: Dispatch<SetStateAction<PanelState>>,
-    panelOverrides?: {
-      searchMethod?: 'dense' | 'bm25' | 'hybrid';
-      rerank?: boolean;
-      rerankServiceId?: number | null;
-      rerankTopN?: number;
-      searchType?: SearchControlsValue['searchType'];
-      scoreThreshold?: number;
-      fetchK?: number;
-      lambdaMult?: number;
-    },
+    panelOverrides?: PanelOverrides,
   ) => Promise<void>;
   deleteHistoryEntry: (index: number) => void;
   rerunHistoryEntry: (entry: QueryHistoryEntry) => void;
@@ -497,16 +494,7 @@ export function useSiloSearch(
   async function searchPanel(
     panelQuery: string,
     setter: Dispatch<SetStateAction<PanelState>>,
-    panelOverrides?: {
-      searchMethod?: 'dense' | 'bm25' | 'hybrid';
-      rerank?: boolean;
-      rerankServiceId?: number | null;
-      rerankTopN?: number;
-      searchType?: SearchControlsValue['searchType'];
-      scoreThreshold?: number;
-      fetchK?: number;
-      lambdaMult?: number;
-    },
+    panelOverrides?: PanelOverrides,
   ) {
     if (!appId || !siloId) return;
     const resolvedSearchMethod = panelOverrides?.searchMethod ?? searchControls.searchMethod;
