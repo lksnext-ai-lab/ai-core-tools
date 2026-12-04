@@ -337,7 +337,12 @@ class SsrfPolicy:
         return any(ip in network for network in self.allowed_private_networks)
 
     def permits_ip(self, ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address, hostname: str | None) -> bool:
-        """Return True if connecting to *ip* (resolved from *hostname*) is permitted."""
+        """Return True if connecting to *ip* (resolved from *hostname*) is permitted.
+
+        A hostname in ``allowed_private_hosts`` trusts its own DNS: it may resolve (and later rebind) to any
+        non-hard-blocked private address. Hard-blocked ranges (metadata, link-local, ...) are always refused,
+        and a name that is not listed (or listed only through a CIDR) is held to ``allowed_private_networks``.
+        """
         if not is_blocked_ip(ip):
             return True
         if is_hard_blocked_ip(ip):

@@ -75,6 +75,10 @@ def parse_private_allowlist(raw: str) -> tuple[frozenset[str], tuple[IPNetwork, 
     is a strict CIDR; an IP literal becomes a /32 or /128; anything else must be an
     RFC-1123 hostname (lower-cased). Wildcards, schemes, ports and paths are rejected.
 
+    A listed hostname trusts its own DNS: it may resolve (and rebind) to any private address that is not
+    hard-blocked; hard-blocked ranges (metadata, link-local, ...) are blocked for every entry. A CIDR entry
+    only permits addresses inside that network.
+
     Raises:
         A2AClientConfigError: for any invalid entry, naming it.
     """

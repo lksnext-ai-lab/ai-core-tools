@@ -1007,3 +1007,48 @@ def test_only_sdk_adapter_imports_the_sdk():
     )
     assert files
     assert [str(p) for p in files if pattern.search(p.read_text())] == []
+
+
+async def test_input_required_status_message_file_part_reaches_the_outcome():
+    task = _task(pb.TASK_STATE_INPUT_REQUIRED, status_text="send me the form")
+    task.status.message.parts.append(
+        pb.Part(raw=b"form", filename="form.txt", media_type="text/plain")
+    )
+    task.artifacts.append(
+        pb.Artifact(
+            artifact_id="a1",
+            parts=[pb.Part(url="data:text/plain;base64,aGk=", filename="art.txt")],
+        )
+    )
+
+    async def responder(request, body):
+        return _rpc(body, MessageToDict(pb.SendMessageResponse(task=task)))
+
+    out = await Remote(responder).adapter().send(_spec(), MSG, deadline_s=5)
+
+    assert out.state is RemoteState.INPUT_REQUIRED
+    assert out.status_text == "send me the form"
+    assert [f.name for f in out.files] == ["art.txt", "form.txt"]  # artifacts first, then the status message's
+    assert out.files[1].raw == b"form"
+
+
+async def test_streamed_status_message_file_part_reaches_the_outcome():
+    status = pb.StreamResponse(
+        status_update=pb.TaskStatusUpdateEvent(
+            task_id="t1",
+            context_id="c1",
+            status=pb.TaskStatus(
+                state=pb.TASK_STATE_INPUT_REQUIRED,
+                message=pb.Message(
+                    parts=[pb.Part(raw=b"x", filename="s.txt", media_type="text/plain")]
+                ),
+            ),
+        )
+    )
+
+    async def responder(request, body):
+        return _sse_response(pb.StreamResponse(task=_task(pb.TASK_STATE_SUBMITTED)), status)
+
+    out = await Remote(responder).adapter().send(_spec(streaming=True), MSG, deadline_s=5)
+    assert out.state is RemoteState.INPUT_REQUIRED
+    assert [f.name for f in out.files] == ["s.txt"]

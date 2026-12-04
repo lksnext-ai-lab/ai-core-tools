@@ -1089,11 +1089,37 @@ async def test_rpc_origin_moving_to_the_card_origin_also_needs_the_secret_again(
     discovery.card = card_json(
         rpc="https://agents.example/rpc"
     )  # now served from the card origin: no confirmation needed
-    with pytest.raises(ValidationError):
+    with pytest.raises(A2AClientAppError) as exc:
         await svc.update(
             fake_app.app_id, detail.id, A2AConnectionUpdate(card_url=f"{CARD_URL}/v2")
         )
+    assert exc.value.code == A2AErrorCode.A2A_CREDENTIALS_REQUIRED
     assert row_of(db, fake_app.app_id, detail.id).rpc_url == OTHER_RPC
+
+
+async def test_flipping_apply_to_card_fetch_requires_the_secret_again(
+    db, fake_app, svc
+):
+    detail = await svc.create(
+        fake_app.app_id,
+        create_data(auth={"scheme": "bearer", "token": "tok-original-1234"}),
+    )
+    flipped = {"scheme": "bearer", "token": detail.auth.token, "apply_to_card_fetch": True}
+    for auth in (flipped, {**flipped, "token": None}):
+        with pytest.raises(A2AClientAppError) as exc:
+            await svc.update(fake_app.app_id, detail.id, A2AConnectionUpdate(auth=auth))
+        assert exc.value.code == A2AErrorCode.A2A_CREDENTIALS_REQUIRED
+    stored = row_of(db, fake_app.app_id, detail.id).auth_config
+    assert stored["token"] == "tok-original-1234" and not stored["apply_to_card_fetch"]
+    await svc.update(
+        fake_app.app_id,
+        detail.id,
+        A2AConnectionUpdate(
+            auth={"scheme": "bearer", "token": "tok-new-5678", "apply_to_card_fetch": True}
+        ),
+    )
+    stored = row_of(db, fake_app.app_id, detail.id).auth_config
+    assert stored["token"] == "tok-new-5678" and stored["apply_to_card_fetch"] is True
 
 
 async def test_api_key_location_or_name_change_requires_the_real_value(

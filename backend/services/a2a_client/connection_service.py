@@ -30,6 +30,7 @@ from schemas.a2a_connection_schemas import (
 )
 from services.a2a_client.auth_config import (  # noqa: F401 - build_auth_config is re-exported
     build_auth_config,
+    can_keep_secrets,
     fresh_complete_auth,
     has_secrets,
     mask_auth_config,
@@ -373,9 +374,7 @@ class A2AConnectionService:
                 and had_secrets
                 and not fresh_auth
             ):
-                raise ValidationError(
-                    "The target changed: re-enter the credentials before saving."
-                )
+                raise A2AClientAppError(A2AErrorCode.A2A_CREDENTIALS_REQUIRED)
             if (
                 unchecked
                 and selected.rpc_url != stored_rpc_url
@@ -386,10 +385,10 @@ class A2AConnectionService:
                 confirmed = bool(data.confirmed_rpc_origin) and same_origin(
                     data.confirmed_rpc_origin or "", selected.rpc_url
                 )
-                if not confirmed or data.auth is None:
-                    raise ValidationError(
-                        "The target changed: confirm the RPC origin and re-enter the credentials before saving."
-                    )
+                if not confirmed:
+                    raise A2AClientAppError(A2AErrorCode.A2A_RPC_ORIGIN_NOT_CONFIRMED)
+                if data.auth is None:
+                    raise A2AClientAppError(A2AErrorCode.A2A_CREDENTIALS_REQUIRED)
                 fresh_auth = True
             discovered = (result, selected)
             row = self._require(
@@ -438,6 +437,18 @@ class A2AConnectionService:
         if fresh:
             return fresh_complete_auth(data.auth)
         if data.auth is not None:
+            stored = row.auth_config or {}
+            if (
+                has_secrets(stored)
+                and stored.get("scheme") == data.auth.scheme
+                and bool(stored.get("apply_to_card_fetch", False)) != data.auth.apply_to_card_fetch
+                and not can_keep_secrets(stored, data.auth)
+            ):
+                # Flipping where the secrets are sent (card fetch) never carries the stored secrets along.
+                try:
+                    return fresh_complete_auth(data.auth)
+                except ValidationError as exc:
+                    raise A2AClientAppError(A2AErrorCode.A2A_CREDENTIALS_REQUIRED) from exc
             return build_auth_config(data.auth, row.auth_config)
         return dict(row.auth_config or {})
 

@@ -647,10 +647,25 @@ async def test_secrets_on_an_imported_row_are_rejected_when_the_live_interface_d
     cid = _imported(db, fake_app, target)
     moved = FakeDiscovery(card_json(rpc="https://agents.example/other-path"))
     update = A2AConnectionUpdate(auth={"scheme": "bearer", "token": "real-token-1"})
-    with pytest.raises(ValidationError):
+    from services.a2a_client.codes import A2AErrorCode
+    from services.a2a_client.errors import A2AClientAppError
+
+    with pytest.raises(A2AClientAppError) as exc:
         await _svc(db, moved).update(target.app_id, cid, update)
+    assert exc.value.code == A2AErrorCode.A2A_RPC_ORIGIN_NOT_CONFIRMED
     row = Repo.get(db, target.app_id, cid)
     assert (row.auth_config.get("token") or "") == "" and row.rpc_url == RPC
+    # Origin confirmed but credentials not re-entered while the row holds a secret: they are required again.
+    row = Repo.get(db, target.app_id, cid)
+    row.auth_config = {**row.auth_config, "token": "stale-secret-1"}
+    db.commit()
+    only_confirm = A2AConnectionUpdate(confirmed_rpc_origin="https://agents.example")
+    with pytest.raises(A2AClientAppError) as exc:
+        await _svc(db, moved).update(target.app_id, cid, only_confirm)
+    assert exc.value.code == A2AErrorCode.A2A_CREDENTIALS_REQUIRED
+    row = Repo.get(db, target.app_id, cid)
+    row.auth_config = {**row.auth_config, "token": ""}
+    db.commit()
     # The normal confirm + re-entered credentials path accepts the new endpoint.
     confirmed = A2AConnectionUpdate(
         auth={"scheme": "bearer", "token": "real-token-1"},

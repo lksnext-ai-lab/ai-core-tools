@@ -293,6 +293,7 @@ class _Accumulator:
         self.context_id = ""
         self.task_state: int = TaskState.TASK_STATE_UNSPECIFIED
         self.status_text = ""
+        self.status_content = _Content()  # the latest status message's parts (files, e.g. on input-required)
         self.reply: _Content | None = None  # set by a direct Message reply
         self.artifacts: dict[str, _Artifact] = {}
         self.events = 0
@@ -339,7 +340,9 @@ class _Accumulator:
 
     def _status(self, status: Any) -> None:
         self.task_state = status.state
-        self.status_text = "\n".join(self._convert(status.message.parts).texts)
+        converted = self._convert(status.message.parts)
+        self.status_text = "\n".join(converted.texts)
+        self.status_content = _Content(files=list(converted.files), dropped=converted.dropped)
 
     def _convert(self, parts: Any) -> _Content:
         self.parts += len(parts)
@@ -407,6 +410,8 @@ class _Accumulator:
         for artifact in self.artifacts.values():
             if artifact.complete or not complete_only:
                 content.extend(artifact.content)
+        # Files carried by the latest status message (same conversion and caps) follow the artifacts' content.
+        content.files.extend(self.status_content.files)
         return content
 
     @property
@@ -414,7 +419,7 @@ class _Accumulator:
         contents = [a.content for a in self.artifacts.values()] + (
             [self.reply] if self.reply else []
         )
-        return sum(c.dropped for c in contents)
+        return sum(c.dropped for c in contents) + self.status_content.dropped
 
 
 # ====================================================== pure: exception mapping

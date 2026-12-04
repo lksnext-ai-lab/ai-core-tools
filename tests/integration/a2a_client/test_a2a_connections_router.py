@@ -192,6 +192,7 @@ def test_foreign_app_connection_is_404_everywhere(client, base, admin, db):
         (A2AErrorCode.A2A_NAME_CONFLICT, 409),
         (A2AErrorCode.A2A_CONNECTION_CHANGED, 409),
         (A2AErrorCode.A2A_RPC_ORIGIN_NOT_CONFIRMED, 422),
+        (A2AErrorCode.A2A_CREDENTIALS_REQUIRED, 422),
         (A2AErrorCode.A2A_BLOCKED_DESTINATION, 400),
         (A2AErrorCode.A2A_INVALID_URL, 400),
         (A2AErrorCode.A2A_INVALID_CARD, 422),
