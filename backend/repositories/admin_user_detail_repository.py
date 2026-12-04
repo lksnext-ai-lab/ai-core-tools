@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -36,6 +36,17 @@ class CollaborationDetailRecord:
     accepted_at: Optional[datetime]
     is_frozen: bool
     app_is_admin_blocked: bool
+    role_granted_at: Optional[datetime]
+
+
+@dataclass
+class AppOwnerRecord:
+    """Owner identity needed to rank an app's owner for policy decisions."""
+
+    app_id: int
+    owner_id: int
+    owner_email: Optional[str]
+    owner_platform_role: Optional[str]
 
 
 @dataclass
@@ -94,12 +105,48 @@ class AdminUserDetailRepository:
                 AppCollaborator.accepted_at,
                 AppCollaborator.is_frozen,
                 App.is_admin_blocked,
+                AppCollaborator.role_granted_at,
             )
             .join(App, App.app_id == AppCollaborator.app_id)
             .where(AppCollaborator.user_id == user_id)
             .order_by(AppCollaborator.app_id)
         ).all()
         return [CollaborationDetailRecord(*row) for row in rows]
+
+    def get_actor_app_roles(
+        self, actor_user_id: int, app_ids: Iterable[int]
+    ) -> Dict[int, CollaborationRole]:
+        """Return the actor's effective role per app: OWNER for owned apps, otherwise the accepted collaboration role."""
+        app_id_list = list(app_ids)
+        if not app_id_list:
+            return {}
+        owned_ids = self.db.execute(
+            select(App.app_id).where(
+                App.owner_id == actor_user_id, App.app_id.in_(app_id_list)
+            )
+        ).scalars().all()
+        accepted = self.db.execute(
+            select(AppCollaborator.app_id, AppCollaborator.role).where(
+                AppCollaborator.user_id == actor_user_id,
+                AppCollaborator.status == CollaborationStatus.ACCEPTED,
+                AppCollaborator.app_id.in_(app_id_list),
+            )
+        ).all()
+        roles: Dict[int, CollaborationRole] = {app_id: role for app_id, role in accepted}
+        roles.update({app_id: CollaborationRole.OWNER for app_id in owned_ids})
+        return roles
+
+    def get_app_owners(self, app_ids: Iterable[int]) -> Dict[int, AppOwnerRecord]:
+        """Return the owner identity for each requested app."""
+        app_id_list = list(app_ids)
+        if not app_id_list:
+            return {}
+        rows = self.db.execute(
+            select(App.app_id, App.owner_id, User.email, User.platform_role)
+            .join(User, User.user_id == App.owner_id)
+            .where(App.app_id.in_(app_id_list))
+        ).all()
+        return {row.app_id: AppOwnerRecord(*row) for row in rows}
 
     def get_api_keys(self, user_id: int) -> List[APIKeyDetailRecord]:
         """Return the requested user's API key rows and their app metadata."""

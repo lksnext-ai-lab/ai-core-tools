@@ -127,7 +127,6 @@ function ApiKeyStatusBadge({ apiKey, blockedLabel }: ApiKeyStatusBadgeProps) {
 
 interface ApiKeyActionsCellProps {
   readonly apiKey: UserDetail['api_keys'][number];
-  readonly actionsRestricted: boolean;
   readonly pendingAction: string | null;
   readonly keysPausedLabel: string;
   readonly onSetAPIKeyStatus: ApiKeysSectionProps['onSetAPIKeyStatus'];
@@ -135,7 +134,6 @@ interface ApiKeyActionsCellProps {
 
 function ApiKeyActionsCell({
   apiKey,
-  actionsRestricted,
   pendingAction,
   keysPausedLabel,
   onSetAPIKeyStatus,
@@ -143,7 +141,7 @@ function ApiKeyActionsCell({
   if (apiKey.app_is_admin_blocked) {
     return <span className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{keysPausedLabel}</span>;
   }
-  if (actionsRestricted) {
+  if (!apiKey.permissions.can_manage_api_keys) {
     return <span className="text-fg-tertiary dark:text-fg-tertiary-dark">Unavailable</span>;
   }
 
@@ -254,6 +252,8 @@ interface AppAdminActionsProps {
   readonly appId: number;
   readonly appName: string | null;
   readonly isBlocked: boolean;
+  readonly canBlock: boolean;
+  readonly canDelete: boolean;
   readonly disabled: boolean;
   readonly onToggleBlock: (appId: number, appName: string | null, blocked: boolean) => void;
   readonly onDelete: (appId: number, appName: string | null) => void;
@@ -263,47 +263,52 @@ function AppAdminActions({
   appId,
   appName,
   isBlocked,
+  canBlock,
+  canDelete,
   disabled,
   onToggleBlock,
   onDelete,
 }: AppAdminActionsProps) {
   const { t } = useTranslation('common');
+  if (!canBlock && !canDelete) return null;
   return (
     <div className="relative z-20 mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3 dark:border-line-dark">
-      <ButtonApp
-        type="button"
-        onClick={() => onToggleBlock(appId, appName, !isBlocked)}
-        label={t(isBlocked ? 'adminAppManagement.unblock' : 'adminAppManagement.block')}
-        variant={isBlocked ? 'secondary' : 'danger'}
-        size="small"
-        icon={isBlocked
-          ? <UnlockKeyhole className="h-4 w-4" aria-hidden="true" />
-          : <LockKeyhole className="h-4 w-4" aria-hidden="true" />}
-        disabled={disabled}
-      />
-      <ButtonApp
-        type="button"
-        onClick={() => onDelete(appId, appName)}
-        label={t('adminAppManagement.delete')}
-        variant="danger"
-        size="small"
-        icon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
-        disabled={disabled}
-      />
+      {canBlock && (
+        <ButtonApp
+          type="button"
+          onClick={() => onToggleBlock(appId, appName, !isBlocked)}
+          label={t(isBlocked ? 'adminAppManagement.unblock' : 'adminAppManagement.block')}
+          variant={isBlocked ? 'secondary' : 'danger'}
+          size="small"
+          icon={isBlocked
+            ? <UnlockKeyhole className="h-4 w-4" aria-hidden="true" />
+            : <LockKeyhole className="h-4 w-4" aria-hidden="true" />}
+          disabled={disabled}
+        />
+      )}
+      {canDelete && (
+        <ButtonApp
+          type="button"
+          onClick={() => onDelete(appId, appName)}
+          label={t('adminAppManagement.delete')}
+          variant="danger"
+          size="small"
+          icon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
+          disabled={disabled}
+        />
+      )}
     </div>
   );
 }
 
 function OwnedAppsSection({
   apps,
-  actionsRestricted,
   pendingAction,
   onOpenMetrics,
   onToggleBlock,
   onDelete,
 }: {
   readonly apps: UserDetail['owned_apps'];
-  readonly actionsRestricted: boolean;
   readonly pendingAction: string | null;
   readonly onOpenMetrics: (appId: number, appName: string | null) => void;
   readonly onToggleBlock: AppAdminActionsProps['onToggleBlock'];
@@ -352,16 +357,16 @@ function OwnedAppsSection({
                   This app is paused because the owner's plan allows fewer apps than they currently own.
                 </p>
               )}
-              {!actionsRestricted && (
-                <AppAdminActions
-                  appId={app.app_id}
-                  appName={app.name}
-                  isBlocked={app.is_admin_blocked}
-                  disabled={pendingAction !== null}
-                  onToggleBlock={onToggleBlock}
-                  onDelete={onDelete}
-                />
-              )}
+              <AppAdminActions
+                appId={app.app_id}
+                appName={app.name}
+                isBlocked={app.is_admin_blocked}
+                canBlock={app.permissions.can_block}
+                canDelete={app.permissions.can_delete_app}
+                disabled={pendingAction !== null}
+                onToggleBlock={onToggleBlock}
+                onDelete={onDelete}
+              />
             </li>
           ))}
         </ul>
@@ -374,7 +379,6 @@ interface AppMembershipsSectionProps {
   readonly identity: DetailIdentity;
   readonly onOpenMetrics: (appId: number, appName: string | null) => void;
   readonly collaborations: UserDetail['collaborations'];
-  readonly actionsRestricted: boolean;
   readonly pendingAction: string | null;
   readonly adminAppsError: string | null;
   readonly adminAppsCount: number;
@@ -395,7 +399,6 @@ function AppMembershipsSection({
   identity,
   onOpenMetrics,
   collaborations,
-  actionsRestricted,
   pendingAction,
   adminAppsError,
   adminAppsCount,
@@ -417,21 +420,15 @@ function AppMembershipsSection({
       title={`App memberships (${collaborations.length})`}
       description="Roles here apply only to the named app; they do not change platform access."
     >
-      {actionsRestricted ? (
-        <output className="mb-4 block text-sm text-fg-secondary dark:text-fg-secondary-dark">
-          App access cannot be changed for your own or a protected omniadmin account.
-        </output>
-      ) : (
-        <>
-          {identity.platform_role === 'viewer' && (
-            <Alert
-              type="warning"
-              title="Viewer platform role"
-              message="This user has the Viewer platform role, so only Viewer app access can be granted. Change their platform role to Editor or Admin first to assign Editor or Administrator app access."
-              className="mb-4"
-            />
-          )}
-          <form onSubmit={(event) => { void onGrantAccess(event); }} className="mb-5 flex flex-wrap items-end gap-3 rounded-md bg-canvas-alt p-4 dark:bg-canvas-alt-dark">
+      {identity.platform_role === 'viewer' && (
+        <Alert
+          type="warning"
+          title="Viewer platform role"
+          message="This user has the Viewer platform role, so only Viewer app access can be granted. Change their platform role to Editor or Admin first to assign Editor or Administrator app access."
+          className="mb-4"
+        />
+      )}
+      <form onSubmit={(event) => { void onGrantAccess(event); }} className="mb-5 flex flex-wrap items-end gap-3 rounded-md bg-canvas-alt p-4 dark:bg-canvas-alt-dark">
             <FormSelect
               label="App"
               id="grant-app-access-app"
@@ -474,9 +471,7 @@ function AppMembershipsSection({
             {!adminAppsError && adminAppsCount > 0 && selectableApps.length === 0 && (
               <p className="w-full text-sm text-fg-secondary dark:text-fg-secondary-dark">This user already owns or has access to every app.</p>
             )}
-          </form>
-        </>
-      )}
+      </form>
       {collaborations.length === 0 ? (
         <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">This user has no app collaborations.</p>
       ) : (
@@ -518,17 +513,20 @@ function AppMembershipsSection({
                   {t('adminAppManagement.blockedDescription')}
                 </p>
               )}
-              {!actionsRestricted && (
-                <>
                 <AppAdminActions
                   appId={membership.app_id}
                   appName={membership.app_name}
                   isBlocked={membership.app_is_admin_blocked}
+                canBlock={membership.permissions.can_block}
+                canDelete={membership.permissions.can_delete_app}
                   disabled={pendingAction !== null}
                   onToggleBlock={onToggleBlock}
                   onDelete={onDeleteApp}
                 />
+              {(membership.permissions.can_grant || membership.permissions.can_revoke) && (
+              <>
                 <div className="relative z-20 mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3 dark:border-line-dark">
+                  {membership.permissions.can_grant && (
                   <label className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
                     <span className="mr-2">Set role</span>
                     <select
@@ -550,6 +548,8 @@ function AppMembershipsSection({
                       ))}
                     </select>
                   </label>
+                  )}
+                  {membership.permissions.can_revoke && (
                   <ButtonApp
                     type="button"
                     onClick={() => { void onRemoveAppAccess(membership.app_id, membership.app_name); }}
@@ -558,6 +558,7 @@ function AppMembershipsSection({
                     size="small"
                     disabled={pendingAction !== null}
                   />
+                  )}
                 </div>
                 </>
               )}
@@ -571,12 +572,11 @@ function AppMembershipsSection({
 
 interface ApiKeysSectionProps {
   readonly apiKeys: UserDetail['api_keys'];
-  readonly actionsRestricted: boolean;
   readonly pendingAction: string | null;
   readonly onSetAPIKeyStatus: (keyId: number, keyName: string, isActive: boolean) => Promise<void>;
 }
 
-function ApiKeysSection({ apiKeys, actionsRestricted, pendingAction, onSetAPIKeyStatus }: ApiKeysSectionProps) {
+function ApiKeysSection({ apiKeys, pendingAction, onSetAPIKeyStatus }: ApiKeysSectionProps) {
   const { t } = useTranslation('common');
   return (
     <SectionCard
@@ -609,7 +609,6 @@ function ApiKeysSection({ apiKeys, actionsRestricted, pendingAction, onSetAPIKey
                   <td className="px-3 py-3 text-sm">
                     <ApiKeyActionsCell
                       apiKey={key}
-                      actionsRestricted={actionsRestricted}
                       pendingAction={pendingAction}
                       keysPausedLabel={t('adminAppManagement.keysPaused')}
                       onSetAPIKeyStatus={onSetAPIKeyStatus}
@@ -627,8 +626,7 @@ function ApiKeysSection({ apiKeys, actionsRestricted, pendingAction, onSetAPIKey
 
 interface EditAccountSectionProps {
   readonly identity: DetailIdentity;
-  readonly isSelf: boolean;
-  readonly actionsRestricted: boolean;
+  readonly isProtected: boolean;
   readonly isLocalMode: boolean;
   readonly canResetQuota: boolean;
   readonly ownedAppCount: number;
@@ -796,8 +794,7 @@ function DeleteAccountControl({
 
 function EditAccountSection({
   identity,
-  isSelf,
-  actionsRestricted,
+  isProtected,
   isLocalMode,
   canResetQuota,
   ownedAppCount,
@@ -814,22 +811,24 @@ function EditAccountSection({
       title="Edit account"
       description="Administrative actions are performed here so the account and its relationships can be reviewed before making changes."
     >
-      {actionsRestricted ? (
-        <output className="block text-sm text-fg-secondary dark:text-fg-secondary-dark">
-          {isSelf ? 'Actions are unavailable for your own account.' : 'This protected omniadmin account cannot be changed here.'}
-        </output>
-      ) : (
-        <div className="space-y-6">
+      <div className="space-y-6">
+        {identity.permissions.can_change_platform_role && (
           <PlatformRoleControl identity={identity} pendingAction={pendingAction} onSetPlatformRole={onSetPlatformRole} />
-          <SignInAccessControl identity={identity} pendingAction={pendingAction} onDeactivate={onDeactivate} onActivate={onActivate} />
-          {isLocalMode && identity.auth_method === 'local' && (
-            <PasswordAssistanceControl pendingAction={pendingAction} onResetLink={onResetLink} />
-          )}
-          {canResetQuota && <MarketplaceQuotaControl pendingAction={pendingAction} onResetQuota={onResetQuota} />}
+        )}
+        {!isProtected && (
+          <>
+            <SignInAccessControl identity={identity} pendingAction={pendingAction} onDeactivate={onDeactivate} onActivate={onActivate} />
+            {isLocalMode && identity.auth_method === 'local' && (
+              <PasswordAssistanceControl pendingAction={pendingAction} onResetLink={onResetLink} />
+            )}
+            {canResetQuota && <MarketplaceQuotaControl pendingAction={pendingAction} onResetQuota={onResetQuota} />}
+          </>
+        )}
+        {identity.permissions.can_delete_user && (
           <DeleteAccountControl ownedAppCount={ownedAppCount} pendingAction={pendingAction} onDelete={onDelete} />
-          {pendingAction && <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{pendingAction}…</p>}
-        </div>
-      )}
+        )}
+        {pendingAction && <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{pendingAction}…</p>}
+      </div>
     </SectionCard>
   );
 }
@@ -912,10 +911,11 @@ function deriveAccessState(detail: UserDetail, adminApps: AdminAppOption[], sele
       .map((membership) => membership.app_id),
   );
   const ownedAppIds = new Set(detail.owned_apps.map((app) => app.app_id));
+  const grantableAppIds = new Set(detail.grantable_app_ids);
   const allowedAppRoles = getAllowedAppRoles(detail.identity.platform_role);
   return {
     hasPausedAccess: detail.owned_apps.some((app) => app.is_frozen) || detail.collaborations.some((membership) => membership.is_frozen),
-    selectableApps: adminApps.filter((app) => !memberAppIds.has(app.app_id) && !ownedAppIds.has(app.app_id)),
+    selectableApps: adminApps.filter((app) => grantableAppIds.has(app.app_id) && !memberAppIds.has(app.app_id) && !ownedAppIds.has(app.app_id)),
     allowedAppRoles,
     selectedGrantRole: allowedAppRoles.includes(selectedAppRole) ? selectedAppRole : 'viewer',
   };
@@ -1046,7 +1046,7 @@ function UserDetailPage() {
   const identity = detail?.identity;
   const isSelf = identity !== undefined && currentUser?.user_id === identity.user_id;
   const isProtectedTarget = identity?.is_omniadmin === true;
-  const actionsRestricted = isSelf || isProtectedTarget;
+  const isProtected = isSelf || isProtectedTarget;
   const displayName = identity?.name || identity?.email || 'User';
   const ownedAppCount = detail?.owned_apps.length ?? 0;
 
@@ -1155,7 +1155,7 @@ function UserDetailPage() {
     appName: string | null,
     blocked: boolean,
   ): Promise<void> {
-    if (!identity || actionsRestricted) return;
+    if (!identity) return;
     const targetApp = appLabel(appName, appId);
     await runMutation(
       identity.user_id,
@@ -1172,7 +1172,7 @@ function UserDetailPage() {
   }
 
   async function handleDeleteApp(appId: number, appName: string | null): Promise<void> {
-    if (!identity || actionsRestricted) return;
+    if (!identity) return;
     const targetApp = appLabel(appName, appId);
     await runMutation(
       identity.user_id,
@@ -1367,7 +1367,6 @@ function UserDetailPage() {
 
       <OwnedAppsSection
         apps={detail.owned_apps}
-        actionsRestricted={actionsRestricted}
         pendingAction={pendingAction}
         onOpenMetrics={openAppMetrics}
         onToggleBlock={(appId, appName, blocked) => { void handleToggleAppBlock(appId, appName, blocked); }}
@@ -1378,7 +1377,6 @@ function UserDetailPage() {
         identity={identity}
         onOpenMetrics={openAppMetrics}
         collaborations={detail.collaborations}
-        actionsRestricted={actionsRestricted}
         pendingAction={pendingAction}
         adminAppsError={adminAppsError}
         adminAppsCount={adminApps.length}
@@ -1397,15 +1395,13 @@ function UserDetailPage() {
 
       <ApiKeysSection
         apiKeys={detail.api_keys}
-        actionsRestricted={actionsRestricted}
         pendingAction={pendingAction}
         onSetAPIKeyStatus={handleSetAPIKeyStatus}
       />
 
       <EditAccountSection
         identity={identity}
-        isSelf={isSelf}
-        actionsRestricted={actionsRestricted}
+        isProtected={isProtected}
         isLocalMode={isLocalMode}
         canResetQuota={Boolean(currentUser?.is_omniadmin)}
         ownedAppCount={ownedAppCount}

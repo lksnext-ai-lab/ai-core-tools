@@ -80,7 +80,8 @@ The owner of an app has full control over it, including delete. Only the owner c
 | App belongs to | Block / unblock | Grant / revoke access | Delete app | Transfer ownership |
 |----------------|-----------------|-----------------------|------------|--------------------|
 | A normal user | Yes | Yes | Yes | Automatic change, see [Ownership transfer](#ownership-transfer) |
-| An admin | No | No | No | No |
+| An admin, actor is a platform admin | No | No | No | No |
+| An admin, actor is an omniadmin | Yes | Yes | Yes | Yes |
 | An omniadmin | No | No | No | No |
 
 ### Actions by ADMINISTRATOR of another person's app
@@ -89,8 +90,8 @@ When a platform admin or omniadmin is an accepted `ADMINISTRATOR` of an app they
 
 | App belongs to | Block / unblock | Grant / revoke access to non-admins | Revoke another ADMINISTRATOR | Delete app |
 |----------------|-----------------|-------------------------------------|------------------------------|------------|
-| A normal user | Yes | Yes | Yes | No |
-| An admin | Yes | Yes | Only within the 24 h window of that ADMINISTRATOR's grant | No |
+| A normal user | Yes | Yes | Yes | Omniadmin only |
+| An admin | Yes | Yes | Only within the 24 h window of that ADMINISTRATOR's grant | Omniadmin only |
 | An omniadmin | Yes | Only for non-admins; no action on admins | No | No |
 
 Notes:
@@ -241,6 +242,10 @@ Content-Type: application/json
 ```
 
 Blocking removes app access for its members and disables the API keys active at block time. Unblocking restores only the keys disabled by that block.
+
+### API key management
+
+An API key follows the same rule as blocking its app. `can_manage_api_keys` on a key is the `can_block` flag of the key's app, so the UI shows the key's enable/disable control only when the actor could block that app. The backend must apply the same check on the key-status endpoint.
 
 ### Delete an app
 

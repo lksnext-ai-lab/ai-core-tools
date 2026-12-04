@@ -12,6 +12,35 @@ class UserListResponse(BaseModel):
     total_pages: int
 
 
+class UserDetailPlatformPermissions(BaseModel):
+    """What the acting admin may do to this user, computed by the backend."""
+
+    can_change_platform_role: bool
+    can_delete_user: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UserDetailAppPermissions(BaseModel):
+    """What the acting admin may do to this user's relationship with an app."""
+
+    can_block: bool
+    can_grant: bool
+    can_revoke: bool
+    can_delete_app: bool
+    can_transfer: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UserDetailAPIKeyPermissions(BaseModel):
+    """Whether the acting admin may enable/disable this key (same rule as blocking its app)."""
+
+    can_manage_api_keys: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class UserDetailIdentity(BaseModel):
     user_id: int
     email: Optional[str] = None
@@ -22,6 +51,7 @@ class UserDetailIdentity(BaseModel):
     email_verified: bool
     platform_role: Optional[str] = None
     is_omniadmin: bool = False
+    permissions: UserDetailPlatformPermissions
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -31,6 +61,7 @@ class UserDetailOwnedApp(BaseModel):
     name: Optional[str] = None
     is_frozen: bool
     is_admin_blocked: bool
+    permissions: UserDetailAppPermissions
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -45,6 +76,7 @@ class UserDetailCollaboration(BaseModel):
     accepted_at: Optional[datetime] = None
     is_frozen: bool
     app_is_admin_blocked: bool
+    permissions: UserDetailAppPermissions
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -58,6 +90,7 @@ class UserDetailAPIKey(BaseModel):
     app_is_admin_blocked: bool
     created_at: datetime
     last_used_at: Optional[datetime] = None
+    permissions: UserDetailAPIKeyPermissions
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -79,6 +112,7 @@ class UserDetailResponse(BaseModel):
     collaborations: List[UserDetailCollaboration]
     api_keys: List[UserDetailAPIKey]
     usage: UserDetailUsage
+    grantable_app_ids: List[int]
 
     model_config = ConfigDict(from_attributes=True)
 

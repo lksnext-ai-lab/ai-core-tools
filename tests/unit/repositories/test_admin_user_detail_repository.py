@@ -9,6 +9,7 @@ def test_get_collaborations_returns_selected_membership_fields():
     db = MagicMock()
     invited_at = datetime(2026, 1, 1)
     accepted_at = datetime(2026, 1, 2)
+    role_granted_at = datetime(2026, 1, 3)
     db.execute.return_value.all.return_value = [
         (
             91,
@@ -20,6 +21,7 @@ def test_get_collaborations_returns_selected_membership_fields():
             accepted_at,
             False,
             True,
+            role_granted_at,
         )
     ]
 
@@ -35,3 +37,4 @@ def test_get_collaborations_returns_selected_membership_fields():
     assert collaborations[0].accepted_at == accepted_at
     assert collaborations[0].is_frozen is False
     assert collaborations[0].app_is_admin_blocked is True
+    assert collaborations[0].role_granted_at == role_granted_at

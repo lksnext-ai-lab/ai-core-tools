@@ -1,13 +1,26 @@
 """Platform-admin operations for blocking and deleting apps."""
 
+from datetime import datetime
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+
 from models.app import App
 from models.api_key import APIKey
+from models.app_collaborator import CollaborationRole
+from repositories.admin_user_detail_repository import AdminUserDetailRepository
 from repositories.api_key_repository import APIKeyRepository
 from repositories.app_repository import AppRepository
+from services.admin_user_policy import (
+    AppPolicyContext,
+    PlatformRank,
+    app_block_allowed,
+    app_policy_flags,
+    app_transfer_allowed,
+    platform_rank,
+)
+from utils.config import is_omniadmin
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -28,6 +41,106 @@ class AdminAppManagementService:
         self.db = db
         self.app_repository = AppRepository(db)
         self.api_key_repository = APIKeyRepository()
+
+    def can_block_app(self, actor_user_id: int, app_id: int) -> bool:
+        """Return whether the actor may block or unblock this app (permissions-matrix.md)."""
+        repository = AdminUserDetailRepository(self.db)
+        actor = repository.get_user(actor_user_id)
+        if actor is None:
+            return False
+        owners = repository.get_app_owners([app_id])
+        owner = owners.get(app_id)
+        owner_rank = (
+            platform_rank(owner.owner_platform_role, is_omniadmin(owner.owner_email))
+            if owner is not None
+            else PlatformRank.USER
+        )
+        actor_app_roles = repository.get_actor_app_roles(actor_user_id, [app_id])
+        return app_block_allowed(
+            platform_rank(actor.platform_role, is_omniadmin(actor.email)),
+            actor_app_roles.get(app_id),
+            owner_rank,
+        )
+
+    def can_delete_app(self, actor_user_id: int, app_id: int) -> bool:
+        """Return whether the actor may delete this app; the app owner is the policy target."""
+        repository = AdminUserDetailRepository(self.db)
+        actor = repository.get_user(actor_user_id)
+        if actor is None:
+            return False
+        owner = repository.get_app_owners([app_id]).get(app_id)
+        if owner is None:
+            return False
+        owner_rank = platform_rank(owner.owner_platform_role, is_omniadmin(owner.owner_email))
+        actor_app_roles = repository.get_actor_app_roles(actor_user_id, [app_id])
+        flags = app_policy_flags(
+            AppPolicyContext(
+                actor_rank=platform_rank(actor.platform_role, is_omniadmin(actor.email)),
+                actor_app_role=actor_app_roles.get(app_id),
+                owner_rank=owner_rank,
+                target_rank=owner_rank,
+                membership_role=None,
+                membership_granted_at=None,
+                now=datetime.now(),
+            )
+        )
+        return flags.can_delete_app
+
+    def can_transfer_app(self, actor_user_id: int, app_id: int) -> bool:
+        """Return whether the actor may transfer this app's ownership; depends on actor and owner ranks only."""
+        repository = AdminUserDetailRepository(self.db)
+        actor = repository.get_user(actor_user_id)
+        if actor is None:
+            return False
+        owner = repository.get_app_owners([app_id]).get(app_id)
+        if owner is None:
+            return False
+        return app_transfer_allowed(
+            platform_rank(actor.platform_role, is_omniadmin(actor.email)),
+            platform_rank(owner.owner_platform_role, is_omniadmin(owner.owner_email)),
+        )
+
+    def can_change_app_access(
+        self,
+        actor_user_id: int,
+        app_id: int,
+        target_user_id: int,
+        new_role: Optional[CollaborationRole],
+    ) -> bool:
+        """Return whether the actor may set the target's app role (None removes access).
+
+        Downgrades and removals need can_revoke; other changes need can_grant.
+        """
+        repository = AdminUserDetailRepository(self.db)
+        actor = repository.get_user(actor_user_id)
+        target = repository.get_user(target_user_id)
+        if actor is None or target is None:
+            return False
+        owner = repository.get_app_owners([app_id]).get(app_id)
+        owner_rank = (
+            platform_rank(owner.owner_platform_role, is_omniadmin(owner.owner_email))
+            if owner is not None
+            else PlatformRank.USER
+        )
+        membership = next(
+            (record for record in repository.get_collaborations(target_user_id) if record.app_id == app_id),
+            None,
+        )
+        current_role = membership.role if membership is not None else None
+        actor_app_roles = repository.get_actor_app_roles(actor_user_id, [app_id])
+        flags = app_policy_flags(
+            AppPolicyContext(
+                actor_rank=platform_rank(actor.platform_role, is_omniadmin(actor.email)),
+                actor_app_role=actor_app_roles.get(app_id),
+                owner_rank=owner_rank,
+                target_rank=platform_rank(target.platform_role, is_omniadmin(target.email)),
+                membership_role=current_role,
+                membership_granted_at=membership.role_granted_at if membership is not None else None,
+                now=datetime.now(),
+            )
+        )
+        revoking = new_role is None or current_role is CollaborationRole.ADMINISTRATOR
+        return flags.can_revoke if revoking else flags.can_grant
 
     def set_blocked(self, app_id: int, blocked: bool) -> Optional[App]:
         """Block/unblock app access and disable/restore its API keys atomically."""

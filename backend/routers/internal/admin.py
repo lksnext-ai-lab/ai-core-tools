@@ -11,6 +11,7 @@ from db.database import get_db
 from models.agent import Agent
 from models.api_key import APIKey
 from models.app import App
+from models.app_collaborator import CollaborationRole
 from routers.internal.auth_utils import get_current_user_oauth
 from schemas.admin_schemas import (
     AdminAppOption,
@@ -27,9 +28,12 @@ from schemas.admin_schemas import (
     SystemStatsResponse,
     TransferOwnerRequest,
     UserDetailAPIKey,
+    UserDetailAPIKeyPermissions,
+    UserDetailAppPermissions,
     UserDetailCollaboration,
     UserDetailIdentity,
     UserDetailOwnedApp,
+    UserDetailPlatformPermissions,
     UserDetailResponse,
     UserDetailUsage,
     UserListResponse,
@@ -37,8 +41,10 @@ from schemas.admin_schemas import (
     UserAppAccessResponse,
 )
 from schemas.system_setting_schemas import SystemSettingRead, SystemSettingUpdate
-from services.marketplace_quota_service import MarketplaceQuotaService
 from services.admin_user_detail_service import AdminUserDetailService
+from repositories.api_key_repository import APIKeyRepository
+from services.admin_user_policy import AppPolicyFlags
+from services.marketplace_quota_service import MarketplaceQuotaService
 from services.admin_app_management_service import AdminAppManagementService
 from services.api_key_service import APIKeyService
 from services.app_collaboration_service import AppCollaborationService
@@ -61,6 +67,16 @@ SYSTEM_SANDBOX_SERVICE_NOT_FOUND = "System sandbox service not found"
 SYSTEM_SKILL_NOT_FOUND = "System skill not found"
 NOT_FOUND_MESSAGE = "Not found."
 TEST_CONNECTION_FAILED_MESSAGE = "Test failed"
+
+
+def _app_permissions(flags: AppPolicyFlags) -> UserDetailAppPermissions:
+    return UserDetailAppPermissions(
+        can_block=flags.can_block,
+        can_grant=flags.can_grant,
+        can_revoke=flags.can_revoke,
+        can_delete_app=flags.can_delete_app,
+        can_transfer=flags.can_transfer,
+    )
 
 
 def require_admin(
@@ -127,6 +143,7 @@ async def get_user(
         AdminUserDetailService.get_user_detail,
         db,
         user_id,
+        int(auth_context.identity.id),
     )
     if detail is None:
         raise HTTPException(status_code=404, detail=USER_NOT_FOUND)
@@ -143,6 +160,10 @@ async def get_user(
             email_verified=user.email_verified,
             platform_role=user.platform_role,
             is_omniadmin=detail.is_omniadmin,
+            permissions=UserDetailPlatformPermissions(
+                can_change_platform_role=detail.user_flags.can_change_platform_role,
+                can_delete_user=detail.user_flags.can_delete_user,
+            ),
         ),
         owned_apps=[
             UserDetailOwnedApp(
@@ -150,6 +171,7 @@ async def get_user(
                 name=app.name,
                 is_frozen=app.is_frozen,
                 is_admin_blocked=app.is_admin_blocked,
+                permissions=_app_permissions(detail.owned_app_flags[app.app_id]),
             )
             for app in detail.owned_apps
         ],
@@ -164,6 +186,9 @@ async def get_user(
                 accepted_at=collaboration.accepted_at,
                 is_frozen=collaboration.is_frozen,
                 app_is_admin_blocked=collaboration.app_is_admin_blocked,
+                permissions=_app_permissions(
+                    detail.collaboration_flags[collaboration.app_id]
+                ),
             )
             for collaboration in detail.collaborations
         ],
@@ -177,13 +202,17 @@ async def get_user(
                 app_is_admin_blocked=api_key.app_is_admin_blocked,
                 created_at=api_key.created_at,
                 last_used_at=api_key.last_used_at,
+                permissions=UserDetailAPIKeyPermissions(
+                    can_manage_api_keys=detail.api_key_flags[api_key.key_id]
+                ),
             )
             for api_key in detail.api_keys
         ],
         usage=UserDetailUsage(
             call_count=detail.call_count,
             billing_period_start=detail.billing_period_start,
-        )
+        ),
+        grantable_app_ids=detail.grantable_app_ids,
     )
 
 
@@ -207,8 +236,13 @@ async def set_admin_app_blocked(
     auth_context: Annotated[AuthContext, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
 ) -> AdminAppManagementResponse:
+    app_service = AdminAppManagementService(db)
+    if await run_in_threadpool(app_service.app_repository.get_by_id, app_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+    if not await run_in_threadpool(app_service.can_block_app, int(auth_context.identity.id), app_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to block this app")
     app = await run_in_threadpool(
-        AdminAppManagementService(db).set_blocked,
+        app_service.set_blocked,
         app_id,
         body.is_admin_blocked,
     )
@@ -236,7 +270,12 @@ async def delete_admin_app(
     auth_context: Annotated[AuthContext, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
 ) -> UserAppAccessResponse:
-    deleted = await run_in_threadpool(AdminAppManagementService(db).delete_app, app_id)
+    app_service = AdminAppManagementService(db)
+    if await run_in_threadpool(app_service.app_repository.get_by_id, app_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+    if not await run_in_threadpool(app_service.can_delete_app, int(auth_context.identity.id), app_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to delete this app")
+    deleted = await run_in_threadpool(app_service.delete_app, app_id)
     if deleted is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
     if not deleted:
@@ -275,6 +314,15 @@ async def set_user_app_role(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     if target_user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND)
+    app_service = AdminAppManagementService(db)
+    if not await run_in_threadpool(
+        app_service.can_change_app_access,
+        int(auth_context.identity.id),
+        app_id,
+        user_id,
+        CollaborationRole(body.role),
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to change this app access")
     try:
         collaboration = await run_in_threadpool(
             lambda: AppCollaborationService(db).grant_access_directly(
@@ -321,6 +369,15 @@ async def remove_user_app_access(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     if target_user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND)
+    app_service = AdminAppManagementService(db)
+    if not await run_in_threadpool(
+        app_service.can_change_app_access,
+        int(auth_context.identity.id),
+        app_id,
+        user_id,
+        None,
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to change this app access")
     try:
         removed = await run_in_threadpool(
             lambda: AppCollaborationService(db).remove_user_access_directly(
@@ -361,6 +418,15 @@ async def set_user_api_key_status(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     if target_user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND)
+    api_key = await run_in_threadpool(APIKeyRepository.get_by_id_and_user, db, key_id, user_id)
+    if api_key is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found for this user")
+    if not await run_in_threadpool(
+        AdminAppManagementService(db).can_block_app,
+        int(auth_context.identity.id),
+        api_key.app_id,
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to manage this API key")
     try:
         is_active = await run_in_threadpool(
             lambda: APIKeyService().set_status_for_user(
@@ -447,6 +513,15 @@ async def delete_user(
         effective_transfer_to = transfer_to_user_id
     actor_user_id: int = int(auth_context.identity.id)
 
+    from services.admin_user_detail_service import AdminUserDetailService
+
+    flags = await run_in_threadpool(AdminUserDetailService.get_user_flags, db, user_id, actor_user_id)
+    if flags is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    # Self-deletion keeps its 400 (SelfDeletionError) from the service.
+    if actor_user_id != user_id and not flags.can_delete_user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to delete this user")
+
     try:
         UserService.delete_user(
             db,
@@ -525,7 +600,12 @@ async def transfer_app_ownership(
     auth_context: Annotated[AuthContext, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
 ) -> AppTransferSummary:
-    """Immediately reassign app ownership to another user (OMNIADMIN only, no handshake)."""
+    """Immediately reassign app ownership to another user (no handshake).
+
+    Allowed by can_transfer_app: OMNIADMIN may transfer any app not owned by another OMNIADMIN;
+    a non-OMNIADMIN admin may only transfer apps whose current owner is a regular user.
+    """
+    from services.admin_app_management_service import AdminAppManagementService
     from services.app_ownership_service import AppOwnershipService
     from services.app_ownership_errors import (
         AppNotFoundError,
@@ -534,6 +614,11 @@ async def transfer_app_ownership(
     )
 
     actor_user_id: int = int(auth_context.identity.id)
+    app_service = AdminAppManagementService(db)
+    if await run_in_threadpool(app_service.app_repository.get_by_id, app_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+    if not await run_in_threadpool(app_service.can_transfer_app, actor_user_id, app_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to transfer this app")
 
     try:
         app, previous_owner_id = AppOwnershipService.transfer_direct(
@@ -647,7 +732,20 @@ async def set_user_platform_role(
     auth_context: Annotated[AuthContext, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    """Set a user's platform role (viewer, editor, or admin)"""
+    """Set a user's platform role (viewer, editor, or admin).
+
+    Allowed only when the user-level policy grants can_change_platform_role
+    (see docs/guides/permissions-matrix.md).
+    """
+    from services.admin_user_detail_service import AdminUserDetailService
+
+    actor_user_id: int = int(auth_context.identity.id)
+    flags = await run_in_threadpool(AdminUserDetailService.get_user_flags, db, user_id, actor_user_id)
+    if flags is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not flags.can_change_platform_role:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to change this user's platform role")
+
     try:
         result = UserService.set_platform_role(db, user_id, body.role, auth_context.identity.email)
         user = result["user"]

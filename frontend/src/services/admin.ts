@@ -35,6 +35,20 @@ export interface UserDetailIdentity {
   readonly email_verified: boolean;
   readonly platform_role: string | null;
   readonly is_omniadmin: boolean;
+  readonly permissions: UserDetailPlatformPermissions;
+}
+
+export interface UserDetailPlatformPermissions {
+  readonly can_change_platform_role: boolean;
+  readonly can_delete_user: boolean;
+}
+
+export interface UserDetailAppPermissions {
+  readonly can_block: boolean;
+  readonly can_grant: boolean;
+  readonly can_revoke: boolean;
+  readonly can_delete_app: boolean;
+  readonly can_transfer: boolean;
 }
 
 export interface UserDetailOwnedApp {
@@ -42,6 +56,7 @@ export interface UserDetailOwnedApp {
   readonly name: string | null;
   readonly is_frozen: boolean;
   readonly is_admin_blocked: boolean;
+  readonly permissions: UserDetailAppPermissions;
 }
 
 export interface UserDetailCollaboration {
@@ -54,6 +69,11 @@ export interface UserDetailCollaboration {
   readonly accepted_at: string | null;
   readonly is_frozen: boolean;
   readonly app_is_admin_blocked: boolean;
+  readonly permissions: UserDetailAppPermissions;
+}
+
+export interface UserDetailApiKeyPermissions {
+  readonly can_manage_api_keys: boolean;
 }
 
 /** Secret-free API-key metadata returned by the admin user-detail endpoint. */
@@ -66,6 +86,7 @@ export interface UserDetailApiKey {
   readonly app_is_admin_blocked: boolean;
   readonly created_at: string;
   readonly last_used_at: string | null;
+  readonly permissions: UserDetailApiKeyPermissions;
 }
 
 export interface UserDetailUsage {
@@ -94,6 +115,7 @@ export interface UserDetail {
   readonly collaborations: UserDetailCollaboration[];
   readonly api_keys: UserDetailApiKey[];
   readonly usage: UserDetailUsage;
+  readonly grantable_app_ids: number[];
 }
 
 export interface UserListResponse {
