@@ -430,6 +430,26 @@ Cuando el cliente tenga dominio interno y abra el 443:
      para `close_runtime` y el resto del lifespan) — ver el comentario junto
      a esa variable en `docker/.env.example` y `docker-compose.yaml`.
 
+## Cliente A2A (llamadas salientes)
+
+Las variables `A2A_CLIENT_*` (ver bloque "A2A client" en `.env.example`) se
+pasan al backend desde `docker-compose.yaml`. `A2A_CLIENT_ALLOWED_PRIVATE_HOSTS`
+es solo de operador (hostnames exactos y CIDRs, sin comodines; loopback,
+link-local, metadata y multicast siguen bloqueados). Lista solo los hosts/CIDRs
+concretos de los agentes remotos: nunca la red interna de Docker/K8s (p. ej.
+`172.16.0.0/12`) ni nombres de servicios internos (`backend`, `db`, `qdrant`,
+`opensandbox`), porque todo lo listado queda accesible desde las conexiones de
+cualquier App. Los rangos demasiado amplios solo generan un WARNING al
+arrancar. En Kubernetes/Helm
+(no hay chart Helm en este repo) define las mismas variables de entorno en tu
+despliegue. El `CMD` de `backend/Dockerfile` ejecuta un preflight
+(`get_a2a_client_config()`, sin DB ni red) antes de las migraciones y de
+uvicorn: una entrada mal formada hace que el contenedor salga con código != 0
+en vez de que uvicorn reinicie workers en bucle (`UVICORN_WORKERS` > 1). Con
+`restart: unless-stopped` Docker lo reiniciará con backoff; el motivo aparece
+en `docker compose logs backend`. En K8s el pod entrara en
+CrashLoopBackOff con el motivo en los logs.
+
 ## Utilities aisladas
 
 En [`utilities/`](./utilities/) hay compose files para servicios aislados que no forman parte del stack principal (p. ej. Qdrant standalone con su web UI para experimentación).
