@@ -29,6 +29,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from models.conversation import Conversation, ConversationSource
 from models.hitl_approval import ApprovalChannel
+from repositories.a2a_connection_context_repository import A2AConnectionContextRepository
 from repositories.internal_chat_repository import (
     ChatConversationStateRepository,
     ChatOptionsRepository,
@@ -532,6 +533,8 @@ class InternalChatService:
                 self.db, conversation_id, f"conv_{agent_id}_{uuid.uuid4()}"
             )
             ConversationTurnRepository.delete_for_conversation(self.db, conversation_id)
+            # remote A2A contexts restart with the local conversation (FR-9); same transaction, flush only
+            A2AConnectionContextRepository.delete_for_conversation(self.db, conversation_id)
             self.db.commit()
         except BaseException:
             self.db.rollback()
