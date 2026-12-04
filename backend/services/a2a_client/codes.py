@@ -88,3 +88,18 @@ MESSAGES: dict[A2AErrorCode, str] = {
     _C.A2A_CONNECTION_NOT_FOUND: "Remote agent connection not found.",
     _C.A2A_REMOTE_FAILED: "The remote agent reported a failure.",
 }
+
+
+class SkipReason(StrEnum):
+    """Why a file received from a remote agent was not saved."""
+
+    TOO_LARGE = "too_large"
+    TOO_MANY = "too_many"
+    TOTAL_LIMIT = "total_limit"
+    TIME_BUDGET = "time_budget"
+    BLOCKED_DESTINATION = "blocked_destination"
+    UNSUPPORTED_SCHEME = "unsupported_scheme"
+    UNSUPPORTED_TYPE = "unsupported_type"
+    DOWNLOAD_FAILED = "download_failed"
+    NO_WORKSPACE = "no_workspace"
+    WRITE_FAILED = "write_failed"

@@ -4,13 +4,13 @@ import errno
 import os
 import re
 import uuid
-from typing import Optional
+from collections.abc import Callable
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _MAX_NAME_BYTES = 200
 
 
-def safe_local_name(remote_rel: str) -> Optional[str]:
+def safe_local_name(remote_rel: str) -> str | None:
     """Base name usable inside the local output dir, or None. Never a path, hidden file or control characters."""
     name = os.path.basename(str(remote_rel or "").replace("\\", "/"))
     if not name or name in (".", "..") or name.startswith("."):
@@ -51,7 +51,14 @@ def _write_direct(dest: str, data: bytes) -> None:
         raise
 
 
-def write_new_file(output_dir: str, desired_name: str, data: bytes, *, max_attempts: int = 100) -> str:
+def write_new_file(
+    output_dir: str,
+    desired_name: str,
+    data: bytes,
+    *,
+    max_attempts: int = 100,
+    on_link_fallback: Callable[[str], None] | None = None,
+) -> str:
     """Write ``data`` to a new file in ``output_dir`` without ever overwriting or following a symlink.
 
     The data goes to a private temp file, which is then hard-linked to ``desired_name`` (or ``stem-2.ext``,
@@ -65,6 +72,8 @@ def write_new_file(output_dir: str, desired_name: str, data: bytes, *, max_attem
         desired_name: Safe base name (``safe_local_name(desired_name) == desired_name``).
         data: File content.
         max_attempts: Number of candidate names to try.
+        on_link_fallback: Called once with the errno name (never a file name) when hard links are unsupported
+            and the direct-write fallback is used.
 
     Returns:
         The final base name.
@@ -96,6 +105,8 @@ def write_new_file(output_dir: str, desired_name: str, data: bytes, *, max_attem
                         if isinstance(exc, FileExistsError) or exc.errno not in _NO_HARDLINK_ERRNOS:
                             raise
                         use_link = False
+                        if on_link_fallback is not None:
+                            on_link_fallback(errno.errorcode.get(exc.errno, str(exc.errno)))
                         _write_direct(dest, data)
                 else:
                     _write_direct(dest, data)
