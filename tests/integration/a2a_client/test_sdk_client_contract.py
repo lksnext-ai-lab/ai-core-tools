@@ -2,7 +2,8 @@
 
 ``sdk_adapter.py`` drives the *installed* SDK client against a real in-process SDK server
 (``DefaultRequestHandlerV2`` + ``InMemoryTaskStore`` + the SDK JSON-RPC routes) through
-``httpx.ASGITransport``: nothing about the SDK is mocked. No database is needed.
+``httpx.ASGITransport``: nothing about the SDK is mocked. No database is needed. The server and its
+fixtures live in ``conftest.py`` (shared with the scripted-remote suite).
 
 Every assertion message says the contract changed and points at the adapter to review before the
 ``a2a-sdk`` pin is bumped. The static half lives in
@@ -12,258 +13,30 @@ Every assertion message says the contract changed and points at the adapter to r
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 
-import httpx
 import pytest
-import uvicorn
-from a2a.server.agent_execution.agent_executor import AgentExecutor
-from a2a.server.context import ServerCallContext
-from a2a.server.request_handlers.default_request_handler_v2 import (
-    DefaultRequestHandlerV2,
-)
-from a2a.server.routes import create_jsonrpc_routes
-from a2a.server.tasks.inmemory_task_store import InMemoryTaskStore
-from a2a.server.tasks.task_updater import TaskUpdater
 from a2a.types import a2a_pb2 as pb
 from a2a.utils.errors import TaskNotFoundError
-from google.protobuf.json_format import MessageToDict
 from services.a2a_client.codes import A2AErrorCode
-from services.a2a_client.sdk_adapter import A2ASdkAdapter, parse_card
 from services.a2a_client.types import (
-    A2AConnectionSpec,
     AuthScheme,
     ConnectionAuth,
     OutgoingFile,
     OutgoingMessage,
     RemoteState,
 )
-from starlette.applications import Starlette
-from utils.a2a_client_config import get_a2a_client_config
 from utils.a2a_hops import A2A_HOP_METADATA_KEY
+
+from tests.integration.a2a_client.conftest import (
+    make_spec as _spec,
+)
+from tests.integration.a2a_client.conftest import (
+    serve as _serve,
+)
 
 pytestmark = pytest.mark.integration
 
 _MSG = "a2a-sdk client contract changed; review services/a2a_client/sdk_adapter.py before bumping the pin"
-BASE = "http://remote.test"
-RPC_URL = f"{BASE}/rpc"
-CFG = get_a2a_client_config()
-
-
-# ------------------------------------------------------------------ server side
-
-
-class ScriptedExecutor(AgentExecutor):
-    """Behaviour chosen by the first word of the user's text."""
-
-    def __init__(self) -> None:
-        self.received: list[pb.Message] = []
-        self.cancelled = asyncio.Event()
-
-    async def execute(self, context, event_queue) -> None:
-        message = context.message
-        self.received.append(message)
-        text = message.parts[0].text if message.parts else ""
-        if context.current_task is None:
-            await event_queue.enqueue_event(
-                pb.Task(
-                    id=context.task_id,
-                    context_id=context.context_id,
-                    status=pb.TaskStatus(state=pb.TASK_STATE_SUBMITTED),
-                )
-            )
-        up = TaskUpdater(event_queue, context.task_id, context.context_id)
-        await up.start_work()
-        command = text.split(" ", 1)[0]
-        if command == "chunks":
-            await up.add_artifact([pb.Part(text="hel")], artifact_id="a1")
-            await up.add_artifact(
-                [pb.Part(text="lo")], artifact_id="a1", append=True, last_chunk=True
-            )
-            await up.complete()
-        elif command == "files":
-            await up.add_artifact(
-                [
-                    pb.Part(text="see files"),
-                    pb.Part(
-                        raw=b"\x00\x01raw",
-                        filename="a.bin",
-                        media_type="application/octet-stream",
-                    ),
-                    pb.Part(
-                        url="https://files.example.test/b.txt",
-                        filename="b.txt",
-                        media_type="text/plain",
-                    ),
-                ],
-                artifact_id="files",
-            )
-            await up.complete()
-        elif command == "fail":
-            await up.failed(up.new_agent_message([pb.Part(text="boom")]))
-        elif command == "authreq":
-            await up.requires_auth(up.new_agent_message([pb.Part(text="login")]))
-        elif command == "reject":
-            await up.reject(up.new_agent_message([pb.Part(text="no")]))
-        elif command == "ask":
-            await up.requires_input(up.new_agent_message([pb.Part(text="need more")]))
-        elif command == "hang":
-            try:
-                await asyncio.sleep(60)
-            finally:
-                self.cancelled.set()
-        else:  # continuation or default
-            await up.add_artifact([pb.Part(text=f"echo:{text}")], artifact_id="e")
-            await up.complete()
-
-    async def cancel(self, context, event_queue) -> None:
-        up = TaskUpdater(event_queue, context.task_id, context.context_id)
-        await up.cancel()
-
-
-def _server_card(*, version: str = "1.0", extended: bool = False) -> pb.AgentCard:
-    return pb.AgentCard(
-        name="Public Card",
-        description="d",
-        version="1",
-        supported_interfaces=[
-            pb.AgentInterface(
-                url=RPC_URL, protocol_binding="JSONRPC", protocol_version=version
-            )
-        ],
-        capabilities=pb.AgentCapabilities(streaming=True, extended_agent_card=extended),
-        default_input_modes=["text/plain"],
-        default_output_modes=["text/plain"],
-        skills=[pb.AgentSkill(id="s", name="S", description="d", tags=["t"])],
-    )
-
-
-class Remote:
-    """The in-process SDK server plus a recorder of the HTTP requests it saw."""
-
-    def __init__(self, *, compat_v03: bool = False, extended: bool = False) -> None:
-        self.executor = ScriptedExecutor()
-        card = _server_card(extended=extended)
-        extended_card = _server_card(extended=True)
-        extended_card.name = "Extended Card"
-        self.handler = DefaultRequestHandlerV2(
-            agent_executor=self.executor,
-            task_store=InMemoryTaskStore(),
-            agent_card=card,
-            extended_agent_card=extended_card if extended else None,
-        )
-        self.app = Starlette(
-            routes=create_jsonrpc_routes(
-                self.handler, "/rpc", enable_v0_3_compat=compat_v03
-            )
-        )
-        self.requests: list[tuple[str, dict[str, str]]] = []
-        # When set, every HTTP request is answered with this (status, body) instead of the SDK app.
-        self.fault: tuple[int, bytes] | None = None
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] == "http":
-            headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
-            self.requests.append((scope["path"], headers))
-            if self.fault is not None:
-                status, body = self.fault
-                await send(
-                    {
-                        "type": "http.response.start",
-                        "status": status,
-                        "headers": [(b"content-type", b"application/json")],
-                    }
-                )
-                await send({"type": "http.response.body", "body": body})
-                return
-        await self.app(scope, receive, send)
-
-    def adapter(self, *, real_socket: bool = False) -> A2ASdkAdapter:
-        """``real_socket``: plain TCP client. ``httpx.ASGITransport`` buffers whole bodies, so a
-        stream that must be observed incrementally (task id before completion) needs a real server."""
-        remote = self
-
-        class _Factory:
-            def create(self, spec, *, timeout_s):
-                transport = None if real_socket else httpx.ASGITransport(app=remote)
-                return httpx.AsyncClient(
-                    transport=transport, timeout=httpx.Timeout(timeout_s)
-                )
-
-        return A2ASdkAdapter(_Factory(), CFG)
-
-    async def task(self, task_id: str) -> pb.Task:
-        return await self.handler.on_get_task(
-            pb.GetTaskRequest(id=task_id), ServerCallContext()
-        )
-
-
-@asynccontextmanager
-async def _serve(remote: Remote):
-    """Serve ``remote`` on an ephemeral 127.0.0.1 port; yields its base URL."""
-    server = uvicorn.Server(
-        uvicorn.Config(
-            remote,
-            host="127.0.0.1",
-            port=0,
-            log_level="error",
-            lifespan="off",
-            timeout_graceful_shutdown=2,
-        )
-    )
-    task = asyncio.create_task(server.serve())
-    try:
-        async with asyncio.timeout(10):
-            while not server.started:
-                if task.done():
-                    task.result()
-                await asyncio.sleep(0.01)
-        port = server.servers[0].sockets[0].getsockname()[1]
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        server.should_exit = True
-        try:
-            await asyncio.wait_for(task, timeout=10)
-        except BaseException:  # noqa: BLE001 - never mask the test's own failure
-            task.cancel()
-
-
-def _spec(
-    *, streaming=True, extended=False, auth=None, version="1.0", base=BASE
-) -> A2AConnectionSpec:
-    card = MessageToDict(_server_card(version=version, extended=extended))
-    card["supportedInterfaces"][0]["url"] = f"{base}/rpc"
-    card["capabilities"]["streaming"] = streaming
-    info, raw = parse_card(card)
-    return A2AConnectionSpec(
-        connection_id=1,
-        app_id=1,
-        name="remote",
-        tool_name="remote",
-        card_info=info,
-        raw_card=raw,
-        rpc_url=f"{base}/rpc",
-        rpc_binding="JSONRPC",
-        rpc_protocol_version=version,
-        auth=auth or ConnectionAuth(),
-        verified=True,
-    )
-
-
-@pytest.fixture
-async def make_remote():
-    """Factory of in-process remotes; their handlers (background tasks) are closed at teardown."""
-    made: list[Remote] = []
-
-    def build(**kwargs) -> Remote:
-        remote = Remote(**kwargs)
-        made.append(remote)
-        return remote
-
-    yield build
-    for remote in made:
-        await remote.handler.aclose()
-
 
 # ------------------------------------------------------------------------ tests
 

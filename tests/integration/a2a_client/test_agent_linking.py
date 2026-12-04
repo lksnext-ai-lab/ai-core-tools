@@ -24,22 +24,9 @@ from tests.factories import (
     AppFactory,
     configure_factories,
 )
+from tests.integration.a2a_client._support import make_connection
 
 pytestmark = pytest.mark.integration
-
-
-def make_connection(db, app, name):
-    conn = A2AConnection(
-        app_id=app.app_id,
-        name=name,
-        tool_name=f"a2a_{name}",
-        card_url="https://a.example/card.json",
-        rpc_url="https://a.example/rpc",
-        rpc_binding="JSONRPC",
-    )
-    Repo.create(db, conn)
-    db.flush()
-    return conn
 
 
 def payload(**overrides) -> dict:

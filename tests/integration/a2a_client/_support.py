@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from models.a2a_connection import A2AConnection
+from repositories.a2a_connection_repository import A2AConnectionRepository as Repo
 from services.a2a_client.card_policy import (
     SelectedInterface,
     build_preview,
@@ -138,3 +140,18 @@ def make_cfg(**overrides):
     import dataclasses
 
     return dataclasses.replace(get_a2a_client_config(), **overrides)
+
+
+def make_connection(db, app, name="c"):
+    """A stored connection of ``app`` (flushed, not committed; no card snapshot)."""
+    conn = A2AConnection(
+        app_id=app.app_id,
+        name=name,
+        tool_name=f"a2a_{name}",
+        card_url="https://a.example/card.json",
+        rpc_url="https://a.example/rpc",
+        rpc_binding="JSONRPC",
+    )
+    Repo.create(db, conn)
+    db.flush()
+    return conn

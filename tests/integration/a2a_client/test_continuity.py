@@ -20,7 +20,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from tests.factories import AgentFactory, configure_factories
-from tests.integration.a2a_client.test_connection_repositories import make_connection
+from tests.integration.a2a_client._support import make_connection
 
 pytestmark = [pytest.mark.integration]
 
