@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Bot, Upload } from 'lucide-react';
+import { toast } from 'sonner';
 import Modal from '../../components/ui/Modal';
 import ActionDropdown from '../../components/ui/ActionDropdown';
 import ReadOnlyBanner from '../../components/ui/ReadOnlyBanner';
@@ -13,6 +14,7 @@ import { LoadingState } from '../../components/ui/LoadingState';
 import { Title } from '../../components/ui/Title';
 import ButtonApp from '../../components/ui/ButtonApp';
 import BackgroundImage from '../../components/ui/BackgroundImage';
+import A2AConnectionForm from '../../components/forms/A2AConnectionForm';
 import { A2AConnectionAvailabilityCell, A2AConnectionStatusCell } from '../../components/a2a/A2AConnectionCells';
 import { buildA2AConnectionActions } from '../../components/a2a/a2aConnectionActions';
 import { useAppRole } from '../../hooks/useAppRole';
@@ -22,6 +24,7 @@ import { safeHttpUrl, type FormTarget } from '../../utils/a2aConnections';
 
 function A2AConnectionsPage() {
   const { appId } = useParams();
+  const numericAppId = appId ? Number.parseInt(appId, 10) : undefined;
   const { t } = useTranslation('common');
   const { hasMinRole, userRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.ADMINISTRATOR);
@@ -241,21 +244,27 @@ function A2AConnectionsPage() {
         message={t('a2aConnectionsPage.about.description')}
       />
 
-      {/* Create/edit form: the A2AConnectionForm of the next step is rendered here. */}
       <Modal
         isOpen={formTarget !== null}
         onClose={() => setFormTarget(null)}
         title={formTarget?.mode === 'edit' ? t('a2aConnectionsPage.editTitle') : t('a2aConnectionsPage.createTitle')}
+        size="xlarge"
       >
-        <div className="p-4 flex justify-end">
-          <ButtonApp
-            label={t('a2aConnectionsPage.close')}
-            type="button"
-            onClick={() => setFormTarget(null)}
-            variant="secondary"
-            size="medium"
+        {formTarget && numericAppId !== undefined && (
+          <A2AConnectionForm
+            key={formTarget.mode === 'edit' ? `edit-${formTarget.id}` : 'create'}
+            appId={numericAppId}
+            connectionId={formTarget.mode === 'edit' ? formTarget.id : undefined}
+            onSaved={() => {
+              toast.success(
+                formTarget.mode === 'edit' ? t('a2aConnectionsPage.updated') : t('a2aConnectionsPage.created'),
+              );
+              setFormTarget(null);
+              void state.load();
+            }}
+            onCancel={() => setFormTarget(null)}
           />
-        </div>
+        )}
       </Modal>
 
       <ImportModal

@@ -8,6 +8,7 @@
 /** `error_code` values of the A2A connection routes (`A2AErrorCode` plus the HTTP-edge codes). */
 export type A2AErrorCode =
   | 'A2A_CLIENT_DISABLED'
+  | 'A2A_CREDENTIALS_REQUIRED'
   | 'A2A_BLOCKED_DESTINATION'
   | 'A2A_INVALID_URL'
   | 'A2A_INVALID_CARD'

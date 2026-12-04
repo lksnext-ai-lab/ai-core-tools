@@ -432,6 +432,7 @@ interface FormCheckboxProps {
   disabled?: boolean;
   helpText?: string;
   ariaDescribedBy?: string;
+  ariaInvalid?: boolean;
   className?: string;
 }
 
@@ -447,6 +448,7 @@ export function FormCheckbox({
   disabled = false,
   helpText,
   ariaDescribedBy,
+  ariaInvalid,
   className = ''
 }: Readonly<FormCheckboxProps>) {
   const helpTextId = helpText ? `${id}-help` : undefined;
@@ -464,6 +466,7 @@ export function FormCheckbox({
             onChange={onChange}
             disabled={disabled}
             aria-describedby={describedBy}
+            aria-invalid={ariaInvalid || undefined}
             className="sr-only peer"
           />
           <label
@@ -507,6 +510,7 @@ export function FormCheckbox({
           onChange={onChange}
           disabled={disabled}
           aria-describedby={describedBy}
+          aria-invalid={ariaInvalid || undefined}
           className="w-4 h-4 accent-ink dark:accent-ink-dark border-line-strong rounded focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-accent disabled:opacity-50 disabled:cursor-not-allowed"
         />
       </div>
