@@ -38,7 +38,7 @@ from services.playground_media_service import PlaygroundMediaService
 from routers.internal.auth_utils import get_current_user_oauth
 from routers.controls.file_size_limit import enforce_file_size_limit
 from routers.controls.app_error_route import app_error_route
-from routers.controls.role_authorization import require_min_role, AppRole
+from routers.controls.role_authorization import require_min_role, AppRole, has_min_role
 from models.agent import MarketplaceVisibility
 
 from utils.logger import get_logger
@@ -130,6 +130,7 @@ class ImportOptions:
         import_bundled_output_parser: Annotated[bool, Query()] = True,
         import_bundled_mcp_configs: Annotated[bool, Query()] = True,
         import_bundled_agent_tools: Annotated[bool, Query()] = True,
+        import_bundled_a2a_connections: Annotated[bool, Query()] = True,
     ):
         self.conflict_mode = conflict_mode
         self.new_name = new_name
@@ -140,6 +141,7 @@ class ImportOptions:
         self.import_bundled_output_parser = import_bundled_output_parser
         self.import_bundled_mcp_configs = import_bundled_mcp_configs
         self.import_bundled_agent_tools = import_bundled_agent_tools
+        self.import_bundled_a2a_connections = import_bundled_a2a_connections
 
 
 #AGENT MANAGEMENT
@@ -237,6 +239,7 @@ async def import_agent(
             import_bundled_output_parser=import_options.import_bundled_output_parser,
             import_bundled_mcp_configs=import_options.import_bundled_mcp_configs,
             import_bundled_agent_tools=import_options.import_bundled_agent_tools,
+            import_bundled_a2a_connections=import_options.import_bundled_a2a_connections,
         )
         
         return ImportResponseSchema(
@@ -326,6 +329,9 @@ async def export_agent(
     include_output_parser: Annotated[bool, Query(description="Bundle output parser in export")] = True,
     include_mcp_configs: Annotated[bool, Query(description="Bundle MCP configs in export")] = True,
     include_agent_tools: Annotated[bool, Query(description="Bundle agent tools in export")] = True,
+    include_a2a_connections: Annotated[
+        bool, Query(description="Bundle linked A2A connections (credentials removed) in export")
+    ] = True,
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)] = None,
     role: Annotated[AppRole, Depends(require_min_role("viewer"))] = None,
     db: Annotated[Session, Depends(get_db)] = None,
@@ -338,6 +344,7 @@ async def export_agent(
     - include_output_parser: Bundle the output parser configuration
     - include_mcp_configs: Bundle all MCP configurations
     - include_agent_tools: Bundle all agent tool (other agents) configurations
+    - include_a2a_connections: Bundle the linked A2A connections (credentials removed)
     """
     _get_agent_or_404(db, agent_id, app_id)
     try:
@@ -351,6 +358,9 @@ async def export_agent(
             include_output_parser=include_output_parser,
             include_mcp_configs=include_mcp_configs,
             include_agent_tools=include_agent_tools,
+            include_a2a_connections=include_a2a_connections,
+            # Connections with credentials are bundled for administrators only; refs are always kept.
+            include_authenticated_a2a=has_min_role(role, AppRole.ADMINISTRATOR),
         )
         return export_data
     except ValueError as e:

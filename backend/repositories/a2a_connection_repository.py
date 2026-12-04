@@ -11,7 +11,7 @@ from typing import Any
 
 from models.a2a_connection import A2AConnection, AgentA2AConnection
 from models.agent import AGENT_KIND_INTERNAL_CHAT, Agent
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from utils.db_errors import is_foreign_key_violation
@@ -52,6 +52,25 @@ class A2AConnectionRepository:
         stmt = select(A2AConnection).where(
             A2AConnection.app_id == app_id, A2AConnection.tool_name == tool_name
         )
+        return db.execute(stmt).scalars().first()
+
+    @staticmethod
+    def find_name_conflict(
+        db: Session,
+        app_id: int,
+        name: str,
+        tool_name: str,
+        exclude_id: int | None = None,
+    ) -> A2AConnection | None:
+        """The connection of ``app_id`` that already holds ``name`` or ``tool_name`` (ignoring ``exclude_id``)."""
+        stmt = select(A2AConnection).where(
+            A2AConnection.app_id == app_id,
+            or_(A2AConnection.name == name, A2AConnection.tool_name == tool_name),
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(A2AConnection.id != exclude_id)
+        # A same-name row wins over a mere tool-name collision (what an override must target).
+        stmt = stmt.order_by((A2AConnection.name == name).desc(), A2AConnection.id)
         return db.execute(stmt).scalars().first()
 
     @staticmethod

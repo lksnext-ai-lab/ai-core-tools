@@ -26,7 +26,7 @@ from schemas.import_schemas import (
     AppImportPreviewSchema,
 )
 from .auth_utils import get_current_user_oauth
-from routers.controls.role_authorization import require_min_role, AppRole
+from routers.controls.role_authorization import require_min_role, AppRole, has_min_role
 from utils.secret_utils import mask_api_key, is_masked_key, normalize_credential_map
 
 from .a2a_connections import a2a_connections_router
@@ -1071,7 +1071,12 @@ async def export_full_app(
 
     try:
         service = FullAppExportService(db)
-        export_data = service.export_full_app(app_id=app_id, user_id=user_id)
+        export_data = service.export_full_app(
+            app_id=app_id,
+            user_id=user_id,
+            # Connections with credentials are exported by administrators only (VIEWERs get the no-auth ones).
+            include_authenticated_a2a=has_min_role(role, AppRole.ADMINISTRATOR),
+        )
 
         logger.info(f"User {user_id} exported app {app_id}")
         return export_data

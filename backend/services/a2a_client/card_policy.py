@@ -95,6 +95,23 @@ def validate_card_url(url: str) -> str | A2AErrorCode:
     return normalize_card_url(url) or A2AErrorCode.A2A_INVALID_URL
 
 
+def normalize_stored_card_url(url: str) -> str | A2AErrorCode:
+    """The stored form of an admin-entered card URL (well-known resolved, userinfo/query rejected), or
+    ``A2A_INVALID_URL``. Pure: the services raise their own errors."""
+    checked = validate_card_url(url)
+    if isinstance(checked, A2AErrorCode):
+        return checked
+    return redact_url(resolve_card_url(checked)) or A2AErrorCode.A2A_INVALID_URL
+
+
+def unknown_skill_ids(
+    info: AgentCardInfo | None, wanted: Sequence[str], already: Sequence[str] = ()
+) -> list[str]:
+    """Newly selected skill ids that the card does not declare (ids kept from before may have vanished)."""
+    known = {s.id for s in info.skills} if info is not None else set()
+    return [sid for sid in wanted if sid not in known and sid not in already]
+
+
 def same_origin(a: str, b: str) -> bool:
     """True when both URLs have the same non-empty origin."""
     oa = origin(a)
@@ -362,6 +379,7 @@ class UnusableReason(StrEnum):
     NO_SNAPSHOT = "NO_SNAPSHOT"
     MISSING_CREDENTIALS = "MISSING_CREDENTIALS"
     NO_COMPATIBLE_BINDING = "NO_COMPATIBLE_BINDING"
+    NOT_VERIFIED = "NOT_VERIFIED"  # imported from a file: the live card was never fetched
 
     @property
     def code(self) -> A2AErrorCode:
@@ -373,6 +391,7 @@ _UNUSABLE_CODES = {
     UnusableReason.NO_SNAPSHOT: A2AErrorCode.A2A_INVALID_CARD,
     UnusableReason.NO_COMPATIBLE_BINDING: A2AErrorCode.A2A_NO_COMPATIBLE_BINDING,
     UnusableReason.MISSING_CREDENTIALS: A2AErrorCode.A2A_AUTH_FAILED,
+    UnusableReason.NOT_VERIFIED: A2AErrorCode.A2A_NOT_VERIFIED,
 }
 
 
@@ -398,18 +417,24 @@ def _credentials_missing(auth: ConnectionAuth) -> bool:
     if auth.scheme == AuthScheme.BEARER:
         return not auth.token
     if auth.scheme == AuthScheme.BASIC:
-        return not auth.username
+        return not (auth.username and auth.password)
     return False
 
 
-def usability(spec: SpecLike) -> tuple[bool, str | None]:
-    """``(usable, reason)`` for a stored connection. Reasons: see :class:`UnusableReason`."""
+def usability(spec: SpecLike, *, verified: bool) -> tuple[bool, str | None]:
+    """``(usable, reason)`` for a stored connection. Reasons: see :class:`UnusableReason`.
+
+    ``verified`` is False while the live card was never fetched (``card_fetched_at IS NULL``, an imported
+    row): such a row is unusable until an update or refresh has checked it against the real card.
+    """
     if spec.card_info is None or not spec.rpc_url:
         return False, UnusableReason.NO_SNAPSHOT
     if not _binding_supported(spec.rpc_binding):
         return False, UnusableReason.NO_COMPATIBLE_BINDING
     if _credentials_missing(spec.auth):
         return False, UnusableReason.MISSING_CREDENTIALS
+    if not verified:
+        return False, UnusableReason.NOT_VERIFIED
     return True, None
 
 

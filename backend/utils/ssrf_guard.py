@@ -359,6 +359,20 @@ class SsrfPolicy:
                 return SsrfResult("scheme", "Plain http is only allowed for allowlisted hosts")
         return None
 
+    def check_url_structural(self, url: str) -> SsrfResult | None:
+        """:meth:`check_url`, then the IP-literal policy (:meth:`permits_ip`) when the host is an IP literal. No DNS."""
+        result = self.check_url(url)
+        if result is not None:
+            return result
+        host = _normalize_host(urllib.parse.urlparse(url).hostname)
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            return None
+        if not self.permits_ip(ip, host):
+            return SsrfResult("blocked", "Destination address is not allowed")
+        return None
+
     def _http_allowed(self, hostname: str | None) -> bool:
         normalized = _normalize_host(hostname)
         try:

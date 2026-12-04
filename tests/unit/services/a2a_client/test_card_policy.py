@@ -389,24 +389,26 @@ def spec_like(**kw):
 
 
 def test_usability_reasons():
-    assert cp.usability(spec_like()) == (True, None)
-    assert cp.usability(spec_like(card_info=None)) == (False, "NO_SNAPSHOT")
-    assert cp.usability(spec_like(rpc_url="")) == (False, "NO_SNAPSHOT")
-    assert cp.usability(spec_like(rpc_binding="GRPC")) == (
+    assert cp.usability(spec_like(), verified=True) == (True, None)
+    assert cp.usability(spec_like(), verified=False) == (False, "NOT_VERIFIED")
+    assert cp.usability(spec_like(card_info=None), verified=True) == (False, "NO_SNAPSHOT")
+    assert cp.usability(spec_like(rpc_url=""), verified=True) == (False, "NO_SNAPSHOT")
+    assert cp.usability(spec_like(rpc_binding="GRPC"), verified=True) == (
         False,
         "NO_COMPATIBLE_BINDING",
     )
-    assert cp.usability(spec_like(auth=ConnectionAuth(scheme=AuthScheme.BEARER))) == (
+    assert cp.usability(spec_like(auth=ConnectionAuth(scheme=AuthScheme.BEARER)), verified=True) == (
         False,
         "MISSING_CREDENTIALS",
     )
     assert cp.usability(
-        spec_like(auth=ConnectionAuth(scheme=AuthScheme.API_KEY, api_key_name="k"))
+        spec_like(auth=ConnectionAuth(scheme=AuthScheme.API_KEY, api_key_name="k")),
+        verified=True,
     ) == (
         False,
         "MISSING_CREDENTIALS",
     )
-    assert cp.usability(spec_like(auth=BASIC_AUTH)) == (True, None)
+    assert cp.usability(spec_like(auth=BASIC_AUTH), verified=True) == (True, None)
 
 
 # ---------------------------------------------------------------- preview

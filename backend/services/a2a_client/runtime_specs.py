@@ -89,18 +89,31 @@ class _RowView:
     auth: ConnectionAuth
 
 
-def usability_of_row(conn: A2AConnection) -> tuple[bool, str | None]:
-    """``(usable, reason)`` of a stored connection; the one definition shared by list, detail and test."""
-    info = snapshot_info(conn.card_snapshot)
+def usability_of_values(
+    *,
+    card_snapshot: Mapping[str, Any] | None,
+    rpc_url: str | None,
+    rpc_binding: str | None,
+    auth_config: Mapping[str, Any] | None,
+    card_fetched_at: Any,
+) -> tuple[bool, str | None]:
+    """``(usable, reason)`` from stored column values (no ORM object needed, e.g. before a row exists)."""
+    info = snapshot_info(card_snapshot)
     if info is None:
         return False, UnusableReason.NO_SNAPSHOT
-    view = _RowView(
-        info,
-        conn.rpc_url or "",
-        conn.rpc_binding or "",
-        auth_from_config(conn.auth_config),
+    view = _RowView(info, rpc_url or "", rpc_binding or "", auth_from_config(auth_config))
+    return usability(view, verified=card_fetched_at is not None)
+
+
+def usability_of_row(conn: A2AConnection) -> tuple[bool, str | None]:
+    """``(usable, reason)`` of a stored connection; the one definition shared by list, detail and test."""
+    return usability_of_values(
+        card_snapshot=conn.card_snapshot,
+        rpc_url=conn.rpc_url,
+        rpc_binding=conn.rpc_binding,
+        auth_config=conn.auth_config,
+        card_fetched_at=conn.card_fetched_at,
     )
-    return usability(view)
 
 
 def spec_from_connection(conn: A2AConnection) -> A2AConnectionSpec | None:

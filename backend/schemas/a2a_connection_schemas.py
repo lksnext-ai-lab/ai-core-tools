@@ -199,7 +199,7 @@ def _clean_skill_ids(ids: list[str] | None) -> list[str] | None:
     return list(seen)
 
 
-def _clean_name(name: str) -> str:
+def clean_connection_name(name: str) -> str:
     name = (name or "").strip()
     if not name or len(name) > 100 or _CTRL.search(name):
         raise ValueError("name must be 1-100 characters without control characters")
@@ -221,7 +221,7 @@ class A2AConnectionCreate(BaseModel):
     @field_validator("name")
     @classmethod
     def _name(cls, v: str) -> str:
-        return _clean_name(v)
+        return clean_connection_name(v)
 
     @field_validator("card_url")
     @classmethod
@@ -250,7 +250,7 @@ class A2AConnectionUpdate(BaseModel):
     @field_validator("name")
     @classmethod
     def _name(cls, v: str | None) -> str | None:
-        return None if v is None else _clean_name(v)
+        return None if v is None else clean_connection_name(v)
 
     @field_validator("card_url")
     @classmethod

@@ -9,7 +9,7 @@ re-discovery on a card URL change. Log lines carry action and outcome code only,
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -20,22 +20,19 @@ from schemas.a2a_connection_schemas import (
     A2AConnectionDetail,
     A2AConnectionListItem,
     A2AConnectionUpdate,
-    ApiKeyAuthIn,
-    ApiKeyAuthOut,
-    AuthConfigIn,
-    AuthConfigOut,
-    BasicAuthIn,
-    BasicAuthOut,
-    BearerAuthIn,
-    BearerAuthOut,
     DiscoverRequest,
     DiscoverResponse,
-    NoAuthOut,
     RefreshDiffOut,
     RefreshResponse,
     TestResponse,
     UsageAgent,
     UsageResponse,
+)
+from services.a2a_client.auth_config import (  # noqa: F401 - build_auth_config is re-exported
+    build_auth_config,
+    fresh_complete_auth,
+    has_secrets,
+    mask_auth_config,
 )
 from services.a2a_client.card_policy import (
     RefreshDiff,
@@ -44,13 +41,13 @@ from services.a2a_client.card_policy import (
     UsabilityError,
     build_preview,
     evaluate_security,
+    normalize_stored_card_url,
     origin,
     redact_url,
-    resolve_card_url,
     retarget_requires_fresh_auth,
     rpc_origin_differs,
     same_origin,
-    validate_card_url,
+    unknown_skill_ids,
 )
 from services.a2a_client.discovery_service import DiscoveryResult
 from services.a2a_client.errors import A2AClientAppError, A2AErrorCode
@@ -75,13 +72,10 @@ from utils.a2a_client_config import A2AClientConfig
 from utils.db_errors import is_deadlock, is_foreign_key_violation, is_unique_violation
 from utils.error_handlers import ConflictError, NotFoundError, ValidationError
 from utils.logger import get_logger
-from utils.secret_utils import is_masked_key, mask_api_key
 
 logger = get_logger(__name__)
 
 _NOT_FOUND = "Remote agent connection not found."
-_MASK = "****"
-_MASK_MIN_LEN = 13  # shorter secrets get the fixed mask: the last 4 characters would reveal too much
 _NAME_CONSTRAINTS = ("uq_a2a_connection_app_name", "uq_a2a_connection_app_tool_name")
 
 
@@ -135,132 +129,6 @@ def _now() -> datetime:
 
 def _log(action: str, outcome: str) -> None:
     logger.info("a2a.client.admin action=%s outcome=%s", action, outcome)
-
-
-# ------------------------------------------------------------ secret handling
-
-
-def _is_masked(value: str | None) -> bool:
-    return bool(value) and is_masked_key(value)
-
-
-def _secret(value: Any) -> str | None:
-    """Plain text of an incoming ``SecretStr`` (``None`` stays ``None``)."""
-    return None if value is None else value.get_secret_value()
-
-
-def _fresh_secret(incoming: str | None, what: str) -> str:
-    """A secret for a brand-new auth config: a masked placeholder is never storable."""
-    if _is_masked(incoming):
-        raise ValidationError(
-            f"The {what} is a masked placeholder; enter the real value."
-        )
-    return incoming or ""
-
-
-def _has_secrets(config: Mapping[str, Any] | None) -> bool:
-    cfg = config or {}
-    return any(cfg.get(key) for key in ("value", "token", "password"))
-
-
-def build_auth_config(
-    auth_in: AuthConfigIn, stored: Mapping[str, Any] | None = None
-) -> dict[str, Any]:
-    """The ``auth_config`` JSON for ``auth_in``.
-
-    With ``stored`` of the same scheme, secrets merge: ``None`` / a masked value keep, ``""`` clears, anything
-    else replaces. A scheme change (or no ``stored``) starts clean, so old secrets are dropped. For an API
-    key, changing the location or the name drops the stored value too: the new value must be entered.
-    """
-    base = dict(stored) if stored and stored.get("scheme") == auth_in.scheme else None
-    retargeted_key = False
-    if (
-        base is not None
-        and isinstance(auth_in, ApiKeyAuthIn)
-        and (
-            auth_in.location != base.get("location", "header")
-            or auth_in.name != base.get("name")
-        )
-    ):
-        base, retargeted_key = None, True
-
-    def secret(incoming: Any, key: str, what: str) -> str:
-        text = _secret(incoming)
-        if retargeted_key and not text:
-            raise ValidationError(
-                "Changing the API key location or name requires entering the key again."
-            )
-        if base is None:
-            return _fresh_secret(text, what)
-        if text is None or _is_masked(text):
-            return str(base.get(key) or "")
-        return text
-
-    config: dict[str, Any] = {
-        "scheme": auth_in.scheme,
-        "apply_to_card_fetch": auth_in.apply_to_card_fetch,
-    }
-    if isinstance(auth_in, ApiKeyAuthIn):
-        config.update(
-            location=auth_in.location,
-            name=auth_in.name,
-            value=secret(auth_in.value, "value", "API key"),
-        )
-    elif isinstance(auth_in, BearerAuthIn):
-        config["token"] = secret(auth_in.token, "token", "token")
-    elif isinstance(auth_in, BasicAuthIn):
-        config.update(
-            username=auth_in.username,
-            password=secret(auth_in.password, "password", "password"),
-        )
-    return config
-
-
-def _fresh_complete_auth(auth_in: AuthConfigIn | None) -> dict[str, Any]:
-    """Credentials entered from scratch (no stored secret carried over); each secret must be real."""
-    if auth_in is None:
-        raise ValidationError(
-            "The target changed: re-enter the credentials before saving."
-        )
-    config = build_auth_config(auth_in, None)
-    key = {"api_key": "value", "bearer": "token", "basic": "password"}.get(
-        config["scheme"]
-    )
-    if key is not None and not config.get(key):
-        raise ValidationError(
-            "The target changed: re-enter the credentials before saving."
-        )
-    return config
-
-
-def _mask_secret(value: Any) -> str:
-    text = str(value or "")
-    if not text:
-        return ""
-    return mask_api_key(text) if len(text) >= _MASK_MIN_LEN else _MASK
-
-
-def mask_auth_config(config: Mapping[str, Any] | None) -> AuthConfigOut:
-    """The read model of a stored ``auth_config``: secrets masked, never the raw value."""
-    cfg = config or {}
-    scheme = cfg.get("scheme", "none")
-    common = {"apply_to_card_fetch": bool(cfg.get("apply_to_card_fetch", False))}
-    if scheme == "api_key":
-        return ApiKeyAuthOut(
-            location=cfg.get("location", "header"),
-            name=str(cfg.get("name") or ""),
-            value=_mask_secret(cfg.get("value")),
-            **common,
-        )
-    if scheme == "bearer":
-        return BearerAuthOut(token=_mask_secret(cfg.get("token")), **common)
-    if scheme == "basic":
-        return BasicAuthOut(
-            username=str(cfg.get("username") or ""),
-            password=_MASK if cfg.get("password") else "",
-            **common,
-        )
-    return NoAuthOut(**common)
 
 
 # ------------------------------------------------------------------- service
@@ -325,7 +193,14 @@ class A2AConnectionService:
         return wanted
 
     def link_to_agent(self, agent_id: int, ids: Sequence[int]) -> list[int]:
-        """Replace an agent's links with ``ids`` (connections of the agent's own App) and commit.
+        """:meth:`apply_links` followed by a commit (the admin / agent-save path)."""
+        wanted = self.apply_links(agent_id, ids)
+        self.db.commit()
+        return wanted
+
+    def apply_links(self, agent_id: int, ids: Sequence[int]) -> list[int]:
+        """Replace an agent's links with ``ids`` (connections of the agent's own App); flush only, the caller
+        commits (the import path stays inside its own transaction).
 
         Raises:
             NotFoundError: the agent does not exist.
@@ -349,7 +224,6 @@ class A2AConnectionService:
             raise
         if not written:
             raise A2AClientAppError(A2AErrorCode.A2A_CONNECTION_NOT_FOUND)
-        self.db.commit()
         return wanted
 
     # ------------------------------------------------------------- discovery
@@ -435,27 +309,41 @@ class A2AConnectionService:
     ) -> A2AConnectionDetail:
         """Partial update; only the fields the request carries (``model_fields_set``) are assigned.
 
-        Only a ``card_url`` change touches the network (and honours the kill switch). Discovery runs before
-        anything is written; the write is a compare-and-set on ``update_date``. If the target (card origin, or
-        the pinned RPC origin) changes while a credential is stored, the stored secret is never carried over:
-        ``auth`` must be sent with real secrets. ``before_network`` (e.g. a rate limiter) is called right before
-        the discovery request, only when the normalized card URL really changed; it may raise to abort.
+        The network is touched (and the kill switch honoured) when the normalized card URL changes, and also for
+        an *unpinned* row (imported with a cross-origin RPC) or an *unverified* one (``card_fetched_at`` is NULL,
+        imported and never checked against the live card) when the request carries ``card_url``, ``auth`` or
+        ``confirmed_rpc_origin``. Discovery runs before anything is written; the write is a compare-and-set on
+        ``update_date``. If the target (card origin, or the pinned RPC origin) changes while a credential is
+        stored, the stored secret is never carried over: ``auth`` must be sent with real secrets. For an
+        unpinned or unverified row no secret (stored or incoming) is accepted unless the live card's interface URL
+        equals the stored ``rpc_url``; otherwise the admin must confirm the new RPC origin and re-enter the
+        credentials. ``before_network`` (e.g. a rate limiter) is called right before the discovery request, only
+        when discovery really runs; it may raise to abort.
         """
         row = self._require(app_id, connection_id)
         captured = row.update_date
         fields = data.model_fields_set
         stored_rpc_url = row.rpc_url or ""
 
+        unpinned = not stored_rpc_url
+        unverified = row.card_fetched_at is None
+        unchecked = unpinned or unverified  # an imported row: its target was never confirmed against the live card
         new_card_url: str | None = None
+        candidate: str | None = None
         if "card_url" in fields and data.card_url is not None:
             candidate = _normalize_card_url(data.card_url)
-            if candidate != row.card_url:
-                new_card_url = candidate
-                self._require_enabled()
+        elif unchecked and (
+            data.confirmed_rpc_origin or ("auth" in fields and data.auth is not None)
+        ):
+            candidate = row.card_url
+        # An unchecked row is re-discovered even for the same card URL.
+        if candidate is not None and (candidate != row.card_url or unchecked):
+            new_card_url = candidate
+            self._require_enabled()
         retarget = new_card_url is not None and retarget_requires_fresh_auth(
             new_card_url, row.card_url, stored_rpc_url, data.confirmed_rpc_origin
         )
-        had_secrets = _has_secrets(row.auth_config)
+        had_secrets = has_secrets(row.auth_config)
         fresh_auth = retarget and had_secrets
         auth_config = self._auth_for_update(data, row, fresh_auth)
 
@@ -488,6 +376,21 @@ class A2AConnectionService:
                 raise ValidationError(
                     "The target changed: re-enter the credentials before saving."
                 )
+            if (
+                unchecked
+                and selected.rpc_url != stored_rpc_url
+                and not fresh_auth
+                and (had_secrets or has_secrets(auth_config))
+            ):
+                # The live card does not point where the stored target says: confirm it and re-enter the secrets.
+                confirmed = bool(data.confirmed_rpc_origin) and same_origin(
+                    data.confirmed_rpc_origin or "", selected.rpc_url
+                )
+                if not confirmed or data.auth is None:
+                    raise ValidationError(
+                        "The target changed: confirm the RPC origin and re-enter the credentials before saving."
+                    )
+                fresh_auth = True
             discovered = (result, selected)
             row = self._require(
                 app_id, connection_id
@@ -533,7 +436,7 @@ class A2AConnectionService:
         self, data: A2AConnectionUpdate, row: A2AConnection, fresh: bool
     ) -> dict[str, Any]:
         if fresh:
-            return _fresh_complete_auth(data.auth)
+            return fresh_complete_auth(data.auth)
         if data.auth is not None:
             return build_auth_config(data.auth, row.auth_config)
         return dict(row.auth_config or {})
@@ -630,6 +533,9 @@ class A2AConnectionService:
             )
             raise A2AClientAppError(A2AErrorCode.A2A_INVALID_CARD)
         card_url, auth = row.card_url, spec.auth
+        unchecked_with_secrets = row.card_fetched_at is None and has_secrets(
+            row.auth_config
+        )  # read before the wait: the row may be expired or gone afterwards
         self._release_transaction()
         try:
             result, diff = await self._discovery.refresh(
@@ -667,7 +573,10 @@ class A2AConnectionService:
             input_modes_changed=diff.input_modes_changed,
             has_changes=diff.has_changes,
         )
-        if not same_origin(selected.rpc_url, spec.rpc_url):
+        unchecked_secrets = (
+            unchecked_with_secrets and selected.rpc_url != spec.rpc_url
+        )  # an imported row keeping secrets must not follow a moved endpoint without the admin
+        if not same_origin(selected.rpc_url, spec.rpc_url) or unchecked_secrets:
             code = A2AErrorCode.A2A_RPC_ORIGIN_NOT_CONFIRMED
             self._record_failure(
                 app_id, connection_id, captured, code, "refresh", swallow_changed=False
@@ -778,12 +687,10 @@ class A2AConnectionService:
     def _ensure_names_free(
         self, app_id: int, name: str, tool_name: str, *, exclude_id: int | None = None
     ) -> None:
-        for existing in (
-            A2AConnectionRepository.get_by_name(self.db, app_id, name),
-            A2AConnectionRepository.get_by_tool_name(self.db, app_id, tool_name),
+        if A2AConnectionRepository.find_name_conflict(
+            self.db, app_id, name, tool_name, exclude_id
         ):
-            if existing is not None and existing.id != exclude_id:
-                raise A2AClientAppError(A2AErrorCode.A2A_NAME_CONFLICT)
+            raise A2AClientAppError(A2AErrorCode.A2A_NAME_CONFLICT)
 
     @staticmethod
     def _require_pinnable(result: DiscoveryResult, action: str) -> SelectedInterface:
@@ -873,12 +780,9 @@ def _log_unexpected(action: str, exc: BaseException) -> None:
 
 def _normalize_card_url(card_url: str) -> str:
     """The stored form of an admin-entered card URL (well-known resolved, userinfo/query rejected)."""
-    checked = validate_card_url(card_url)
-    if isinstance(checked, A2AErrorCode):
-        raise A2AClientAppError(checked)
-    normalized = redact_url(resolve_card_url(checked))
-    if not normalized:
-        raise A2AClientAppError(A2AErrorCode.A2A_INVALID_URL)
+    normalized = normalize_stored_card_url(card_url)
+    if isinstance(normalized, A2AErrorCode):
+        raise A2AClientAppError(normalized)
     return normalized
 
 
@@ -886,8 +790,7 @@ def _check_skills(
     info: AgentCardInfo | None, wanted: Sequence[str], already: Sequence[str]
 ) -> None:
     """Newly selected skill ids must exist in the card (ids kept from before may have vanished)."""
-    known = {s.id for s in info.skills} if info is not None else set()
-    if any(sid not in known and sid not in already for sid in wanted):
+    if unknown_skill_ids(info, wanted, already):
         raise ValidationError(
             "One or more selected skills do not exist in the remote agent card."
         )

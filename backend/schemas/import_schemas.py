@@ -23,6 +23,7 @@ class ComponentType(str, Enum):
     EMBEDDING_SERVICE = "embedding_service"
     OUTPUT_PARSER = "output_parser"
     MCP_CONFIG = "mcp_config"
+    A2A_CONNECTION = "a2a_connection"
     MIDDLEWARE = "middleware"
     SILO = "silo"
     REPOSITORY = "repository"
@@ -92,6 +93,7 @@ class ComponentSelectionSchema(BaseModel):
     import_embedding_services: bool = True
     import_output_parsers: bool = True
     import_mcp_configs: bool = True
+    import_a2a_connections: bool = True
     import_silos: bool = True
     import_repositories: bool = True
     import_domains: bool = True
@@ -158,6 +160,7 @@ class AgentImportPreviewSchema(BaseModel):
     silo_output_parser: Optional[ComponentPreviewItem] = None
     output_parser: Optional[ComponentPreviewItem] = None
     mcp_configs: List[ComponentPreviewItem] = []
+    a2a_connections: List[ComponentPreviewItem] = []
     agent_tools: List[ComponentPreviewItem] = []
     dependencies: List[DependencyInfo] = []
     global_warnings: List[str] = []
@@ -174,6 +177,7 @@ class AppImportPreviewSchema(BaseModel):
     embedding_services: List[ComponentPreviewItem] = []
     output_parsers: List[ComponentPreviewItem] = []
     mcp_configs: List[ComponentPreviewItem] = []
+    a2a_connections: List[ComponentPreviewItem] = []
     silos: List[ComponentPreviewItem] = []
     repositories: List[ComponentPreviewItem] = []
     domains: List[ComponentPreviewItem] = []

@@ -40,6 +40,7 @@ def make_row(**kw):
         "selected_skill_ids": ["s1"],
         "description_override": None,
         "send_files_enabled": True,
+        "card_fetched_at": "2026-01-01T00:00:00+00:00",
     }
     values.update(kw)
     return A2AConnection(**values)
@@ -118,3 +119,4 @@ def test_usability_of_row_reasons():
     assert usability_of_row(
         make_row(auth_config={"scheme": "bearer", "token": ""})
     ) == (False, "MISSING_CREDENTIALS")
+    assert usability_of_row(make_row(card_fetched_at=None)) == (False, "NOT_VERIFIED")
