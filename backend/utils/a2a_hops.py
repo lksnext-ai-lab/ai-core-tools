@@ -40,7 +40,15 @@ def read_hop(metadata: Mapping[str, Any] | None) -> int:
     """
     if not isinstance(metadata, Mapping) or A2A_HOP_METADATA_KEY not in metadata:
         return 0
-    value = metadata[A2A_HOP_METADATA_KEY]
+    return read_hop_value(metadata[A2A_HOP_METADATA_KEY])
+
+
+def read_hop_value(value: Any) -> int:
+    """Validate one hop value (as found under ``A2A_HOP_METADATA_KEY`` or ``A2A_HOP_CONTEXT_KEY``).
+
+    Returns the hop (capped at ``MAX_HOP``) for a non-negative finite integral number, else
+    ``A2A_HOP_MALFORMED`` (see :func:`read_hop`).
+    """
     if isinstance(value, bool):
         return A2A_HOP_MALFORMED
     if isinstance(value, float):

@@ -100,6 +100,7 @@ def _spec(auth: ConnectionAuth | None = None, **card_kwargs) -> A2AConnectionSpe
         rpc_binding="JSONRPC",
         rpc_protocol_version="1.0",
         auth=auth or ConnectionAuth(),
+        verified=True,
     )
 
 

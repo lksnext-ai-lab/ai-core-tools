@@ -21,6 +21,7 @@ def _spec(**kw) -> A2AConnectionSpec:
         card_info=info,
         rpc_url="https://x.example/rpc",
         rpc_binding="JSONRPC",
+        verified=True,
         **kw,
     )
 

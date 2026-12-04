@@ -246,6 +246,7 @@ def _spec(
         rpc_binding="JSONRPC",
         rpc_protocol_version=version,
         auth=auth or ConnectionAuth(),
+        verified=True,
     )
 
 

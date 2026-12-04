@@ -1,7 +1,7 @@
 """Rows -> runtime snapshots (plan.md AD-2). Never keeps ORM objects.
 
 ``card_snapshot`` JSON layout (written by ``A2AConnectionService``): ``{"info": <AgentCardInfo.to_dict()>,
-"raw": <raw card JSON>}``. A later step adds ``specs_for_agent`` here.
+"raw": <raw card JSON>}``. ``specs_for_agent`` builds the runtime snapshots of an agent.
 """
 
 from __future__ import annotations
@@ -142,4 +142,20 @@ def spec_from_connection(conn: A2AConnection) -> A2AConnectionSpec | None:
         description_override=conn.description_override or None,
         send_files_enabled=bool(conn.send_files_enabled),
         selected_skill_ids=tuple(conn.selected_skill_ids or ()),
+        verified=conn.card_fetched_at is not None,
     )
+
+
+def specs_for_agent(agent: Any) -> list[A2AConnectionSpec]:
+    """Plain-value snapshots of the connections linked to ``agent`` (reads ``agent.a2a_associations``).
+
+    A pure mapping: no gating and no logging. Rows without a readable stored card are skipped quietly;
+    everything else is returned, including unverified or credential-less rows. ``build_a2a_tools`` applies
+    the gates (``usability_of_spec``, same-App check) and warns once per (turn, connection).
+    """
+    specs: list[A2AConnectionSpec] = []
+    for assoc in getattr(agent, "a2a_associations", None) or ():
+        spec = spec_from_connection(assoc.connection) if assoc.connection else None
+        if spec is not None:
+            specs.append(spec)
+    return specs

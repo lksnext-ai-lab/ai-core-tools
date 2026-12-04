@@ -51,6 +51,7 @@ def _spec(auth=AUTH, card_url="https://card.example.com/.well-known/agent-card.j
         card_final_url="https://cdn.shared.example.net/card.json",
         card_url=card_url,
         auth=auth,
+        verified=True,
     )
 
 

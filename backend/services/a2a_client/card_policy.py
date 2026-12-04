@@ -16,6 +16,7 @@ from services.a2a_client.codes import A2AErrorCode
 from services.a2a_client.file_type_policy import is_mime_mode, normalize_mime
 from services.a2a_client.types import (
     SUPPORTED_BINDINGS,
+    A2AConnectionSpec,
     AgentCardInfo,
     AuthScheme,
     CardInterface,
@@ -436,6 +437,16 @@ def usability(spec: SpecLike, *, verified: bool) -> tuple[bool, str | None]:
     if not verified:
         return False, UnusableReason.NOT_VERIFIED
     return True, None
+
+
+def usability_of_spec(spec: A2AConnectionSpec) -> tuple[bool, str | None]:
+    """``(usable, reason)`` of a runtime snapshot: :func:`usability` with ``verified=spec.verified``.
+
+    The one gate of the tool assembly. Unlike ``usability(spec, verified=True)`` it also reports
+    ``NOT_VERIFIED`` for a connection whose live card was never fetched, and (like the stored-row check)
+    ``MISSING_CREDENTIALS`` / ``NO_SNAPSHOT`` / ``NO_COMPATIBLE_BINDING``.
+    """
+    return usability(spec, verified=spec.verified)
 
 
 # ---------------------------------------------------------------- preview

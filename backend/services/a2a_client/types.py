@@ -152,6 +152,9 @@ class A2AConnectionSpec:
     description_override: str | None = None
     send_files_enabled: bool = False
     selected_skill_ids: tuple[str, ...] = ()
+    # Fail closed: False (the default) until the live card was fetched (``card_fetched_at`` set). An unverified
+    # connection is unusable (``usability(..., verified=False)``) until an update or refresh has checked it.
+    verified: bool = False
     raw_card: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
@@ -185,6 +188,7 @@ class A2AConnectionSpec:
             rpc_tenant=rpc_tenant,
             card_final_url=card_final_url,
             auth=auth or ConnectionAuth(),
+            verified=True,
             raw_card=raw_card,
         )
 
