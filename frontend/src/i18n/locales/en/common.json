@@ -100,6 +100,7 @@
       "embeddingServices": "Embedding Services",
       "sandboxServices": "Sandbox Services",
       "mcpConfigs": "MCP Configs",
+      "remoteAgentsA2a": "Remote agents (A2A)",
       "apiKeys": "API Keys",
       "dataStructures": "Data Structures",
       "collaboration": "Collaboration",
@@ -2208,6 +2209,8 @@
         "outputParser": "Output Parser",
         "mcpConfigs_one": "MCP Config ({{count}})",
         "mcpConfigs_other": "MCP Configs ({{count}})",
+        "a2aConnections_one": "Remote agent ({{count}})",
+        "a2aConnections_other": "Remote agents ({{count}})",
         "agentTools_one": "Agent Tool ({{count}})",
         "agentTools_other": "Agent Tools ({{count}})"
       }
@@ -2235,6 +2238,8 @@
         "outputParsers_other": "Output Parsers",
         "mcpConfigs_one": "MCP Config",
         "mcpConfigs_other": "MCP Configs",
+        "a2aConnections_one": "Remote agent",
+        "a2aConnections_other": "Remote agents",
         "silos_one": "Silo",
         "silos_other": "Silos",
         "repositories_one": "Repository",
@@ -2304,6 +2309,8 @@
       "counts": {
         "mcpConfigs_one": "{{count}} config",
         "mcpConfigs_other": "{{count}} configs",
+        "a2aConnections_one": "{{count}} remote agent",
+        "a2aConnections_other": "{{count}} remote agents",
         "agentTools_one": "{{count}} tool",
         "agentTools_other": "{{count}} tools"
       },
@@ -2342,6 +2349,7 @@
       "includesEmbeddingService": "Includes embedding service: {{name}}",
       "includesOutputParser": "Includes output parser: {{name}}",
       "importAllMCPConfigs": "Import all MCP configs",
+      "importAllA2AConnections": "Import all remote agents (A2A)",
       "importAllAgentTools": "Import all agent tools"
     },
     "appConfig": {
@@ -2747,6 +2755,108 @@
     "activeHelp": "Inactive keys cannot be used to access the API",
     "securityTitle": "API Key Security",
     "securityMessage": "Your API key will be generated automatically and shown only once. Make sure to copy and store it securely before closing this dialog."
+  },
+  "a2aConnectionsPage": {
+    "title": "Remote agents (A2A)",
+    "subtitle": "Connect agents to remote A2A agents so they can call them as tools",
+    "loading": "Loading remote agents...",
+    "loadFailed": "Failed to load remote agents",
+    "retry": "Retry",
+    "appIdNotFound": "App ID not found",
+    "entity": "remote agent connection",
+    "confirmDeleteNamed": "Are you sure you want to delete \"{{name}}\"? This action cannot be undone.",
+    "usageUnknown": "Could not check which agents use this connection.",
+    "usedByAgents_one": "{{count}} agent uses this connection and will lose access to the remote agent:",
+    "usedByAgents_other": "{{count}} agents use this connection and will lose access to the remote agent:",
+    "notUsed": "No agent uses this connection.",
+    "usageFailed": "Failed to load the agents using this connection",
+    "deleting": "Deleting remote agent connection...",
+    "deleted": "Remote agent connection deleted",
+    "deleteFailed": "Failed to delete remote agent connection",
+    "import": "Import",
+    "imported": "Remote agent connection imported",
+    "importFailed": "Failed to import remote agent connection",
+    "addConnection": "Add remote agent",
+    "addFirstConnection": "Add first remote agent",
+    "export": "Export",
+    "exporting": "Exporting...",
+    "exportAdminOnlyLabel": "Export (administrators only)",
+    "exportAdminOnly": "Only administrators can export a connection that uses credentials.",
+    "exportFailed": "Failed to export remote agent connection",
+    "exportSuccess": "Connection exported without credentials. Re-enter them after importing it.",
+    "test": "Test connection",
+    "testing": "Testing...",
+    "testOk": "The remote agent responded correctly",
+    "testFailed": "The connection test failed",
+    "refresh": "Refresh card",
+    "refreshing": "Refreshing...",
+    "refreshed": "Agent card refreshed",
+    "refreshChanged": "Agent card refreshed. The remote agent changed: review the connection.",
+    "refreshFailed": "Failed to refresh the agent card",
+    "edit": "Edit",
+    "delete": "Delete",
+    "close": "Close",
+    "noRemoteName": "Not verified yet",
+    "opensInNewTab": "opens in a new tab",
+    "usable": "Usable",
+    "unusable": "Unusable",
+    "usedByCount_one": "{{count}} agent",
+    "usedByCount_other": "{{count}} agents",
+    "filesEnabled": "Receives files",
+    "filesDisabled": "No files",
+    "componentLabel": "Remote agent connection",
+    "editTitle": "Edit remote agent",
+    "createTitle": "Add remote agent",
+    "security": {
+      "title": "Security notice",
+      "message": "Remote agent connections export without credentials. Re-enter the credentials after importing a connection."
+    },
+    "disabled": {
+      "title": "Remote agents are disabled",
+      "message": "The A2A client is turned off on this server, so connections cannot be tested, refreshed or used by agents. Contact your administrator."
+    },
+    "about": {
+      "title": "About remote agents (A2A)",
+      "description": "A connection points to the agent card of a remote agent that speaks the A2A protocol. Agents linked to it can delegate tasks to the remote agent as a tool. What the remote agent returns is treated as untrusted text."
+    },
+    "columns": {
+      "name": "Name",
+      "remoteAgent": "Remote agent",
+      "verification": "Verification",
+      "availability": "Availability",
+      "usedBy": "Used by",
+      "files": "Files",
+      "actions": "Actions"
+    },
+    "actions": {
+      "menuForConnection": "Actions for {{name}}"
+    },
+    "empty": {
+      "title": "No remote agents",
+      "subtitle": "Add a connection to let your agents call agents hosted elsewhere through the A2A protocol."
+    },
+    "status": {
+      "ok": "Verified",
+      "error": "Check failed",
+      "unverified": "Not verified"
+    },
+    "hints": {
+      "A2A_NOT_VERIFIED": "The agent card was never checked. Use Refresh card to verify it.",
+      "A2A_RPC_ORIGIN_NOT_CONFIRMED": "The remote agent now uses a different address that has not been confirmed. Edit the connection to review and confirm it."
+    },
+    "unusableReasons": {
+      "NOT_VERIFIED": "Not verified yet: use Refresh card.",
+      "MISSING_CREDENTIALS": "Credentials are missing: edit the connection.",
+      "NO_SNAPSHOT": "No agent card is stored: use Refresh card.",
+      "NO_COMPATIBLE_BINDING": "The remote agent offers no supported protocol binding.",
+      "UNKNOWN": "The connection cannot be used."
+    },
+    "errors": {
+      "rateLimited": "Too many requests. Please wait a moment and try again.",
+      "rateLimitedRetry_one": "Too many requests. Try again in {{count}} second.",
+      "rateLimitedRetry_other": "Too many requests. Try again in {{count}} seconds.",
+      "connectionChanged": "The connection was changed by someone else. The list has been reloaded."
+    }
   },
   "mcpConfigsPage": {
     "title": "MCP Configs",

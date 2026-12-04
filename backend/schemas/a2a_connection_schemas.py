@@ -296,6 +296,8 @@ class A2AConnectionListItem(BaseModel):
     unusable_reason: str | None = None
     send_files_enabled: bool = False
     used_by_count: int = 0
+    # Scheme only (never secrets): lets the UI gate VIEWER export of credentialed connections up front.
+    auth_scheme: str = "none"
 
 
 class A2AConnectionDetail(A2AConnectionListItem):

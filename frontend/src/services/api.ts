@@ -3507,6 +3507,7 @@ class ApiService {
       importBundledSilo?: boolean;
       importBundledOutputParser?: boolean;
       importBundledMCPConfigs?: boolean;
+      importBundledA2AConnections?: boolean;
       importBundledAgentTools?: boolean;
     }
   ): Promise<ImportResponse> {
@@ -3535,6 +3536,9 @@ class ApiService {
     }
     if (options.importBundledMCPConfigs === false) {
       params.append('import_bundled_mcp_configs', 'false');
+    }
+    if (options.importBundledA2AConnections === false) {
+      params.append('import_bundled_a2a_connections', 'false');
     }
     if (options.importBundledAgentTools === false) {
       params.append('import_bundled_agent_tools', 'false');

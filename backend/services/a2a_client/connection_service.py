@@ -721,6 +721,7 @@ class A2AConnectionService:
             unusable_reason=reason,
             send_files_enabled=bool(row.send_files_enabled),
             used_by_count=used_by_count,
+            auth_scheme=str((row.auth_config or {}).get("scheme") or "none"),
         )
 
     def _detail(

@@ -159,6 +159,8 @@ export interface A2AConnectionListItem {
   unusable_reason: string | null;
   send_files_enabled: boolean;
   used_by_count: number;
+  /** Credential scheme of the connection (no secrets); drives the export permission rule. */
+  auth_scheme: A2AAuthScheme;
 }
 
 export interface A2AConnectionDetail extends A2AConnectionListItem {

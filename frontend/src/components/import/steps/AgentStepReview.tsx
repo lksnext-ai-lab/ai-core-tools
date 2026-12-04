@@ -19,6 +19,7 @@ interface Props {
   importBundledSilo: boolean;
   importBundledOutputParser: boolean;
   importBundledMCPConfigs: boolean;
+  importBundledA2AConnections: boolean;
   importBundledAgentTools: boolean;
 }
 
@@ -61,6 +62,7 @@ function AgentStepReview({
   importBundledSilo,
   importBundledOutputParser,
   importBundledMCPConfigs,
+  importBundledA2AConnections,
   importBundledAgentTools,
 }: Readonly<Props>) {
   const { t } = useTranslation('common');
@@ -126,6 +128,18 @@ function AgentStepReview({
             count: preview.mcp_configs.length,
           }),
           action: importBundledMCPConfigs ? 'import' : 'skip',
+        }
+      : null,
+    preview.a2a_connections.length > 0
+      ? {
+          icon: COMPONENT_TYPE_ICONS.a2a_connection,
+          type: t('importModal.agentUpload.components.a2aConnections', {
+            count: preview.a2a_connections.length,
+          }),
+          name: t('importModal.agentReview.counts.a2aConnections', {
+            count: preview.a2a_connections.length,
+          }),
+          action: importBundledA2AConnections ? 'import' : 'skip',
         }
       : null,
     preview.agent_tools.length > 0

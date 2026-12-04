@@ -100,6 +100,7 @@
       "embeddingServices": "Servicios de embeddings",
       "sandboxServices": "Servicios de sandbox",
       "mcpConfigs": "Configuraciones de MCP",
+      "remoteAgentsA2a": "Agentes remotos (A2A)",
       "apiKeys": "Claves de API",
       "dataStructures": "Estructuras de datos",
       "collaboration": "Colaboración",
@@ -2208,6 +2209,8 @@
         "outputParser": "Analizador de salida",
         "mcpConfigs_one": "Configuración MCP ({{count}})",
         "mcpConfigs_other": "Configuraciones MCP ({{count}})",
+        "a2aConnections_one": "Agente remoto ({{count}})",
+        "a2aConnections_other": "Agentes remotos ({{count}})",
         "agentTools_one": "Herramienta de agente ({{count}})",
         "agentTools_other": "Herramientas de agente ({{count}})"
       }
@@ -2235,6 +2238,8 @@
         "outputParsers_other": "Analizadores de salida",
         "mcpConfigs_one": "Configuración MCP",
         "mcpConfigs_other": "Configuraciones MCP",
+        "a2aConnections_one": "Agente remoto",
+        "a2aConnections_other": "Agentes remotos",
         "silos_one": "Silo",
         "silos_other": "Silos",
         "repositories_one": "Repositorio",
@@ -2304,6 +2309,8 @@
       "counts": {
         "mcpConfigs_one": "{{count}} configuración",
         "mcpConfigs_other": "{{count}} configuraciones",
+        "a2aConnections_one": "{{count}} agente remoto",
+        "a2aConnections_other": "{{count}} agentes remotos",
         "agentTools_one": "{{count}} herramienta",
         "agentTools_other": "{{count}} herramientas"
       },
@@ -2342,6 +2349,7 @@
       "includesEmbeddingService": "Incluye el servicio de embeddings: {{name}}",
       "includesOutputParser": "Incluye el analizador de salida: {{name}}",
       "importAllMCPConfigs": "Importar todas las configuraciones MCP",
+      "importAllA2AConnections": "Importar todos los agentes remotos (A2A)",
       "importAllAgentTools": "Importar todas las herramientas del agente"
     },
     "appConfig": {
@@ -2747,6 +2755,108 @@
     "activeHelp": "Las claves inactivas no se pueden usar para acceder a la API",
     "securityTitle": "Seguridad de la clave de API",
     "securityMessage": "La clave de API se generará automáticamente y solo se mostrará una vez. Cópiala y guárdala en un lugar seguro antes de cerrar este diálogo."
+  },
+  "a2aConnectionsPage": {
+    "title": "Agentes remotos (A2A)",
+    "subtitle": "Conecta agentes con agentes remotos A2A para que puedan llamarlos como herramientas",
+    "loading": "Cargando agentes remotos...",
+    "loadFailed": "No se pudieron cargar los agentes remotos",
+    "retry": "Reintentar",
+    "appIdNotFound": "No se encontró el ID de la app",
+    "entity": "conexión de agente remoto",
+    "confirmDeleteNamed": "¿Seguro que quieres eliminar \"{{name}}\"? Esta acción no se puede deshacer.",
+    "usageUnknown": "No se pudo comprobar qué agentes usan esta conexión.",
+    "usedByAgents_one": "{{count}} agente usa esta conexión y perderá el acceso al agente remoto:",
+    "usedByAgents_other": "{{count}} agentes usan esta conexión y perderán el acceso al agente remoto:",
+    "notUsed": "Ningún agente usa esta conexión.",
+    "usageFailed": "No se pudieron cargar los agentes que usan esta conexión",
+    "deleting": "Eliminando conexión de agente remoto...",
+    "deleted": "Conexión de agente remoto eliminada",
+    "deleteFailed": "No se pudo eliminar la conexión de agente remoto",
+    "import": "Importar",
+    "imported": "Conexión de agente remoto importada",
+    "importFailed": "No se pudo importar la conexión de agente remoto",
+    "addConnection": "Añadir agente remoto",
+    "addFirstConnection": "Añadir el primer agente remoto",
+    "export": "Exportar",
+    "exporting": "Exportando...",
+    "exportAdminOnlyLabel": "Exportar (solo administradores)",
+    "exportAdminOnly": "Solo los administradores pueden exportar una conexión que usa credenciales.",
+    "exportFailed": "No se pudo exportar la conexión de agente remoto",
+    "exportSuccess": "Conexión exportada sin credenciales. Vuelve a introducirlas después de importarla.",
+    "test": "Probar conexión",
+    "testing": "Probando...",
+    "testOk": "El agente remoto respondió correctamente",
+    "testFailed": "La prueba de conexión falló",
+    "refresh": "Actualizar tarjeta",
+    "refreshing": "Actualizando...",
+    "refreshed": "Tarjeta del agente actualizada",
+    "refreshChanged": "Tarjeta del agente actualizada. El agente remoto cambió: revisa la conexión.",
+    "refreshFailed": "No se pudo actualizar la tarjeta del agente",
+    "edit": "Editar",
+    "delete": "Eliminar",
+    "close": "Cerrar",
+    "noRemoteName": "Aún sin verificar",
+    "opensInNewTab": "se abre en una pestaña nueva",
+    "usable": "Utilizable",
+    "unusable": "No utilizable",
+    "usedByCount_one": "{{count}} agente",
+    "usedByCount_other": "{{count}} agentes",
+    "filesEnabled": "Recibe archivos",
+    "filesDisabled": "Sin archivos",
+    "componentLabel": "Conexión de agente remoto",
+    "editTitle": "Editar agente remoto",
+    "createTitle": "Añadir agente remoto",
+    "security": {
+      "title": "Aviso de seguridad",
+      "message": "Las conexiones de agentes remotos se exportan sin credenciales. Vuelve a introducir las credenciales después de importar una conexión."
+    },
+    "disabled": {
+      "title": "Los agentes remotos están desactivados",
+      "message": "El cliente A2A está desactivado en este servidor, por lo que las conexiones no se pueden probar, actualizar ni usar desde los agentes. Contacta con tu administrador."
+    },
+    "about": {
+      "title": "Acerca de los agentes remotos (A2A)",
+      "description": "Una conexión apunta a la tarjeta de un agente remoto que habla el protocolo A2A. Los agentes vinculados a ella pueden delegar tareas en el agente remoto como una herramienta. Lo que devuelve el agente remoto se trata como texto no confiable."
+    },
+    "columns": {
+      "name": "Nombre",
+      "remoteAgent": "Agente remoto",
+      "verification": "Verificación",
+      "availability": "Disponibilidad",
+      "usedBy": "Usada por",
+      "files": "Archivos",
+      "actions": "Acciones"
+    },
+    "actions": {
+      "menuForConnection": "Acciones de {{name}}"
+    },
+    "empty": {
+      "title": "No hay agentes remotos",
+      "subtitle": "Añade una conexión para que tus agentes llamen a agentes alojados en otro lugar mediante el protocolo A2A."
+    },
+    "status": {
+      "ok": "Verificada",
+      "error": "Comprobación fallida",
+      "unverified": "Sin verificar"
+    },
+    "hints": {
+      "A2A_NOT_VERIFIED": "La tarjeta del agente nunca se ha comprobado. Usa Actualizar tarjeta para verificarla.",
+      "A2A_RPC_ORIGIN_NOT_CONFIRMED": "El agente remoto usa ahora otra dirección que no se ha confirmado. Edita la conexión para revisarla y confirmarla."
+    },
+    "unusableReasons": {
+      "NOT_VERIFIED": "Aún sin verificar: usa Actualizar tarjeta.",
+      "MISSING_CREDENTIALS": "Faltan las credenciales: edita la conexión.",
+      "NO_SNAPSHOT": "No hay ninguna tarjeta guardada: usa Actualizar tarjeta.",
+      "NO_COMPATIBLE_BINDING": "El agente remoto no ofrece ningún enlace de protocolo compatible.",
+      "UNKNOWN": "La conexión no se puede usar."
+    },
+    "errors": {
+      "rateLimited": "Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.",
+      "rateLimitedRetry_one": "Demasiadas solicitudes. Inténtalo de nuevo en {{count}} segundo.",
+      "rateLimitedRetry_other": "Demasiadas solicitudes. Inténtalo de nuevo en {{count}} segundos.",
+      "connectionChanged": "Otra persona modificó la conexión. Se ha recargado la lista."
+    }
   },
   "mcpConfigsPage": {
     "title": "Configuraciones MCP",

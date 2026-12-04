@@ -100,6 +100,7 @@
       "embeddingServices": "Embedding zerbitzuak",
       "sandboxServices": "Sandbox zerbitzuak",
       "mcpConfigs": "MCP konfigurazioak",
+      "remoteAgentsA2a": "Urruneko agenteak (A2A)",
       "apiKeys": "API gakoak",
       "dataStructures": "Datu-egiturak",
       "collaboration": "Lankidetza",
@@ -2232,6 +2233,8 @@
         "outputParser": "Irteera-parserra",
         "mcpConfigs_one": "MCP konfigurazioa ({{count}})",
         "mcpConfigs_other": "MCP konfigurazioak ({{count}})",
+        "a2aConnections_one": "Urruneko agentea ({{count}})",
+        "a2aConnections_other": "Urruneko agenteak ({{count}})",
         "agentTools_one": "Agente-tresna ({{count}})",
         "agentTools_other": "Agente-tresnak ({{count}})"
       }
@@ -2259,6 +2262,8 @@
         "outputParsers_other": "Irteera-parserrak",
         "mcpConfigs_one": "MCP konfigurazioa",
         "mcpConfigs_other": "MCP konfigurazioak",
+        "a2aConnections_one": "Urruneko agentea",
+        "a2aConnections_other": "Urruneko agenteak",
         "silos_one": "Silo-a",
         "silos_other": "Silo-ak",
         "repositories_one": "Biltegia",
@@ -2328,6 +2333,8 @@
       "counts": {
         "mcpConfigs_one": "{{count}} konfigurazio",
         "mcpConfigs_other": "{{count}} konfigurazio",
+        "a2aConnections_one": "{{count}} urruneko agente",
+        "a2aConnections_other": "{{count}} urruneko agente",
         "agentTools_one": "{{count}} tresna",
         "agentTools_other": "{{count}} tresna"
       },
@@ -2366,6 +2373,7 @@
       "includesEmbeddingService": "Embedding zerbitzua barne: {{name}}",
       "includesOutputParser": "Irteera-parserra barne: {{name}}",
       "importAllMCPConfigs": "Inportatu MCP konfigurazio guztiak",
+      "importAllA2AConnections": "Inportatu urruneko agente guztiak (A2A)",
       "importAllAgentTools": "Inportatu agente-tresna guztiak"
     },
     "appConfig": {
@@ -2771,6 +2779,108 @@
     "activeHelp": "Gako inaktiboak ezin dira APIra sartzeko erabili",
     "securityTitle": "API gakoaren segurtasuna",
     "securityMessage": "Zure API gakoa automatikoki sortuko da eta behin bakarrik erakutsiko da. Ziurtatu kopiatu eta modu seguruan gordetzen duzula elkarrizketa-koadro hau itxi aurretik."
+  },
+  "a2aConnectionsPage": {
+    "title": "Urruneko agenteak (A2A)",
+    "subtitle": "Konektatu agenteak urruneko A2A agenteekin, tresna gisa dei ditzaten",
+    "loading": "Urruneko agenteak kargatzen...",
+    "loadFailed": "Ezin izan dira urruneko agenteak kargatu",
+    "retry": "Saiatu berriro",
+    "appIdNotFound": "Ez da aplikazioaren IDa aurkitu",
+    "entity": "urruneko agentearen konexioa",
+    "confirmDeleteNamed": "Ziur zaude \"{{name}}\" ezabatu nahi duzula? Ekintza hau ezin da desegin.",
+    "usageUnknown": "Ezin izan da egiaztatu zein agentek erabiltzen duten konexio hau.",
+    "usedByAgents_one": "Agente {{count}}k erabiltzen du konexio hau eta urruneko agentearen sarbidea galduko du:",
+    "usedByAgents_other": "{{count}} agentek erabiltzen dute konexio hau eta urruneko agentearen sarbidea galduko dute:",
+    "notUsed": "Ez dago konexio hau erabiltzen duen agenterik.",
+    "usageFailed": "Ezin izan dira konexio hau erabiltzen duten agenteak kargatu",
+    "deleting": "Urruneko agentearen konexioa ezabatzen...",
+    "deleted": "Urruneko agentearen konexioa ezabatu da",
+    "deleteFailed": "Ezin izan da urruneko agentearen konexioa ezabatu",
+    "import": "Inportatu",
+    "imported": "Urruneko agentearen konexioa inportatu da",
+    "importFailed": "Ezin izan da urruneko agentearen konexioa inportatu",
+    "addConnection": "Gehitu urruneko agentea",
+    "addFirstConnection": "Gehitu lehen urruneko agentea",
+    "export": "Esportatu",
+    "exporting": "Esportatzen...",
+    "exportAdminOnlyLabel": "Esportatu (administratzaileak soilik)",
+    "exportAdminOnly": "Administratzaileek soilik esporta dezakete kredentzialak erabiltzen dituen konexio bat.",
+    "exportFailed": "Ezin izan da urruneko agentearen konexioa esportatu",
+    "exportSuccess": "Konexioa kredentzialik gabe esportatu da. Sartu berriro inportatu ondoren.",
+    "test": "Probatu konexioa",
+    "testing": "Probatzen...",
+    "testOk": "Urruneko agenteak behar bezala erantzun du",
+    "testFailed": "Konexio-probak huts egin du",
+    "refresh": "Eguneratu txartela",
+    "refreshing": "Eguneratzen...",
+    "refreshed": "Agentearen txartela eguneratu da",
+    "refreshChanged": "Agentearen txartela eguneratu da. Urruneko agentea aldatu da: berrikusi konexioa.",
+    "refreshFailed": "Ezin izan da agentearen txartela eguneratu",
+    "edit": "Editatu",
+    "delete": "Ezabatu",
+    "close": "Itxi",
+    "noRemoteName": "Oraindik egiaztatu gabe",
+    "opensInNewTab": "fitxa berrian irekitzen da",
+    "usable": "Erabilgarria",
+    "unusable": "Ez dago erabilgarri",
+    "usedByCount_one": "Agente {{count}}",
+    "usedByCount_other": "{{count}} agente",
+    "filesEnabled": "Fitxategiak jasotzen ditu",
+    "filesDisabled": "Fitxategirik ez",
+    "componentLabel": "Urruneko agentearen konexioa",
+    "editTitle": "Editatu urruneko agentea",
+    "createTitle": "Gehitu urruneko agentea",
+    "security": {
+      "title": "Segurtasun-oharra",
+      "message": "Urruneko agenteen konexioak kredentzialik gabe esportatzen dira. Sartu kredentzialak berriro konexio bat inportatu ondoren."
+    },
+    "disabled": {
+      "title": "Urruneko agenteak desgaituta daude",
+      "message": "A2A bezeroa itzalita dago zerbitzari honetan, beraz konexioak ezin dira probatu, eguneratu edo agenteetatik erabili. Jarri harremanetan zure administratzailearekin."
+    },
+    "about": {
+      "title": "Urruneko agenteei buruz (A2A)",
+      "description": "Konexio batek A2A protokoloa darabilen urruneko agente baten txartelari egiten dio erreferentzia. Konexioari lotutako agenteek zereginak delega diezazkiokete urruneko agenteari tresna gisa. Urruneko agenteak itzultzen duena fidagarria ez den testutzat hartzen da."
+    },
+    "columns": {
+      "name": "Izena",
+      "remoteAgent": "Urruneko agentea",
+      "verification": "Egiaztapena",
+      "availability": "Erabilgarritasuna",
+      "usedBy": "Erabilera",
+      "files": "Fitxategiak",
+      "actions": "Ekintzak"
+    },
+    "actions": {
+      "menuForConnection": "Ekintzak: {{name}}"
+    },
+    "empty": {
+      "title": "Ez dago urruneko agenterik",
+      "subtitle": "Gehitu konexio bat zure agenteek beste nonbait ostatatutako agenteak A2A protokoloaren bidez dei ditzaten."
+    },
+    "status": {
+      "ok": "Egiaztatuta",
+      "error": "Egiaztapenak huts egin du",
+      "unverified": "Egiaztatu gabe"
+    },
+    "hints": {
+      "A2A_NOT_VERIFIED": "Agentearen txartela ez da inoiz egiaztatu. Erabili Eguneratu txartela egiaztatzeko.",
+      "A2A_RPC_ORIGIN_NOT_CONFIRMED": "Urruneko agenteak orain beste helbide bat erabiltzen du, baieztatu gabea. Editatu konexioa berrikusi eta baieztatzeko."
+    },
+    "unusableReasons": {
+      "NOT_VERIFIED": "Oraindik egiaztatu gabe: erabili Eguneratu txartela.",
+      "MISSING_CREDENTIALS": "Kredentzialak falta dira: editatu konexioa.",
+      "NO_SNAPSHOT": "Ez dago txartelik gordeta: erabili Eguneratu txartela.",
+      "NO_COMPATIBLE_BINDING": "Urruneko agenteak ez du onartutako protokolo-loturarik eskaintzen.",
+      "UNKNOWN": "Konexioa ezin da erabili."
+    },
+    "errors": {
+      "rateLimited": "Eskaera gehiegi. Itxaron une bat eta saiatu berriro.",
+      "rateLimitedRetry_one": "Eskaera gehiegi. Saiatu berriro segundo {{count}} barru.",
+      "rateLimitedRetry_other": "Eskaera gehiegi. Saiatu berriro {{count}} segundo barru.",
+      "connectionChanged": "Beste norbaitek konexioa aldatu du. Zerrenda berrezarri da."
+    }
   },
   "mcpConfigsPage": {
     "title": "MCP konfigurazioak",

@@ -74,6 +74,7 @@ export interface AgentImportOptions {
   importBundledSilo?: boolean;
   importBundledOutputParser?: boolean;
   importBundledMCPConfigs?: boolean;
+  importBundledA2AConnections?: boolean;
   importBundledAgentTools?: boolean;
 }
 
@@ -132,6 +133,7 @@ export const COMPONENT_TYPE_ICONS: Record<string, string> = {
   embedding_service: 'Globe',
   output_parser: 'Webhook',
   mcp_config: 'Plug',
+  a2a_connection: 'Network',
   silo: 'Database',
   repository: 'FolderOpen',
   domain: 'Globe',
