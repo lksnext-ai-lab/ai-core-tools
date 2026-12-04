@@ -607,6 +607,19 @@ class A2ASdkAdapter:
         self._http = http_factory
         self._cfg = cfg
 
+    @staticmethod
+    def parse_card(data: dict) -> tuple[AgentCardInfo, dict]:
+        """See module-level :func:`parse_card` (lets collaborators depend on the adapter, not the module)."""
+        return parse_card(data)
+
+    @staticmethod
+    def with_interfaces_of(ext_raw: dict, public_raw: dict) -> dict:
+        """``ext_raw`` with the interface list of ``public_raw`` (the card wire format is the adapter's)."""
+        merged = dict(ext_raw)
+        if "supportedInterfaces" in public_raw:
+            merged["supportedInterfaces"] = public_raw["supportedInterfaces"]
+        return merged
+
     @asynccontextmanager
     async def _open_client(
         self, spec: A2AConnectionSpec, *, timeout_s: float

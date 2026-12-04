@@ -146,11 +146,47 @@ class A2AConnectionSpec:
     rpc_protocol_version: str = ""
     rpc_tenant: str = ""
     card_final_url: str = ""
+    # The card URL as entered by the user (its origin is the one trusted with card-fetch credentials).
+    card_url: str = ""
     auth: ConnectionAuth = field(default_factory=ConnectionAuth)
     description_override: str | None = None
     send_files_enabled: bool = False
     selected_skill_ids: tuple[str, ...] = ()
     raw_card: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def for_probe(
+        cls,
+        *,
+        name: str,
+        card_info: AgentCardInfo,
+        raw_card: Mapping[str, Any],
+        rpc_url: str,
+        rpc_binding: str,
+        rpc_protocol_version: str = "",
+        rpc_tenant: str = "",
+        card_final_url: str = "",
+        auth: ConnectionAuth | None = None,
+    ) -> A2AConnectionSpec:
+        """A throwaway spec for a not-yet-persisted connection (discovery / extended-card fetch).
+
+        ``connection_id`` and ``app_id`` are the sentinel ``0`` (real ids start at 1): such a spec must
+        never reach storage, metrics or continuity.
+        """
+        return cls(
+            connection_id=0,
+            app_id=0,
+            name=name,
+            tool_name="",
+            card_info=card_info,
+            rpc_url=rpc_url,
+            rpc_binding=rpc_binding,
+            rpc_protocol_version=rpc_protocol_version,
+            rpc_tenant=rpc_tenant,
+            card_final_url=card_final_url,
+            auth=auth or ConnectionAuth(),
+            raw_card=raw_card,
+        )
 
 
 # ------------------------------------------------------------------- messaging

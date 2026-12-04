@@ -105,7 +105,14 @@ class FetchTooLargeError(FetchError):
 
 
 class FetchStatusError(FetchError):
-    """Raised when the response status is not 2xx, or a redirect is malformed."""
+    """Raised when the response status is not 2xx, or a redirect is malformed.
+
+    ``status`` is the HTTP status code when the failure is a non-2xx response, else ``None``.
+    """
+
+    def __init__(self, message: str = "", status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class TooManyRedirectsError(FetchError):
@@ -769,7 +776,7 @@ async def _fetch_bytes_inner(
                     continue
 
                 if not 200 <= response.status < 300:
-                    raise FetchStatusError(f"Fetch failed with status {response.status}")
+                    raise FetchStatusError(f"Fetch failed with status {response.status}", status=response.status)
 
                 content_encoding = _header_value(response.headers, b"content-encoding")
                 if content_encoding is not None and content_encoding.strip().lower() not in (b"", b"identity"):
@@ -805,6 +812,16 @@ async def _fetch_bytes_inner(
                     final_url=current_url,
                 )
         raise TooManyRedirectsError("Too many redirects")
+
+
+def _safe_origin(url: str) -> str:
+    """``scheme://host`` of *url* for messages (no userinfo, path, query or port); ``"<url>"`` if unparseable."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname
+    except ValueError:
+        return "<url>"
+    return f"{parsed.scheme}://{host}" if parsed.scheme and host else "<url>"
 
 
 async def fetch_bytes(
@@ -864,7 +881,8 @@ async def fetch_bytes(
     except TimeoutError as exc:
         # asyncio.timeout() raises the stdlib TimeoutError (not FetchError), so
         # it must be caught and wrapped like any other transport failure.
-        raise FetchTimeoutError(f"Fetch of {url!r} exceeded {timeout_s}s") from exc
+        # Origin only: the full URL may carry a query-string credential.
+        raise FetchTimeoutError(f"Fetch of {_safe_origin(url)} exceeded {timeout_s}s") from exc
     except ssl.SSLError as exc:
         raise FetchTransportError(f"TLS error: {exc}") from exc
     except httpcore.LocalProtocolError as exc:

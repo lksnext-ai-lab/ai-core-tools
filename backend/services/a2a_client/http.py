@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import re
+import urllib.parse
 from collections.abc import AsyncIterator, Callable
 from typing import Protocol
 
@@ -100,6 +101,20 @@ def auth_query(auth: ConnectionAuth) -> dict[str, str]:
     ):
         return {auth.api_key_name: auth.api_key_value}
     return {}
+
+
+def with_query(url: str, params: dict[str, str]) -> str:
+    """``url`` with ``params`` set in its query string (an existing parameter of the same name is replaced)."""
+    if not params:
+        return url
+    parts = urllib.parse.urlsplit(url)
+    pairs = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if k not in params
+    ]
+    pairs.extend(params.items())
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(pairs)))
 
 
 # ---------------------------------------------------------------- byte cap
