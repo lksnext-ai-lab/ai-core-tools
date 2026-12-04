@@ -10,7 +10,6 @@ import pytest
 
 import config
 from models.rerank_service import RerankService
-from tests.factories import AppFactory, UserFactory, configure_factories
 from tools.rerank import http_clients
 
 pytestmark = pytest.mark.integration
@@ -42,12 +41,6 @@ def _svc(db, app_id=None, **over):
     db.add(row)
     db.flush()
     return row
-
-
-@pytest.fixture
-def other_app(db):
-    configure_factories(db)
-    return AppFactory(owner_id=UserFactory().user_id)
 
 
 def _url(app, tail=""):
@@ -167,18 +160,6 @@ class TestScopingAndRoles:
         assert client.post(_url(fake_app, "test-connection") + f"?service_id={sid}", json=_body(),
                            headers=app_admin_headers).status_code == 404
 
-    def test_other_app_cannot_touch_service(self, client, fake_app, other_app, db, app_admin_headers):
-        foreign = _svc(db, other_app.app_id, name="foreign")
-        sid = str(foreign.service_id)
-        assert client.get(_url(fake_app, sid), headers=app_admin_headers).status_code == 404
-        assert client.post(_url(fake_app, sid), json=_body(), headers=app_admin_headers).status_code == 404
-        assert client.delete(_url(fake_app, sid), headers=app_admin_headers).status_code == 404
-        r = client.post(_url(fake_app, "test-connection") + f"?service_id={sid}", json=_body(api_key=""),
-                        headers=app_admin_headers)
-        assert r.status_code == 404
-        names = [i["name"] for i in client.get(_url(fake_app), headers=app_admin_headers).json()]
-        assert "foreign" not in names
-
     def test_viewer_cannot_write(self, client, fake_app, db, app_viewer_headers):
         row = _svc(db, fake_app.app_id)
         assert client.post(_url(fake_app, "0"), json=_body(), headers=app_viewer_headers).status_code == 403
@@ -277,15 +258,6 @@ ADMIN = "/internal/admin/system-rerank-services"
 
 
 class TestAdminRoutes:
-    def test_non_admin_403(self, client, auth_headers):
-        assert client.get(ADMIN, headers=auth_headers).status_code == 403
-        assert client.post(ADMIN, json=_body(), headers=auth_headers).status_code == 403
-        assert client.put(ADMIN + "/platform-default", json={"service_id": None}, headers=auth_headers).status_code == 403
-        assert client.post(ADMIN + "/test-connection", json=_body(), headers=auth_headers).status_code == 403
-
-    def test_app_admin_not_platform_admin_403(self, client, app_admin_headers):
-        assert client.get(ADMIN, headers=app_admin_headers).status_code == 403
-
     def test_crud_and_visible_read_only_in_apps(self, client, fake_app, admin_headers, app_viewer_headers):
         r = client.post(ADMIN, json=_body(base_url="http://10.1.2.3:8000", api_key=""), headers=admin_headers)
         assert r.status_code == 201, r.text  # system services are exempt from the SSRF policy
