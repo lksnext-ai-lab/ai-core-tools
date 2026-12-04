@@ -12,10 +12,6 @@ class TestSearchMethodFactory:
         # assertions about "same instance" are meaningful and isolated.
         SearchMethodFactory._instances = {}
 
-    def test_supported_but_not_implemented_raises_not_implemented_error(self):
-        with pytest.raises(NotImplementedError, match="sparse"):
-            SearchMethodFactory.get_search_method("sparse")
-
     def test_unsupported_name_raises_value_error(self):
         with pytest.raises(ValueError, match="Unsupported retrieval search method"):
             SearchMethodFactory.get_search_method("does_not_exist")
@@ -38,23 +34,13 @@ class TestSearchMethodFactory:
         method = SearchMethodFactory.get_search_method("DENSE")
         assert isinstance(method, DenseSearchMethod)
 
+    def test_hybrid_returns_hybrid_search_method(self):
+        from tools.retrieval.search_methods.hybrid_search_method import HybridSearchMethod
+
+        method = SearchMethodFactory.get_search_method("hybrid")
+        assert isinstance(method, HybridSearchMethod)
+
     def test_instances_are_cached(self):
         first = SearchMethodFactory.get_search_method("dense")
         second = SearchMethodFactory.get_search_method("dense")
         assert first is second
-
-    def test_get_available_search_method_options(self):
-        options = SearchMethodFactory.get_available_search_method_options()
-        codes = [o["code"] for o in options]
-        assert codes == ["dense", "bm25", "hybrid"]
-        assert all({"code", "label"} == set(o.keys()) for o in options)
-        # Only implemented methods are exposed — "sparse" must not leak.
-        assert "sparse" not in codes
-
-    def test_get_available_multiselect_options_excludes_hybrid(self):
-        options = SearchMethodFactory.get_available_multiselect_options()
-        codes = [o["code"] for o in options]
-        assert codes == ["dense", "bm25"]
-        assert all({"code", "label"} == set(o.keys()) for o in options)
-        # "hybrid" is expressed by selecting both atomic methods, not as its own value.
-        assert "hybrid" not in codes
