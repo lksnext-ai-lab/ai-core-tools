@@ -281,12 +281,12 @@ describe('A2AConnectionForm secrets on update', () => {
       scheme: 'api_key',
       applyToCardFetch: false,
       location: 'header',
-      name: 'X-Key',
+      apiKeyName: 'X-Key',
       username: '',
     } as const;
     const none = { cardOriginChanged: false, rpcOriginChanged: false } as const;
     expect(reentryReasons(apiKey, same, none)).toEqual([]);
-    expect(reentryReasons(apiKey, { ...same, name: 'X-Other' }, none)).toEqual(['apiKeyTarget']);
+    expect(reentryReasons(apiKey, { ...same, apiKeyName: 'X-Other' }, none)).toEqual(['apiKeyTarget']);
     expect(reentryReasons(apiKey, { ...same, location: 'query' }, none)).toEqual(['apiKeyTarget']);
     expect(reentryReasons(apiKey, { ...same, scheme: 'bearer' }, none)).toEqual(['scheme']);
     expect(reentryReasons(apiKey, same, { ...none, rpcOriginChanged: true })).toEqual(['rpcOrigin']);
@@ -545,6 +545,22 @@ describe('A2AConnectionForm maintenance and errors', () => {
       screen.getByText(tr('a2aConnectionForm.refresh.removedSkills', { count: 1, skills: 'gone' })),
     ).toBeInTheDocument();
     expect(screen.getByText(label('refresh.inputModesChanged'))).toBeInTheDocument();
+  });
+
+  it('keeps a stored API key on a plain edit (the connection name is not the key name)', async () => {
+    const apiKeyDetail = makeDetail({
+      name: 'Images',
+      auth_scheme: 'api_key',
+      auth: { scheme: 'api_key', apply_to_card_fetch: false, location: 'header', name: 'X-API-KEY', value: '****abcd' },
+    });
+    apiMock.updateA2AConnection.mockResolvedValue(apiKeyDetail as never);
+    const { user, onSaved } = setup(apiKeyDetail);
+    await user.type(await screen.findByLabelText(new RegExp(`^${label('fields.name')}`)), '2');
+    await user.click(screen.getByRole('button', { name: tr('formActions.update') }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const body = JSON.stringify(apiMock.updateA2AConnection.mock.calls.at(-1));
+    expect(body).toContain('"name":"Images2"');
+    expect(body).not.toContain('"value"');
   });
 
   it('on A2A_CREDENTIALS_REQUIRED shows the message and focuses the secret field', async () => {

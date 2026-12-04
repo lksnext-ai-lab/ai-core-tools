@@ -162,7 +162,8 @@ export interface AuthDraft {
   readonly scheme: A2AAuthScheme;
   readonly applyToCardFetch: boolean;
   readonly location: A2AApiKeyLocation;
-  readonly name: string;
+  /** The API key's header/query name, named as in the form draft (not ``name``: that is the connection's name). */
+  readonly apiKeyName: string;
   readonly username: string;
 }
 
@@ -188,7 +189,7 @@ export function reentryReasons(
     if (original.apply_to_card_fetch !== draft.applyToCardFetch) reasons.push('cardFetch');
     if (
       original.scheme === 'api_key' &&
-      (original.name !== draft.name.trim() || original.location !== draft.location)
+      (original.name !== draft.apiKeyName.trim() || original.location !== draft.location)
     ) {
       reasons.push('apiKeyTarget');
     }
