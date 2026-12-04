@@ -457,7 +457,9 @@ export function FormCheckbox({
   if (variant === 'toggle') {
     return (
       <div className={`flex flex-col items-start ${className}`}>
-        <div className="flex items-center">
+        {/* `relative` anchors the sr-only (absolute) input here: otherwise it sits near the top of the nearest
+            positioned ancestor and focusing it on click scrolls a modal back up. */}
+        <div className="relative flex items-center">
           <input
             id={id}
             name={id}
