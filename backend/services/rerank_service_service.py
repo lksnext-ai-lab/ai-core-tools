@@ -95,10 +95,6 @@ def _check_key_reuse(stored: Optional[RerankService], new_endpoint: str) -> None
         raise RerankServiceError(_KEY_HOST_CHANGE_MSG, 422)
 
 
-def _provider_value(service: RerankService) -> Optional[str]:
-    return service.provider.value if hasattr(service.provider, "value") else service.provider
-
-
 class RerankServiceService:
     """Business logic for rerank services (app-scoped and system-scoped)."""
 
@@ -109,7 +105,7 @@ class RerankServiceService:
         return dict(
             service_id=service.service_id,
             name=service.name,
-            provider=_provider_value(service),
+            provider=service.provider,
             model_name=service.model_name or "",
             base_url=(service.endpoint or "") if expose_base_url else "",
             created_at=service.create_date,
