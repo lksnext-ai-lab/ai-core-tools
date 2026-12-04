@@ -247,6 +247,15 @@ class TestRagSearchMethod:
             schema_fn(rag_search_method=["hybrid"])
 
     @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    @pytest.mark.parametrize("legacy", ["rerank", "cross_encoder_rerank"])
+    def test_retired_rerank_strategies_are_rejected(self, schema_fn, legacy):
+        """The old local-reranker strategy names are gone: rerank is now a service, not a search method."""
+        with pytest.raises(ValidationError, match="rag_search_method"):
+            schema_fn(rag_search_method=[legacy])
+        with pytest.raises(ValidationError, match="rag_search_method"):
+            schema_fn(rag_search_method=["dense", legacy])
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
     def test_empty_list_raises(self, schema_fn):
         with pytest.raises(ValidationError, match="rag_search_method"):
             schema_fn(rag_search_method=[])
