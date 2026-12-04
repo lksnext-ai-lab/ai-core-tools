@@ -1140,7 +1140,7 @@ async def test_api_key_location_or_name_change_requires_the_real_value(
         {"location": "query", "name": "X-Key"},
         {"location": "header", "name": "X-Other"},
     ):
-        with pytest.raises(ValidationError):
+        with pytest.raises(A2AClientAppError) as exc:
             await svc.update(
                 fake_app.app_id,
                 detail.id,
@@ -1148,12 +1148,14 @@ async def test_api_key_location_or_name_change_requires_the_real_value(
                     auth={"scheme": "api_key", "value": detail.auth.value, **change}
                 ),
             )
-        with pytest.raises(ValidationError):
+        assert exc.value.code == A2AErrorCode.A2A_CREDENTIALS_REQUIRED
+        with pytest.raises(A2AClientAppError) as exc:
             await svc.update(
                 fake_app.app_id,
                 detail.id,
                 A2AConnectionUpdate(auth={"scheme": "api_key", **change}),
             )
+        assert exc.value.code == A2AErrorCode.A2A_CREDENTIALS_REQUIRED
     await svc.update(
         fake_app.app_id,
         detail.id,
@@ -1420,3 +1422,43 @@ async def test_link_to_agent_maps_a_deadlock_to_409(db, fake_app, svc, monkeypat
     with pytest.raises(ConflictError) as exc:
         svc.link_to_agent(agent.agent_id, [a.id])
     assert exc.value.status_code == 409 and exc.value.error_code == "A2A_LINK_CONFLICT"
+
+
+async def test_basic_username_change_requires_the_password_again(db, fake_app, svc):
+    detail = await svc.create(
+        fake_app.app_id,
+        create_data(auth={"scheme": "basic", "username": "alice", "password": "pw-original-1"}),
+    )
+    for auth in (
+        {"scheme": "basic", "username": "bob"},
+        {"scheme": "basic", "username": "bob", "password": detail.auth.password},
+    ):
+        with pytest.raises(A2AClientAppError) as exc:
+            await svc.update(fake_app.app_id, detail.id, A2AConnectionUpdate(auth=auth))
+        assert exc.value.code == A2AErrorCode.A2A_CREDENTIALS_REQUIRED
+    stored = row_of(db, fake_app.app_id, detail.id).auth_config
+    assert stored["username"] == "alice" and stored["password"] == "pw-original-1"
+    await svc.update(
+        fake_app.app_id,
+        detail.id,
+        A2AConnectionUpdate(auth={"scheme": "basic", "username": "bob", "password": "pw-new-2"}),
+    )
+    stored = row_of(db, fake_app.app_id, detail.id).auth_config
+    assert stored["username"] == "bob" and stored["password"] == "pw-new-2"
+
+
+async def test_api_key_name_change_without_the_value_is_credentials_required(db, fake_app, svc):
+    detail = await svc.create(
+        fake_app.app_id,
+        create_data(
+            auth={"scheme": "api_key", "location": "header", "name": "X-Key", "value": "key-original-1234"}
+        ),
+    )
+    with pytest.raises(A2AClientAppError) as exc:
+        await svc.update(
+            fake_app.app_id,
+            detail.id,
+            A2AConnectionUpdate(auth={"scheme": "api_key", "location": "header", "name": "X-Other"}),
+        )
+    assert exc.value.code == A2AErrorCode.A2A_CREDENTIALS_REQUIRED
+    assert row_of(db, fake_app.app_id, detail.id).auth_config["name"] == "X-Key"

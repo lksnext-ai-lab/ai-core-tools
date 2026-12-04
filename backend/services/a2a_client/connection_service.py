@@ -441,10 +441,10 @@ class A2AConnectionService:
             if (
                 has_secrets(stored)
                 and stored.get("scheme") == data.auth.scheme
-                and bool(stored.get("apply_to_card_fetch", False)) != data.auth.apply_to_card_fetch
                 and not can_keep_secrets(stored, data.auth)
             ):
-                # Flipping where the secrets are sent (card fetch) never carries the stored secrets along.
+                # Retargeting the secrets (card-fetch flag, API key name/location, basic username) never
+                # carries the stored secrets along: fresh, complete ones are required.
                 try:
                     return fresh_complete_auth(data.auth)
                 except ValidationError as exc:
