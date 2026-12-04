@@ -68,14 +68,18 @@ _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 #    also unwrapped below as defense in depth;
 #  - fec0::/10: deprecated IPv6 site-local, the IPv6 analogue of RFC 1918;
 #  - ::/96: deprecated "IPv4-compatible" IPv6, which embeds an IPv4 address in
-#    its low 32 bits (distinct from the ``::ffff:0:0/96`` IPv4-mapped range,
-#    which ``ip.ipv4_mapped`` already covers).
+#    its low 32 bits;
+#  - ::ffff:0:0/96: IPv4-mapped IPv6, blocked outright (never a real IPv6
+#    destination). The stdlib classifies it differently across Python patch
+#    releases (newer ones judge it by the embedded IPv4 address), so it is
+#    listed explicitly to keep the decision independent of the interpreter.
 _EXTRA_BLOCKED_V6_NETWORKS = (
     ipaddress.ip_network("64:ff9b::/96"),
     ipaddress.ip_network("64:ff9b:1::/48"),
     ipaddress.ip_network("2001::/32"),
     ipaddress.ip_network("fec0::/10"),
     ipaddress.ip_network("::/96"),
+    ipaddress.ip_network("::ffff:0:0/96"),
 )
 
 _ALLOWED_SCHEMES = ("http", "https")
@@ -176,8 +180,8 @@ def is_blocked_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
     """Return True if *ip* must not be reached by any SSRF-guarded code path.
 
     Blocks loopback, link-local, private, reserved, multicast, unspecified,
-    CGNAT (100.64.0.0/10), NAT64, Teredo, deprecated IPv6 site-local and
-    deprecated IPv4-compatible IPv6 addresses. IPv4-mapped, 6to4 and
+    CGNAT (100.64.0.0/10), NAT64, Teredo, deprecated IPv6 site-local,
+    deprecated IPv4-compatible and IPv4-mapped IPv6 addresses. IPv4-mapped, 6to4 and
     Teredo-embedded IPv6 addresses are unwrapped and the embedded IPv4 address
     is checked as well. An unparseable string is treated as blocked, rather
     than risk a bypass.
@@ -223,13 +227,12 @@ _HARD_BLOCKED_NETWORKS = (
     ipaddress.ip_network("100.100.100.200/32"),
     ipaddress.ip_network("fd00:ec2::/64"),
 )
-# IPv6 transition forms beyond ``_EXTRA_BLOCKED_V6_NETWORKS``: 6to4 and IPv4-mapped.
+# IPv6 transition forms beyond ``_EXTRA_BLOCKED_V6_NETWORKS`` (which already has IPv4-mapped): 6to4.
 # Hard-blocking deliberately does NOT unwrap IPv4-mapped/6to4/Teredo addresses
 # (unlike ``is_blocked_ip``): the whole form is refused, so an allowlisted
 # private IPv4 address cannot be reached through its embedded IPv6 encoding.
 _HARD_BLOCKED_V6_NETWORKS = _EXTRA_BLOCKED_V6_NETWORKS + (
     ipaddress.ip_network("2002::/16"),
-    ipaddress.ip_network("::ffff:0:0/96"),
 )
 
 # Request headers a caller may never set: they control routing/framing/hop-by-hop

@@ -51,6 +51,8 @@ const DISCOVER_ERROR_ID = 'a2a-discover-error';
 interface ServerError {
   readonly message: string;
   readonly kind: 'save' | 'discover';
+  /** Element id to focus instead of the banner (e.g. a secret input that must be typed again). */
+  readonly focusId?: string;
 }
 
 /** Loads the connection (edit mode) and renders the form once it is available. */
@@ -98,9 +100,11 @@ function A2AConnectionFormBody({ appId, initial, onSaved, onCancel }: Readonly<B
   const serverErrorRef = useRef<HTMLDivElement>(null);
   const discoverRef = useRef<HTMLButtonElement>(null);
 
-  // Bring the failure into view and move focus to it, so it can't go unnoticed.
+  // Bring the failure into view and move focus to it (or to the field it names), so it can't go unnoticed.
   useEffect(() => {
-    if (serverError) serverErrorRef.current?.focus();
+    if (!serverError) return;
+    const target = serverError.focusId ? document.getElementById(serverError.focusId) : null;
+    (target ?? serverErrorRef.current)?.focus();
   }, [serverError]);
 
   const busy = isSubmitting || discovering || action !== null;
@@ -124,12 +128,14 @@ function A2AConnectionFormBody({ appId, initial, onSaved, onCancel }: Readonly<B
       if (err.errorCode === 'A2A_CONNECTION_CHANGED') void reloadDetail();
     }
     const fallback = t(kind === 'save' ? `${f}.saveFailed` : `${f}.discoverFailed`);
-    setServerError({ message: describeA2AError(err, t, fallback), kind });
-    if (err instanceof ApiError && err.errorCode === 'A2A_CREDENTIALS_REQUIRED') {
-      // The secrets must be typed again: send the focus to the secret input instead of the banner.
-      const field = SECRET_FIELD[draft.scheme];
-      if (field) requestAnimationFrame(() => document.getElementById(FIELD_IDS[field])?.focus());
-    }
+    // On A2A_CREDENTIALS_REQUIRED the secrets must be typed again: focus the secret input, not the banner.
+    const secretField =
+      err instanceof ApiError && err.errorCode === 'A2A_CREDENTIALS_REQUIRED' ? SECRET_FIELD[draft.scheme] : undefined;
+    setServerError({
+      message: describeA2AError(err, t, fallback),
+      kind,
+      focusId: secretField ? FIELD_IDS[secretField] : undefined,
+    });
   }
 
   async function handleDiscover() {
