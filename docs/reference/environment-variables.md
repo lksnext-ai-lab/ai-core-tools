@@ -391,6 +391,34 @@ MCP_SERVERS_PATH=/path/to/mcp-servers
 MCP_DEBUG=true
 ```
 
+### A2A Client
+
+Outbound calls to remote Agent2Agent agents (see [A2A Client](../ai/a2a-client.md)). All optional; source of truth is `backend/utils/a2a_client_config.py`, also documented in `docker/.env.example` and passed through `docker/docker-compose.yaml`. Values are read once at startup (restart to change any, including `A2A_CLIENT_ENABLED`). A malformed or out-of-range integer or boolean falls back to its default with a warning (no clamping); seconds values must be `> 0` and are clamped to their maximum with a warning. Byte, KB, MB and character caps are at least 1 (`0` means the default); only the file counts, concurrency and the rate limit treat `0` as unlimited. The A2A **server** variables (`A2A_ENABLED`, ...) are listed in [A2A Integration](../ai/a2a-integration.md#environment-variables).
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `A2A_CLIENT_ENABLED` | No | `true` | Kill switch of the whole client (connections, discovery, tools). `false`: network routes return 503 `A2A_CLIENT_DISABLED` and no A2A tools are built; data is kept |
+| `A2A_CLIENT_ALLOWED_PRIVATE_HOSTS` | No | empty | **Operator only.** Comma-separated exact hostnames, IPs and CIDRs allowed to resolve to private addresses (plain `http` is accepted only for these). No wildcards, schemes, ports or paths. A listed hostname trusts its own DNS for private addresses; list IPs/CIDRs to pin. Loopback, link-local, metadata, multicast and reserved ranges stay blocked. A malformed entry **fails startup** (the container exits). Affects no other SSRF-guarded feature |
+| `A2A_CLIENT_MAX_HOPS` | No | `5` | Maximum delegation depth (`0`-`100`): outgoing calls and incoming A2A hops above it are refused. `0` = no outbound delegation. Loop protection, not a security boundary |
+| `A2A_CLIENT_CONNECT_TIMEOUT_S` | No | `5` | TCP/TLS connect timeout (max 60; clamped to the call timeout) |
+| `A2A_CLIENT_CARD_TIMEOUT_S` | No | `10` | Agent card fetch and probe timeout (max 60; clamped to the call timeout) |
+| `A2A_CLIENT_CARD_MAX_KB` | No | `256` | Maximum agent card size (KB, >= 1) |
+| `A2A_CLIENT_CALL_TIMEOUT_S` | No | `120` | Total budget of one remote call (max 900). Also bounded by the turn deadline (`AICT_AGENT_RUN_TIMEOUT_SECONDS`, default 600, minus 30 s); a value at or above the run timeout logs a warning |
+| `A2A_CLIENT_CANCEL_TIMEOUT_S` | No | `10` | Best-effort remote `CancelTask` after a timeout (max 60) |
+| `A2A_CLIENT_MAX_RESPONSE_MB` | No | `140` | Maximum bytes read from one remote response (MB, >= 1). Keep it above `A2A_CLIENT_RECEIVE_MAX_TOTAL_BYTES` x 4/3 (base64), or large inline files are refused (warning at startup) |
+| `A2A_CLIENT_MAX_RESULT_CHARS` | No | `20000` | Maximum remote text characters handed to the model (>= 1) |
+| `A2A_CLIENT_MAX_CONCURRENT_CALLS` | No | `16` | Concurrent remote calls **per event loop** (so per worker process); `0` = unlimited (protection off, logged at startup). Effective bound: workers x loops x this value |
+| `A2A_CLIENT_ADMIN_RATE_LIMIT_PER_MINUTE` | No | `10` | Per user and App budget, counted per backend process, shared by discover, create, network-touching edits, test and refresh; `0` = unlimited; negative = default |
+| `A2A_CLIENT_SEND_MAX_FILES` | No | `5` | Files sent per call; `0` = no count cap |
+| `A2A_CLIENT_SEND_MAX_FILE_BYTES` | No | `10485760` | Per-file cap of outgoing files (10 MiB) |
+| `A2A_CLIENT_SEND_MAX_TOTAL_BYTES` | No | `20971520` | Total cap of outgoing files per call (20 MiB); binds when below the per-file cap |
+| `A2A_CLIENT_RECEIVE_MAX_FILES` | No | `10` | Files accepted from remote replies per **turn** (all agents and calls); `0` = no count cap |
+| `A2A_CLIENT_RECEIVE_MAX_FILE_BYTES` | No | `52428800` | Per-file cap of received files (50 MiB) |
+| `A2A_CLIENT_RECEIVE_MAX_TOTAL_BYTES` | No | `104857600` | Total cap of received files per turn (100 MiB) |
+| `A2A_CLIENT_RECEIVE_TIME_BUDGET_S` | No | `30` | Time budget to fetch received files per call (max 300) |
+
+The effective configuration is logged once at INFO on startup (no secrets). Details, logging, error codes and accepted risks: [A2A Client](../ai/a2a-client.md#operations).
+
 ## Frontend Variables
 
 All frontend variables use the `VITE_` prefix (Vite convention).
