@@ -633,6 +633,7 @@
     "entity": "Middleware"
   },
   "middlewareForm": {
+    "a2aSource": "Remote agent (A2A)",
     "validation": {
       "summaryTitle_one": "Check {{count}} field",
       "summaryTitle_other": "Check {{count}} fields",
@@ -703,6 +704,8 @@
       "timeoutHelp": "Requests nobody answers in time are rejected: the tool is not executed and the agent answers without it.",
       "agentsAsTools": "Agents used as tools",
       "noAgents": "No agents in this app are marked as tools.",
+      "a2aTools": "Remote agents (A2A)",
+      "noA2a": "No remote agents (A2A) connected in this app.",
       "mcpTools": "MCP server tools",
       "noMcpServers": "No MCP servers configured in this app.",
       "loadingTools": "Loading…",
@@ -3042,6 +3045,7 @@
     "A2A_CONNECTION_CHANGED": "The connection was changed by someone else. The latest version was reloaded: review it and try again.",
     "A2A_NOT_VERIFIED": "The connection was never verified against the live agent card. Use Discover to verify it, then try again.",
     "A2A_REMOTE_FAILED": "The remote agent reported a failure.",
+    "A2A_LINK_CONFLICT": "A set of agents could not be linked: choose a different combination and try again.",
     "A2A_RATE_LIMITED": "Too many requests. Please wait a moment and try again."
   },
   "mcpConfigsPage": {
@@ -4593,6 +4597,20 @@
       "noMcpServers": "No MCP Servers Available",
       "noMcpServersDescription": "You haven't configured any MCP servers yet. Create MCP configurations in the settings to enable external tool access.",
       "configureMcpServers": "Configure MCP Servers",
+      "a2aTitle": "Remote agents (A2A)",
+      "a2aProtocol": "A2A protocol",
+      "a2aSelected_one": "{{count}} remote agent selected",
+      "a2aSelected_other": "{{count}} remote agents selected",
+      "a2aInfoTitle": "What are remote agents?",
+      "a2aInfoMessage": "Remote agents are agents hosted elsewhere that speak the A2A protocol. Select the connections this agent can call as tools.\nWhen a message or files are sent to a remote agent, they leave Mattin.",
+      "noA2a": "No Remote Agents Available",
+      "noA2aDescription": "You haven't set up any remote agent connections yet. Create one in the settings to let this agent call it.",
+      "configureA2a": "Configure remote agents",
+      "manageA2a": "Manage remote agents",
+      "a2aLoadFailed": "Could not load the remote agent connections.",
+      "a2aCanReceiveFiles": "Can receive files",
+      "a2aNoFiles": "Does not receive files",
+      "a2aToggle": "Toggle {{name}}",
       "skills": "Skills",
       "skillsDescription": "Assign specialized behaviors that the agent can activate on-demand",
       "systemSkill": "System skill.",

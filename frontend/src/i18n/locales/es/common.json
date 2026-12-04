@@ -633,6 +633,7 @@
     "entity": "Middleware"
   },
   "middlewareForm": {
+    "a2aSource": "Agente remoto (A2A)",
     "validation": {
       "summaryTitle_one": "Revisa {{count}} campo",
       "summaryTitle_other": "Revisa {{count}} campos",
@@ -703,6 +704,8 @@
       "timeoutHelp": "Las solicitudes que no se respondan a tiempo se rechazan: la herramienta no se ejecuta y el agente responde sin ella.",
       "agentsAsTools": "Agentes usados como herramientas",
       "noAgents": "Ningún agente de esta aplicación está marcado como herramienta.",
+      "a2aTools": "Agentes remotos (A2A)",
+      "noA2a": "No hay agentes remotos (A2A) conectados en esta app.",
       "mcpTools": "Herramientas de servidores MCP",
       "noMcpServers": "No hay servidores MCP configurados en esta aplicación.",
       "loadingTools": "Cargando…",
@@ -3042,6 +3045,7 @@
     "A2A_CONNECTION_CHANGED": "Otra persona ha modificado la conexión. Se ha recargado la última versión: revísala e inténtalo de nuevo.",
     "A2A_NOT_VERIFIED": "La conexión nunca se verificó con la tarjeta real del agente. Usa Descubrir para verificarla e inténtalo de nuevo.",
     "A2A_REMOTE_FAILED": "El agente remoto notificó un fallo.",
+    "A2A_LINK_CONFLICT": "No se pudo vincular un conjunto de agentes: elige otra combinación e inténtalo de nuevo.",
     "A2A_RATE_LIMITED": "Demasiadas peticiones. Espera un momento e inténtalo de nuevo."
   },
   "mcpConfigsPage": {
@@ -4593,6 +4597,20 @@
       "noMcpServers": "No hay servidores MCP disponibles",
       "noMcpServersDescription": "Aún no has configurado servidores MCP. Crea configuraciones MCP en los ajustes para habilitar el acceso a herramientas externas.",
       "configureMcpServers": "Configurar servidores MCP",
+      "a2aTitle": "Agentes remotos (A2A)",
+      "a2aProtocol": "Protocolo A2A",
+      "a2aSelected_one": "{{count}} agente remoto seleccionado",
+      "a2aSelected_other": "{{count}} agentes remotos seleccionados",
+      "a2aInfoTitle": "¿Qué son los agentes remotos?",
+      "a2aInfoMessage": "Los agentes remotos son agentes alojados en otro lugar que hablan el protocolo A2A. Selecciona las conexiones que este agente puede invocar como herramientas.\nLos mensajes o archivos enviados a un agente remoto salen de Mattin.",
+      "noA2a": "No hay agentes remotos disponibles",
+      "noA2aDescription": "Aún no has configurado ninguna conexión con agentes remotos. Crea una en los ajustes para que este agente pueda invocarla.",
+      "configureA2a": "Configurar agentes remotos",
+      "manageA2a": "Gestionar agentes remotos",
+      "a2aLoadFailed": "No se pudieron cargar las conexiones de agentes remotos.",
+      "a2aCanReceiveFiles": "Puede recibir archivos",
+      "a2aNoFiles": "No recibe archivos",
+      "a2aToggle": "Alternar {{name}}",
       "skills": "Skills",
       "skillsDescription": "Asigna comportamientos especializados que el agente pueda activar cuando los necesite",
       "systemSkill": "Skill del sistema.",

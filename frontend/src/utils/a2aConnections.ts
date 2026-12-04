@@ -435,3 +435,33 @@ export function describeA2AError(err: unknown, t: TFunction, fallback: string): 
   if (err.errorCode === 'CONFLICT' || err.status === 409) return t('a2aConnectionForm.errors.conflict');
   return fallback;
 }
+
+// ------------------------------------------------------------ agent <-> connection links
+
+/** Same set of ids, whatever the order. */
+export function sameIdSet(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return set.size === new Set(b).size && b.every((id) => set.has(id));
+}
+
+/**
+ * Save payload fragment for the agent's linked connections. The backend treats an omitted
+ * `a2a_connection_ids` as "unchanged", so it is only sent when the user changed the selection.
+ * Both sides should already be pruned to the connections that exist (the card reports them once
+ * loaded), so a changed selection never re-sends a stale id.
+ */
+export function a2aLinkPayload(
+  original: readonly number[],
+  current: readonly number[],
+): { a2a_connection_ids?: number[] } {
+  return sameIdSet(original, current) ? {} : { a2a_connection_ids: [...current] };
+}
+
+/** Typed errors of saving the links (`a2aErrors.<code>`); null for any other failure. */
+export function a2aLinkErrorKey(err: unknown): 'a2aErrors.A2A_CONNECTION_NOT_FOUND' | 'a2aErrors.A2A_LINK_CONFLICT' | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.errorCode === 'A2A_CONNECTION_NOT_FOUND') return 'a2aErrors.A2A_CONNECTION_NOT_FOUND';
+  if (err.errorCode === 'A2A_LINK_CONFLICT') return 'a2aErrors.A2A_LINK_CONFLICT';
+  return null;
+}

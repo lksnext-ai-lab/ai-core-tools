@@ -633,6 +633,7 @@
     "entity": "Middleware-a"
   },
   "middlewareForm": {
+    "a2aSource": "Urruneko agentea (A2A)",
     "validation": {
       "summaryTitle_one": "Egiaztatu {{count}} eremu",
       "summaryTitle_other": "Egiaztatu {{count}} eremu",
@@ -715,6 +716,8 @@
       "timeoutHelp": "Inork garaiz erantzuten ez dituen eskaerak baztertu egiten dira: tresna ez da exekutatzen eta agenteak hura gabe erantzuten du.",
       "agentsAsTools": "Tresna gisa erabilitako agenteak",
       "noAgents": "Aplikazio honetako agenterik ez dago tresna gisa markatuta.",
+      "a2aTools": "Urruneko agenteak (A2A)",
+      "noA2a": "Ez dago urruneko agenterik (A2A) konektatuta aplikazio honetan.",
       "mcpTools": "MCP zerbitzarien tresnak",
       "noMcpServers": "Ez dago MCP zerbitzaririk konfiguratuta aplikazio honetan.",
       "loadingTools": "Kargatzen…",
@@ -3066,6 +3069,7 @@
     "A2A_CONNECTION_CHANGED": "Beste norbaitek konexioa aldatu du. Azken bertsioa birkargatu da: berrikusi eta saiatu berriro.",
     "A2A_NOT_VERIFIED": "Konexioa ez da inoiz agentearen benetako txartelarekin egiaztatu. Erabili Aurkitu egiaztatzeko eta saiatu berriro.",
     "A2A_REMOTE_FAILED": "Urruneko agenteak akats bat jakinarazi du.",
+    "A2A_LINK_CONFLICT": "Agente-multzo bat ezin izan da lotu: aukeratu beste konbinazio bat eta saiatu berriro.",
     "A2A_RATE_LIMITED": "Eskaera gehiegi. Itxaron une bat eta saiatu berriro."
   },
   "mcpConfigsPage": {
@@ -4617,6 +4621,20 @@
       "noMcpServers": "Ez dago MCP zerbitzaririk erabilgarri",
       "noMcpServersDescription": "Oraindik ez duzu MCP zerbitzaririk konfiguratu. Sortu MCP konfigurazioak ezarpenetan kanpoko tresnetarako sarbidea gaitzeko.",
       "configureMcpServers": "Konfiguratu MCP zerbitzariak",
+      "a2aTitle": "Urruneko agenteak (A2A)",
+      "a2aProtocol": "A2A protokoloa",
+      "a2aSelected_one": "Urruneko agente {{count}} hautatuta",
+      "a2aSelected_other": "{{count}} urruneko agente hautatuta",
+      "a2aInfoTitle": "Zer dira urruneko agenteak?",
+      "a2aInfoMessage": "Urruneko agenteak beste toki batean ostatatutako agenteak dira, A2A protokoloa erabiltzen dutenak. Hautatu agente honek tresna gisa dei ditzakeen konexioak.\nUrruneko agente bati bidalitako mezuak edo fitxategiak Mattin-etik ateratzen dira.",
+      "noA2a": "Ez dago urruneko agenterik eskuragarri",
+      "noA2aDescription": "Oraindik ez duzu urruneko agenteen konexiorik konfiguratu. Sortu bat ezarpenetan, agente honek dei dezan.",
+      "configureA2a": "Konfiguratu urruneko agenteak",
+      "manageA2a": "Kudeatu urruneko agenteak",
+      "a2aLoadFailed": "Ezin izan dira urruneko agenteen konexioak kargatu.",
+      "a2aCanReceiveFiles": "Fitxategiak jaso ditzake",
+      "a2aNoFiles": "Ez ditu fitxategiak jasotzen",
+      "a2aToggle": "Txandakatu {{name}}",
       "skills": "Gaitasunak",
       "skillsDescription": "Esleitu eskatuz aktiba ditzakeen portaera espezializatuak agenteari",
       "systemSkill": "Sistemako gaitasuna.",
