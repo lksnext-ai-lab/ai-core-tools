@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
 
-from services.a2a_client.codes import A2AErrorCode
+from services.a2a_client.codes import A2AErrorCode, SkipReason
 
 # Bindings Mattin can speak in v1 (AD-7). Enabling HTTP+JSON later means adding it here and to the contract tests.
 SUPPORTED_BINDINGS: tuple[str, ...] = ("JSONRPC",)
@@ -245,6 +245,14 @@ class RemoteOutcome:
     cancel_attempted: bool = False
     # True when an error cut the stream and only fully received artifacts were kept.
     complete_artifacts_only: bool = False
+
+
+@dataclass
+class MaterializeReport:
+    """``saved``: (local name, mime, size). ``skipped``: (sanitized display name, reason)."""
+
+    saved: list[tuple[str, str, int]] = field(default_factory=list)
+    skipped: list[tuple[str, SkipReason]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

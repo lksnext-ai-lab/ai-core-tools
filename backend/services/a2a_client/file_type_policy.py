@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import re
 
 DANGEROUS_MIME_TYPES: frozenset[str] = frozenset(
     {
@@ -47,6 +48,23 @@ DANGEROUS_EXTENSIONS: frozenset[str] = frozenset(
 def normalize_mime(mime: str | None) -> str:
     """Lower-cased MIME type without parameters (``text/html; charset=x`` -> ``text/html``)."""
     return (mime or "").split(";", 1)[0].strip().lower()
+
+
+_MIME_TOKEN = r"[a-z0-9][a-z0-9!#$&^_.+-]{0,40}"
+_MIME_MODE_RE = re.compile(rf"(?:{_MIME_TOKEN}/(?:\*|{_MIME_TOKEN})|\*/\*)")
+# IANA top-level types: a host-like value such as ``evil.com/collect`` matches the token grammar but not these.
+_MIME_TOP_LEVEL = frozenset(
+    {"application", "audio", "chemical", "font", "image", "message", "model", "multipart", "text", "video", "example", "*"}
+)
+
+
+def is_mime_mode(value: str | None) -> bool:
+    """True for a real (lower-cased, parameter-free) MIME type or wildcard such as ``image/*``."""
+    return (
+        bool(value)
+        and _MIME_MODE_RE.fullmatch(value) is not None
+        and value.split("/", 1)[0] in _MIME_TOP_LEVEL
+    )
 
 
 def is_dangerous(mime: str | None, filename: str | None) -> bool:

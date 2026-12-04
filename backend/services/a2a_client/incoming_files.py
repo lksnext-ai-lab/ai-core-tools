@@ -24,7 +24,7 @@ import time
 import unicodedata
 import urllib.parse
 from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from services.a2a_client import untrusted_text
@@ -41,7 +41,11 @@ from services.a2a_client.http import (
     auth_query,
     with_query,
 )
-from services.a2a_client.types import A2AConnectionSpec, RemoteFilePart
+from services.a2a_client.types import (  # noqa: F401  (MaterializeReport re-exported)
+    A2AConnectionSpec,
+    MaterializeReport,
+    RemoteFilePart,
+)
 from utils import ssrf_guard
 from utils.a2a_client_config import A2AClientConfig
 from utils.logger import get_logger
@@ -169,14 +173,6 @@ class TurnReceiveBudget:
                 return False
             self._logged.add(kind)
             return True
-
-
-@dataclass
-class MaterializeReport:
-    """``saved``: (local name, mime, size). ``skipped``: (sanitized display name, reason)."""
-
-    saved: list[tuple[str, str, int]] = field(default_factory=list)
-    skipped: list[tuple[str, SkipReason]] = field(default_factory=list)
 
 
 class _Skip(Exception):

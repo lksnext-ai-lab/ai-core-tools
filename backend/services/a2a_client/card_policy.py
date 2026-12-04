@@ -13,7 +13,7 @@ from enum import StrEnum
 from typing import Any, Protocol, TypedDict
 
 from services.a2a_client.codes import A2AErrorCode
-from services.a2a_client.file_type_policy import normalize_mime
+from services.a2a_client.file_type_policy import is_mime_mode, normalize_mime
 from services.a2a_client.types import (
     SUPPORTED_BINDINGS,
     AgentCardInfo,
@@ -239,6 +239,7 @@ class WarningCode(StrEnum):
     EXTENDED_CARD_UNAVAILABLE = "EXTENDED_CARD_UNAVAILABLE"
     EXTENDED_CARD_SKIPPED_CROSS_ORIGIN = "EXTENDED_CARD_SKIPPED_CROSS_ORIGIN"
     CARD_REDIRECTED_CROSS_ORIGIN = "CARD_REDIRECTED_CROSS_ORIGIN"
+    INVALID_INPUT_MODES = "INVALID_INPUT_MODES"
 
 
 @dataclass(frozen=True)
@@ -294,32 +295,57 @@ def evaluate_security(info: AgentCardInfo, auth: ConnectionAuth) -> list[CardWar
 # ------------------------------------------------------------- input modes
 
 
-def accepted_input_modes(
-    info: AgentCardInfo, selected_skill_ids: Iterable[str] = ()
-) -> frozenset[str]:
-    """Input MIME modes the remote accepts; an empty set means "any".
-
-    The card defaults, narrowed to the union of the selected skills' modes when skills are selected
-    (ids unknown to the card are ignored) and *all* of those skills declare modes.
-    """
+def _declared_modes(info: AgentCardInfo, selected_skill_ids: Iterable[str]) -> list[str]:
+    """The raw modes the card declares for the selection (see :func:`accepted_input_modes`), normalized."""
     wanted = set(selected_skill_ids)
     selected = [s for s in info.skills if s.id in wanted]
     if selected and all(s.input_modes for s in selected):
-        modes = {normalize_mime(m) for s in selected for m in s.input_modes}
+        raw = [m for s in selected for m in s.input_modes]
     else:
-        modes = {normalize_mime(m) for m in info.default_input_modes}
-    return frozenset(m for m in modes if m)
+        raw = list(info.default_input_modes)
+    return [m for m in (normalize_mime(x) for x in raw) if m]
 
 
-def mime_accepted(mime: str, modes: Iterable[str]) -> bool:
-    """Whether ``mime`` is allowed by ``modes`` (``type/*`` and ``*/*`` wildcards; empty ``modes`` = any).
+def accepted_input_modes(
+    info: AgentCardInfo, selected_skill_ids: Iterable[str] = ()
+) -> frozenset[str] | None:
+    """Input MIME modes the remote accepts, failing closed.
 
-    The single owner of this rule. An empty ``mime`` is rejected whenever ``modes`` is not empty.
+    ``None``: the card declared no modes (any type). A frozenset: the valid declared modes; it is empty
+    when modes were declared but none is a real MIME type (send nothing). The card defaults, narrowed to
+    the union of the selected skills' modes when skills are selected (ids unknown to the card are ignored)
+    and *all* of those skills declare modes.
     """
+    declared = _declared_modes(info, selected_skill_ids)
+    if not declared:
+        return None
+    return frozenset(m for m in declared if is_mime_mode(m))
+
+
+def evaluate_input_modes(
+    info: AgentCardInfo, selected_skill_ids: Iterable[str] = ()
+) -> list[CardWarning]:
+    """``INVALID_INPUT_MODES`` when the card declares a mode (defaults or any skill) that is not a MIME type."""
+    raw = list(info.default_input_modes) + [
+        m for s in info.skills for m in s.input_modes
+    ]
+    if any(m and not is_mime_mode(normalize_mime(m)) for m in raw):
+        return [CardWarning(WarningCode.INVALID_INPUT_MODES)]
+    return []
+
+
+def mime_accepted(mime: str, modes: Iterable[str] | None) -> bool:
+    """Whether ``mime`` is allowed by ``modes`` (``type/*`` and ``*/*`` wildcards).
+
+    ``modes is None`` means "any type"; an empty collection means "nothing accepted" (fail closed). The
+    single owner of this rule. An empty ``mime`` is always rejected when ``modes`` is not ``None``.
+    """
+    if modes is None:
+        return True
     allowed = {normalize_mime(m) for m in modes}
     allowed.discard("")
     if not allowed:
-        return True
+        return False
     value = normalize_mime(mime)
     if not value:
         return False
@@ -415,7 +441,7 @@ class CardPreview(TypedDict):
     capabilities: dict[str, bool]
     default_input_modes: list[str]
     default_output_modes: list[str]
-    accepted_input_modes: list[str]
+    accepted_input_modes: list[str] | None
     skills: list[dict[str, Any]]
     security_schemes: list[dict[str, str]]
     security_requirements: list[list[str]]
@@ -427,6 +453,11 @@ class CardPreview(TypedDict):
     rpc_tenant: str | None
     rpc_origin: str | None
     rpc_origin_differs: bool
+
+
+def _modes_json(modes: frozenset[str] | None) -> list[str] | None:
+    """``null`` = any type, ``[]`` = declared but none valid (nothing can be sent)."""
+    return None if modes is None else sorted(modes)
 
 
 def build_preview(
@@ -468,7 +499,7 @@ def build_preview(
         },
         "default_input_modes": list(info.default_input_modes),
         "default_output_modes": list(info.default_output_modes),
-        "accepted_input_modes": sorted(accepted_input_modes(info, selected_skill_ids)),
+        "accepted_input_modes": _modes_json(accepted_input_modes(info, selected_skill_ids)),
         "skills": [_skill_dict(s) for s in info.skills],
         "security_schemes": [
             {

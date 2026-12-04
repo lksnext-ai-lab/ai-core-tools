@@ -14,6 +14,7 @@ import os
 import re
 import stat
 from dataclasses import dataclass
+from collections.abc import Collection
 from typing import Any, Protocol
 
 from services.a2a_client.card_policy import mime_accepted
@@ -110,7 +111,7 @@ class OutgoingFileResolver:
         refs: list[str],
         working_dir: str | None,
         pre_turn_output: frozenset[str],
-        accepted_modes: tuple[str, ...] | list[str],
+        accepted_modes: Collection[str] | None,
     ) -> tuple[list[_Chosen], list[tuple[str, A2AErrorCode]], dict[str, list[str]]]:
         """Blocking part: candidates, matching, lstat checks and caps (runs in a worker thread)."""
         cfg = self._cfg
@@ -203,7 +204,7 @@ class OutgoingFileResolver:
         conversation_id: Any,
         working_dir: str | None,
         pre_turn_output: frozenset[str],
-        accepted_modes: tuple[str, ...] | list[str],
+        accepted_modes: Collection[str] | None,
     ) -> list[OutgoingFile]:
         """Resolve ``refs`` (base names or file ids) to files ready to send.
 

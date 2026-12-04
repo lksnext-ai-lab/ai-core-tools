@@ -270,9 +270,25 @@ def test_modes_narrow_to_union_of_selected_skills():
     assert cp.accepted_input_modes(info, ["ghost"]) == frozenset({"text/plain"})
 
 
-def test_empty_modes_mean_any():
-    assert cp.accepted_input_modes(card()) == frozenset()
-    assert cp.mime_accepted("application/zip", frozenset())
+def test_no_declared_modes_mean_any():
+    assert cp.accepted_input_modes(card()) is None
+    assert cp.mime_accepted("application/zip", None)
+
+
+def test_invalid_only_modes_fail_closed():
+    info = card(default_input_modes=("jpeg", "evil.com/x"))
+    assert cp.accepted_input_modes(info) == frozenset()
+    assert not cp.mime_accepted("image/jpeg", frozenset())
+    assert cp.build_preview(info, "https://a.example", cp.UsabilityError(
+        A2AErrorCode.A2A_NO_COMPATIBLE_BINDING))["accepted_input_modes"] == []
+    assert [w.code for w in cp.evaluate_input_modes(info)] == [cp.WarningCode.INVALID_INPUT_MODES]
+    assert cp.evaluate_input_modes(card(default_input_modes=("text/plain",))) == []
+
+
+def test_preview_modes_null_when_any():
+    out = cp.build_preview(card(), "https://a.example", cp.UsabilityError(
+        A2AErrorCode.A2A_NO_COMPATIBLE_BINDING))
+    assert out["accepted_input_modes"] is None
 
 
 @pytest.mark.parametrize(
@@ -285,7 +301,9 @@ def test_empty_modes_mean_any():
         ("anything/else", {"*/*"}, True),
         ("application/pdf", {"text/plain"}, False),
         ("", {"text/plain"}, False),
-        ("", set(), True),
+        ("", set(), False),
+        ("", None, True),
+        ("image/png", set(), False),
         ("image/png", ["IMAGE/*; q=0.5"], True),
         ("image", {"image/*"}, False),
     ],

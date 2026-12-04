@@ -60,7 +60,7 @@ def env(tmp_path):
 _DEFAULT_UC = {"user_id": 1}
 
 
-def run(fms, refs, work, pre=frozenset(), modes=(), conv="c1", cfg=CFG, uc=_DEFAULT_UC):
+def run(fms, refs, work, pre=frozenset(), modes=None, conv="c1", cfg=CFG, uc=_DEFAULT_UC):
     return asyncio.run(
         OutgoingFileResolver(fms, cfg).resolve(
             refs,
@@ -225,7 +225,7 @@ def test_mime_rule(env):
     with pytest.raises(OutgoingFilesRejected) as exc:
         run(fms, ["p.png", "d.pdf"], work, modes=modes)
     assert exc.value.problems == [("p.png", C.A2A_FILE_TYPE_NOT_ACCEPTED)]
-    assert len(run(fms, ["p.png", "d.pdf"], work, modes=())) == 2
+    assert len(run(fms, ["p.png", "d.pdf"], work, modes=None)) == 2
     assert len(run(fms, ["p.png"], work, modes=("image/*",))) == 1
     assert len(run(fms, ["p.png"], work, modes=("*/*",))) == 1
 
@@ -288,3 +288,19 @@ def test_empty_mime_rejected_by_modes():
     from services.a2a_client.card_policy import mime_accepted
 
     assert not mime_accepted("", ("text/plain",))
+
+
+def test_invalid_only_modes_reject_every_file(env):
+    from services.a2a_client.card_policy import accepted_input_modes
+    from services.a2a_client.types import AgentCardInfo
+
+    base, work = env
+    modes = accepted_input_modes(
+        AgentCardInfo(name="r", default_input_modes=("jpeg", "evil.com/x"))
+    )
+    assert modes == frozenset()
+    out = work / "output"
+    (out / "pic.jpg").write_bytes(b"1")
+    with pytest.raises(OutgoingFilesRejected) as exc:
+        run(FakeFms(base, {}), ["pic.jpg"], work, modes=modes)
+    assert exc.value.problems == [("pic.jpg", C.A2A_FILE_TYPE_NOT_ACCEPTED)]

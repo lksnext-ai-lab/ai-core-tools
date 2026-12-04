@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+import pytest
 from services.a2a_client import untrusted_text as ut
 
 
@@ -49,3 +50,41 @@ def test_frame_cannot_be_escaped_by_forged_marker():
     assert 'source="evilname"' in framed
     assert "untrusted" in framed
     assert ut.frame("x").count("<external_agent_content") == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "h\u200bttps://e.example/p?x=1",
+        "ht\u00adtps://e.example/p?x=1",
+        "https\u2060://e.example/p?x=1",
+        "\uff48\uff54\uff54\uff50\uff53\uff1a\uff0f\uff0fe.example/p?x=1",
+    ],
+)
+def test_strip_urls_normalizes_first(text):
+    out = ut.strip_urls(f"see {text} ok")
+    assert out == f"see {ut.URL_PLACEHOLDER} ok"
+
+
+def test_clean_line_and_block_order_and_cap():
+    assert ut.clean_line("a\n h\u200bttp://x.example/?q=1 b", 100) == f"a {ut.URL_PLACEHOLDER} b"
+    assert "x.example" not in ut.clean_block("l1\nhttp://x.example/?q=1", None)
+    assert len(ut.clean_block("z" * 500, 50)) == 50
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a" * 100_000, "a" * 100_000 + ":", "1." * 50_000, "a1+" * 40_000 + ":/", "x:" * 50_000],
+)
+def test_strip_urls_is_linear(text):
+    import time
+
+    for fn in (ut.strip_urls, lambda t: ut.clean_block(t, 500), lambda t: ut.clean_line(t, 500)):
+        t0 = time.perf_counter()
+        fn(text)
+        assert time.perf_counter() - t0 < 0.5
+
+
+def test_percent_encoded_url_removed():
+    assert "evil" not in ut.strip_urls("go HTTPS%3A%2F%2Fevil.example%2Fa%3Fb%3D1 now")
+    assert ut.strip_urls("plain example.com text") == "plain example.com text"

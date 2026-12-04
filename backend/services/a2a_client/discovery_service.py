@@ -20,6 +20,7 @@ from services.a2a_client.card_policy import (
     WarningCode,
     build_preview,
     diff_snapshots,
+    evaluate_input_modes,
     evaluate_security,
     origin,
     redact_url,
@@ -190,6 +191,7 @@ class A2ADiscoveryService:
                     else:
                         info, raw_card, selected = extended
         warnings.extend(evaluate_security(info, auth))
+        warnings.extend(evaluate_input_modes(info, selected_skill_ids))
 
         preview = build_preview(info, input_url, selected, selected_skill_ids)
         logger.info(
