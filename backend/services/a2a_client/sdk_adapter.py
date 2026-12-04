@@ -580,29 +580,24 @@ async def _guarded_stream(
                 await aclose()
 
 
-async def _close_step(step: Any) -> asyncio.CancelledError | None:
-    """Run one close step, bounded in time; return (do not raise) a native cancellation that hit it."""
-    try:
-        with anyio.move_on_after(_SDK_CLEANUP_TIMEOUT_S), suppress(Exception):
-            await step()
-    except asyncio.CancelledError as exc:
-        return exc
-    return None
+async def _close_step(step: Any) -> None:
+    """Run one close step, bounded in time; failures are ignored (a native cancellation propagates)."""
+    with anyio.move_on_after(_SDK_CLEANUP_TIMEOUT_S), suppress(Exception):
+        await step()
 
 
 async def _close_quietly(client: Any, http: httpx.AsyncClient) -> None:
     """Close the SDK client, then the httpx client, shielded from anyio cancellation and bounded in time.
 
-    A native ``task.cancel()`` can still interrupt a step: it is remembered, the remaining step
-    always runs (so the pool is not leaked), and the cancellation is re-raised at the end.
+    A native ``task.cancel()`` can still interrupt the first step: the httpx client is closed anyway
+    (``finally``, so the pool is not leaked) and the cancellation then propagates.
     """
-    cancelled: asyncio.CancelledError | None = None
     with anyio.CancelScope(shield=True):
-        if client is not None:
-            cancelled = await _close_step(client.close)
-        cancelled = await _close_step(http.aclose) or cancelled
-    if cancelled is not None:
-        raise cancelled
+        try:
+            if client is not None:
+                await _close_step(client.close)
+        finally:
+            await _close_step(http.aclose)
 
 
 class A2ASdkAdapter:

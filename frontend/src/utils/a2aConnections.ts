@@ -343,7 +343,8 @@ export function buildCreatePayload(d: A2AConnectionDraft, confirmedOrigin: strin
 }
 
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
+  const byText = (x: string, y: string) => x.localeCompare(y);
+  return a.length === b.length && [...a].sort(byText).join('\u0000') === [...b].sort(byText).join('\u0000');
 }
 
 /** Only the fields that changed: an omitted field keeps its stored value on the backend. */

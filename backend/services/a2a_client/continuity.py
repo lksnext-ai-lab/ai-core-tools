@@ -111,7 +111,7 @@ async def _run_to_completion(fn: Callable[..., T], *args: object) -> T:
                 break
             try:
                 await asyncio.wait({task}, timeout=remaining)
-            except asyncio.CancelledError:
+            except asyncio.CancelledError:  # NOSONAR - the original cancel is re-raised below, after the bounded wait
                 continue  # cancelled again: the bounded wait still applies
         if task.done() and not task.cancelled():
             task.exception()  # retrieved: nobody else will look at it

@@ -488,7 +488,7 @@ class IncomingFileMaterializer:
             while not task.done():
                 try:
                     await asyncio.wait({task})
-                except asyncio.CancelledError:
+                except asyncio.CancelledError:  # NOSONAR - the original cancel is re-raised below, once the thread ends
                     continue  # a further cancel must not abandon the wait (and drop ``kept``)
             if not task.cancelled() and task.exception() is None:
                 held.kept = True
