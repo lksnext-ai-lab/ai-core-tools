@@ -855,13 +855,23 @@ def test_nan_in_a_data_part_is_dropped_not_raised():
 
 
 def test_accumulator_is_linear_for_100k_appended_chunks():
-    acc = _Accumulator()
+    """Appending is linear: 10x the chunks takes about 10x the time (quadratic would be ~100x).
+
+    A ratio, not a wall-clock bound, so a slow or busy CI runner cannot fail it.
+    """
     event = _artifact_event("a", "x", append=True, last=False)
-    started = time.perf_counter()
-    for _ in range(100_000):
-        acc.apply(event)
-    assert time.perf_counter() - started < 1.0
+
+    def run(chunks: int) -> tuple[float, _Accumulator]:
+        acc = _Accumulator()
+        started = time.perf_counter()
+        for _ in range(chunks):
+            acc.apply(event)
+        return time.perf_counter() - started, acc
+
+    small = min(run(10_000)[0] for _ in range(3))
+    large, acc = run(100_000)
     assert len(acc.artifacts["a"].content.texts) == 100_000
+    assert large < small * 30, f"10x chunks took {large / small:.1f}x the time"
 
 
 def test_accumulator_enforces_event_and_part_limits(monkeypatch):
