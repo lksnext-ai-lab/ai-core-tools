@@ -68,6 +68,8 @@ class DiscoveryResult:
     input_url: str
     selected: SelectedInterface | UsabilityError
     warnings: tuple[CardWarning, ...] = ()
+    # The RPC origin is the card's own, the one the admin confirmed, or (refresh) the already pinned one.
+    rpc_origin_confirmed: bool = False
 
     @property
     def usable(self) -> bool:
@@ -204,6 +206,8 @@ class A2ADiscoveryService:
             input_url=input_url,
             selected=selected,
             warnings=tuple(warnings),
+            rpc_origin_confirmed=isinstance(selected, SelectedInterface)
+            and origin(selected.rpc_url) in trusted_rpc_origins,
         )
 
     async def _validate_rpc_url(self, rpc_url: str) -> None:

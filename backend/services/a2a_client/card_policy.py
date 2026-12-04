@@ -23,6 +23,7 @@ from services.a2a_client.types import (
     CardSkill,
     ConnectionAuth,
 )
+from utils.a2a_url_policy import normalize_card_url
 
 WELL_KNOWN_CARD_PATH = "/.well-known/agent-card.json"
 _DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -55,15 +56,6 @@ def redact_url(url: str) -> str:
     return urllib.parse.urlunsplit((parsed.scheme.lower(), netloc, parsed.path, "", ""))
 
 
-def has_userinfo(url: str) -> bool:
-    """True when the URL carries a username or password (``https://user:pw@host``)."""
-    try:
-        parsed = urllib.parse.urlsplit(url)
-        return bool(parsed.username or parsed.password or "@" in parsed.netloc)
-    except ValueError:
-        return False
-
-
 def origin(url: str) -> str:
     """Normalized ``scheme://host:port`` (default ports made explicit, host lower-cased); ``""`` if invalid."""
     try:
@@ -78,6 +70,53 @@ def origin(url: str) -> str:
     port = port or _DEFAULT_PORTS.get(scheme)
     host_part = f"[{host}]" if ":" in host else host
     return f"{scheme}://{host_part}:{port}" if port else f"{scheme}://{host_part}"
+
+
+def rpc_origin_differs(rpc_url: str, card_url: str) -> bool:
+    """True when the RPC endpoint's origin differs from the card URL's origin (D-6)."""
+    return origin(rpc_url) != origin(card_url)
+
+
+def rpc_origin_trusted(
+    rpc_url: str, card_url: str, confirmed: str | None = None
+) -> bool:
+    """The RPC origin is the card's own or the one the admin explicitly confirmed (an origin or a URL)."""
+    rpc = origin(rpc_url)
+    if not rpc:
+        return False
+    return rpc == origin(card_url) or bool(confirmed and rpc == origin(confirmed))
+
+
+def validate_card_url(url: str) -> str | A2AErrorCode:
+    """The stripped ``url`` when it is an acceptable admin-entered card URL, else ``A2A_INVALID_URL``.
+
+    The rule itself lives in ``utils.a2a_url_policy.normalize_card_url`` (shared with the schemas).
+    """
+    return normalize_card_url(url) or A2AErrorCode.A2A_INVALID_URL
+
+
+def same_origin(a: str, b: str) -> bool:
+    """True when both URLs have the same non-empty origin."""
+    oa = origin(a)
+    return bool(oa) and oa == origin(b)
+
+
+def retarget_requires_fresh_auth(
+    new_card_url: str,
+    old_card_url: str,
+    stored_rpc_url: str,
+    confirmed_rpc_origin: str | None,
+) -> bool:
+    """True when saving ``new_card_url`` re-targets credentials: stored secrets must not be carried over.
+
+    That is the case when the card origin changes, or when the admin confirms an RPC origin that differs
+    from the pinned one. A missing pin (empty ``stored_rpc_url``) counts as a differing pin.
+    """
+    if not same_origin(new_card_url, old_card_url):
+        return True
+    if not confirmed_rpc_origin:
+        return False
+    return not stored_rpc_url or not same_origin(confirmed_rpc_origin, stored_rpc_url)
 
 
 def resolve_card_url(input_url: str) -> str:
@@ -298,6 +337,18 @@ class UnusableReason(StrEnum):
     MISSING_CREDENTIALS = "MISSING_CREDENTIALS"
     NO_COMPATIBLE_BINDING = "NO_COMPATIBLE_BINDING"
 
+    @property
+    def code(self) -> A2AErrorCode:
+        """The error code recorded when a connection test fails for this reason (no network involved)."""
+        return _UNUSABLE_CODES[self]
+
+
+_UNUSABLE_CODES = {
+    UnusableReason.NO_SNAPSHOT: A2AErrorCode.A2A_INVALID_CARD,
+    UnusableReason.NO_COMPATIBLE_BINDING: A2AErrorCode.A2A_NO_COMPATIBLE_BINDING,
+    UnusableReason.MISSING_CREDENTIALS: A2AErrorCode.A2A_AUTH_FAILED,
+}
+
 
 class SpecLike(Protocol):
     """What :func:`usability` reads (an :class:`A2AConnectionSpec` or a repository row view)."""
@@ -384,7 +435,8 @@ def build_preview(
     selected: SelectedInterface | UsabilityError,
     selected_skill_ids: Sequence[str] = (),
 ) -> CardPreview:
-    """Normalized, JSON-serializable preview of the card (FR-2). URLs are query-stripped.
+    """Normalized, JSON-serializable preview of the card (FR-2). Every URL is stripped of userinfo and query
+    (an unparseable or non-hierarchical one becomes ``""``).
 
     ``input_url`` is the card URL the admin entered: ``rpc_origin_differs`` (D-6) compares the RPC origin
     with it, not with a post-redirect URL.
@@ -396,13 +448,13 @@ def build_preview(
         "version": info.version,
         "provider": {
             "organization": info.provider_organization,
-            "url": info.provider_url,
+            "url": redact_url(info.provider_url),
         },
-        "documentation_url": info.documentation_url,
+        "documentation_url": redact_url(info.documentation_url),
         "card_url": card_url,
         "interfaces": [
             {
-                "url": i.url,
+                "url": redact_url(i.url),
                 "protocol_binding": i.protocol_binding,
                 "protocol_version": i.protocol_version,
                 "tenant": i.tenant,
@@ -434,12 +486,12 @@ def build_preview(
         preview.update(
             usable=True,
             unusable_reason=None,
-            rpc_url=selected.rpc_url,
+            rpc_url=redact_url(selected.rpc_url),
             rpc_binding=selected.binding,
             rpc_protocol_version=selected.protocol_version,
             rpc_tenant=selected.tenant,
             rpc_origin=origin(selected.rpc_url),
-            rpc_origin_differs=origin(selected.rpc_url) != origin(card_url),
+            rpc_origin_differs=rpc_origin_differs(selected.rpc_url, card_url),
         )
     else:
         preview.update(

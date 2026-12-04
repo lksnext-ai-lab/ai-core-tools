@@ -402,7 +402,7 @@ async def test_failure_logs_origin_and_path_only(resolver, caplog):
             fetch=FakeFetch(exc=FetchStatusError("boom SECRETKEY", status=500))
         )
         with pytest.raises(A2AClientAppError):
-            await svc.discover("https://agents.example/base?key=SECRETKEY", QUERY_KEY)
+            await svc.discover("https://agents.example/base", QUERY_KEY)
     finally:
         card_fetcher.logger.removeHandler(caplog.handler)
     assert "SECRETKEY" not in caplog.text

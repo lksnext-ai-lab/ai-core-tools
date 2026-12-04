@@ -39,7 +39,7 @@ class A2AConnection(Base):
     last_verification_status = Column(String(16), nullable=True)
     last_verification_error = Column(String(255))
     create_date = Column(DateTime(timezone=True), server_default=text('now()'))
-    update_date = Column(DateTime(timezone=True), server_default=text('now()'), onupdate=text('now()'))
+    update_date = Column(DateTime(timezone=True), server_default=text('now()'), onupdate=text('clock_timestamp()'))
 
     app = relationship('App', back_populates='a2a_connections')
     agent_associations = relationship(

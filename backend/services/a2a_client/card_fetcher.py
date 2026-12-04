@@ -11,7 +11,7 @@ import urllib.parse
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from services.a2a_client.card_policy import has_userinfo, redact_url
+from services.a2a_client.card_policy import redact_url, validate_card_url
 from services.a2a_client.errors import A2AClientAppError, A2AErrorCode
 from services.a2a_client.http import (
     auth_config_is_invalid,
@@ -84,7 +84,8 @@ class CardFetcher:
                 ``A2A_CARD_TOO_LARGE``, ``A2A_UNREACHABLE`` or ``A2A_INVALID_CARD``.
         """
         policy = self._cfg.ssrf_policy
-        if has_userinfo(url):  # credentials belong in the auth config, never in the URL
+        # Credentials and query-string keys belong in the auth config, never in the stored URL.
+        if isinstance(validate_card_url(url), A2AErrorCode):
             logger.warning(
                 "a2a client card fetch rejected code=%s target=%s",
                 A2AErrorCode.A2A_INVALID_URL,

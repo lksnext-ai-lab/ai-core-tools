@@ -34,6 +34,8 @@ class A2AErrorCode(StrEnum):
     # Connections
     A2A_NAME_CONFLICT = "A2A_NAME_CONFLICT"
     A2A_CONNECTION_NOT_FOUND = "A2A_CONNECTION_NOT_FOUND"
+    A2A_RPC_ORIGIN_NOT_CONFIRMED = "A2A_RPC_ORIGIN_NOT_CONFIRMED"
+    A2A_CONNECTION_CHANGED = "A2A_CONNECTION_CHANGED"
     A2A_REMOTE_FAILED = "A2A_REMOTE_FAILED"
 
 
@@ -43,6 +45,8 @@ _C = A2AErrorCode
 HTTP_STATUS: dict[A2AErrorCode, int] = {
     _C.A2A_CONNECTION_NOT_FOUND: 400,
     _C.A2A_NAME_CONFLICT: 409,
+    _C.A2A_RPC_ORIGIN_NOT_CONFIRMED: 422,
+    _C.A2A_CONNECTION_CHANGED: 409,
     _C.A2A_BLOCKED_DESTINATION: 400,
     _C.A2A_INVALID_URL: 400,
     _C.A2A_INVALID_CARD: 422,
@@ -86,6 +90,10 @@ MESSAGES: dict[A2AErrorCode, str] = {
     _C.A2A_FILE_TYPE_NOT_ACCEPTED: "The remote agent does not accept this file type.",
     _C.A2A_NAME_CONFLICT: "A remote agent connection with this name already exists.",
     _C.A2A_CONNECTION_NOT_FOUND: "Remote agent connection not found.",
+    _C.A2A_CONNECTION_CHANGED: "The connection was changed by someone else. Reload it and try again.",
+    _C.A2A_RPC_ORIGIN_NOT_CONFIRMED: (
+        "The remote agent serves calls from a different origin than its card. Confirm that origin to continue."
+    ),
     _C.A2A_REMOTE_FAILED: "The remote agent reported a failure.",
 }
 
