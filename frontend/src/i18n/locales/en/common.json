@@ -100,6 +100,7 @@
       "embeddingServices": "Embedding Services",
       "sandboxServices": "Sandbox Services",
       "mcpConfigs": "MCP Configs",
+      "remoteAgentsA2a": "Remote agents (A2A)",
       "apiKeys": "API Keys",
       "dataStructures": "Data Structures",
       "collaboration": "Collaboration",
@@ -632,6 +633,7 @@
     "entity": "Middleware"
   },
   "middlewareForm": {
+    "a2aSource": "Remote agent (A2A)",
     "validation": {
       "summaryTitle_one": "Check {{count}} field",
       "summaryTitle_other": "Check {{count}} fields",
@@ -702,6 +704,8 @@
       "timeoutHelp": "Requests nobody answers in time are rejected: the tool is not executed and the agent answers without it.",
       "agentsAsTools": "Agents used as tools",
       "noAgents": "No agents in this app are marked as tools.",
+      "a2aTools": "Remote agents (A2A)",
+      "noA2a": "No remote agents (A2A) connected in this app.",
       "mcpTools": "MCP server tools",
       "noMcpServers": "No MCP servers configured in this app.",
       "loadingTools": "Loading…",
@@ -2208,6 +2212,8 @@
         "outputParser": "Output Parser",
         "mcpConfigs_one": "MCP Config ({{count}})",
         "mcpConfigs_other": "MCP Configs ({{count}})",
+        "a2aConnections_one": "Remote agent ({{count}})",
+        "a2aConnections_other": "Remote agents ({{count}})",
         "agentTools_one": "Agent Tool ({{count}})",
         "agentTools_other": "Agent Tools ({{count}})"
       }
@@ -2235,6 +2241,8 @@
         "outputParsers_other": "Output Parsers",
         "mcpConfigs_one": "MCP Config",
         "mcpConfigs_other": "MCP Configs",
+        "a2aConnections_one": "Remote agent",
+        "a2aConnections_other": "Remote agents",
         "silos_one": "Silo",
         "silos_other": "Silos",
         "repositories_one": "Repository",
@@ -2304,6 +2312,8 @@
       "counts": {
         "mcpConfigs_one": "{{count}} config",
         "mcpConfigs_other": "{{count}} configs",
+        "a2aConnections_one": "{{count}} remote agent",
+        "a2aConnections_other": "{{count}} remote agents",
         "agentTools_one": "{{count}} tool",
         "agentTools_other": "{{count}} tools"
       },
@@ -2342,6 +2352,7 @@
       "includesEmbeddingService": "Includes embedding service: {{name}}",
       "includesOutputParser": "Includes output parser: {{name}}",
       "importAllMCPConfigs": "Import all MCP configs",
+      "importAllA2AConnections": "Import all remote agents (A2A)",
       "importAllAgentTools": "Import all agent tools"
     },
     "appConfig": {
@@ -2747,6 +2758,295 @@
     "activeHelp": "Inactive keys cannot be used to access the API",
     "securityTitle": "API Key Security",
     "securityMessage": "Your API key will be generated automatically and shown only once. Make sure to copy and store it securely before closing this dialog."
+  },
+  "a2aConnectionsPage": {
+    "title": "Remote agents (A2A)",
+    "subtitle": "Connect agents to remote A2A agents so they can call them as tools",
+    "loading": "Loading remote agents...",
+    "loadFailed": "Failed to load remote agents",
+    "retry": "Retry",
+    "appIdNotFound": "App ID not found",
+    "entity": "remote agent connection",
+    "confirmDeleteNamed": "Are you sure you want to delete \"{{name}}\"? This action cannot be undone.",
+    "usageUnknown": "Could not check which agents use this connection.",
+    "usedByAgents_one": "{{count}} agent uses this connection and will lose access to the remote agent:",
+    "usedByAgents_other": "{{count}} agents use this connection and will lose access to the remote agent:",
+    "notUsed": "No agent uses this connection.",
+    "usageFailed": "Failed to load the agents using this connection",
+    "deleting": "Deleting remote agent connection...",
+    "deleted": "Remote agent connection deleted",
+    "deleteFailed": "Failed to delete remote agent connection",
+    "import": "Import",
+    "imported": "Remote agent connection imported",
+    "importFailed": "Failed to import remote agent connection",
+    "addConnection": "Add remote agent",
+    "addFirstConnection": "Add first remote agent",
+    "export": "Export",
+    "exporting": "Exporting...",
+    "exportAdminOnlyLabel": "Export (administrators only)",
+    "exportAdminOnly": "Only administrators can export a connection that uses credentials.",
+    "exportFailed": "Failed to export remote agent connection",
+    "exportSuccess": "Connection exported without credentials. Re-enter them after importing it.",
+    "test": "Test connection",
+    "testing": "Testing...",
+    "testOk": "The remote agent responded correctly",
+    "testFailed": "The connection test failed",
+    "refresh": "Refresh card",
+    "refreshing": "Refreshing...",
+    "refreshed": "Agent card refreshed",
+    "refreshChanged": "Agent card refreshed. The remote agent changed: review the connection.",
+    "refreshFailed": "Failed to refresh the agent card",
+    "edit": "Edit",
+    "delete": "Delete",
+    "close": "Close",
+    "noRemoteName": "Not verified yet",
+    "opensInNewTab": "opens in a new tab",
+    "usable": "Usable",
+    "unusable": "Unusable",
+    "usedByCount_one": "{{count}} agent",
+    "usedByCount_other": "{{count}} agents",
+    "filesEnabled": "Receives files",
+    "filesDisabled": "No files",
+    "componentLabel": "Remote agent connection",
+    "editTitle": "Edit remote agent",
+    "createTitle": "Add remote agent",
+    "created": "Remote agent connection created",
+    "updated": "Remote agent connection updated",
+    "security": {
+      "title": "Security notice",
+      "message": "Remote agent connections export without credentials. Re-enter the credentials after importing a connection."
+    },
+    "disabled": {
+      "title": "Remote agents are disabled",
+      "message": "The A2A client is turned off on this server, so connections cannot be tested, refreshed or used by agents. Contact your administrator."
+    },
+    "about": {
+      "title": "About remote agents (A2A)",
+      "description": "A connection points to the agent card of a remote agent that speaks the A2A protocol. Agents linked to it can delegate tasks to the remote agent as a tool. What the remote agent returns is treated as untrusted text."
+    },
+    "columns": {
+      "name": "Name",
+      "remoteAgent": "Remote agent",
+      "verification": "Verification",
+      "availability": "Availability",
+      "usedBy": "Used by",
+      "files": "Files",
+      "actions": "Actions"
+    },
+    "actions": {
+      "menuForConnection": "Actions for {{name}}"
+    },
+    "empty": {
+      "title": "No remote agents",
+      "subtitle": "Add a connection to let your agents call agents hosted elsewhere through the A2A protocol."
+    },
+    "status": {
+      "ok": "Verified",
+      "error": "Check failed",
+      "unverified": "Not verified"
+    },
+    "hints": {
+      "A2A_NOT_VERIFIED": "The agent card was never checked. Use Refresh card to verify it.",
+      "A2A_RPC_ORIGIN_NOT_CONFIRMED": "The remote agent now uses a different address that has not been confirmed. Edit the connection to review and confirm it."
+    },
+    "unusableReasons": {
+      "NOT_VERIFIED": "Not verified yet: use Refresh card.",
+      "MISSING_CREDENTIALS": "Credentials are missing: edit the connection.",
+      "NO_SNAPSHOT": "No agent card is stored: use Refresh card.",
+      "NO_COMPATIBLE_BINDING": "The remote agent offers no supported protocol binding.",
+      "UNKNOWN": "The connection cannot be used."
+    },
+    "errors": {
+      "rateLimited": "Too many requests. Please wait a moment and try again.",
+      "rateLimitedRetry_one": "Too many requests. Try again in {{count}} second.",
+      "rateLimitedRetry_other": "Too many requests. Try again in {{count}} seconds.",
+      "connectionChanged": "The connection was changed by someone else. The list has been reloaded."
+    }
+  },
+  "a2aConnectionForm": {
+    "loading": "Loading remote agent...",
+    "loadFailed": "Failed to load the remote agent connection",
+    "saveFailed": "Failed to save the remote agent connection",
+    "discover": "Discover",
+    "discovering": "Discovering...",
+    "discovered": "Agent card discovered",
+    "discoverFailed": "Failed to discover the agent card",
+    "stalePreview": "The card URL or the authentication changed after this preview was loaded. Discover again to refresh it.",
+    "unverified": {
+      "title": "This connection was never verified",
+      "message": "It was imported or never checked against the live agent card. Use Discover to verify it with the live card; saving credentials re-discovers the card and may ask you to confirm the address and re-enter the secrets."
+    },
+    "fields": {
+      "name": "Name",
+      "nameHelp": "Agents call this connection as a tool named a2a_ followed by this name (normalized).",
+      "nameHelpEdit": "Current tool name: {{tool}}. It is derived from this name.",
+      "renameWarning": "Renaming changes the tool name {{tool}}. Approval rules that reference the old tool name stop matching.",
+      "cardUrl": "Agent card URL",
+      "cardUrlHelp": "The URL of the agent card, or the base URL of the remote agent (the well-known card path is added). Do not include credentials or a query string.",
+      "descriptionOverride": "Tool description (optional)",
+      "descriptionOverrideHelp": "Replaces the description built from the agent card. Written for the model that decides when to call this agent."
+    },
+    "validation": {
+      "nameRequired": "Enter a name",
+      "cardUrlRequired": "Enter the agent card URL",
+      "cardUrlInvalid": "Enter a valid http(s) URL",
+      "apiKeyNameRequired": "Enter the name of the header or query parameter",
+      "usernameRequired": "Enter the username",
+      "secretRequired": "Enter the secret again",
+      "discoverRequired": "Discover the agent card before saving",
+      "confirmRequired": "Confirm the address of the remote agent to continue"
+    },
+    "confirm": {
+      "title": "The remote agent is served from a different address",
+      "message": "The card asks Mattin to send requests (and credentials, if any) to {{origin}}, which is not the origin of the card URL. Only continue if you trust that address.",
+      "checkbox": "I trust {{origin}} and want to send requests there",
+      "discoverFirst": "The address of the remote agent must be confirmed. Use Discover to see it, then confirm it."
+    },
+    "auth": {
+      "legend": "Authentication",
+      "scheme": "Scheme",
+      "schemes": {
+        "none": "None",
+        "api_key": "API key",
+        "bearer": "Bearer token",
+        "basic": "Basic (username and password)"
+      },
+      "location": "Send the key in",
+      "locations": {
+        "header": "HTTP header",
+        "query": "Query parameter"
+      },
+      "apiKeyName": "Header or parameter name",
+      "apiKeyValue": "API key",
+      "token": "Bearer token",
+      "username": "Username",
+      "password": "Password",
+      "applyToCardFetch": "Send credentials when fetching the card",
+      "applyToCardFetchHelp": "Only needed when the agent card itself is protected. The credentials are sent to the card origin only.",
+      "discoverNote": "Discover does not use the stored secrets. Type them again if the card needs authentication.",
+      "secretKept": "The stored secret is kept unless you type a new one.",
+      "secretCleared": "The secret will be removed when you save.",
+      "secretReentry": "Required: type the secret again.",
+      "clearSecret": "Clear",
+      "clearSecretFor": "Clear the stored {{field}}",
+      "reentryTitle": "Re-enter the secrets",
+      "reentryMessage": "A stored secret is never moved to another target. Because of the following changes, type the secrets again before saving:",
+      "reentryReasons": {
+        "cardOrigin": "The card URL points to a different origin.",
+        "rpcOrigin": "The confirmed address of the remote agent changed.",
+        "scheme": "The authentication scheme changed.",
+        "cardFetch": "Sending credentials when fetching the card changed.",
+        "apiKeyTarget": "The API key header or parameter name or location changed.",
+        "basicUsername": "The username changed."
+      }
+    },
+    "files": {
+      "label": "Allow sending conversation files to this agent",
+      "help": "Off by default. Only administrators can turn it on, and it is reset when the connection is imported.",
+      "privacyTitle": "Files leave Mattin",
+      "privacyNote": "Files from the conversation that the model chooses to send are uploaded to the remote agent, which is operated by a third party. Make sure you are allowed to share them.",
+      "acceptedTypes": "The remote agent accepts these file types: {{types}}.",
+      "noAcceptedTypes": "The remote agent declares no supported file types: no file can be sent to it."
+    },
+    "actions": {
+      "title": "Check the connection",
+      "testFailed": "Failed to test the connection",
+      "refreshFailed": "Failed to refresh the agent card"
+    },
+    "refresh": {
+      "title": "Agent card refreshed",
+      "noChanges": "The agent card did not change.",
+      "rpcUrlChanged": "The address of the remote agent changed.",
+      "rpcOriginNowDiffers": "The remote agent is now served from a different origin that is not confirmed yet.",
+      "removedSkills_one": "{{count}} selected skill no longer exists: {{skills}}.",
+      "removedSkills_other": "{{count}} selected skills no longer exist: {{skills}}.",
+      "securityChanged": "The security requirements changed.",
+      "inputModesChanged": "The accepted input types changed."
+    },
+    "errors": {
+      "rateLimitedRetry_one": "Too many requests. Try again in {{count}} second.",
+      "rateLimitedRetry_other": "Too many requests. Try again in {{count}} seconds.",
+      "validation": "The request is not valid. Check the fields and try again.",
+      "notFound": "The connection or the resource was not found.",
+      "conflict": "The request conflicts with the current state. Reload and try again."
+    },
+    "warnings": {
+      "AUTH_MISMATCH": "The configured authentication does not match what the card requires.",
+      "AUTH_UNSUPPORTED_SCHEME": "The card requires an authentication scheme Mattin does not support.",
+      "EXTENDED_CARD_UNAVAILABLE": "The extended agent card could not be loaded; the public card is used.",
+      "EXTENDED_CARD_SKIPPED_CROSS_ORIGIN": "The extended agent card was skipped because it is served from another origin.",
+      "CARD_REDIRECTED_CROSS_ORIGIN": "The card URL redirected to another origin.",
+      "INVALID_INPUT_MODES": "The card declares input types that are not valid MIME types. Files may not be accepted by this agent.",
+      "UNKNOWN": "The card produced a warning."
+    },
+    "preview": {
+      "title": "Agent card",
+      "storedSnapshot": "Stored snapshot",
+      "name": "Name",
+      "description": "Description",
+      "provider": "Provider",
+      "version": "Version",
+      "documentation": "Documentation",
+      "openDocumentation": "Open documentation",
+      "rpcUrl": "RPC address",
+      "noBinding": "No supported binding",
+      "capabilities": "Capabilities",
+      "streaming": "Streaming",
+      "pushNotifications": "Push notifications",
+      "extendedCard": "Extended card",
+      "inputModes": "Input types",
+      "outputModes": "Output types",
+      "acceptedFiles": "File types accepted",
+      "anyType": "Any type",
+      "noModes": "None declared",
+      "noAcceptedTypes": "No supported types",
+      "security": "Security",
+      "noSecurity": "No security schemes declared",
+      "skills": "Skills",
+      "skillsHelp": "Optional. Select the skills to describe to the model; select none to use all of them. The remote agent does not enforce this choice.",
+      "noSkills": "The agent declares no skills.",
+      "skillId": "ID",
+      "tags": "Tags",
+      "originDiffersTitle": "Different address",
+      "originDiffers": "The remote agent receives requests at {{origin}}, which is not the origin of the card URL. You must confirm it before saving.",
+      "capabilityOn": "{{capability}}: supported",
+      "capabilityOff": "{{capability}}: not supported"
+    },
+    "errorTitles": {
+      "save": "The connection could not be saved",
+      "discover": "The agent card could not be discovered"
+    },
+    "skillsDropped_one": "{{count}} selected skill is not in the new card and was deselected.",
+    "skillsDropped_other": "{{count}} selected skills are not in the new card and were deselected."
+  },
+  "a2aErrors": {
+    "A2A_CLIENT_DISABLED": "Remote agents (A2A) are disabled on this server.",
+    "A2A_CREDENTIALS_REQUIRED": "The connection target changed: re-enter the credentials before saving.",
+    "A2A_BLOCKED_DESTINATION": "This address is not allowed. Ask your administrator if internal hosts should be permitted.",
+    "A2A_INVALID_URL": "The URL is not valid.",
+    "A2A_INVALID_CARD": "The remote agent card is not valid.",
+    "A2A_CARD_TOO_LARGE": "The remote agent card is too large.",
+    "A2A_NO_COMPATIBLE_BINDING": "The remote agent offers no supported protocol binding (JSON-RPC is required).",
+    "A2A_UNSUPPORTED_PROTOCOL_VERSION": "The remote agent uses a protocol version that is not supported.",
+    "A2A_UNREACHABLE": "The remote agent could not be reached.",
+    "A2A_AUTH_FAILED": "The remote agent rejected the credentials.",
+    "A2A_PROTOCOL_ERROR": "The remote agent answered in an unexpected way.",
+    "A2A_TIMEOUT": "The remote agent took too long to answer.",
+    "A2A_RESPONSE_TOO_LARGE": "The remote agent answered with too much data.",
+    "A2A_CONTEXT_REJECTED": "The remote agent rejected the conversation context.",
+    "A2A_HOP_LIMIT": "Too many remote agents are chained together.",
+    "A2A_FILE_NOT_FOUND": "A file to send was not found.",
+    "A2A_FILE_REJECTED": "A file was rejected and cannot be sent.",
+    "A2A_FILES_TOO_LARGE": "The files to send are too large.",
+    "A2A_FILE_TYPE_NOT_ACCEPTED": "The remote agent does not accept this file type.",
+    "A2A_NAME_CONFLICT": "A connection or tool with this name already exists. Choose another name.",
+    "A2A_CONNECTION_NOT_FOUND": "The connection no longer exists.",
+    "A2A_RPC_ORIGIN_NOT_CONFIRMED": "The remote agent is served from a different address. Confirm it and try again.",
+    "A2A_CONNECTION_CHANGED": "The connection was changed by someone else. The latest version was reloaded: review it and try again.",
+    "A2A_NOT_VERIFIED": "The connection was never verified against the live agent card. Use Discover to verify it, then try again.",
+    "A2A_REMOTE_FAILED": "The remote agent reported a failure.",
+    "A2A_LINK_CONFLICT": "A set of agents could not be linked: choose a different combination and try again.",
+    "A2A_RATE_LIMITED": "Too many requests. Please wait a moment and try again."
   },
   "mcpConfigsPage": {
     "title": "MCP Configs",
@@ -4297,6 +4597,20 @@
       "noMcpServers": "No MCP Servers Available",
       "noMcpServersDescription": "You haven't configured any MCP servers yet. Create MCP configurations in the settings to enable external tool access.",
       "configureMcpServers": "Configure MCP Servers",
+      "a2aTitle": "Remote agents (A2A)",
+      "a2aProtocol": "A2A protocol",
+      "a2aSelected_one": "{{count}} remote agent selected",
+      "a2aSelected_other": "{{count}} remote agents selected",
+      "a2aInfoTitle": "What are remote agents?",
+      "a2aInfoMessage": "Remote agents are agents hosted elsewhere that speak the A2A protocol. Select the connections this agent can call as tools.\nWhen a message or files are sent to a remote agent, they leave Mattin.",
+      "noA2a": "No Remote Agents Available",
+      "noA2aDescription": "You haven't set up any remote agent connections yet. Create one in the settings to let this agent call it.",
+      "configureA2a": "Configure remote agents",
+      "manageA2a": "Manage remote agents",
+      "a2aLoadFailed": "Could not load the remote agent connections.",
+      "a2aCanReceiveFiles": "Can receive files",
+      "a2aNoFiles": "Does not receive files",
+      "a2aToggle": "Toggle {{name}}",
       "skills": "Skills",
       "skillsDescription": "Assign specialized behaviors that the agent can activate on-demand",
       "systemSkill": "System skill.",

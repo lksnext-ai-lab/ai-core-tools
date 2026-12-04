@@ -19,6 +19,7 @@ const COMPONENT_TYPE_TRANSLATION_KEYS: Record<string, string> = {
   embedding_service: 'embeddingServices',
   output_parser: 'outputParsers',
   mcp_config: 'mcpConfigs',
+  a2a_connection: 'a2aConnections',
   silo: 'silos',
   repository: 'repositories',
   domain: 'domains',
@@ -116,7 +117,9 @@ function AppStepResult({
                 {Object.entries(
                   s.components_imported
                 ).map(([type, count]) => {
-                  const translationKey = COMPONENT_TYPE_TRANSLATION_KEYS[type];
+                  const translationKey =
+                    COMPONENT_TYPE_TRANSLATION_KEYS[type] ??
+                    COMPONENT_TYPE_TRANSLATION_KEYS[type.replace(/s$/, '')];
                   const label = translationKey
                     ? t(`importModal.appUpload.components.${translationKey}`, {
                         count,

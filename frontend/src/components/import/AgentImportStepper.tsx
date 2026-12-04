@@ -71,6 +71,8 @@ function AgentImportStepper({
     useState(true);
   const [importBundledMCPConfigs, setImportBundledMCPConfigs] =
     useState(true);
+  const [importBundledA2AConnections, setImportBundledA2AConnections] =
+    useState(true);
   const [importBundledAgentTools, setImportBundledAgentTools] =
     useState(true);
 
@@ -227,6 +229,7 @@ function AgentImportStepper({
           importBundledSilo,
           importBundledOutputParser,
           importBundledMCPConfigs,
+          importBundledA2AConnections,
           importBundledAgentTools,
         }
       );
@@ -354,6 +357,12 @@ function AgentImportStepper({
             onImportBundledMCPConfigsChange={
               setImportBundledMCPConfigs
             }
+            importBundledA2AConnections={
+              importBundledA2AConnections
+            }
+            onImportBundledA2AConnectionsChange={
+              setImportBundledA2AConnections
+            }
             importBundledAgentTools={
               importBundledAgentTools
             }
@@ -385,6 +394,9 @@ function AgentImportStepper({
             }
             importBundledMCPConfigs={
               importBundledMCPConfigs
+            }
+            importBundledA2AConnections={
+              importBundledA2AConnections
             }
             importBundledAgentTools={
               importBundledAgentTools

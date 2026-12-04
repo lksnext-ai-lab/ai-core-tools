@@ -165,6 +165,11 @@ class AppRepository:
         from models.mcp_config import MCPConfig
         return self.db.query(MCPConfig).filter(MCPConfig.app_id == app_id).all()
     
+    def get_a2a_connections_by_app_id(self, app_id: int):
+        """Get all A2A client connections for an app"""
+        from models.a2a_connection import A2AConnection
+        return self.db.query(A2AConnection).filter(A2AConnection.app_id == app_id).all()
+
     def get_api_keys_by_app_id(self, app_id: int):
         """Get all API keys for an app"""
         from models.api_key import APIKey
