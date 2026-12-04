@@ -9,7 +9,7 @@ re-discovery on a card URL change. Log lines carry action and outcome code only,
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -108,6 +108,25 @@ class DiscoveryPort(Protocol):
 
 class ProbePort(Protocol):
     async def probe(self, spec: A2AConnectionSpec) -> ProbeResult: ...
+
+
+class _NoNetwork:
+    """Placeholder discovery/adapter of a ``without_network`` service: every network call fails loudly."""
+
+    async def _unavailable(self) -> Any:
+        raise RuntimeError(
+            "This A2AConnectionService was built with without_network(); "
+            "build it with build_a2a_connection_service() for discover/create/update/test/refresh."
+        )
+
+    async def discover(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._unavailable()
+
+    async def refresh(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._unavailable()
+
+    async def probe(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._unavailable()
 
 
 def _now() -> datetime:
@@ -263,6 +282,11 @@ class A2AConnectionService:
         self._adapter = adapter
         self._cfg = cfg
 
+    @classmethod
+    def without_network(cls, db: Session, cfg: A2AClientConfig) -> A2AConnectionService:
+        """Service for list/get/usage/delete/link/validate only; network methods raise ``RuntimeError``."""
+        return cls(db, _NoNetwork(), _NoNetwork(), cfg)
+
     # ----------------------------------------------------------------- reads
 
     def list(self, app_id: int) -> list[A2AConnectionListItem]:
@@ -403,14 +427,19 @@ class A2AConnectionService:
     # ---------------------------------------------------------------- update
 
     async def update(
-        self, app_id: int, connection_id: int, data: A2AConnectionUpdate
+        self,
+        app_id: int,
+        connection_id: int,
+        data: A2AConnectionUpdate,
+        before_network: Callable[[], None] | None = None,
     ) -> A2AConnectionDetail:
         """Partial update; only the fields the request carries (``model_fields_set``) are assigned.
 
         Only a ``card_url`` change touches the network (and honours the kill switch). Discovery runs before
         anything is written; the write is a compare-and-set on ``update_date``. If the target (card origin, or
         the pinned RPC origin) changes while a credential is stored, the stored secret is never carried over:
-        ``auth`` must be sent with real secrets.
+        ``auth`` must be sent with real secrets. ``before_network`` (e.g. a rate limiter) is called right before
+        the discovery request, only when the normalized card URL really changed; it may raise to abort.
         """
         row = self._require(app_id, connection_id)
         captured = row.update_date
@@ -438,6 +467,8 @@ class A2AConnectionService:
                 else list(row.selected_skill_ids or ())
             )
             self._release_transaction()
+            if before_network is not None:
+                before_network()
             try:
                 result = await self._discovery.discover(
                     new_card_url,
