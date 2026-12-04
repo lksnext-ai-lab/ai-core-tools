@@ -15,6 +15,7 @@ from services.user_deletion_errors import (
     UserNotFoundError,
 )
 from services.app_ownership_errors import TransferRecipientInvalidError, TierLimitExceededError
+from datetime import datetime
 from typing import Literal, Optional, Tuple, List, Dict, Any
 from utils.config import is_omniadmin, get_omniadmins
 from utils.logger import get_logger
@@ -532,7 +533,9 @@ class UserService:
         if user.email == admin_email:
             raise ValueError("Cannot change your own platform role")
 
-        user.platform_role = role
+        if user.platform_role != role:
+            user.platform_role = role
+            user.platform_role_changed_at = datetime.now()
         db.commit()
         db.refresh(user)
 

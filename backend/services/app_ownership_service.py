@@ -369,23 +369,27 @@ class AppOwnershipService:
             )
 
             if prev_owner_collab is not None:
+                now = datetime.now()
                 prev_owner_collab.role = CollaborationRole.ADMINISTRATOR
                 prev_owner_collab.status = CollaborationStatus.ACCEPTED
-                prev_owner_collab.accepted_at = datetime.now()
+                prev_owner_collab.accepted_at = now
+                prev_owner_collab.role_granted_at = now
                 db.add(prev_owner_collab)
                 logger.info(
                     f"accept: updated previous owner row collab_id={prev_owner_collab.id} "
                     f"to ADMINISTRATOR/ACCEPTED app_id={app_id} user_id={previous_owner_id}"
                 )
             else:
+                now = datetime.now()
                 demoted_collab = AppCollaborator(
                     app_id=app_id,
                     user_id=previous_owner_id,
                     role=CollaborationRole.ADMINISTRATOR,
                     status=CollaborationStatus.ACCEPTED,
                     invited_by=actor_user_id,
-                    invited_at=datetime.now(),
-                    accepted_at=datetime.now(),
+                    invited_at=now,
+                    accepted_at=now,
+                    role_granted_at=now,
                 )
                 db.add(demoted_collab)
                 logger.info(

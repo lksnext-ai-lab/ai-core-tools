@@ -26,6 +26,7 @@ class User(Base):
     auth_method = Column(String(50), default='oidc', nullable=True)
     email_verified = Column(Boolean, default=True, nullable=False)
     platform_role = Column(String(50), default=PlatformRole.VIEWER.value, nullable=False)
+    platform_role_changed_at = Column(DateTime, nullable=True)
 
     # passive_deletes=True on owned_apps/api_keys/app_collaborations (NO ACTION FKs):
     # UserService.delete_user empties these before db.delete(user), so ORM must not

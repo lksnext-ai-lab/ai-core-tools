@@ -43,6 +43,7 @@ class AppCollaborator(Base):
     invited_by = Column(Integer, ForeignKey('User.user_id', ondelete='SET NULL'), nullable=True)
     invited_at = Column(DateTime, default=datetime.now, nullable=False)
     accepted_at = Column(DateTime, nullable=True)
+    role_granted_at = Column(DateTime, nullable=True)
     status = Column(Enum(CollaborationStatus), nullable=False, default=CollaborationStatus.PENDING)
     is_frozen = Column(Boolean, default=False, nullable=False)
     

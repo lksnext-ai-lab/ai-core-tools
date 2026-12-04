@@ -131,7 +131,10 @@ class AppCollaborationService:
             if collaboration.status != CollaborationStatus.ACCEPTED:
                 raise ValueError("Can only update roles for accepted collaborations")
 
-            update_data = {'role': CollaborationRole(new_role.lower())}
+            new_collab_role = CollaborationRole(new_role.lower())
+            update_data = {'role': new_collab_role}
+            if new_collab_role == CollaborationRole.ADMINISTRATOR and collaboration.role != CollaborationRole.ADMINISTRATOR:
+                update_data['role_granted_at'] = datetime.now()
             self.repo.update_collaboration(collaboration, update_data)
 
             logger.info(f"Updated role for user {user_id} in app {app_id} to {new_role}")
@@ -212,6 +215,10 @@ class AppCollaborationService:
             "status": CollaborationStatus.ACCEPTED,
         }
         collaboration = self.repo.get_membership_by_app_and_user(app_id, user_id)
+        if update_data["role"] == CollaborationRole.ADMINISTRATOR and (
+            collaboration is None or collaboration.role != CollaborationRole.ADMINISTRATOR
+        ):
+            update_data["role_granted_at"] = now
         if collaboration is not None:
             return self.repo.update_collaboration(collaboration, update_data)
 
