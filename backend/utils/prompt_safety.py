@@ -8,6 +8,7 @@ the same protection against prompt injection via untrusted strings do not have t
 depend on a private symbol in an unrelated module.
 """
 import re
+import unicodedata
 import uuid
 
 # Built from codepoint ranges (never literal characters in source) so this module's
@@ -116,7 +117,12 @@ def wrap_untrusted(tag: str, body: str, *, notice: "str | None" = None, **attrs:
     # Defense in depth: even though the nonce already makes the *real* delimiter
     # unpredictable to the content, neutralise any accidental literal occurrence of the
     # bare closing tag text too.
-    safe_body = safe_body.replace(f"</{tag}", f"<{_ZERO_WIDTH_JOINER}/{tag}")
+    # Case-insensitive, whitespace-tolerant and NFKC-aware (fullwidth/compat forms fold to the ASCII tag).
+    closing_re = re.compile(rf"<\s*/\s*{re.escape(tag)}", re.IGNORECASE)
+    folded = unicodedata.normalize("NFKC", safe_body)
+    if closing_re.search(folded):  # benign text keeps its exact bytes
+        safe_body = folded
+    safe_body = closing_re.sub(lambda m: f"<{_ZERO_WIDTH_JOINER}{m.group()[1:]}", safe_body)
     attr_str = "".join(
         f' {key}="{_sanitize_attr_value(value)}"' for key, value in attrs.items()
     )

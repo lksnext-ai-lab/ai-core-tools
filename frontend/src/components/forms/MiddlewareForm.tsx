@@ -212,6 +212,7 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
 
   const [aiServices, setAiServices] = useState<AIService[]>([]);
   const [agentTools, setAgentTools] = useState<ToolOption[]>([]);
+  const [a2aTools, setA2aTools] = useState<ToolOption[]>([]);
   const [mcpConfigs, setMcpConfigs] = useState<MCPConfig[]>([]);
   const [mcpTools, setMcpTools] = useState<Record<number, ToolOption[] | string>>({});
   const [loadingMcp, setLoadingMcp] = useState<number | null>(null);
@@ -248,6 +249,10 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
       }))))
       .catch(() => setAgentTools([]));
     apiService.getMCPConfigs(appId).then(setMcpConfigs).catch(() => setMcpConfigs([]));
+    // A failed load only hides the remote-agent options; the other tools stay selectable.
+    apiService.getA2AConnections(appId)
+      .then((list) => setA2aTools(list.map((c) => ({ name: c.tool_name, label: c.name, source: '' }))))
+      .catch(() => setA2aTools([]));
   }, [appId, type]);
 
   const selectType = (next: MiddlewareType) => {
@@ -269,7 +274,7 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
       setMcpTools((prev) => ({
         ...prev,
         [cfg.config_id]: result.status === 'success'
-          ? (result.tools ?? []).map((t) => ({ name: t.name, label: t.name, source: cfg.name }))
+          ? (result.tools ?? []).map((tool) => ({ name: tool.name, label: tool.name, source: cfg.name }))
           : result.message || t('middlewareForm.mcp.connectionFailed'),
       }));
     } catch (err) {
@@ -367,9 +372,10 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
 
   const knownTools: ToolOption[] = [
     ...agentTools,
+    ...a2aTools.map((tool) => ({ ...tool, source: t('middlewareForm.a2aSource') })),
     ...Object.values(mcpTools).flatMap((v) => (Array.isArray(v) ? v : [])),
   ];
-  const extraSelected = Object.keys(interruptOn).filter((t) => !knownTools.some((k) => k.name === t));
+  const extraSelected = Object.keys(interruptOn).filter((name) => !knownTools.some((k) => k.name === name));
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6 px-4 pt-3" noValidate>
@@ -664,6 +670,24 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
               <FormField
                 key={tool.name}
                 id={`mw-agent-tool-${tool.name}`}
+                type="checkbox"
+                label={<>{tool.label} <code className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{tool.name}</code></>}
+                checked={!!interruptOn[tool.name]}
+                onChange={() => toggleTool(tool.name)}
+                disabled={isSubmitting}
+                className="flex items-center gap-2"
+              />
+            ))}
+          </fieldset>
+          <fieldset className="space-y-2">
+            <legend className={labelClass}>{t('middlewareForm.approval.a2aTools')}</legend>
+            {a2aTools.length === 0 && (
+              <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noA2a')}</p>
+            )}
+            {a2aTools.map((tool) => (
+              <FormField
+                key={tool.name}
+                id={`mw-a2a-tool-${tool.name}`}
                 type="checkbox"
                 label={<>{tool.label} <code className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{tool.name}</code></>}
                 checked={!!interruptOn[tool.name]}

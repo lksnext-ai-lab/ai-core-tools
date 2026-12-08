@@ -22,6 +22,7 @@ from langchain_core.tools import StructuredTool
 from services.agent_metrics_collector import METRICS_SUB_AGENT_ID_KEY, METRICS_TOOL_TYPE_KEY
 import copy
 from dataclasses import dataclass
+import dataclasses
 import json
 import asyncio
 import uuid
@@ -34,7 +35,13 @@ from utils.logger import get_logger
 from utils.config import get_app_config
 from utils.mcp_auth_utils import prepare_mcp_headers, get_user_token_from_context
 from utils.mcp_ssl_utils import inject_ssl_config
+from services.a2a_client.remote_call import A2ATurnContext
+from services.a2a_client.runtime_specs import load_specs_for_agent
+from services.a2a_client.tool_factory import build_a2a_tools
+from utils.a2a_client_config import get_a2a_client_config
 from tools.skill_tools import (
+    LOAD_SKILL_TOOL_NAME,
+    READ_SKILL_FILE_TOOL_NAME,
     create_skill_file_reader_tool,
     create_skill_loader_tool,
     generate_skills_system_prompt_section,
@@ -359,6 +366,9 @@ class _EffectiveAgentSurface:
     tool_associations: Sequence[Any]
     exposed_chat_filters: frozenset
     ignore_agent_middlewares: bool
+    # A2A connection snapshots offered this turn (FR-17: the chat yields none; a future per-turn
+    # selection fills it like ``mcp_override``).
+    a2a_specs: Sequence[Any] = ()
 
 
 def _report_chat_mcp_unavailable(turn_config: Optional[ResolvedChatConfig]) -> None:
@@ -429,6 +439,8 @@ def _effective_surface(
         tool_associations=(),
         exposed_chat_filters=frozenset(),
         ignore_agent_middlewares=True,
+        # FR-17 extension point: a per-turn A2A selection fills this like mcp_override.
+        a2a_specs=(),
     )
 
 
@@ -446,6 +458,7 @@ async def create_agent(
     temp_silo_ids: Optional[List[int]] = None,
     user_message: Optional[str] = None,
     turn_config: Optional[ResolvedChatConfig] = None,
+    conversation_id: Optional[int] = None,
 ):
     """Create a new agent instance with cached checkpointer if memory is enabled.
 
@@ -471,6 +484,8 @@ async def create_agent(
             tools, output parser and code interpreter are ignored; ``session_id`` is
             mandatory (``InternalChatSessionError`` otherwise — never the ``"default"``
             session). The ORM ``agent`` is never mutated. ``None`` keeps the legacy path.
+        conversation_id: Optional id of the conversation of this turn (a server-side turn fact). Used
+            only to scope A2A continuity (remote context ids); ``None`` disables continuity.
 
     Caching rule (AD-5 #7): the LLM, graph, tools and skill snapshots are built on every
     call and nothing is cached per ``agent_id`` today. Any future per-agent cache MUST
@@ -483,10 +498,20 @@ async def create_agent(
         )
 
     surface = _effective_surface(agent, turn_config)
+    if not surface.is_chat:
+        # Own short session in a worker thread: one query, plain specs, nothing of the request Session.
+        surface = dataclasses.replace(surface, a2a_specs=await _load_a2a_specs(agent.agent_id))
 
     llm = get_llm(agent, ai_service_override=surface.ai_service_override)
     if llm is None:
         raise ValueError("No LLM found for agent")
+
+    # One A2A turn context per turn, shared by the root agent's and every sub-agent's A2A tools.
+    # App Chat also passes the conversation's session so a late turn cannot restore a reset context.
+    a2a_turn = await A2ATurnContext.abuild(
+        agent, user_context, working_dir, conversation_id, get_a2a_client_config(),
+        session_id=session_id if surface.is_chat else None,
+    )
 
     # Flexible chat: free text answers, no structured output parser.
     output_parser = get_output_parser(agent) if surface.use_output_parser else None
@@ -685,6 +710,7 @@ async def create_agent(
             attached_files=attached_files,
             user_message=user_message,
             caller_filter=orchestrator_caller_filter,
+            a2a_turn=a2a_turn,
         ))
 
     # Base tools — always available for every agent
@@ -878,6 +904,14 @@ async def create_agent(
                 sandbox_handle.provider_name,
             )
 
+    # A2A tools reserve their names BEFORE the external MCP tools are loaded: a remote MCP server
+    # controls its tool names, so a colliding MCP tool is dropped, never an A2A tool. Platform tools
+    # (including the skill tools added below) keep priority.
+    a2a_names = _add_a2a_tools(
+        surface.a2a_specs, a2a_turn, tools,
+        reserved=_SKILL_TOOL_NAMES if skill_snapshots else (),
+    )
+
     mcp_client = None
     if turn_config is not None:
         # create_agent may be retried within one turn: only the LAST attempt's MCP outcome counts.
@@ -895,6 +929,7 @@ async def create_agent(
             )
             logger.info(f"MCP tools loaded successfully: {len(mcp_tools)} tools")
             _prepare_mcp_tools(mcp_tools)
+            mcp_tools = _drop_a2a_name_collisions(mcp_tools, a2a_names, agent.agent_id)
             if mcp_tools:
                 for tool in mcp_tools:
                     _tag_tool(tool, "MCP")
@@ -1082,6 +1117,61 @@ def _prepare_mcp_tools(mcp_tools: List[Any]) -> None:
             ensure_json_schema_types(tool.args_schema)
         if isinstance(tool, BaseTool):
             tool.handle_tool_error = _mcp_tool_error_message
+
+
+_SKILL_TOOL_NAMES = (LOAD_SKILL_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME)
+
+
+async def _load_a2a_specs(agent_id: int) -> List[Any]:
+    """Plain A2A specs of an agent, loaded off the event loop; ``[]`` on failure.
+
+    Loaded even when the client is disabled (one cheap query) so ``build_a2a_tools`` emits its
+    once-per-turn ``client_disabled`` WARNING per connection.
+    """
+    try:
+        return await asyncio.to_thread(load_specs_for_agent, agent_id)
+    except Exception as exc:  # noqa: BLE001 - A2A must never stop the agent from being built
+        logger.warning(
+            "a2a.client.tools specs not loaded agent_id=%s error=%s", agent_id, type(exc).__name__
+        )
+        return []
+
+
+def _add_a2a_tools(
+    specs: Sequence[Any],
+    turn: A2ATurnContext,
+    tools: List[Any],
+    reserved: Sequence[str] = (),
+) -> set:
+    """Append the A2A tools (tagged ``A2A``) after every name already taken; returns the names added.
+
+    Called BEFORE external MCP tools are loaded so their (remote-controlled) names cannot shadow ours.
+    """
+    taken = {t.name for t in tools if isinstance(t, BaseTool)} | set(reserved)
+    a2a_tools = build_a2a_tools(specs, turn, taken)
+    for tool in a2a_tools:
+        _tag_tool(tool, "A2A")
+    tools.extend(a2a_tools)
+    return {t.name for t in a2a_tools}
+
+
+def _drop_a2a_name_collisions(mcp_tools: List[Any], a2a_names: set, agent_id: int) -> List[Any]:
+    """Drop external MCP tools named like an A2A tool (deterministic: A2A wins).
+
+    One WARNING with the agent id and the colliding A2A tool names (platform-controlled); the remote MCP
+    tool names are never logged.
+    """
+    if not a2a_names:
+        return mcp_tools
+    kept = [t for t in mcp_tools if getattr(t, "name", None) not in a2a_names]
+    if len(kept) != len(mcp_tools):
+        logger.warning(
+            "a2a.client.tools dropped %s MCP tool(s) named like A2A tool(s) %s agent_id=%s",
+            len(mcp_tools) - len(kept),
+            sorted(n for n in a2a_names if any(getattr(t, "name", None) == n for t in mcp_tools)),
+            agent_id,
+        )
+    return kept
 
 
 def _tag_tool(tool: Any, tool_type: str, **extra: Any) -> None:
@@ -1387,6 +1477,7 @@ class IACTTool(BaseTool):
         attached_files: Optional[List[Dict]] = None,
         user_message: Optional[str] = None,
         caller_filter: Optional[Dict[str, Any]] = None,
+        a2a_turn: Optional[A2ATurnContext] = None,
     ) -> "IACTTool":
         """Build the tool; a retired service used by the sub-agent defers the failure.
 
@@ -1408,7 +1499,7 @@ class IACTTool(BaseTool):
             return await cls._build(
                 instance, agent, user_context, working_dir, sandbox_handle, sandbox_provider,
                 sandbox_session_key, sandbox_session_service, attached_files, user_message,
-                caller_filter,
+                caller_filter, a2a_turn,
             )
         except ServiceRetiredError as exc:
             instance.deferred_error = exc
@@ -1428,6 +1519,7 @@ class IACTTool(BaseTool):
         attached_files: Optional[List[Dict]] = None,
         user_message: Optional[str] = None,
         caller_filter: Optional[Dict[str, Any]] = None,
+        a2a_turn: Optional[A2ATurnContext] = None,
     ) -> "IACTTool":
         """Build an agent-as-tool, including the sub-agent's MCP tools.
 
@@ -1464,6 +1556,7 @@ class IACTTool(BaseTool):
             tools.append(await discover_tool(
                 sub_agent, user_context=user_context, attached_files=attached_files,
                 user_message=user_message, caller_filter=caller_filter,
+                a2a_turn=a2a_turn,
             ))
 
         # Add base useful tools
@@ -1520,6 +1613,14 @@ class IACTTool(BaseTool):
                 sandbox_handle.provider_name,
             )
 
+        # A2A tools of the sub-agent share the root turn context (workspace, conversation scope,
+        # receive budget) and reserve their names before external MCP tools, like create_agent. Without
+        # a root turn (a2a_turn None) none are offered. Built before the approval filter below, so gated
+        # A2A tools are withheld like any tool.
+        a2a_names: set = set()
+        if a2a_turn is not None:
+            a2a_names = _add_a2a_tools(await _load_a2a_specs(agent.agent_id), a2a_turn, tools)
+
         # Add MCP tools — mirrors create_agent. A failing MCP server degrades the
         # sub-agent but never breaks its construction.
         try:
@@ -1534,6 +1635,7 @@ class IACTTool(BaseTool):
                     f"{len(mcp_tools)} tools"
                 )
                 _prepare_mcp_tools(mcp_tools)
+                mcp_tools = _drop_a2a_name_collisions(mcp_tools, a2a_names, agent.agent_id)
                 if mcp_tools:
                     tools.extend(mcp_tools)
         except asyncio.TimeoutError:
@@ -1965,6 +2067,7 @@ class IACTOCRTool(BaseTool):
         attached_files: Optional[List[Dict]] = None,
         user_message: Optional[str] = None,
         caller_filter: Optional[Dict[str, Any]] = None,
+        a2a_turn: Optional[A2ATurnContext] = None,
     ) -> "IACTOCRTool":
         """Build an OCR agent-as-tool with MCP support.
 
@@ -1975,10 +2078,14 @@ class IACTOCRTool(BaseTool):
         ``user_message`` is forwarded from the parent turn purely to feed this
         sub-agent's own opt-in skill-router pass — see ``IACTTool.create``.
         ``caller_filter`` is only forwarded to nested tool-agents (OCR agents have no silo).
+        ``a2a_turn`` is forwarded to nested tool-agents only: an OCR agent itself is offered no A2A tools
+        (it extracts text from PDFs and has no approval gate to withhold them).
         """
         instance = cls(agent, user_context=user_context, attached_files=attached_files)
         try:
-            return await cls._build(instance, agent, user_context, attached_files, user_message)
+            return await cls._build(
+                instance, agent, user_context, attached_files, user_message, caller_filter, a2a_turn
+            )
         except ServiceRetiredError as exc:
             # Deferred to invocation (see IACTTool.create); already logged once by the guard.
             instance.deferred_error = exc
@@ -1992,6 +2099,8 @@ class IACTOCRTool(BaseTool):
         user_context: Optional[Dict],
         attached_files: Optional[List[Dict]],
         user_message: Optional[str],
+        caller_filter: Optional[Dict[str, Any]] = None,
+        a2a_turn: Optional[A2ATurnContext] = None,
     ) -> "IACTOCRTool":
         try:
             instance._ensure_llm()
@@ -2012,6 +2121,7 @@ class IACTOCRTool(BaseTool):
             nested = await discover_tool(
                 sub_agent, user_context=user_context, attached_files=attached_files,
                 user_message=user_message, caller_filter=caller_filter,
+                a2a_turn=a2a_turn,
             )
             tools.append(nested)
 
@@ -2226,6 +2336,7 @@ async def discover_tool(
     attached_files: Optional[List[Dict]] = None,
     user_message: Optional[str] = None,
     caller_filter: Optional[Dict[str, Any]] = None,
+    a2a_turn: Optional[A2ATurnContext] = None,
 ) -> BaseTool:
     """Return the appropriate tool wrapper for *agent*.
 
@@ -2244,7 +2355,7 @@ async def discover_tool(
     if agent.type == "ocr_agent":
         return await IACTOCRTool.create(
             agent, user_context=user_context, attached_files=attached_files,
-            user_message=user_message, caller_filter=caller_filter,
+            user_message=user_message, caller_filter=caller_filter, a2a_turn=a2a_turn,
         )
     return await IACTTool.create(
         agent,
@@ -2257,6 +2368,7 @@ async def discover_tool(
         attached_files=attached_files,
         user_message=user_message,
         caller_filter=caller_filter,
+        a2a_turn=a2a_turn,
     )
 
 
