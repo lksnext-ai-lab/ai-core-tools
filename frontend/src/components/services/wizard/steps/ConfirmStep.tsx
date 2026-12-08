@@ -4,6 +4,7 @@ import { FormCheckbox, FormField } from '../../../ui/FormField';
 import Alert from '../../../ui/Alert';
 import { Badge } from '../../../ui/Badge';
 import { getProviderDescriptor } from '../providers';
+import { getEffectiveModelId } from '../effectiveModel';
 import type {
   ProviderModelInfo,
   ServiceKind,
@@ -44,9 +45,8 @@ function ConfirmStep({
 }: Readonly<ConfirmStepProps>) {
   const { t } = useTranslation('common');
   const descriptor = getProviderDescriptor(provider);
-  const isManual = !descriptor?.supportsModelListing;
-  const modelLabel = isManual ? manualModelName : model?.display_name || '—';
-  const modelId = isManual ? manualModelName : model?.id || '';
+  const modelId = getEffectiveModelId(model, manualModelName);
+  const modelLabel = model?.display_name || modelId || '—';
   const capabilityLabels = model
     ? [
         { enabled: model.capabilities.chat, labelKey: 'chat' },

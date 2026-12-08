@@ -38,6 +38,14 @@ Las imágenes publicadas viven en:
 - `ghcr.io/lksnext-ai-lab/mattinai-opensandbox-server:${IMAGE_TAG}` (perfil `opensandbox`)
 - `ghcr.io/lksnext-ai-lab/mattinai-code-interpreter:${IMAGE_TAG}` (perfil `opensandbox`)
 
+**Arquitecturas.** `mattinai-backend` y `mattinai-frontend` se publican para
+`linux/amd64` y `linux/arm64` bajo el mismo tag (cada arquitectura se construye
+en un runner nativo de GitHub Actions): `docker compose pull` descarga
+automáticamente la variante del host, también en servidores ARM64 (p. ej. NVIDIA
+DGX Spark). Las dos imágenes de `opensandbox` se publican solo para `linux/amd64`,
+así que en un host ARM64 el perfil `opensandbox` no está disponible. Postgres
+(`pgvector/pgvector`), Qdrant y Caddy ya son multi-arquitectura en origen.
+
 El tag por defecto es `develop` (último build de la rama `develop`). En servidores de cliente se recomienda **pinear un SHA** (`IMAGE_TAG=sha-c1feaaf`) para evitar actualizaciones accidentales al hacer `docker compose pull`. Las dos imágenes de `opensandbox` se publican desde `.github/workflows/opensandbox-ci.yml`, un workflow separado del de backend/frontend porque cambian mucho menos a menudo (solo cuando toca `docker/opensandbox/**`).
 
 ## Uso
