@@ -11,6 +11,8 @@ key or full URLs and must never reach the client.
 from __future__ import annotations
 
 import datetime as _dt
+import time
+from urllib.parse import urlparse
 from typing import List, Optional
 
 import httpx
@@ -31,7 +33,7 @@ from tools.ai.model_catalog import (
     PROVIDER_OPENROUTER,
     enrich,
 )
-from tools.aiServiceTools import build_ollama_auth_headers
+from tools.ai.ollama_auth import build_ollama_auth_headers
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -414,18 +416,111 @@ def _ollama_caps_from_details(family: str | None, families: list[str] | None) ->
     return caps
 
 
+# Ollama ``capabilities`` values (``/api/show``) -> ProviderCapabilities flags.
+_OLLAMA_CAPABILITY_FLAGS: dict[str, tuple[str, ...]] = {
+    "completion": ("chat",),
+    "embedding": ("embedding",),
+    "vision": ("vision",),
+    "tools": ("tool_use", "function_calling"),
+    "thinking": ("reasoning",),
+    "audio": ("audio",),
+}
+
+
+def _ollama_caps_from_capabilities(capabilities: object) -> ProviderCapabilities | None:
+    """Map Ollama's ``capabilities`` list; ``None`` when it says nothing usable.
+
+    Servers that predate the field return no list, and an empty or
+    unknown-only list cannot classify the model either: both fall back to
+    the family/id heuristic.
+    """
+    if not isinstance(capabilities, (list, tuple)):
+        return None
+    flags = {
+        flag
+        for name in capabilities
+        if isinstance(name, str)
+        for flag in _OLLAMA_CAPABILITY_FLAGS.get(name.lower(), ())
+    }
+    if not flags & {"chat", "embedding"}:
+        return None
+    return ProviderCapabilities(**{flag: True for flag in flags})
+
+
+# ``/api/show`` probes only refine the classification, so they get their own
+# short timeout and a bound on count and total time; the rest of the models
+# fall back to the heuristic.
+_OLLAMA_SHOW_TIMEOUT_SECONDS = 5.0
+_OLLAMA_PROBE_BUDGET_SECONDS = 10.0
+_OLLAMA_MAX_PROBES = 50
+
+
+def _probe_ollama_capabilities(
+    client, model_ids: List[str], secrets: tuple[str, ...]
+) -> dict[str, ProviderCapabilities]:
+    """Return the capabilities ``/api/show`` reports, keyed by model id.
+
+    Models missing from the result (not probed, probe failed, or no usable
+    ``capabilities`` field) are left to the family/id heuristic.
+    """
+    from ollama import ResponseError
+
+    found: dict[str, ProviderCapabilities] = {}
+    deadline = time.monotonic() + _OLLAMA_PROBE_BUDGET_SECONDS
+    for index, model_id in enumerate(model_ids):
+        if index >= _OLLAMA_MAX_PROBES or time.monotonic() >= deadline:
+            logger.warning(
+                "Ollama capability probing stopped after %d of %d models; "
+                "classifying the rest by heuristic",
+                index,
+                len(model_ids),
+            )
+            break
+        try:
+            shown = client.show(model_id)
+        except ResponseError as exc:
+            logger.debug(
+                "Ollama show failed for %s (status=%s); using heuristic",
+                model_id,
+                getattr(exc, "status_code", None),
+            )
+            continue
+        except ValueError:
+            # Non-JSON or off-schema body (e.g. a proxy page); pydantic's
+            # ValidationError is a ValueError too.
+            logger.debug("Ollama show returned an unreadable body for %s; using heuristic", model_id)
+            continue
+        except (ConnectionError, httpx.HTTPError) as exc:
+            logger.warning(
+                "Ollama show unreachable (%s); classifying models by heuristic",
+                _sanitize(str(exc), *secrets),
+            )
+            break
+        caps = _ollama_caps_from_capabilities(getattr(shown, "capabilities", None))
+        if caps is not None:
+            found[model_id] = caps
+    return found
+
+
 def list_ollama_models(req: ListProviderModelsRequest) -> List[ProviderModelInfo]:
     """List models from an Ollama-protocol endpoint.
 
-    Auth headers are built by :func:`tools.aiServiceTools.build_ollama_auth_headers`
+    Auth headers are built by :func:`tools.ai.ollama_auth.build_ollama_auth_headers`
     so the listing path uses exactly the same logic as the runtime LLM
     builder — Bearer token from the API key, optional Basic auth from
     user:password embedded in the URL.
+
+    ``/api/tags`` (``Client.list``) does not carry capabilities in the
+    pinned SDK, so each model is probed with ``/api/show`` (``Client.show``),
+    whose documented ``capabilities`` field decides chat vs embedding.
+    When it is missing or the probe fails, the family/id heuristic decides.
     """
     from ollama import Client
 
     host = (req.base_url or "").strip() or _DEFAULT_OLLAMA_HOST
     headers = build_ollama_auth_headers(req.api_key, host)
+    parsed_host = urlparse(host)
+    secrets = (host, req.api_key or "", parsed_host.password or "")
 
     try:
         client = Client(host=host, timeout=_DEFAULT_TIMEOUT_SECONDS, headers=headers)
@@ -440,31 +535,34 @@ def list_ollama_models(req: ListProviderModelsRequest) -> List[ProviderModelInfo
             code = "network"
         else:
             code = _classify_httpx(exc) or "network"
-        sanitized = _sanitize(str(exc), host)
+        sanitized = _sanitize(str(exc), *secrets)
         logger.warning("Ollama list failed (code=%s): %s", code, sanitized)
         raise ProviderListingError(code, sanitized or "Ollama listing failed")
 
-    raw_models = getattr(listing, "models", None) or []
+    raw_models = [raw for raw in (getattr(listing, "models", None) or []) if getattr(raw, "model", None)]
+    probe_client = Client(host=host, timeout=_OLLAMA_SHOW_TIMEOUT_SECONDS, headers=headers)
+    reported = _probe_ollama_capabilities(probe_client, [raw.model for raw in raw_models], secrets)
+
     models: List[ProviderModelInfo] = []
     for raw in raw_models:
-        model_id = getattr(raw, "model", None)
-        if not model_id:
-            continue
+        model_id = raw.model
         details = getattr(raw, "details", None)
         family = getattr(details, "family", None) if details else None
         families = getattr(details, "families", None) if details else None
         modified_at = _datetime_to_unix(getattr(raw, "modified_at", None))
+        api_caps = reported.get(model_id)
 
-        caps = _ollama_caps_from_details(family, families)
         base = ProviderModelInfo(
             id=model_id,
             display_name=model_id,
             family=family,
-            capabilities=caps,
+            capabilities=api_caps or _ollama_caps_from_details(family, families),
             created_at=modified_at,
             source="api",
         )
-        models.append(enrich(PROVIDER_OLLAMA, model_id, base=base))
+        # Capabilities reported by the server are authoritative; the id
+        # heuristic only fills in for servers that do not report them.
+        models.append(base if api_caps else enrich(PROVIDER_OLLAMA, model_id, base=base))
     return models
 
 
