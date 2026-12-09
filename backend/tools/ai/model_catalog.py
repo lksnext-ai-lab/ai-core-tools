@@ -225,6 +225,10 @@ def _match_openrouter_extras(lid: str) -> ProviderCapabilities:
     return caps
 
 
+# Ollama ids end with a tag (``qwen3-embedding:4b``, ``llama3.2:latest``).
+_OLLAMA_TAG_RE = re.compile(r":[^/:]+$")
+
+
 def heuristic_capabilities_from_id(provider: str, model_id: str) -> ProviderCapabilities:
     """Best-effort capability inference from the model id alone.
 
@@ -232,9 +236,13 @@ def heuristic_capabilities_from_id(provider: str, model_id: str) -> ProviderCapa
     ``openai/gpt-4o``). We strip it before matching patterns for
     OpenRouter-hosted models that map to a known provider. Additional
     patterns cover OpenRouter-exclusive models (Meta Llama, DeepSeek,
-    Qwen, etc.).
+    Qwen, etc.). For Ollama, the ``:tag`` suffix is dropped so suffix
+    patterns such as ``-embedding$`` still match.
     """
     lid = (model_id or "").lower()
+
+    if provider == PROVIDER_OLLAMA:
+        lid = _OLLAMA_TAG_RE.sub("", lid)
 
     if provider == PROVIDER_OPENROUTER and "/" in lid:
         _, unprefixed = lid.split("/", 1)

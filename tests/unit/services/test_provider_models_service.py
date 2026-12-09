@@ -495,7 +495,11 @@ class TestOllamaAdapter:
             def list(self):
                 return listing
 
-        fake_module = SimpleNamespace(Client=FakeClient)
+            def show(self, model):
+                # Ollama server that predates the ``capabilities`` field.
+                return SimpleNamespace(capabilities=None)
+
+        fake_module = SimpleNamespace(Client=FakeClient, ResponseError=_OllamaShowError)
         with patch.dict("sys.modules", {"ollama": fake_module}):
             req_chat = ListProviderModelsRequest(
                 provider="Ollama", api_key="", purpose="chat"
@@ -527,11 +531,177 @@ class TestOllamaAdapter:
             def list(self):
                 return listing
 
-        fake_module = SimpleNamespace(Client=FakeClient)
+            def show(self, model):
+                # Ollama server that predates the ``capabilities`` field.
+                return SimpleNamespace(capabilities=None)
+
+        fake_module = SimpleNamespace(Client=FakeClient, ResponseError=_OllamaShowError)
         with patch.dict("sys.modules", {"ollama": fake_module}):
             req = ListProviderModelsRequest(provider="Ollama", api_key="")
             result = ProviderModelsService.list_models(req)
         assert result.models == []
+
+
+class _OllamaShowError(Exception):
+    """Stand-in for ``ollama.ResponseError`` raised by ``Client.show``."""
+
+    def __init__(self, error: str, status_code: int = 404):
+        super().__init__(error)
+        self.status_code = status_code
+
+
+def _fake_ollama_module(entries, *, show_error: Exception | None = None):
+    """Fake ``ollama`` module serving ``entries``: (model, family, capabilities).
+
+    ``capabilities=None`` mimics an Ollama server that predates the field.
+    """
+    import datetime as dt
+
+    listing = SimpleNamespace(
+        models=[
+            SimpleNamespace(
+                model=model,
+                modified_at=dt.datetime(2026, 1, 1),
+                details=SimpleNamespace(family=family, families=[family]),
+            )
+            for model, family, _ in entries
+        ]
+    )
+    capabilities = {model: caps for model, _, caps in entries}
+
+    class FakeClient:
+        show_calls: list[str] = []
+
+        def __init__(self, *args, **kwargs):
+            ...
+
+        def list(self):
+            return listing
+
+        def show(self, model):
+            FakeClient.show_calls.append(model)
+            if show_error is not None:
+                raise show_error
+            return SimpleNamespace(capabilities=capabilities[model])
+
+    return SimpleNamespace(Client=FakeClient, ResponseError=_OllamaShowError)
+
+
+def _list_ollama(fake_module, purpose):
+    with patch.dict("sys.modules", {"ollama": fake_module}):
+        req = ListProviderModelsRequest(provider="Ollama", api_key="", purpose=purpose)
+        return [m.id for m in ProviderModelsService.list_models(req).models]
+
+
+class TestOllamaCapabilities:
+    """Ollama's ``capabilities`` (from ``/api/show``) decide chat vs embedding."""
+
+    def test_embedding_capability_wins_over_chat_family(self):
+        fake = _fake_ollama_module([("qwen3-embedding:4b", "qwen3", ["embedding"])])
+
+        assert _list_ollama(fake, "embedding") == ["qwen3-embedding:4b"]
+        assert _list_ollama(fake, "chat") == []
+
+    def test_completion_capability_is_chat_only(self):
+        fake = _fake_ollama_module(
+            [("nemotron-3.5-lightning:latest", "nemotron", ["completion", "tools"])]
+        )
+
+        assert _list_ollama(fake, "chat") == ["nemotron-3.5-lightning:latest"]
+        assert _list_ollama(fake, "embedding") == []
+
+    def test_completion_capabilities_override_embedding_looking_id(self):
+        fake = _fake_ollama_module([("my-embed-chat:latest", "llama", ["completion"])])
+
+        assert _list_ollama(fake, "chat") == ["my-embed-chat:latest"]
+        assert _list_ollama(fake, "embedding") == []
+
+    def test_vision_and_tools_capabilities_are_mapped(self):
+        fake = _fake_ollama_module(
+            [("inkling-2-mini:latest", "gemma3", ["completion", "vision", "tools", "thinking"])]
+        )
+
+        with patch.dict("sys.modules", {"ollama": fake}):
+            req = ListProviderModelsRequest(provider="Ollama", api_key="", purpose="chat")
+            (model,) = ProviderModelsService.list_models(req).models
+
+        caps = model.capabilities
+        assert (caps.chat, caps.vision, caps.tool_use, caps.function_calling, caps.reasoning) == (
+            True,
+            True,
+            True,
+            True,
+            True,
+        )
+        assert caps.embedding is False
+
+    def test_without_capabilities_family_heuristic_still_applies(self):
+        fake = _fake_ollama_module([("nomic-embed-text:latest", "nomic-bert", None)])
+
+        assert _list_ollama(fake, "embedding") == ["nomic-embed-text:latest"]
+        assert _list_ollama(fake, "chat") == []
+
+    def test_without_capabilities_tagged_embedding_id_is_embedding(self):
+        fake = _fake_ollama_module([("qwen3-embedding:4b", "qwen3", None)])
+
+        assert _list_ollama(fake, "embedding") == ["qwen3-embedding:4b"]
+        assert _list_ollama(fake, "chat") == []
+
+    def test_show_response_error_falls_back_per_model(self):
+        fake = _fake_ollama_module(
+            [
+                ("qwen3-embedding:4b", "qwen3", ["embedding"]),
+                ("llama3.2:latest", "llama", ["completion"]),
+            ],
+            show_error=_OllamaShowError("model not found"),
+        )
+
+        assert _list_ollama(fake, "embedding") == ["qwen3-embedding:4b"]
+        assert sorted(fake.Client.show_calls) == ["llama3.2:latest", "qwen3-embedding:4b"]
+
+    def test_unreadable_show_body_falls_back_per_model(self):
+        fake = _fake_ollama_module(
+            [("qwen3-embedding:4b", "qwen3", ["embedding"])],
+            show_error=ValueError("Expecting value: line 1 column 1"),
+        )
+
+        assert _list_ollama(fake, "embedding") == ["qwen3-embedding:4b"]
+
+    def test_probe_count_is_capped(self):
+        fake = _fake_ollama_module(
+            [
+                ("my-embed-chat:latest", "llama", ["completion"]),
+                ("other-embed-chat:latest", "llama", ["completion"]),
+            ]
+        )
+
+        with patch("tools.ai.provider_model_clients._OLLAMA_MAX_PROBES", 1):
+            chat = _list_ollama(fake, "chat")
+
+        # The first model was probed (chat); the second fell back to the
+        # id heuristic, which reads "-embed-" as an embedding model.
+        assert chat == ["my-embed-chat:latest"]
+        assert fake.Client.show_calls == ["my-embed-chat:latest"]
+
+    def test_exhausted_time_budget_stops_probing(self):
+        fake = _fake_ollama_module([("qwen3-embedding:4b", "qwen3", ["embedding"])])
+
+        with patch("tools.ai.provider_model_clients._OLLAMA_PROBE_BUDGET_SECONDS", 0):
+            assert _list_ollama(fake, "embedding") == ["qwen3-embedding:4b"]
+
+        assert fake.Client.show_calls == []
+
+    def test_show_transport_failure_stops_probing(self):
+        fake = _fake_ollama_module(
+            [
+                ("qwen3-embedding:4b", "qwen3", ["embedding"]),
+                ("llama3.2:latest", "llama", ["completion"]),
+            ],
+            show_error=ConnectionError("connection refused"),
+        )
+
+        assert _list_ollama(fake, "embedding") == ["qwen3-embedding:4b"]
+        assert len(fake.Client.show_calls) == 1
 
 
 # ==================== OPENROUTER ====================

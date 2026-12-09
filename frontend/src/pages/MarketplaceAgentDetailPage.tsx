@@ -18,6 +18,7 @@ import type {
 import BackgroundImage from '../components/ui/BackgroundImage';
 import CardApp from '../components/ui/CardApp';
 import { useTranslation } from 'react-i18next';
+import { formatDate as formatYmd } from '../utils/dateFormat';
 
 /** Parses an agent-load error into a user-friendly message. */
 function getAgentLoadError(err: unknown, notFoundMessage: string, fallbackMessage: string): string {
@@ -111,7 +112,7 @@ export default function MarketplaceAgentDetailPage({
   const { agentId } = useParams<{ agentId: string }>();
   const navigate = useNavigate();
   const mutate = useApiMutation();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const numericId = agentIdProp ?? Number(agentId);
   const isPanel = variant === 'panel';
 
@@ -227,7 +228,7 @@ export default function MarketplaceAgentDetailPage({
   if (!agent) return null;
 
   const publishedDate = agent.published_at
-    ? new Date(agent.published_at).toLocaleDateString(i18n.language)
+    ? formatYmd(agent.published_at)
     : null;
 
   const hasConversation = conversations.length > 0;
@@ -434,7 +435,7 @@ export default function MarketplaceAgentDetailPage({
                         </p>
                       )}
                       <p className="text-xs text-gray-400 mt-1">
-                        {new Date(conv.updated_at).toLocaleDateString(i18n.language)} ·{' '}
+                        {formatYmd(conv.updated_at)} ·{' '}
                         {t('marketplaceAgentDetail.messageCount', { count: conv.message_count })}
                       </p>
                     </Link>
@@ -477,7 +478,7 @@ function MarketplaceAgentPanelView({
   onStartChat,
   onRate,
 }: MarketplaceAgentPanelViewProps) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const hasConversation = conversations.length > 0;
 
   return (
@@ -609,7 +610,7 @@ function MarketplaceAgentPanelView({
                     </p>
                   )}
                   <p className="text-xs text-fg-faint dark:text-fg-faint-dark mt-1">
-                    {new Date(conv.updated_at).toLocaleDateString(i18n.language)} ·{' '}
+                    {formatYmd(conv.updated_at)} ·{' '}
                     {t('marketplaceAgentDetail.messageCount', { count: conv.message_count })}
                   </p>
                 </Link>

@@ -35,6 +35,8 @@ export class ApiError extends Error {
     readonly detail?: unknown,
     /** Machine-readable `error_code` of the JSON error body (e.g. `SERVICE_RETIRED`), when present. */
     readonly errorCode?: string,
+    /** Seconds from the `Retry-After` header (429 responses), when present and numeric. */
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -62,6 +64,17 @@ import type {
   DomainUrlListResponse,
   DomainUrlActionResponse,
 } from '../types/crawl';
+import type {
+  A2AConnectionCreate,
+  A2AConnectionDetail,
+  A2AConnectionListItem,
+  A2AConnectionUpdate,
+  A2ADiscoverRequest,
+  A2ADiscoverResponse,
+  A2ARefreshResponse,
+  A2ATestResult,
+  A2AUsageResponse,
+} from '../types/a2aConnection';
 import type {
   MCPConfig,
   Skill,
@@ -177,6 +190,7 @@ export interface Agent {
   temperature: number;
   tool_ids?: number[];
   mcp_config_ids?: number[];
+  a2a_connection_ids?: number[];
   skill_ids?: number[];
   exposed_chat_filters?: string[];
   middleware_ids?: number[];
@@ -812,7 +826,14 @@ class ApiService {
       }
     }
 
-    throw new ApiError(message, response.status, detail, errorCode);
+    const retryAfter = Number(response.headers?.get('Retry-After'));
+    throw new ApiError(
+      message,
+      response.status,
+      detail,
+      errorCode,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+    );
   }
 
   async request<T = unknown>(
@@ -1670,6 +1691,113 @@ class ApiService {
 
     return response.json();
   }
+
+  // ---- Remote agents (A2A connections). Errors carry `ApiError.errorCode` (see `A2AErrorCode`). ----
+
+  async getA2AConnections(appId: number): Promise<A2AConnectionListItem[]> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/`);
+  }
+
+  async getA2AConnection(appId: number, connectionId: number): Promise<A2AConnectionDetail> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}`);
+  }
+
+  async createA2AConnection(appId: number, data: A2AConnectionCreate): Promise<A2AConnectionDetail> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateA2AConnection(
+    appId: number,
+    connectionId: number,
+    data: A2AConnectionUpdate,
+  ): Promise<A2AConnectionDetail> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteA2AConnection(appId: number, connectionId: number): Promise<void> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getA2AConnectionUsage(appId: number, connectionId: number): Promise<A2AUsageResponse> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}/usage`);
+  }
+
+  async discoverA2AConnection(appId: number, data: A2ADiscoverRequest): Promise<A2ADiscoverResponse> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/discover`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async testA2AConnection(appId: number, connectionId: number): Promise<A2ATestResult> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}/test`, {
+      method: 'POST',
+    });
+  }
+
+  async refreshA2AConnection(appId: number, connectionId: number): Promise<A2ARefreshResponse> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}/refresh`, {
+      method: 'POST',
+    });
+  }
+
+  async exportA2AConnection(appId: number, connectionId: number): Promise<Blob> {
+    const headers = this.buildAuthHeaders('POST', false);
+
+    const response = await fetch(
+      `${this.baseURL}/internal/apps/${appId}/a2a-connections/${connectionId}/export`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+      }
+    );
+
+    if (!response.ok) {
+      await this.handleResponseError(response);
+    }
+
+    return response.blob();
+  }
+
+  async importA2AConnection(
+    appId: number,
+    file: File,
+    conflictMode: ConflictMode,
+    newName?: string
+  ): Promise<ImportResponse> {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const headers = this.buildAuthHeaders('POST', true);
+
+    let url = `${this.baseURL}/internal/apps/${appId}/a2a-connections/import?conflict_mode=${conflictMode}`;
+    if (newName) {
+      url += `&new_name=${encodeURIComponent(newName)}`;
+    }
+
+    const response = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      await this.handleResponseError(response);
+    }
+
+    return response.json();
+  }
+
   async getSkills(appId: number): Promise<Skill[]> {
     return this.request(`/internal/apps/${appId}/skills/`);
   }
@@ -3396,6 +3524,7 @@ class ApiService {
       importBundledSilo?: boolean;
       importBundledOutputParser?: boolean;
       importBundledMCPConfigs?: boolean;
+      importBundledA2AConnections?: boolean;
       importBundledAgentTools?: boolean;
     }
   ): Promise<ImportResponse> {
@@ -3424,6 +3553,9 @@ class ApiService {
     }
     if (options.importBundledMCPConfigs === false) {
       params.append('import_bundled_mcp_configs', 'false');
+    }
+    if (options.importBundledA2AConnections === false) {
+      params.append('import_bundled_a2a_connections', 'false');
     }
     if (options.importBundledAgentTools === false) {
       params.append('import_bundled_agent_tools', 'false');

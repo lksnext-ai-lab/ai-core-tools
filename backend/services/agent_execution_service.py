@@ -152,6 +152,9 @@ class _LazySandboxHandle:
         self._handle = None
         self._remote_pre_existing_files: set = set()
         self._remote_inputs_prepared = False
+        # Files a tool added to input/ during the turn (e.g. get_repository_file): (filename, abs_path).
+        # Pushed with the uploads when the sandbox is first prepared, and again after a recreation.
+        self._staged_inputs: list[tuple[str, str]] = []
         self._lock = threading.RLock()
         # The resolved SandboxService.service_id this handle's provider was
         # built from (None when falling back to the system env-var default).
@@ -213,11 +216,12 @@ class _LazySandboxHandle:
     _is_lazy_sandbox_proxy = True
 
     def _take_turn_lease(self) -> None:
-        """Chat: hold an active-use lease on the session from its first materialisation to the end of the turn.
+        """Hold an active-use lease on the session from its first materialisation to the end of the turn.
 
         Lazy handles never hold the outer turn lease, so without this a sandbox looks idle between two tool calls
-        of a running turn (and could be evicted by the owner limits or reaped). Released exactly once by
-        :meth:`release_turn_lease` (``_end_sandbox_turn``), on every exit path.
+        of a running turn (and could be evicted by the owner limits or reaped — e.g. a slow model thinking longer
+        than ``SANDBOX_IDLE_TIMEOUT_S`` between two tool calls). Chat and agent turns alike. Released exactly once
+        by :meth:`release_turn_lease` (``_end_sandbox_turn``), on every exit path.
 
         The lease state has its OWN lock (``_lease_lock``), never held across I/O, and is separate from the
         proxy's ``_lock`` (held by ``get()`` during sandbox creation): the release path runs on the event loop and
@@ -439,7 +443,7 @@ class _LazySandboxHandle:
                             exc_info=not self._chat,
                         )
                         self._record_reactivation_failure("*", str(exc))
-            if self._chat and self._lease_state == "none" and not self._turn_closed and self._handle is not None:
+            if self._lease_state == "none" and not self._turn_closed and self._handle is not None:
                 self._take_turn_lease()
             return self._handle
 
@@ -466,6 +470,9 @@ class _LazySandboxHandle:
                     self.session_key,
                     self._exc_text(snap_exc),
                 )
+
+            for filename, abs_path in self._staged_inputs:
+                self._push_input_file(filename, abs_path)
 
             for pf in self._processed_files:
                 filename = _safe_workspace_filename(pf.get("filename", ""))
@@ -497,6 +504,51 @@ class _LazySandboxHandle:
                         self._exc_text(push_exc),
                     )
         self._remote_inputs_prepared = True
+
+    def _push_input_file(self, filename: str, abs_path: str) -> bool:
+        """Write one local file to ``input/<filename>`` in the sandbox. Caller holds a lease. Never raises."""
+        try:
+            with open(abs_path, "rb") as fh:
+                raw = fh.read()
+            self._provider.write_file(self._handle, f"{_WORKSPACE_INPUT_DIR}/{filename}", raw)
+            logger.debug("pushed staged file '%s' into sandbox %s", filename, self.session_key)
+            return True
+        except Exception as push_exc:
+            logger.warning(
+                "failed to push staged file '%s' into sandbox %s: %s",
+                filename,
+                self.session_key,
+                self._exc_text(push_exc),
+            )
+            return False
+
+    def stage_input_file(self, filename: str, abs_path: str) -> bool:
+        """Make a local file available at ``input/<filename>`` in the sandbox, without creating the sandbox.
+
+        Before the sandbox exists the file is only queued, and pushed when code first runs; if the sandbox
+        is already prepared it is pushed now. Local (non file-sync) providers read the working dir directly,
+        so there is nothing to push. Returns False only when an immediate push failed.
+        """
+        filename = _safe_workspace_filename(filename)
+        with self._lock:
+            self._staged_inputs = [(f, p) for f, p in self._staged_inputs if f != filename]
+            self._staged_inputs.append((filename, abs_path))
+            if not self._provider.requires_file_sync or not self._remote_inputs_prepared or self._handle is None:
+                return True
+            from services.sandbox_session_service import sandbox_session_service as _sss
+
+            try:
+                with _sss.use(
+                    self.session_key,
+                    conversation=self._conversation,
+                    db=self._db,
+                    expected_seconds=30,
+                    sandbox_service_id=self.sandbox_service_id,
+                ):
+                    return self._push_input_file(filename, abs_path)
+            except Exception as exc:
+                logger.warning("could not lease sandbox %s to push '%s': %s", self.session_key, filename, self._exc_text(exc))
+                return False
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.get(), name)
@@ -1111,6 +1163,7 @@ class AgentExecutionService:
                     resume=GraphResume.for_approval(resume_approval, resume_decisions),
                     turn_config=ctx.turn_config,
                     turn_outcome=turn_outcome,
+                    conversation_id=ctx.effective_conv_id,
                 )
             except RunPausedForApproval as paused:
                 return await self._handle_pause(ctx, paused, db, channel)
@@ -1894,11 +1947,10 @@ class AgentExecutionService:
         await self._deliver_outputs_after_failure(ctx)
 
     def _release_turn_lease(self, ctx: AgentExecutionContext) -> None:
-        """Release the Chat turn's sandbox lease taken at first materialisation (see ``_take_turn_lease``).
+        """Release the turn's sandbox lease taken at first materialisation (see ``_take_turn_lease``).
 
         Idempotent and safe to call on every exit path (success, tool/model error, timeout, cancellation): it ends
-        the use exactly once, and does nothing where no lease was taken (never materialised, busy-rejected,
-        agents).
+        the use exactly once, and does nothing where no lease was taken (never materialised, busy-rejected).
         """
         handle = ctx.sandbox_handle
         if not isinstance(handle, _LazySandboxHandle) or not ctx.sandbox_session_key:
@@ -3043,6 +3095,7 @@ class AgentExecutionService:
         resume: "GraphResume | None" = None,
         turn_config: Optional["ResolvedChatConfig"] = None,
         turn_outcome: Optional[TurnOutcome] = None,
+        conversation_id: Optional[int] = None,
     ) -> Any:
         """Execute agent in FastAPI's event loop using shared checkpointer pool.
 
@@ -3089,6 +3142,7 @@ class AgentExecutionService:
                 temp_silo_ids=temp_silo_ids,
                 user_message=message,
                 turn_config=turn_config,
+                conversation_id=conversation_id,
             )
 
             # Prepare configuration

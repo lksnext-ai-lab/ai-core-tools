@@ -2,7 +2,6 @@
 
 import base64
 import json
-import logging
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -12,6 +11,7 @@ from urllib.parse import urlparse
 import httpx
 
 from output.contracts import ProviderDescriptor
+from utils.log_redaction import install_httpx_url_redaction
 from utils.ssrf_guard import FetchUnresolvableError, SsrfBlockedError, is_blocked_ip, pinned_async_transport, resolve_host
 
 
@@ -25,17 +25,7 @@ MATTIN_LOGO_PATH = Path(__file__).resolve().parent / "assets" / "mattin-small.pn
 MATTIN_LOGO_DATA_URI = "data:image/png;base64," + base64.b64encode(MATTIN_LOGO_PATH.read_bytes()).decode("ascii")
 
 
-class _RedactHttpxRequestUrls(logging.Filter):
-    """Prevent HTTPX's INFO request log from exposing webhook credentials."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if record.name == "httpx" and "HTTP Request:" in str(record.msg):
-            record.msg = "HTTP request completed (URL redacted)"
-            record.args = ()
-        return True
-
-
-logging.getLogger("httpx").addFilter(_RedactHttpxRequestUrls())
+install_httpx_url_redaction()
 
 
 class DeliveryError(Exception):

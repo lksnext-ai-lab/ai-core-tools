@@ -26,6 +26,7 @@ import ButtonApp from '../../components/ui/ButtonApp';
 import BackgroundImage from '../../components/ui/BackgroundImage';
 import SidePanel from '../../components/ui/SidePanel';
 import Spinner from '../../components/ui/Spinner';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 interface AIService extends Partial<ServiceLifecycleFields> {
   service_id: number;
@@ -41,7 +42,7 @@ interface AIService extends Partial<ServiceLifecycleFields> {
 
 function AIServicesPage() {
   const { appId } = useParams();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const settingsCache = useSettingsCache();
   const { hasMinRole, userRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.ADMINISTRATOR);
@@ -233,7 +234,7 @@ function AIServicesPage() {
           { header: t('aiServicesPage.columns.status'), render: (service: AIService) => (
             <ServiceStatusBadge needsApiKey={service.needs_api_key} lastError={service.last_error} lastErrorAt={service.last_error_at} lifecycleStatus={service.lifecycle_status} endOfServiceAt={service.end_of_service_at} deprecationNotice={service.deprecation_notice} />
           )},
-          { header: t('aiServicesPage.columns.created'), className:'text-xs text-fg-secondary dark:text-fg-secondary-dark', render: (service: AIService) => (service.created_at ? new Date(service.created_at).toLocaleDateString(i18n.resolvedLanguage) : t('aiServicesPage.notAvailable')) },
+          { header: t('aiServicesPage.columns.created'), className:'text-xs text-fg-secondary dark:text-fg-secondary-dark', render: (service: AIService) => (service.created_at ? formatYmd(service.created_at) : t('aiServicesPage.notAvailable')) },
           { header: t('aiServicesPage.columns.actions'), sticky: 'right', className: 'relative', render: (service: AIService) => {
             if (service.is_system) {
               return (

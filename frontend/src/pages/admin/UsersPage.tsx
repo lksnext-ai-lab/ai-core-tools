@@ -16,10 +16,21 @@ import { errorMessage } from '../../constants/messages';
 import { LoadingState } from '../../components/ui/LoadingState';
 import Title from '../../components/ui/Title';
 import ButtonLink from '../../components/ui/ButtonLink';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
+import { useConfirm } from '../../contexts/ConfirmContext';
+import { useApiMutation } from '../../hooks/useApiMutation';
+
+
+interface ResetLinkState {
+  readonly token: string;
+  readonly expiresAt: string;
+}
 
 function UsersPage() {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const navigate = useNavigate();
+  const confirm = useConfirm();
+  const mutate = useApiMutation();
   const { authMode, isLoading: modeLoading } = useDeploymentMode();
 
   // Guard against flicker during the /internal/config fetch.
@@ -199,7 +210,7 @@ function UsersPage() {
             },
             {
               header: t('userManagement.created'),
-              render: (user) => new Date(user.created_at).toLocaleDateString(i18n.language),
+              render: (user) => formatYmd(user.created_at),
               className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark',
             },
           ]}

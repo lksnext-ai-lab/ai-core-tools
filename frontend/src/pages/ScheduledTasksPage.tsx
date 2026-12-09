@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ArrowUpRight,
   CalendarClock,
+  FileText,
   LoaderCircle,
   Pause,
   Pencil,
@@ -24,9 +25,10 @@ import { SidePanel } from "../components/ui/SidePanel";
 import ScheduledTaskDetailPage from "./ScheduledTaskDetailPage";
 import BackgroundImage from "../components/ui/BackgroundImage";
 import { useConfirm } from "../contexts/ConfirmContext";
+import { formatDateTime as formatYmdHm } from '../utils/dateFormat';
 
 export default function ScheduledTasksPage() {
-  const { t, i18n } = useTranslation("common");
+  const { t } = useTranslation("common");
   const { appId } = useParams();
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -170,7 +172,7 @@ export default function ScheduledTasksPage() {
         <span className="inline-flex items-center gap-2">
           <CalendarClock className="h-4 w-4 text-fg-tertiary dark:text-fg-tertiary-dark" />
           {task.next_run_at
-            ? new Date(task.next_run_at).toLocaleString(i18n.resolvedLanguage ?? i18n.language)
+            ? formatYmdHm(task.next_run_at)
             : t("scheduledTasksPage.noNextRun")}
         </span>
       ),
@@ -196,6 +198,11 @@ export default function ScheduledTasksPage() {
           triggerAriaLabel={t("scheduledTasksPage.actions.forTask", { name: task.name })}
           size="sm"
           actions={[
+            {
+              label: t("scheduledTasksPage.actions.viewResults"),
+              onClick: () => navigate(`/apps/${appId}/scheduled-tasks/${task.id}`),
+              icon: <FileText className="h-4 w-4" />,
+            },
             {
               label: t("scheduledTasksPage.actions.edit"),
               onClick: () => navigate(`/apps/${appId}/scheduled-tasks/${task.id}/edit`),
@@ -273,11 +280,7 @@ export default function ScheduledTasksPage() {
             side="right"
             onClose={handleClosePanel}
             title={t("scheduledTasksPage.title")}
-            headerActions={(
-              <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] normal-case tracking-normal text-fg-secondary dark:bg-surface-hover-dark dark:text-fg-secondary-dark">
-                {t("scheduledTasksPage.detailView")}
-              </span>
-            )}
+            headerActions={<Badge label={t("scheduledTasksPage.detailView")} className="normal-case tracking-normal" />}
             widthClassName="w-[640px] max-w-full"
           >
             <ScheduledTaskDetailPage key={selectedTaskId} taskId={selectedTaskId} variant="panel" />

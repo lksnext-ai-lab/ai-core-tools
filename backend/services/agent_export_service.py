@@ -8,12 +8,14 @@ from schemas.export_schemas import (
     AgentExportFileSchema,
     ExportAgentToolRefSchema,
     ExportAgentMCPRefSchema,
+    ExportAgentA2ARefSchema,
 )
 from services.base_export_service import BaseExportService
 from services.ai_service_export_service import AIServiceExportService
 from services.silo_export_service import SiloExportService
 from services.output_parser_export_service import OutputParserExportService
 from services.mcp_config_export_service import MCPConfigExportService
+from services.a2a_client.export_service import A2AConnectionExportService
 from services.middleware_export_service import MiddlewareExportService
 from repositories.agent_repository import AgentRepository
 import logging
@@ -43,6 +45,8 @@ class AgentExportService(BaseExportService):
         include_mcp_configs: bool = True,
         include_agent_tools: bool = True,
         include_middlewares: bool = True,
+        include_a2a_connections: bool = True,
+        include_authenticated_a2a: bool = True,
     ) -> AgentExportFileSchema:
         """Export Agent to JSON structure.
 
@@ -59,6 +63,9 @@ class AgentExportService(BaseExportService):
             include_output_parser: Bundle output parser in export
             include_mcp_configs: Bundle MCP configs in export
             include_agent_tools: Bundle agent tools (other agents) in export
+            include_a2a_connections: Bundle the linked A2A connections (credentials removed) in export
+            include_authenticated_a2a: Also bundle connections that use authentication (False for callers
+                below ADMINISTRATOR: only no-auth connections are bundled, the refs are kept either way)
 
         Returns:
             AgentExportFileSchema: Export file structure
@@ -130,6 +137,17 @@ class AgentExportService(BaseExportService):
                     ExportAgentMCPRefSchema(mcp_name=assoc.mcp.name)
                 )
 
+        # Get A2A connection references (links are same-App by invariant; filtered anyway)
+        linked_a2a = sorted(
+            (
+                assoc.connection
+                for assoc in (agent.a2a_associations or [])
+                if assoc.connection is not None and assoc.connection.app_id == app_id
+            ),
+            key=lambda conn: conn.name,
+        )
+        agent_a2a_refs = [ExportAgentA2ARefSchema(connection_name=conn.name) for conn in linked_a2a]
+
         # Create export schema
         export_agent = ExportAgentSchema(
             name=agent.name,
@@ -141,6 +159,7 @@ class AgentExportService(BaseExportService):
             output_parser_name=output_parser_name,
             agent_tool_refs=agent_tool_refs,
             agent_mcp_refs=agent_mcp_refs,
+            agent_a2a_refs=agent_a2a_refs,
             middleware_names=[
                 assoc.middleware.name for assoc in (agent.middleware_associations or []) if assoc.middleware
             ],
@@ -172,6 +191,15 @@ class AgentExportService(BaseExportService):
         bundled_silo = None
         bundled_output_parser = None
         bundled_mcp_configs = []
+        bundled_a2a_connections = (
+            [
+                A2AConnectionExportService.export_item(conn)
+                for conn in linked_a2a
+                if include_authenticated_a2a or not A2AConnectionExportService.uses_auth(conn)
+            ]
+            if include_a2a_connections
+            else []
+        )
         bundled_agent_tools = []
         bundled_middlewares = (
             MiddlewareExportService(self.session).export_for_agent(agent) if include_middlewares else []
@@ -259,8 +287,15 @@ class AgentExportService(BaseExportService):
                             include_mcp_configs=False,
                             include_agent_tools=False,  # Prevent recursion
                             include_middlewares=include_middlewares,
+                            include_a2a_connections=include_a2a_connections,
+                            include_authenticated_a2a=include_authenticated_a2a,
                         )
                         bundled_agent_tools.append(tool_agent_export.agent)
+                        # Tool agents' connections travel with the parent bundle (deduplicated by name).
+                        known_a2a = {c.name for c in bundled_a2a_connections}
+                        bundled_a2a_connections.extend(
+                            c for c in tool_agent_export.a2a_connections if c.name not in known_a2a
+                        )
                         # Tool agents run their own middlewares too.
                         known = {m.name for m in bundled_middlewares}
                         bundled_middlewares.extend(
@@ -281,6 +316,7 @@ class AgentExportService(BaseExportService):
             silo_output_parser=bundled_silo_output_parser,
             output_parser=bundled_output_parser,
             mcp_configs=bundled_mcp_configs,
+            a2a_connections=bundled_a2a_connections,
             middlewares=bundled_middlewares,
             agent_tools=bundled_agent_tools,
         )

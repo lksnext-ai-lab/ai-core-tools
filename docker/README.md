@@ -38,6 +38,14 @@ Las imágenes publicadas viven en:
 - `ghcr.io/lksnext-ai-lab/mattinai-opensandbox-server:${IMAGE_TAG}` (perfil `opensandbox`)
 - `ghcr.io/lksnext-ai-lab/mattinai-code-interpreter:${IMAGE_TAG}` (perfil `opensandbox`)
 
+**Arquitecturas.** `mattinai-backend` y `mattinai-frontend` se publican para
+`linux/amd64` y `linux/arm64` bajo el mismo tag (cada arquitectura se construye
+en un runner nativo de GitHub Actions): `docker compose pull` descarga
+automáticamente la variante del host, también en servidores ARM64 (p. ej. NVIDIA
+DGX Spark). Las dos imágenes de `opensandbox` se publican solo para `linux/amd64`,
+así que en un host ARM64 el perfil `opensandbox` no está disponible. Postgres
+(`pgvector/pgvector`), Qdrant y Caddy ya son multi-arquitectura en origen.
+
 El tag por defecto es `develop` (último build de la rama `develop`). En servidores de cliente se recomienda **pinear un SHA** (`IMAGE_TAG=sha-c1feaaf`) para evitar actualizaciones accidentales al hacer `docker compose pull`. Las dos imágenes de `opensandbox` se publican desde `.github/workflows/opensandbox-ci.yml`, un workflow separado del de backend/frontend porque cambian mucho menos a menudo (solo cuando toca `docker/opensandbox/**`).
 
 ## Uso
@@ -429,6 +437,26 @@ Cuando el cliente tenga dominio interno y abra el 443:
      servicio `backend` en el compose por encima de ese valor (más margen
      para `close_runtime` y el resto del lifespan) — ver el comentario junto
      a esa variable en `docker/.env.example` y `docker-compose.yaml`.
+
+## Cliente A2A (llamadas salientes)
+
+Las variables `A2A_CLIENT_*` (ver bloque "A2A client" en `.env.example`) se
+pasan al backend desde `docker-compose.yaml`. `A2A_CLIENT_ALLOWED_PRIVATE_HOSTS`
+es solo de operador (hostnames exactos y CIDRs, sin comodines; loopback,
+link-local, metadata y multicast siguen bloqueados). Lista solo los hosts/CIDRs
+concretos de los agentes remotos: nunca la red interna de Docker/K8s (p. ej.
+`172.16.0.0/12`) ni nombres de servicios internos (`backend`, `db`, `qdrant`,
+`opensandbox`), porque todo lo listado queda accesible desde las conexiones de
+cualquier App. Los rangos demasiado amplios solo generan un WARNING al
+arrancar. En Kubernetes/Helm
+(no hay chart Helm en este repo) define las mismas variables de entorno en tu
+despliegue. El `CMD` de `backend/Dockerfile` ejecuta un preflight
+(`get_a2a_client_config()`, sin DB ni red) antes de las migraciones y de
+uvicorn: una entrada mal formada hace que el contenedor salga con código != 0
+en vez de que uvicorn reinicie workers en bucle (`UVICORN_WORKERS` > 1). Con
+`restart: unless-stopped` Docker lo reiniciará con backoff; el motivo aparece
+en `docker compose logs backend`. En K8s el pod entrara en
+CrashLoopBackOff con el motivo en los logs.
 
 ## Utilities aisladas
 

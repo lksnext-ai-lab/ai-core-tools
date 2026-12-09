@@ -14,4 +14,4 @@ def test_database_revision_is_resolvable_and_graph_has_single_head():
 
     assert merge_revision is not None
     assert set(merge_revision.down_revision) == {"appadmin001", "9c7cea039bb7"}
-    assert script_directory.get_heads() == ["permmatrix001"]
+    assert script_directory.get_heads() == ["merge002_permmatrix_a2a"]

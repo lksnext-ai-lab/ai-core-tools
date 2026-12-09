@@ -90,6 +90,44 @@ class ExportMCPConfigSchema(BaseModel):
     config: Optional[str] = None  # JSON string (sanitized - no auth tokens)
 
 
+# ==================== A2A CONNECTION ====================
+
+
+class ExportA2AConnectionAuthSchema(BaseModel):
+    """Authentication of an exported A2A connection: the scheme and its non-secret fields only.
+
+    The three secret fields exist so the file layout is explicit, but export always writes ``null`` and
+    import ignores whatever they hold (a file never carries credentials).
+    """
+
+    scheme: str = "none"
+    apply_to_card_fetch: bool = False
+    location: Optional[str] = None  # api_key: header | query
+    name: Optional[str] = None  # api_key: header / query parameter name
+    username: Optional[str] = None  # basic
+    value: Any = None  # api_key secret (always null)
+    token: Any = None  # bearer secret (always null)
+    password: Any = None  # basic secret (always null)
+
+
+class ExportA2AConnectionSchema(BaseModel):
+    """A2A (remote agent) connection export schema (secrets removed; the card is re-validated on import)."""
+
+    name: str = Field(..., min_length=1, max_length=100)
+    card_url: str
+    card_final_url: Optional[str] = None  # informational; never trusted on import
+    auth: ExportA2AConnectionAuthSchema = Field(default_factory=ExportA2AConnectionAuthSchema)
+    card_snapshot: Dict[str, Any] = {}  # normalized card (re-derived from raw_card on import)
+    raw_card: Dict[str, Any] = {}
+    rpc_url: Optional[str] = None  # must equal the interface re-selected from raw_card on import
+    rpc_binding: Optional[str] = None
+    rpc_protocol_version: Optional[str] = None
+    rpc_tenant: Optional[str] = None
+    selected_skill_ids: List[str] = []
+    description_override: Optional[str] = None
+    send_files_enabled: bool = False  # always forced to False on import
+
+
 # ==================== SILO ====================
 
 
@@ -179,6 +217,12 @@ class ExportAgentMCPRefSchema(BaseModel):
     mcp_name: str  # Reference by name
 
 
+class ExportAgentA2ARefSchema(BaseModel):
+    """Agent-to-A2A-connection reference"""
+
+    connection_name: str  # Reference by name
+
+
 class ExportAgentSchema(A2AAgentFieldsMixin):
     """Agent export schema (configuration only, no conversations).
 
@@ -199,6 +243,7 @@ class ExportAgentSchema(A2AAgentFieldsMixin):
     output_parser_name: Optional[str] = None  # Reference by name
     agent_tool_refs: List[ExportAgentToolRefSchema] = []
     agent_mcp_refs: List[ExportAgentMCPRefSchema] = []
+    agent_a2a_refs: List[ExportAgentA2ARefSchema] = []  # Linked A2A connections, by name
     middleware_names: List[str] = []  # Execution order; definitions travel alongside
     is_tool: Optional[bool] = False  # Can be used as a tool by other agents
     has_memory: Optional[bool] = False
@@ -256,6 +301,13 @@ class MCPConfigExportFileSchema(BaseModel):
     mcp_config: ExportMCPConfigSchema
 
 
+class A2AConnectionExportFileSchema(BaseModel):
+    """A2A connection export file"""
+
+    metadata: ExportMetadataSchema
+    a2a_connection: ExportA2AConnectionSchema
+
+
 class SiloExportFileSchema(BaseModel):
     """Silo export file"""
 
@@ -303,6 +355,7 @@ class AgentExportFileSchema(BaseModel):
     silo_output_parser: Optional[ExportOutputParserSchema] = None  # Silo's metadata definition (may differ from agent's parser)
     output_parser: Optional[ExportOutputParserSchema] = None
     mcp_configs: List[ExportMCPConfigSchema] = []
+    a2a_connections: List[ExportA2AConnectionSchema] = []  # Sanitized A2A connections linked to the agent
     middlewares: List[ExportMiddlewareSchema] = []  # The agent's middlewares
     agent_tools: List[ExportAgentSchema] = []  # Referenced agents
 
@@ -319,6 +372,7 @@ class AppExportFileSchema(BaseModel):
     embedding_services: List[ExportEmbeddingServiceSchema] = []
     output_parsers: List[ExportOutputParserSchema] = []
     mcp_configs: List[ExportMCPConfigSchema] = []
+    a2a_connections: List[ExportA2AConnectionSchema] = []
     silos: List[ExportSiloSchema] = []
     repositories: List[ExportRepositorySchema] = []
     domains: List[ExportDomainSchema] = []

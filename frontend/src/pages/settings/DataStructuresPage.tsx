@@ -23,6 +23,7 @@ import { Title } from '../../components/ui/Title';
 import ButtonApp from '../../components/ui/ButtonApp';
 import Badge from '../../components/ui/Badge';
 import BackgroundImage from '../../components/ui/BackgroundImage';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 interface DataStructure {
   parser_id: number;
@@ -34,7 +35,7 @@ interface DataStructure {
 
 function DataStructuresPage() {
   const { appId } = useParams();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const settingsCache = useSettingsCache();
   const { hasMinRole, userRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.ADMINISTRATOR);
@@ -345,7 +346,7 @@ function DataStructuresPage() {
             },
             {
               header: t('dataStructuresPage.columns.created'),
-              render: (structure) => structure.created_at ? new Date(structure.created_at).toLocaleDateString(i18n.resolvedLanguage) : t('dataStructuresPage.notAvailable'),
+              render: (structure) => structure.created_at ? formatYmd(structure.created_at) : t('dataStructuresPage.notAvailable'),
               className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark'
             },
             {
