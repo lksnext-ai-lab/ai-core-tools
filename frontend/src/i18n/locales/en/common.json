@@ -1,4 +1,39 @@
 {
+  "rerankEgressNotice": { "message": "The reranker receives your document chunks and the user's query. With an external API this data leaves your organisation's infrastructure; a self-hosted reranker (e.g. Infinity) keeps it inside." },
+  "rerankControls": {
+    "label": "Rerank",
+    "none": "None",
+    "useService": "Rerank service",
+    "service": "Rerank service",
+    "defaultOption": "Default ({{name}})",
+    "defaultOptionNone": "Default (not configured)",
+    "topN": "Top N",
+    "topNHelp": "Documents kept after reranking (1–50). Default 30.",
+    "help": "Second stage applied after the selected search method(s): the reranker rescores the \"documents to retrieve\" candidates and keeps the top N.",
+    "playgroundHelp": "Second stage applied after the search: the reranker rescores the candidates and keeps the top N. Top K only sizes the first stage, so the results can be more than Top K.",
+    "unavailable": "No reranker is configured. App administrators can add one in App settings > Rerank services; platform administrators can set a platform default.",
+    "resultScore": "Rerank score: {{score}}",
+    "status": {
+      "applied": "Reranked by {{name}} ({{source}}) in {{ms}} ms",
+      "skipped": "Rerank skipped: {{reason}}",
+      "sources": {
+        "agent": "agent",
+        "request": "this search",
+        "app_default": "app default",
+        "platform_default": "platform default"
+      },
+      "reasons": {
+        "not_configured": "no reranker is configured",
+        "no_service_configured": "no reranker is configured",
+        "service_unavailable": "the rerank service is unavailable",
+        "service_retired": "the rerank service is retired",
+        "service_error": "the rerank service returned an error",
+        "timeout": "the rerank service timed out",
+        "no_candidates": "there were no candidates to rerank",
+        "busy": "the rerank service is busy"
+      }
+    }
+  },
   "save": "Save",
   "confirm": "Confirm",
   "cancel": "Cancel",
@@ -98,6 +133,7 @@
       "outputChannels": "Output Channels",
       "aiServices": "AI Services",
       "embeddingServices": "Embedding Services",
+      "rerankServices": "Rerank Services",
       "sandboxServices": "Sandbox Services",
       "mcpConfigs": "MCP Configs",
       "remoteAgentsA2a": "Remote agents (A2A)",
@@ -111,6 +147,7 @@
       "saasUsers": "SaaS Users",
       "systemAiServices": "System AI Services",
       "systemEmbeddingServices": "System Embedding Services",
+      "systemRerankServices": "System Rerank Services",
       "systemSandboxServices": "System Sandbox Services",
       "systemSkills": "System Skills",
       "tierConfig": "Tier Config"
@@ -371,6 +408,12 @@
     "embeddingServiceHelpBeforeSettings": "Used to index the files attached in the App Chat so the model can search them. Leave empty to send attached files whole to the model. Manage available services under",
     "embeddingServicesSettings": "Embedding Services (in Settings)",
     "embeddingServicesLoadFailed": "The embedding services could not be loaded, so the list may be incomplete. Reload the page to try again.",
+    "rerankService": "Default rerank service",
+    "noDefaultRerankServiceWithPlatform": "None (use platform default: {{name}})",
+    "noDefaultRerankServiceNoPlatform": "None (no platform default, no reranking)",
+    "rerankServiceHelpBeforeSettings": "Optional second search stage that reorders the retrieved chunks with a reranker. Agents without their own choice use this service. Manage available services under",
+    "rerankServicesSettings": "Rerank Services (in Settings)",
+    "rerankServicesLoadFailed": "The rerank services could not be loaded, so the list may be incomplete. Reload the page to try again.",
     "saveErrorTitle": "Error Saving Settings",
     "settingsSaved": "Settings saved successfully",
     "saveChanges": "Save Changes",
@@ -1865,7 +1908,8 @@
     "serviceKinds": {
       "ai": "AI service",
       "embedding": "embedding service",
-      "sandbox": "sandbox service"
+      "sandbox": "sandbox service",
+      "rerank": "rerank service"
     },
     "testing": "Testing connection to {{serviceKind}} {{serviceName}}...",
     "statusTitle": "Status: {{status}}",
@@ -1903,7 +1947,8 @@
     "noticeCounter": "{{used}}/{{max}}",
     "retireImmediately": "Saving with this date retires the service immediately.",
     "embeddingWarning": "Retiring this embedding service makes the silo unusable. Re-index it into another embedding service before {{date}}.",
-    "aiWarning": "Agents using this AI service stop working on {{date}}. Move them to another AI service before then."
+    "aiWarning": "Agents using this AI service stop working on {{date}}. Move them to another AI service before then.",
+    "rerankWarning": "Searches using this reranker stop reranking on {{date}} and fall back to the plain search order. Select another rerank service before then."
   },
   "serviceWarnings": {
     "titleRetired": "Retired services in use",
@@ -1918,11 +1963,15 @@
       "media_embedding": "Media embedding",
       "embedding": "Embedding",
       "sandbox": "Code interpreter sandbox",
-      "sandbox_app_default": "Code interpreter sandbox (app default)"
+      "sandbox_app_default": "Code interpreter sandbox (app default)",
+      "rerank": "Reranker",
+      "rerank_app_default": "Reranker (app default)",
+      "rerank_platform_default": "Reranker (platform default)"
     },
     "siloEmbedding": "Embedding (via silo {{via}})",
     "middleware": "Middleware {{via}}",
     "sandboxWarning": "The code interpreter stops working on {{date}}. Select another sandbox service before then.",
+    "rerankWarning": "Searches using this reranker stop reranking on {{date}} and fall back to the plain search order. Select another rerank service before then.",
     "compactRetired_one": "{{count}} retired service",
     "compactRetired_other": "{{count}} retired services",
     "compactDeprecated_one": "{{count}} deprecated service",
@@ -1941,6 +1990,7 @@
     "sections": {
       "agents": "Agents",
       "appsDefault": "Apps using it as default",
+      "appsDefaultRerank": "Apps using it as their default reranker",
       "silos": "Silos",
       "repositories": "Repositories",
       "middlewares": "Middlewares",
@@ -1955,7 +2005,10 @@
       "media_embedding": "Media embedding",
       "silo_embedding": "Via silo",
       "sandbox": "Sandbox",
-      "sandbox_app_default": "Sandbox (app default)"
+      "sandbox_app_default": "Sandbox (app default)",
+      "rerank": "Reranker",
+      "rerank_app_default": "Reranker (app default)",
+      "rerank_platform_default": "Reranker (platform default)"
     },
     "siloRoles": {
       "embedding": "Embedding",
@@ -2005,6 +2058,7 @@
     "moveSandboxSuccessApps_one": "changed the default sandbox in {{count}} app",
     "moveSandboxSuccessApps_other": "changed the default sandbox in {{count}} apps",
     "conjunction": "and",
+    "platformDefaultBadge": "Platform default",
     "moveSandboxNote": "Agents inheriting the app default will follow the new default automatically.",
     "deleteReview": "Review what uses this service below. You can move eligible agents to another service before deleting it.",
     "deleteButton": "Delete service...",
@@ -2015,6 +2069,7 @@
       "addSandboxService": "Add Sandbox Service",
       "addAIService": "Add AI Service",
       "addEmbeddingService": "Add Embedding Service",
+      "addRerankService": "Add Rerank Service",
       "editSandboxService": "Edit sandbox service",
       "changeModel": "Change model"
     },
@@ -2029,9 +2084,13 @@
       "subtitleAi": "Pick the provider that hosts the chat, vision or audio model you want to use.",
       "subtitleEmbedding": "Pick the provider for the embedding model that will index your data.",
       "subtitleSandbox": "Pick the provider that will host your sandbox environment.",
+      "subtitleRerank": "Pick the API that serves the reranking model applied after the search.",
       "manual": "Manual"
     },
     "credentialsStep": {
+      "rerankBaseUrl": "Server URL",
+      "rerankManualModelTitle": "Model name",
+      "rerankManualModelMessage": "Reranker APIs do not list their models here. Type the model identifier you want to use, for example BAAI/bge-reranker-v2-m3.",
       "providerNotFound": "Provider not found",
       "pickProviderFirst": "Go back and pick a provider before continuing.",
       "title": "Enter credentials for {{provider}}",
@@ -2080,6 +2139,7 @@
         "openSandbox": "Optional. Only needed if your self-hosted OpenSandbox server requires authentication.",
         "daytona": "Find your API key in the Daytona dashboard.",
         "e2b": "Find your API key at e2b.dev/dashboard.",
+        "cohereCompatible": "Only needed for hosted APIs or a secured self-hosted server.",
         "default": "Enter the credentials required by this provider."
       }
     },
@@ -2122,7 +2182,8 @@
         "default": "Enter the model identifier you want to use.",
         "azure": "Enter the deployment name configured in your Azure OpenAI resource.",
         "googleCloud": "Enter the Vertex AI model id you want to use.",
-        "googleCloudEmbedding": "Enter the Vertex AI Gemini embedding model id you want to use."
+        "googleCloudEmbedding": "Enter the Vertex AI Gemini embedding model id you want to use.",
+        "rerank": "Enter the reranker model identifier your server expects, e.g. BAAI/bge-reranker-v2-m3 or rerank-v3.5."
       },
       "deploymentName": "Deployment name",
       "modelId": "Model ID",
@@ -2237,6 +2298,8 @@
         "aiServices_other": "AI Services",
         "embeddingServices_one": "Embedding Service",
         "embeddingServices_other": "Embedding Services",
+        "rerankServices_one": "Rerank Service",
+        "rerankServices_other": "Rerank Services",
         "outputParsers_one": "Output Parser",
         "outputParsers_other": "Output Parsers",
         "mcpConfigs_one": "MCP Config",
@@ -2278,6 +2341,7 @@
       "description": "Optionally provide API keys for the selected services. You can also configure them after import.",
       "keyLabel": "API key for {{service}}",
       "keyPlaceholder": "API key (optional)",
+      "keyDestination": "The key will be sent to: {{endpoint}}",
       "missingKeysInfo": "Services without API keys will use the placeholder value \"CHANGE_ME\" and must be configured after import."
     },
     "appReview": {
@@ -3143,6 +3207,71 @@
     },
     "close": "Close",
     "componentLabel": "MCP Configuration"
+  },
+  "systemRerankServicesPage": {
+    "title": "System Rerank Services",
+    "subtitle": "Shared reranker configurations available to every app. One of them can be the platform default.",
+    "loading": "Loading system rerank services...",
+    "loadFailed": "Failed to load system rerank services",
+    "empty": "No system rerank services configured.",
+    "creating": "Creating rerank service...",
+    "created": "Rerank service created",
+    "createFailed": "Failed to create rerank service",
+    "updating": "Saving rerank service...",
+    "updated": "Rerank service updated",
+    "updateFailed": "Failed to update rerank service",
+    "serviceNotFound": "Rerank service not found",
+    "deleting": "Deleting rerank service...",
+    "deleted": "Rerank service deleted",
+    "deleteFailed": "Failed to delete rerank service",
+    "settingDefault": "Updating the platform default...",
+    "defaultSet": "\"{{name}}\" is now the platform default",
+    "defaultCleared": "Platform default cleared",
+    "defaultFailed": "Failed to update the platform default",
+    "setDefault": "Set as platform default",
+    "clearDefault": "Clear platform default"
+  },
+  "rerankServicesPage": {
+    "title": "Rerank Services",
+    "subtitle": "Manage the reranking models applied as an optional second stage after the search",
+    "loading": "Loading rerank services...",
+    "entity": "rerank service",
+    "appIdNotFound": "App ID not found",
+    "exportFailed": "Failed to export service",
+    "importSucceeded": "Import completed successfully",
+    "importFailed": "Import failed",
+    "import": "Import",
+    "addService": "Add Rerank Service",
+    "addFirstService": "Add First Rerank Service",
+    "componentLabel": "Rerank Service",
+    "tryAgain": "Try again",
+    "loadError": "Error: {{error}}",
+    "system": "System",
+    "notAvailable": "N/A",
+    "columns": {
+      "name": "Name",
+      "model": "Model",
+      "provider": "Provider",
+      "endpoint": "Endpoint",
+      "status": "Status",
+      "created": "Created",
+      "actions": "Actions"
+    },
+    "actions": {
+      "exporting": "Exporting...",
+      "export": "Export",
+      "edit": "Edit",
+      "delete": "Delete",
+      "menuForService": "Actions for {{name}}"
+    },
+    "empty": {
+      "title": "No Rerank Services",
+      "subtitle": "Add a rerank service to reorder the retrieved chunks by relevance."
+    },
+    "about": {
+      "title": "About Rerank Services",
+      "message": "Reranking is an optional second stage that runs after dense, BM25 or hybrid search: a reranker model rescores the retrieved chunks against the question and keeps the most relevant ones. Use a hosted API such as Cohere, Jina or Voyage, or a self-hosted server such as Infinity. If no service is available, search results keep their original order."
+    }
   },
   "systemSandboxServicesPage": {
     "title": "System Sandbox Services",
@@ -4429,6 +4558,8 @@
       "temperatureHelp": "Controls randomness: 0 = deterministic, 2 = very creative"
     },
     "ragConfig": {
+      "searchMethod": "Search method",
+      "searchMethodHelp": "Select both for hybrid retrieval (dense + lexical, fused via RRF).",
       "title": "Retrieval (RAG)",
       "subtitle": "How this agent searches its knowledge base",
       "documentsToRetrieve": "Documents to retrieve (k)",
@@ -4800,6 +4931,12 @@
     }
   },
   "searchControls": {
+    "searchMethod": "Search method",
+    "searchMethods": {
+      "dense": "Dense (embeddings similarity)",
+      "bm25": "BM25 (lexical / keyword)",
+      "hybrid": "Hybrid (dense + BM25)"
+    },
     "topKResults": "Number of results (Top K)",
     "searchStrategy": "Search strategy",
     "searchTypes": {

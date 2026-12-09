@@ -1,4 +1,39 @@
 {
+  "rerankEgressNotice": { "message": "Rerankerrak zure dokumentuen zatiak eta erabiltzailearen kontsulta jasotzen ditu. Kanpoko API batekin, datu horiek zure erakundearen azpiegituratik ateratzen dira; auto-ostatatutako reranker batek (adib. Infinity) barruan mantentzen ditu." },
+  "rerankControls": {
+    "label": "Rerank",
+    "none": "Bat ere ez",
+    "useService": "Rerank zerbitzua",
+    "service": "Rerank zerbitzua",
+    "defaultOption": "Lehenetsia ({{name}})",
+    "defaultOptionNone": "Lehenetsia (konfiguratu gabe)",
+    "topN": "Top N",
+    "topNHelp": "Rerank ondoren mantentzen diren dokumentuak (1–50). Lehenetsia 30.",
+    "help": "Hautatutako bilaketa-metodoen ondoren aplikatzen den bigarren fasea: rerankerrak «berreskuratu beharreko dokumentuak» hautagaiak berriro puntuatzen ditu eta N onenak mantentzen ditu.",
+    "playgroundHelp": "Bilaketaren ondoren aplikatzen den bigarren fasea: rerankerrak hautagaiak berriro puntuatzen ditu eta N onenak mantentzen ditu. Top K-k lehen fasea soilik neurtzen du, beraz emaitzak Top K baino gehiago izan daitezke.",
+    "unavailable": "Ez dago rerankerrik konfiguratuta. Aplikazioko administratzaileek bat gehitu dezakete Aplikazioaren ezarpenak > Rerank zerbitzuak atalean; plataformako administratzaileek lehenetsi bat ezarri dezakete.",
+    "resultScore": "Rerank puntuazioa: {{score}}",
+    "status": {
+      "applied": "{{name}}(e)k berrordenatu du ({{source}}), {{ms}} ms-tan",
+      "skipped": "Rerank saltatu da: {{reason}}",
+      "sources": {
+        "agent": "agentea",
+        "request": "bilaketa hau",
+        "app_default": "aplikazioaren lehenetsia",
+        "platform_default": "plataformaren lehenetsia"
+      },
+      "reasons": {
+        "not_configured": "ez dago rerankerrik konfiguratuta",
+        "no_service_configured": "ez dago rerankerrik konfiguratuta",
+        "service_unavailable": "rerank zerbitzua ez dago erabilgarri",
+        "service_retired": "rerank zerbitzua erretiratuta dago",
+        "service_error": "rerank zerbitzuak errorea itzuli du",
+        "timeout": "rerank zerbitzuak denbora-muga gainditu du",
+        "no_candidates": "ez zegoen berrordenatzeko hautagairik",
+        "busy": "rerank zerbitzua okupatuta dago"
+      }
+    }
+  },
   "save": "Gorde",
   "confirm": "Berretsi",
   "cancel": "Utzi",
@@ -98,6 +133,7 @@
       "outputChannels": "Irteera-kanalak",
       "aiServices": "AA zerbitzuak",
       "embeddingServices": "Embedding zerbitzuak",
+      "rerankServices": "Reranking zerbitzuak",
       "sandboxServices": "Sandbox zerbitzuak",
       "mcpConfigs": "MCP konfigurazioak",
       "remoteAgentsA2a": "Urruneko agenteak (A2A)",
@@ -111,6 +147,7 @@
       "saasUsers": "SaaS erabiltzaileak",
       "systemAiServices": "Sistemako AA zerbitzuak",
       "systemEmbeddingServices": "Sistemako embedding zerbitzuak",
+      "systemRerankServices": "Sistemaren reranking zerbitzuak",
       "systemSandboxServices": "Sistemako sandbox zerbitzuak",
       "systemSkills": "Sistemako gaitasunak",
       "tierConfig": "Mailen konfigurazioa"
@@ -371,6 +408,12 @@
     "embeddingServiceHelpBeforeSettings": "Aplikazioaren Txatean erantsitako fitxategiak indexatzeko erabiltzen da, ereduak haien artean bilatu ahal izan dezan. Utzi hutsik erantsitako fitxategiak osorik ereduari bidaltzeko. Kudeatu erabilgarri dauden zerbitzuak hemen:",
     "embeddingServicesSettings": "Embedding zerbitzuak (Ezarpenak)",
     "embeddingServicesLoadFailed": "Ezin izan dira embedding zerbitzuak kargatu, beraz zerrenda osatu gabe egon daiteke. Birkargatu orria berriro saiatzeko.",
+    "rerankService": "Reranking zerbitzu lehenetsia",
+    "noDefaultRerankServiceWithPlatform": "Bat ere ez (erabili plataformaren lehenetsia: {{name}})",
+    "noDefaultRerankServiceNoPlatform": "Bat ere ez (plataformaren lehenetsirik gabe, rerankingik gabe)",
+    "rerankServiceHelpBeforeSettings": "Bilaketaren aukerako bigarren fasea, berreskuratutako zatiak reranker batekin berrordenatzen dituena. Berezko aukerarik ez duten agenteek zerbitzu hau erabiltzen dute. Kudeatu eskuragarri dauden zerbitzuak hemen:",
+    "rerankServicesSettings": "Reranking zerbitzuak (Ezarpenak)",
+    "rerankServicesLoadFailed": "Ezin izan dira reranking zerbitzuak kargatu, beraz zerrenda osatu gabe egon daiteke. Birkargatu orria berriro saiatzeko.",
     "saveErrorTitle": "Errorea ezarpenak gordetzean",
     "settingsSaved": "Ezarpenak ongi gorde dira",
     "saveChanges": "Gorde aldaketak",
@@ -1889,7 +1932,8 @@
     "serviceKinds": {
       "ai": "AA zerbitzua",
       "embedding": "embedding zerbitzua",
-      "sandbox": "sandbox zerbitzua"
+      "sandbox": "sandbox zerbitzua",
+      "rerank": "reranking zerbitzua"
     },
     "testing": "Konexioa probatzen: {{serviceKind}} {{serviceName}}...",
     "statusTitle": "Egoera: {{status}}",
@@ -1927,7 +1971,8 @@
     "noticeCounter": "{{used}}/{{max}}",
     "retireImmediately": "Data honekin gordetzean, zerbitzua berehala erretiratzen da.",
     "embeddingWarning": "Embedding zerbitzu hau erretiratzeak silo-a erabilezin bihurtzen du. Berrindexatu beste embedding zerbitzu batean {{date}} baino lehen.",
-    "aiWarning": "AA zerbitzu hau erabiltzen duten agenteek funtzionatzeari utziko diote {{date}}(e)an. Mugitu itzazu beste AA zerbitzu batera ordura arte."
+    "aiWarning": "AA zerbitzu hau erabiltzen duten agenteek funtzionatzeari utziko diote {{date}}(e)an. Mugitu itzazu beste AA zerbitzu batera ordura arte.",
+    "rerankWarning": "Reranker hau erabiltzen duten bilaketek {{date}}(e)an utziko diote berrordenatzeari eta bilaketa soilaren ordenara itzuliko dira. Aukeratu beste reranking zerbitzu bat data horren aurretik."
   },
   "serviceWarnings": {
     "titleRetired": "Erabiltzen ari diren zerbitzu erretiratuak",
@@ -1942,11 +1987,15 @@
       "media_embedding": "Multimedia embedding-a",
       "embedding": "Embedding-a",
       "sandbox": "Kode-interpretatzailearen sandbox-a",
-      "sandbox_app_default": "Kode-interpretatzailearen sandbox-a (aplikazioaren lehenetsia)"
+      "sandbox_app_default": "Kode-interpretatzailearen sandbox-a (aplikazioaren lehenetsia)",
+      "rerank": "Reranker-a",
+      "rerank_app_default": "Reranker-a (aplikazioaren lehenetsia)",
+      "rerank_platform_default": "Reranker-a (plataformaren lehenetsia)"
     },
     "siloEmbedding": "Embedding-a ({{via}} silo-aren bidez)",
     "middleware": "{{via}} middleware-a",
     "sandboxWarning": "Kode-interpretatzailea funtzionatzeari utziko dio {{date}}(e)an. Hautatu beste sandbox zerbitzu bat ordura arte.",
+    "rerankWarning": "Reranker hau erabiltzen duten bilaketek {{date}}(e)an utziko diote berrordenatzeari eta bilaketa soilaren ordenara itzuliko dira. Aukeratu beste reranking zerbitzu bat data horren aurretik.",
     "compactRetired_one": "{{count}} zerbitzu erretiratu",
     "compactRetired_other": "{{count}} zerbitzu erretiratu",
     "compactDeprecated_one": "{{count}} zerbitzu zaharkitu",
@@ -1965,6 +2014,7 @@
     "sections": {
       "agents": "Agenteak",
       "appsDefault": "Lehenetsi gisa erabiltzen duten aplikazioak",
+      "appsDefaultRerank": "Lehenetsitako reranker gisa erabiltzen duten aplikazioak",
       "silos": "Silo-ak",
       "repositories": "Biltegiak",
       "middlewares": "Middleware-ak",
@@ -1979,7 +2029,10 @@
       "media_embedding": "Multimedia embedding-a",
       "silo_embedding": "Silo-aren bidez",
       "sandbox": "Sandbox-a",
-      "sandbox_app_default": "Sandbox-a (aplikazioaren lehenetsia)"
+      "sandbox_app_default": "Sandbox-a (aplikazioaren lehenetsia)",
+      "rerank": "Reranker-a",
+      "rerank_app_default": "Reranker-a (aplikazioaren lehenetsia)",
+      "rerank_platform_default": "Reranker-a (plataformaren lehenetsia)"
     },
     "siloRoles": {
       "embedding": "Embedding-a",
@@ -2029,6 +2082,7 @@
     "moveSandboxSuccessApps_one": "sandbox lehenetsia aldatu da {{count}} aplikaziotan",
     "moveSandboxSuccessApps_other": "sandbox lehenetsia aldatu da {{count}} aplikaziotan",
     "conjunction": "eta",
+    "platformDefaultBadge": "Plataformaren lehenetsia",
     "moveSandboxNote": "Aplikazioaren lehenetsia heredatzen duten agenteek lehenetsi berria automatikoki jarraituko dute.",
     "deleteReview": "Berrikusi behean zerk erabiltzen duen zerbitzu hau. Elegibleak diren agenteak beste zerbitzu batera mugi ditzakezu ezabatu aurretik.",
     "deleteButton": "Ezabatu zerbitzua...",
@@ -2039,6 +2093,7 @@
       "addSandboxService": "Gehitu sandbox zerbitzua",
       "addAIService": "Gehitu AA zerbitzua",
       "addEmbeddingService": "Gehitu embedding zerbitzua",
+      "addRerankService": "Gehitu reranking zerbitzua",
       "editSandboxService": "Editatu sandbox zerbitzua",
       "changeModel": "Aldatu eredua"
     },
@@ -2053,9 +2108,13 @@
       "subtitleAi": "Hautatu erabili nahi duzun txat-, ikusmen- edo audio-eredua ostatatzen duen hornitzailea.",
       "subtitleEmbedding": "Hautatu zure datuak indexatuko dituen embedding ereduaren hornitzailea.",
       "subtitleSandbox": "Hautatu zure sandbox ingurunea ostatatuko duen hornitzailea.",
+      "subtitleRerank": "Aukeratu bilaketaren ondoren aplikatzen den berrordenatze-eredua zerbitzatzen duen API.",
       "manual": "Eskuzkoa"
     },
     "credentialsStep": {
+      "rerankBaseUrl": "Zerbitzariaren URL-a",
+      "rerankManualModelTitle": "Modeloaren izena",
+      "rerankManualModelMessage": "Rerank APIek ez dituzte beren modeloak hemen zerrendatzen. Idatzi erabili nahi duzun modeloaren identifikatzailea, adibidez BAAI/bge-reranker-v2-m3.",
       "providerNotFound": "Ez da hornitzailea aurkitu",
       "pickProviderFirst": "Itzuli atzera eta aukeratu hornitzaile bat jarraitu aurretik.",
       "title": "Sartu {{provider}} hornitzailearen kredentzialak",
@@ -2104,6 +2163,7 @@
         "openSandbox": "Aukerakoa. Zure OpenSandbox zerbitzari auto-ostatatuak autentifikazioa eskatzen badu soilik behar da.",
         "daytona": "Aurkitu zure API gakoa Daytona-ren panelean.",
         "e2b": "Aurkitu zure API gakoa e2b.dev/dashboard helbidean.",
+        "cohereCompatible": "Ostatatutako APIetarako edo babestutako auto-ostatatutako zerbitzari baterako bakarrik behar da.",
         "default": "Sartu hornitzaile honek eskatzen dituen kredentzialak."
       }
     },
@@ -2146,7 +2206,8 @@
         "default": "Sartu erabili nahi duzun ereduaren identifikatzailea.",
         "azure": "Sartu zure Azure OpenAI baliabidean konfiguratutako hedapenaren izena.",
         "googleCloud": "Sartu erabili nahi duzun Vertex AI ereduaren IDa.",
-        "googleCloudEmbedding": "Sartu erabili nahi duzun Vertex AI Gemini embedding ereduaren IDa."
+        "googleCloudEmbedding": "Sartu erabili nahi duzun Vertex AI Gemini embedding ereduaren IDa.",
+        "rerank": "Idatzi zure zerbitzariak espero duen reranker ereduaren identifikatzailea, adib. BAAI/bge-reranker-v2-m3 edo rerank-v3.5."
       },
       "deploymentName": "Hedapenaren izena",
       "modelId": "Ereduaren IDa",
@@ -2261,6 +2322,8 @@
         "aiServices_other": "AA zerbitzuak",
         "embeddingServices_one": "Embedding zerbitzua",
         "embeddingServices_other": "Embedding zerbitzuak",
+        "rerankServices_one": "Reranking zerbitzua",
+        "rerankServices_other": "Reranking zerbitzuak",
         "outputParsers_one": "Irteera-parserra",
         "outputParsers_other": "Irteera-parserrak",
         "mcpConfigs_one": "MCP konfigurazioa",
@@ -2302,6 +2365,7 @@
       "description": "Aukeran, eman hautatutako zerbitzuen API gakoak. Inportatu ondoren ere konfigura ditzakezu.",
       "keyLabel": "{{service}} zerbitzuaren API gakoa",
       "keyPlaceholder": "API gakoa (aukerakoa)",
+      "keyDestination": "Gakoa hona bidaliko da: {{endpoint}}",
       "missingKeysInfo": "API gakorik gabeko zerbitzuek \"CHANGE_ME\" balio-marka erabiliko dute eta inportatu ondoren konfiguratu behar dira."
     },
     "appReview": {
@@ -3167,6 +3231,71 @@
     },
     "close": "Itxi",
     "componentLabel": "MCP konfigurazioa"
+  },
+  "systemRerankServicesPage": {
+    "title": "Sistemaren reranking zerbitzuak",
+    "subtitle": "Aplikazio guztientzat eskuragarri dauden reranker konfigurazio partekatuak. Horietako bat plataformaren lehenetsia izan daiteke.",
+    "loading": "Sistemaren reranking zerbitzuak kargatzen...",
+    "loadFailed": "Ezin izan dira sistemaren reranking zerbitzuak kargatu",
+    "empty": "Ez dago sistemaren reranking zerbitzurik konfiguratuta.",
+    "creating": "Reranking zerbitzua sortzen...",
+    "created": "Reranking zerbitzua sortu da",
+    "createFailed": "Ezin izan da reranking zerbitzua sortu",
+    "updating": "Reranking zerbitzua gordetzen...",
+    "updated": "Reranking zerbitzua eguneratu da",
+    "updateFailed": "Ezin izan da reranking zerbitzua eguneratu",
+    "serviceNotFound": "Ez da reranking zerbitzua aurkitu",
+    "deleting": "Reranking zerbitzua ezabatzen...",
+    "deleted": "Reranking zerbitzua ezabatu da",
+    "deleteFailed": "Ezin izan da reranking zerbitzua ezabatu",
+    "settingDefault": "Plataformaren lehenetsia eguneratzen...",
+    "defaultSet": "\"{{name}}\" da orain plataformaren lehenetsia",
+    "defaultCleared": "Plataformaren lehenetsia kendu da",
+    "defaultFailed": "Ezin izan da plataformaren lehenetsia eguneratu",
+    "setDefault": "Ezarri plataformaren lehenetsi gisa",
+    "clearDefault": "Kendu plataformaren lehenetsia"
+  },
+  "rerankServicesPage": {
+    "title": "Reranking zerbitzuak",
+    "subtitle": "Kudeatu bilaketaren ondoren aukerako bigarren fase gisa aplikatzen diren reranking ereduak",
+    "loading": "Reranking zerbitzuak kargatzen...",
+    "entity": "reranking zerbitzua",
+    "appIdNotFound": "Ez da aplikazioaren IDa aurkitu",
+    "exportFailed": "Ezin izan da zerbitzua esportatu",
+    "importSucceeded": "Inportazioa behar bezala amaitu da",
+    "importFailed": "Inportazioak huts egin du",
+    "import": "Inportatu",
+    "addService": "Gehitu reranking zerbitzua",
+    "addFirstService": "Gehitu lehen reranking zerbitzua",
+    "componentLabel": "Reranking zerbitzua",
+    "tryAgain": "Saiatu berriro",
+    "loadError": "Errorea: {{error}}",
+    "system": "Sistema",
+    "notAvailable": "E/E",
+    "columns": {
+      "name": "Izena",
+      "model": "Eredua",
+      "provider": "Hornitzailea",
+      "endpoint": "Endpoint",
+      "status": "Egoera",
+      "created": "Sortua",
+      "actions": "Ekintzak"
+    },
+    "actions": {
+      "exporting": "Esportatzen...",
+      "export": "Esportatu",
+      "edit": "Editatu",
+      "delete": "Ezabatu",
+      "menuForService": "{{name}}(r)en ekintzak"
+    },
+    "empty": {
+      "title": "Reranking zerbitzurik ez",
+      "subtitle": "Gehitu reranking zerbitzu bat berreskuratutako zatiak garrantziaren arabera berrordenatzeko."
+    },
+    "about": {
+      "title": "Reranking zerbitzuei buruz",
+      "message": "Rerankinga aukerako bigarren fase bat da, bilaketa trinkoaren, BM25aren edo bilaketa hibridoaren ondoren exekutatzen dena: reranker eredu batek berreskuratutako zatiak galderarekin alderatuta berriro puntuatzen ditu eta garrantzitsuenak mantentzen ditu. Erabili ostatatutako API bat, hala nola Cohere, Jina edo Voyage, edo zerbitzari propio bat, adibidez Infinity. Zerbitzurik ez badago, bilaketaren emaitzek jatorrizko ordena mantentzen dute."
+    }
   },
   "systemSandboxServicesPage": {
     "title": "Sistemako sandbox zerbitzuak",
@@ -4453,6 +4582,8 @@
       "temperatureHelp": "Ausazkotasuna kontrolatzen du: 0 = deterministikoa, 2 = oso sortzailea"
     },
     "ragConfig": {
+      "searchMethod": "Bilaketa metodoa",
+      "searchMethodHelp": "Hautatu biak errekuperazio hibridorako (dentsoa + lexikoa, RRF bidez fusionatuak).",
       "title": "Berreskurapena (RAG)",
       "subtitle": "Agente honek bere ezagutza-basean nola bilatzen duen",
       "documentsToRetrieve": "Berreskuratu beharreko dokumentuak (k)",
@@ -4824,6 +4955,12 @@
     }
   },
   "searchControls": {
+    "searchMethod": "Bilaketa metodoa",
+    "searchMethods": {
+      "dense": "Dentsoa (embedding antzekotasuna)",
+      "bm25": "BM25 (lexikoa / gako-hitzak)",
+      "hybrid": "Hibridoa (dentsoa + BM25)"
+    },
     "topKResults": "Emaitza kopurua (Top K)",
     "searchStrategy": "Bilaketa-estrategia",
     "searchTypes": {

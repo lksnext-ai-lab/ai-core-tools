@@ -6,7 +6,7 @@ These schemas define the structure of exported data with:
 - Heavy data excluded (vectors, files, conversations, crawled content)
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
@@ -54,6 +54,19 @@ class ExportEmbeddingServiceSchema(ServiceLifecycleFieldsMixin):
     endpoint: Optional[str] = None
     description: Optional[str] = None
     api_version: Optional[str] = None
+
+
+# ==================== RERANK SERVICE ====================
+
+
+class ExportRerankServiceSchema(ServiceLifecycleFieldsMixin):
+    """Rerank Service export schema"""
+
+    name: str = Field(..., min_length=1, max_length=255)
+    api_key: Optional[str] = None  # Always None (security)
+    provider: str
+    model_name: str = Field(..., min_length=1, max_length=255)
+    endpoint: Optional[str] = Field(None, max_length=255)
 
 
 # ==================== OUTPUT PARSER ====================
@@ -268,6 +281,9 @@ class ExportAppSchema(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     agent_rate_limit: Optional[int] = None
     enable_langsmith: bool = False
+    # App default rerank service, referenced by name (an old file without it keeps the app default empty).
+    default_rerank_service_name: Optional[str] = None
+    default_rerank_service_is_system: bool = False
 
 
 # ==================== COMPONENT-SPECIFIC EXPORT FILE SCHEMAS ====================
@@ -285,6 +301,13 @@ class EmbeddingServiceExportFileSchema(BaseModel):
 
     metadata: ExportMetadataSchema
     embedding_service: ExportEmbeddingServiceSchema
+
+
+class RerankServiceExportFileSchema(BaseModel):
+    """Rerank Service export file"""
+
+    metadata: ExportMetadataSchema
+    rerank_service: ExportRerankServiceSchema
 
 
 class OutputParserExportFileSchema(BaseModel):
@@ -370,6 +393,7 @@ class AppExportFileSchema(BaseModel):
     app: ExportAppSchema
     ai_services: List[ExportAIServiceSchema] = []
     embedding_services: List[ExportEmbeddingServiceSchema] = []
+    rerank_services: List[ExportRerankServiceSchema] = Field(default_factory=list, max_length=100)  # default keeps old export files valid
     output_parsers: List[ExportOutputParserSchema] = []
     mcp_configs: List[ExportMCPConfigSchema] = []
     a2a_connections: List[ExportA2AConnectionSchema] = []
@@ -378,3 +402,17 @@ class AppExportFileSchema(BaseModel):
     domains: List[ExportDomainSchema] = []
     middlewares: List[ExportMiddlewareSchema] = []
     agents: List[ExportAgentSchema] = []
+
+    @model_validator(mode="after")
+    def _reject_duplicate_rerank_service_names(self) -> "AppExportFileSchema":
+        """Reject two rerank services with the same name (case-sensitive).
+
+        In RENAME mode, two same-named entries would let a single supplied API key
+        (keyed by name) land on two different hosts.
+        """
+        seen: set[str] = set()
+        for svc in self.rerank_services:
+            if svc.name in seen:
+                raise ValueError(f"Duplicate rerank service name in export file: {svc.name!r}")
+            seen.add(svc.name)
+        return self

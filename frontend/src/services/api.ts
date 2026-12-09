@@ -22,6 +22,10 @@ import type {
   MoveAgentsResult,
   MoveSandboxServiceUsageResult,
   ServiceLifecycleFields,
+  RerankServiceDetail,
+  RerankServiceFormData,
+  RerankServiceListItem,
+  RerankServiceOptions,
   ServiceLifecycleWarning,
   ServiceUsage,
 } from '../types/services';
@@ -141,6 +145,7 @@ export interface App {
   default_sandbox_service_id?: number | null;
   chat_code_interpreter_enabled?: boolean;
   default_embedding_service_id?: number | null;
+  default_rerank_service_id?: number | null;
   agent_count: number;
   repository_count: number;
   domain_count: number;
@@ -165,6 +170,10 @@ export interface AgentRagFixedFilter {
 }
 
 export interface Agent {
+  rag_search_method?: Array<'dense' | 'bm25'>;
+  rag_rerank_enabled?: boolean;
+  rag_rerank_service_id?: number | null;
+  rag_rerank_top_n?: number | null;
   lifecycle_warnings?: ServiceLifecycleWarning[];
   agent_id: number;
   name: string;
@@ -437,8 +446,22 @@ export interface SearchResult {
   page_content: string;
   metadata: Record<string, unknown>;
   score?: number;
+  /** Present only when the rerank stage was applied. */
+  rerank_score?: number | null;
   id?: string;
 }
+
+/** Outcome of the rerank stage of one playground search (mirrors `RerankStatusSchema`). */
+export interface RerankStatus {
+  requested: boolean;
+  applied: boolean;
+  service_id?: number | null;
+  service_name?: string | null;
+  source?: string | null;
+  skipped_reason?: string | null;
+  latency_ms?: number | null;
+}
+
 
 export interface Folder {
   folder_id: number;
@@ -787,6 +810,13 @@ class ApiService {
       if (detail && typeof detail === 'object' && typeof (detail as Record<string, unknown>)['message'] === 'string') {
         return (detail as Record<string, unknown>)['message'] as string;
       }
+      // FastAPI/pydantic 422: array of {loc, msg} items.
+      if (Array.isArray(detail)) {
+        const msgs = detail
+          .map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>)['msg'] : undefined))
+          .filter((m): m is string => typeof m === 'string');
+        if (msgs.length > 0) return msgs.join('; ');
+      }
       return JSON.stringify(detail);
     }
     if (typeof data['message'] === 'string') return data['message'];
@@ -898,7 +928,7 @@ class ApiService {
     });
   }
 
-  async updateApp(appId: number, data: { name: string; langsmith_api_key?: string; agent_rate_limit?: number; max_file_size_mb?: number; agent_cors_origins?: string; enable_openai_api?: boolean; default_sandbox_service_id?: number | null; chat_code_interpreter_enabled?: boolean; default_embedding_service_id?: number | null }): Promise<App> {
+  async updateApp(appId: number, data: { name: string; langsmith_api_key?: string; agent_rate_limit?: number; max_file_size_mb?: number; agent_cors_origins?: string; enable_openai_api?: boolean; default_sandbox_service_id?: number | null; chat_code_interpreter_enabled?: boolean; default_embedding_service_id?: number | null; default_rerank_service_id?: number | null }): Promise<App> {
     return this.request(`/internal/apps/${appId}`, {
       method: 'PUT',
       body: JSON.stringify(data),
@@ -1309,6 +1339,14 @@ class ApiService {
     return this.request(`/internal/admin/system-embedding-services/${serviceId}/used-by`);
   }
 
+  async getRerankServiceUsedBy(appId: number, serviceId: number): Promise<ServiceUsage> {
+    return this.request(`/internal/apps/${appId}/rerank-services/${serviceId}/used-by`);
+  }
+
+  async getSystemRerankServiceUsedBy(serviceId: number): Promise<ServiceUsage> {
+    return this.request(`/internal/admin/system-rerank-services/${serviceId}/used-by`);
+  }
+
   async getSandboxServiceUsedBy(appId: number, serviceId: number): Promise<ServiceUsage> {
     return this.request(`/internal/apps/${appId}/sandbox-services/${serviceId}/used-by`);
   }
@@ -1530,6 +1568,98 @@ class ApiService {
     const headers = this.buildAuthHeaders('POST', true);
 
     let url = `${this.baseURL}/internal/apps/${appId}/embedding-services/import?conflict_mode=${conflictMode}`;
+    if (newName) {
+      url += `&new_name=${encodeURIComponent(newName)}`;
+    }
+
+    const response = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      await this.handleResponseError(response);
+    }
+
+    return response.json();
+  }
+
+  // ==================== Rerank services ====================
+  // Errors are ApiError: a 409 on delete carries the blocking usage in `error.detail.usage`.
+
+  async getRerankServices(appId: number): Promise<RerankServiceListItem[]> {
+    return this.request(`/internal/apps/${appId}/rerank-services/`);
+  }
+
+  async getRerankService(appId: number, serviceId: number): Promise<RerankServiceDetail> {
+    return this.request(`/internal/apps/${appId}/rerank-services/${serviceId}`);
+  }
+
+  async createRerankService(appId: number, data: RerankServiceFormData): Promise<RerankServiceDetail> {
+    return this.request(`/internal/apps/${appId}/rerank-services/0`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateRerankService(appId: number, serviceId: number, data: RerankServiceFormData): Promise<RerankServiceDetail> {
+    return this.request(`/internal/apps/${appId}/rerank-services/${serviceId}`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteRerankService(appId: number, serviceId: number): Promise<void> {
+    return this.request(`/internal/apps/${appId}/rerank-services/${serviceId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getRerankServiceOptions(appId: number): Promise<RerankServiceOptions> {
+    return this.request(`/internal/apps/${appId}/rerank-services/options`);
+  }
+
+  async testRerankServiceConnectionWithConfig(appId: number, data: RerankServiceFormData, serviceId?: number): Promise<TestConnectionResult> {
+    const qs = serviceId != null ? `?service_id=${serviceId}` : '';
+    return this.request(`/internal/apps/${appId}/rerank-services/test-connection${qs}`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async exportRerankService(appId: number, serviceId: number): Promise<Blob> {
+    const headers = this.buildAuthHeaders('POST', false);
+
+    const response = await fetch(
+      `${this.baseURL}/internal/apps/${appId}/rerank-services/${serviceId}/export`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+      }
+    );
+
+    if (!response.ok) {
+      await this.handleResponseError(response);
+    }
+
+    return response.blob();
+  }
+
+  async importRerankService(
+    appId: number,
+    file: File,
+    conflictMode: ConflictMode,
+    newName?: string
+  ): Promise<ImportResponse> {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const headers = this.buildAuthHeaders('POST', true);
+
+    let url = `${this.baseURL}/internal/apps/${appId}/rerank-services/import?conflict_mode=${conflictMode}`;
     if (newName) {
       url += `&new_name=${encodeURIComponent(newName)}`;
     }
@@ -2438,8 +2568,12 @@ class ApiService {
       lambdaMult?: number;
       minContentLength?: number;
       maxContentLength?: number;
+      searchMethod?: string;
+      rerank?: boolean;
+      rerankServiceId?: number | null;
+      rerankTopN?: number;
     },
-  ): Promise<{ results: SearchResult[] }> {
+  ): Promise<{ results: SearchResult[]; rerank?: RerankStatus | null }> {
     return this.request(`/internal/apps/${appId}/silos/${siloId}/search`, {
       method: 'POST',
       body: JSON.stringify({
@@ -2452,6 +2586,10 @@ class ApiService {
         ...(searchOptions?.lambdaMult !== undefined ? { lambda_mult: searchOptions.lambdaMult } : {}),
         ...(searchOptions?.minContentLength != null && { min_content_length: searchOptions.minContentLength }),
         ...(searchOptions?.maxContentLength != null && { max_content_length: searchOptions.maxContentLength }),
+        ...(searchOptions?.searchMethod !== undefined ? { search_method: searchOptions.searchMethod } : {}),
+        ...(searchOptions?.rerank
+          ? { rerank: true, rerank_service_id: searchOptions.rerankServiceId ?? null, rerank_top_n: searchOptions.rerankTopN }
+          : {}),
       }),
     });
   }
@@ -2469,8 +2607,13 @@ class ApiService {
       lambdaMult?: number;
       minContentLength?: number;
       maxContentLength?: number;
+      searchMethod?: string;
+      rerank?: boolean;
+      rerankServiceId?: number | null;
+      rerankTopN?: number;
     },
-  ): Promise<{ data: { results: SearchResult[] }; serverMs: number | null }> {
+    _isRetryAfterRefresh = false,
+  ): Promise<{ data: { results: SearchResult[]; rerank?: RerankStatus | null }; serverMs: number | null }> {
     const url = `${this.baseURL}/internal/apps/${appId}/silos/${siloId}/search`;
     const body = JSON.stringify({
       query,
@@ -2486,9 +2629,27 @@ class ApiService {
       ...(searchOptions?.lambdaMult !== undefined ? { lambda_mult: searchOptions.lambdaMult } : {}),
       ...(searchOptions?.minContentLength != null && { min_content_length: searchOptions.minContentLength }),
       ...(searchOptions?.maxContentLength != null && { max_content_length: searchOptions.maxContentLength }),
+      ...(searchOptions?.searchMethod !== undefined ? { search_method: searchOptions.searchMethod } : {}),
+      ...(searchOptions?.rerank
+        ? { rerank: true, rerank_service_id: searchOptions.rerankServiceId ?? null, rerank_top_n: searchOptions.rerankTopN }
+        : {}),
     });
     const headers = this.buildAuthHeaders('POST', false);
     const response = await fetch(url, { method: 'POST', body, credentials: 'include', headers });
+
+    // Mirror request()'s silent-refresh-and-retry: this method bypasses request()
+    // to read the raw x-server-time-ms header, so it must repeat the 401 handling.
+    if (response.status === 401) {
+      if (!_isRetryAfterRefresh) {
+        const renewed = await this.renewSession();
+        if (renewed) {
+          return this.searchSiloDocumentsWithTiming(appId, siloId, query, limit, filterMetadata, searchOptions, true);
+        }
+      }
+      this.expireSession();
+      throw new ApiError('Your session has expired. Please sign in again.', 401);
+    }
+
     if (!response.ok) {
       await this.handleResponseError(response);
     }
@@ -3861,6 +4022,47 @@ class ApiService {
     return this.request(`/internal/admin/system-embedding-services/test-connection${qs}`, {
       method: 'POST',
       body: JSON.stringify(data),
+    });
+  }
+
+  async getSystemRerankServices(): Promise<RerankServiceDetail[]> {
+    return this.request('/internal/admin/system-rerank-services');
+  }
+
+  async createSystemRerankService(data: RerankServiceFormData): Promise<RerankServiceListItem> {
+    return this.request('/internal/admin/system-rerank-services', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateSystemRerankService(serviceId: number, data: RerankServiceFormData): Promise<RerankServiceListItem> {
+    return this.request(`/internal/admin/system-rerank-services/${serviceId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  /** A 409 carries the blocking usage in `error.detail.usage`. */
+  async deleteSystemRerankService(serviceId: number): Promise<void> {
+    return this.request(`/internal/admin/system-rerank-services/${serviceId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async testSystemRerankServiceConnectionWithConfig(data: RerankServiceFormData, serviceId?: number): Promise<TestConnectionResult> {
+    const qs = serviceId != null ? `?service_id=${serviceId}` : '';
+    return this.request(`/internal/admin/system-rerank-services/test-connection${qs}`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  /** Marks a system rerank service as the platform default; `null` clears it. Returns the refreshed list. */
+  async setPlatformDefaultRerankService(serviceId: number | null): Promise<RerankServiceDetail[]> {
+    return this.request('/internal/admin/system-rerank-services/platform-default', {
+      method: 'PUT',
+      body: JSON.stringify({ service_id: serviceId }),
     });
   }
 

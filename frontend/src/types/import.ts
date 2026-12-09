@@ -3,6 +3,7 @@ export type ConflictMode = 'fail' | 'rename' | 'override';
 export type ComponentType =
   | 'ai_service'
   | 'embedding_service'
+  | 'rerank_service'
   | 'output_parser'
   | 'mcp_config'
   | 'a2a_connection'
@@ -21,6 +22,8 @@ export interface ComponentPreviewItem {
   warnings: string[];
   needs_api_key: boolean;
   provider: string | null;
+  /** Endpoint the API key will be sent to; only set for rerank and embedding services. */
+  endpoint?: string | null;
 }
 
 export interface DependencyInfo {
@@ -55,6 +58,7 @@ export interface AppImportPreview {
   app_name: string;
   ai_services: ComponentPreviewItem[];
   embedding_services: ComponentPreviewItem[];
+  rerank_services: ComponentPreviewItem[];
   output_parsers: ComponentPreviewItem[];
   mcp_configs: ComponentPreviewItem[];
   a2a_connections: ComponentPreviewItem[];
@@ -118,6 +122,7 @@ export interface FullAppImportResponse {
 export const COMPONENT_TYPE_LABELS: Record<string, string> = {
   ai_service: 'AI Service',
   embedding_service: 'Embedding Service',
+  rerank_service: 'Rerank Service',
   output_parser: 'Output Parser',
   mcp_config: 'MCP Config',
   a2a_connection: 'Remote agent (A2A)',
@@ -131,6 +136,7 @@ export const COMPONENT_TYPE_LABELS: Record<string, string> = {
 export const COMPONENT_TYPE_ICONS: Record<string, string> = {
   ai_service: 'Bot',
   embedding_service: 'Globe',
+  rerank_service: 'ListOrdered',
   output_parser: 'Webhook',
   mcp_config: 'Plug',
   a2a_connection: 'Network',
