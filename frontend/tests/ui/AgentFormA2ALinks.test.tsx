@@ -66,6 +66,7 @@ function setupAgentForm(linked: number[], role = 'editor', create = false) {
   apiMock.updateAgentMarketplaceProfile.mockResolvedValue({} as never);
   apiMock.updateAgent.mockResolvedValue({} as never);
   apiMock.getEmbeddingServices.mockResolvedValue([] as never);
+  apiMock.getRerankServiceOptions.mockResolvedValue({ options: [], app_default: null, platform_default: null, effective_default: null } as never);
   return renderWithProviders(
     <Routes>
       <Route path="/apps/:appId/agents/:agentId" element={<AgentFormPage />} />
