@@ -590,12 +590,15 @@ async def list_apps(
 ):
     user_id = int(auth_context.identity.id)
     app_service, collaboration_service = get_services(db)
-    apps = app_service.get_apps(user_id)
+    apps = app_service.get_apps(user_id, include_blocked=True)
     image_versions = StoredImageService.app_images(db).get_versions(app.app_id for app in apps)
     app_list = []
     for app in apps:
         role = collaboration_service.get_user_app_role(user_id, app.app_id) or "owner"
-        counts = calculate_app_entity_counts(app.app_id, db, collaboration_service)
+        counts = (
+            _get_empty_counts() if app.is_admin_blocked
+            else calculate_app_entity_counts(app.app_id, db, collaboration_service)
+        )
         owner_name = None
         owner_email = None
         if app.owner:
@@ -613,6 +616,7 @@ async def list_apps(
             agent_rate_limit=app.agent_rate_limit or DEFAULT_AGENT_RATE_LIMIT,
             max_file_size_mb=app.max_file_size_mb or DEFAULT_MAX_FILE_SIZE_MB,
             agent_cors_origins=app.agent_cors_origins,
+            is_admin_blocked=bool(app.is_admin_blocked),
             image_updated_at=image_versions.get(app.app_id),
             **counts
         )

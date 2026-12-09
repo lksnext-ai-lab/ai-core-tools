@@ -9,6 +9,7 @@ import {
   LockKeyhole,
   RefreshCcw,
   Shield,
+  ArrowRightLeft,
   Trash2,
   UserCheck,
   UnlockKeyhole,
@@ -23,6 +24,7 @@ import { Title } from '../../components/ui/Title';
 import { MetricsDashboard } from '../../components/metrics/MetricsDashboard';
 import DeleteUserDialog from '../../components/admin/DeleteUserDialog';
 import OneTimeLinkModal from '../../components/ui/OneTimeLinkModal';
+import UserPicker from '../../components/ui/UserPicker';
 import { useConfirm } from '../../contexts/ConfirmContext';
 import { useDeploymentMode } from '../../contexts/DeploymentModeContext';
 import { useUser } from '../../contexts/UserContext';
@@ -257,6 +259,8 @@ interface AppAdminActionsProps {
   readonly disabled: boolean;
   readonly onToggleBlock: (appId: number, appName: string | null, blocked: boolean) => void;
   readonly onDelete: (appId: number, appName: string | null) => void;
+  readonly canTransfer?: boolean;
+  readonly onTransfer?: (appId: number, appName: string | null) => void;
 }
 
 function AppAdminActions({
@@ -268,11 +272,24 @@ function AppAdminActions({
   disabled,
   onToggleBlock,
   onDelete,
+  canTransfer = false,
+  onTransfer,
 }: AppAdminActionsProps) {
   const { t } = useTranslation('common');
-  if (!canBlock && !canDelete) return null;
+  if (!canBlock && !canDelete && !canTransfer) return null;
   return (
     <div className="relative z-20 mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3 dark:border-line-dark">
+      {canTransfer && onTransfer && (
+        <ButtonApp
+          type="button"
+          onClick={() => onTransfer(appId, appName)}
+          label={t('adminAppManagement.transferApp')}
+          variant="secondary"
+          size="small"
+          icon={<ArrowRightLeft className="h-4 w-4" aria-hidden="true" />}
+          disabled={disabled}
+        />
+      )}
       {canBlock && (
         <ButtonApp
           type="button"
@@ -307,12 +324,14 @@ function OwnedAppsSection({
   onOpenMetrics,
   onToggleBlock,
   onDelete,
+  onTransfer,
 }: {
   readonly apps: UserDetail['owned_apps'];
   readonly pendingAction: string | null;
   readonly onOpenMetrics: (appId: number, appName: string | null) => void;
   readonly onToggleBlock: AppAdminActionsProps['onToggleBlock'];
   readonly onDelete: AppAdminActionsProps['onDelete'];
+  readonly onTransfer: NonNullable<AppAdminActionsProps['onTransfer']>;
 }) {
   const { t } = useTranslation('common');
   return (
@@ -363,9 +382,11 @@ function OwnedAppsSection({
                 isBlocked={app.is_admin_blocked}
                 canBlock={app.permissions.can_block}
                 canDelete={app.permissions.can_delete_app}
+                canTransfer={app.permissions.can_transfer}
                 disabled={pendingAction !== null}
                 onToggleBlock={onToggleBlock}
                 onDelete={onDelete}
+                onTransfer={onTransfer}
               />
             </li>
           ))}
@@ -952,6 +973,8 @@ function UserDetailPage() {
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [resetLinkState, setResetLinkState] = useState<ResetLinkState | null>(null);
   const [deleteDialogUser, setDeleteDialogUser] = useState<User | null>(null);
+  const [transferApp, setTransferApp] = useState<{ readonly id: number; readonly name: string | null } | null>(null);
+  const [transferRecipient, setTransferRecipient] = useState<User | null>(null);
   const [adminApps, setAdminApps] = useState<AdminAppOption[]>([]);
   const [adminAppsError, setAdminAppsError] = useState<string | null>(null);
   const [selectedAppId, setSelectedAppId] = useState('');
@@ -1171,6 +1194,33 @@ function UserDetailPage() {
     );
   }
 
+  function handleOpenTransferApp(appId: number, appName: string | null): void {
+    setTransferRecipient(null);
+    setTransferApp({ id: appId, name: appName });
+  }
+
+  async function handleConfirmTransferApp(): Promise<void> {
+    if (!identity || !transferApp || !transferRecipient) return;
+    const { id: appId, name: appName } = transferApp;
+    const newOwner = transferRecipient;
+    const targetApp = appLabel(appName, appId);
+    setTransferApp(null);
+    setTransferRecipient(null);
+    await runMutation(
+      identity.user_id,
+      t('adminAppManagement.transferring'),
+      () => adminService.transferAppOwner(appId, newOwner.user_id),
+      t('adminAppManagement.transferSuccess'),
+      {
+        title: t('adminAppManagement.transferConfirmTitle'),
+        message: t('adminAppManagement.transferConfirmMessage', { app: targetApp, user: newOwner.email }),
+        variant: 'warning',
+        confirmLabel: t('adminAppManagement.transferApp'),
+        requiredText: targetApp,
+      },
+    );
+  }
+
   async function handleDeleteApp(appId: number, appName: string | null): Promise<void> {
     if (!identity) return;
     const targetApp = appLabel(appName, appId);
@@ -1184,6 +1234,7 @@ function UserDetailPage() {
         message: t('adminAppManagement.deleteConfirmMessage', { app: targetApp }),
         variant: 'danger',
         confirmLabel: t('adminAppManagement.delete'),
+        requiredText: targetApp,
       },
     );
   }
@@ -1371,7 +1422,46 @@ function UserDetailPage() {
         onOpenMetrics={openAppMetrics}
         onToggleBlock={(appId, appName, blocked) => { void handleToggleAppBlock(appId, appName, blocked); }}
         onDelete={(appId, appName) => { void handleDeleteApp(appId, appName); }}
+        onTransfer={handleOpenTransferApp}
       />
+
+      <Modal
+        isOpen={transferApp !== null}
+        onClose={() => { setTransferApp(null); setTransferRecipient(null); }}
+        title={t('adminAppManagement.transferModalTitle')}
+        size="medium"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
+            {t('adminAppManagement.transferModalDescription', { app: appLabel(transferApp?.name ?? null, transferApp?.id ?? 0) })}
+          </p>
+          <UserPicker
+            inputId="app-transfer-user-picker"
+            label={t('adminAppManagement.transferRecipientLabel')}
+            value={transferRecipient}
+            onSelect={setTransferRecipient}
+            onClear={() => setTransferRecipient(null)}
+            excludeUserId={identity.user_id}
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => { setTransferApp(null); setTransferRecipient(null); }}
+              className="px-4 py-2 text-sm rounded-md border border-line dark:border-line-dark text-fg dark:text-fg-dark"
+            >
+              {t('cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={() => { void handleConfirmTransferApp(); }}
+              disabled={!transferRecipient}
+              className="px-4 py-2 text-sm rounded-md bg-accent text-ink-on disabled:opacity-50"
+            >
+              {t('adminAppManagement.transferApp')}
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       <AppMembershipsSection
         identity={identity}

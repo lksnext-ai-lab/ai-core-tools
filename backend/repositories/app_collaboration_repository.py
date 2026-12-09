@@ -14,20 +14,28 @@ class AppCollaborationRepository:
     def __init__(self, db: Session):
         self.db = db
     
-    def get_user_accessible_apps(self, user_id: int) -> List[App]:
-        """Return all apps a user can access: owned + accepted collaborations."""
-        owned_apps = self.db.query(App).options(joinedload(App.owner)).filter(
-            App.owner_id == user_id,
-            App.is_admin_blocked.is_(False),
-        ).all()
+    def get_user_accessible_apps(self, user_id: int, include_blocked: bool = False) -> List[App]:
+        """Return all apps a user can access: owned + accepted collaborations.
 
-        collaborations = self.db.query(AppCollaborator).options(
+        Admin-blocked apps are excluded unless ``include_blocked`` is True (used by
+        the "My apps" listing, which shows them disabled).
+        """
+        owned_query = self.db.query(App).options(joinedload(App.owner)).filter(
+            App.owner_id == user_id,
+        )
+        if not include_blocked:
+            owned_query = owned_query.filter(App.is_admin_blocked.is_(False))
+        owned_apps = owned_query.all()
+
+        collab_query = self.db.query(AppCollaborator).options(
             joinedload(AppCollaborator.app).joinedload(App.owner)
         ).filter(
             AppCollaborator.user_id == user_id,
             AppCollaborator.status == CollaborationStatus.ACCEPTED,
-            AppCollaborator.app.has(App.is_admin_blocked.is_(False)),
-        ).all()
+        )
+        if not include_blocked:
+            collab_query = collab_query.filter(AppCollaborator.app.has(App.is_admin_blocked.is_(False)))
+        collaborations = collab_query.all()
         
         collaborated_apps = [collab.app for collab in collaborations if collab.app]
 
