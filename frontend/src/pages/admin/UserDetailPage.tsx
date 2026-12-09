@@ -66,6 +66,13 @@ export interface SectionCardProps {
   readonly children: ReactNode;
 }
 
+function resultMessage(data: unknown): string | undefined {
+  if (typeof data === 'object' && data !== null && 'message' in data && typeof data.message === 'string') {
+    return data.message;
+  }
+  return undefined;
+}
+
 function formatDate(value: string | null | undefined): string {
   if (!value) return 'Unavailable';
   const date = new Date(value);
@@ -1076,7 +1083,7 @@ function UserDetailPage() {
   async function runMutation(
     targetUserId: number,
     action: string,
-    operation: () => Promise<{ message: string }>,
+    operation: () => Promise<unknown>,
     successFallback: string,
     confirmOptions?: Parameters<typeof confirm>[0],
   ): Promise<void> {
@@ -1091,7 +1098,7 @@ function UserDetailPage() {
       if (routeUserIdRef.current !== targetUserId) return;
       const result = await mutate(operation, {
         loading: `${action}…`,
-        success: (data) => data.message || successFallback,
+        success: (data) => resultMessage(data) || successFallback,
         error: (error) => {
           const message = errorMessage(error, `${action} failed.`);
           if (routeUserIdRef.current === targetUserId) setActionError(message);
@@ -1102,7 +1109,7 @@ function UserDetailPage() {
 
       if (routeUserIdRef.current !== targetUserId) return;
       const refreshed = await refreshDetail(targetUserId);
-      if (refreshed && routeUserIdRef.current === targetUserId) setActionSuccess(result.message || successFallback);
+      if (refreshed && routeUserIdRef.current === targetUserId) setActionSuccess(resultMessage(result) || successFallback);
     } finally {
       actionLockRef.current = false;
       setPendingAction(null);

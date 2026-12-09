@@ -608,7 +608,7 @@ function AppSettingsPage() {
 
           {hasMinRole(AppRole.OWNER) && appId && (
             <div className="mt-8">
-              <AppOwnershipOfferSection appId={appId} appName={formData.name} />
+              <AppOwnershipOfferSection appId={Number.parseInt(appId)} appName={formData.name} />
             </div>
           )}
 
