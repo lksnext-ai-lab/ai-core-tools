@@ -349,6 +349,7 @@ class AgentDetailSchema(BaseModel):
     temperature: float = DEFAULT_AGENT_TEMPERATURE
     tool_ids: List[int] = []
     mcp_config_ids: List[int] = []
+    a2a_connection_ids: List[int] = []
     skill_ids: List[int] = []
     middleware_ids: List[int] = []
     created_at: Optional[datetime] = None
@@ -429,6 +430,8 @@ class CreateUpdateAgentSchema(RagConfigFieldsMixin, ExposedChatFiltersMixin, A2A
     temperature: Optional[float] = DEFAULT_AGENT_TEMPERATURE
     tool_ids: Optional[List[int]] = []
     mcp_config_ids: Optional[List[int]] = []
+    # None = leave the agent's A2A connection links untouched; a list replaces them.
+    a2a_connection_ids: Optional[List[int]] = Field(default=None, max_length=100)
     skill_ids: Optional[List[int]] = []
     # None = leave the agent's middlewares untouched; a list replaces them (order = chain order).
     middleware_ids: Optional[List[int]] = None
@@ -547,6 +550,7 @@ class CreateAgentRequestSchema(RagConfigFieldsMixin):
     temperature: Optional[float] = DEFAULT_AGENT_TEMPERATURE
     tool_ids: Optional[List[int]] = []
     mcp_config_ids: Optional[List[int]] = []
+    a2a_connection_ids: Optional[List[int]] = Field(default=None, max_length=100)
     skill_ids: Optional[List[int]] = []
 
 
@@ -567,6 +571,7 @@ class CreateOCRAgentRequestSchema(BaseModel):
     temperature: Optional[float] = DEFAULT_AGENT_TEMPERATURE
     tool_ids: Optional[List[int]] = []
     mcp_config_ids: Optional[List[int]] = []
+    a2a_connection_ids: Optional[List[int]] = Field(default=None, max_length=100)
     skill_ids: Optional[List[int]] = []
 
 
@@ -587,6 +592,7 @@ class UpdateAgentRequestSchema(RagConfigFieldsMixin):
     temperature: Optional[float] = None
     tool_ids: Optional[List[int]] = None
     mcp_config_ids: Optional[List[int]] = None
+    a2a_connection_ids: Optional[List[int]] = Field(default=None, max_length=100)
     skill_ids: Optional[List[int]] = None
 
 
@@ -607,6 +613,7 @@ class UpdateOCRAgentRequestSchema(BaseModel):
     temperature: Optional[float] = None
     tool_ids: Optional[List[int]] = None
     mcp_config_ids: Optional[List[int]] = None
+    a2a_connection_ids: Optional[List[int]] = Field(default=None, max_length=100)
     skill_ids: Optional[List[int]] = None
 
 

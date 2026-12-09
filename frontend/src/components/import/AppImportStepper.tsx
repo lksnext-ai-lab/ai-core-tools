@@ -140,6 +140,10 @@ function AppImportStepper({
             type: 'mcp_config',
             name: c.component_name,
           })),
+          ...result.a2a_connections.map((c) => ({
+            type: 'a2a_connection',
+            name: c.component_name,
+          })),
           ...result.silos.map((c) => ({
             type: 'silo',
             name: c.component_name,

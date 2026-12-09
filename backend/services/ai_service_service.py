@@ -274,8 +274,10 @@ class AIServiceService:
             
             service = MockAIService(config)
             
-            # Guard: placeholder, missing, or masked API key
-            if (
+            # Custom is Ollama (ChatOllama), which may run without auth; every
+            # other provider needs a real key to reach its endpoint.
+            requires_api_key = service.provider != ProviderEnum.Custom.value
+            if requires_api_key and (
                 not service.api_key
                 or service.api_key == PLACEHOLDER_API_KEY
                 or is_masked_key(service.api_key)

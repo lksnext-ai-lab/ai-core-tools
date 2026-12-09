@@ -3,10 +3,10 @@ Rate limiting service for per-agent execution limits scoped to an app.
 Uses in-memory fixed-window counters with thread-safe access.
 """
 import os
-import time
 import threading
-from typing import Any, Dict, List, Optional
+import time
 from dataclasses import dataclass
+from typing import Any
 
 from utils.logger import get_logger
 
@@ -71,10 +71,10 @@ class RateLimitService:
         key_namespace_overflow_multiplier: int = DEFAULT_KEY_NAMESPACE_OVERFLOW_MULTIPLIER,
     ):
         # (app_id, agent_id) -> {window_start_epoch_minute, count}
-        self._counters: Dict[tuple[int, int], Dict[str, int]] = {}
+        self._counters: dict[tuple[int, int], dict[str, int]] = {}
         self._lock = threading.RLock()
         self._cleanup_threshold = 100  # Clean up when we have this many counters
-        self._cleanup_last_run_minute: Optional[int] = None
+        self._cleanup_last_run_minute: int | None = None
 
         # Separate namespace for arbitrary string keys (e.g. per-IP discovery limits),
         # with its OWN lock so this traffic can never contend with, block, or in any
@@ -100,8 +100,10 @@ class RateLimitService:
         self._key_namespace_max_tracked_keys = key_namespace_max_tracked_keys
         self._key_namespace_overflow_multiplier = max(1, key_namespace_overflow_multiplier)
         self._key_window_start = int(time.monotonic() // 60)
-        self._key_counts: Dict[str, int] = {}
-        self._key_overflow_logged_window: Optional[int] = None
+        self._key_counts: dict[str, int] = {}
+        # Per-namespace (key prefix before ":") bookkeeping: tracked-key counts and overflow-warning flags.
+        self._key_ns_tracked: dict[str, int] = {}
+        self._key_overflow_logged_ns: set[str] = set()
         self._key_overflow_denied_count = 0
 
     def check_and_consume_for_agent(
@@ -221,19 +223,22 @@ class RateLimitService:
                     )
                 self._key_window_start = current_minute
                 self._key_counts = {}
-                self._key_overflow_logged_window = None
+                self._key_ns_tracked = {}
+                self._key_overflow_logged_ns = set()
                 self._key_overflow_denied_count = 0
 
+            # Namespace = prefix before ":". Keys without a prefix all share the default (empty) namespace, with
+            # one common tracked-key cap and overflow bucket.
+            namespace = key.partition(":")[0] if ":" in key else ""
             effective_key = key
             is_overflow = False
-            if key not in self._key_counts and len(self._key_counts) >= self._key_namespace_max_tracked_keys:
-                # Either this key is new since the cap was reached, or it was
-                # already folded into the overflow bucket earlier in this window
-                # (its own slot was never created, so it lands here again).
-                effective_key = _OVERFLOW_KEY
+            if key not in self._key_counts and self._key_ns_tracked.get(namespace, 0) >= self._key_namespace_max_tracked_keys:
+                # The cap is per namespace: a flood of keys in one namespace (e.g. anonymous IPs) folds into
+                # that namespace's own overflow bucket and never exhausts another namespace's budgets.
+                effective_key = _OVERFLOW_KEY if not namespace else f"{_OVERFLOW_KEY}\x00{namespace}"
                 is_overflow = True
-                if self._key_overflow_logged_window != current_minute:
-                    self._key_overflow_logged_window = current_minute
+                if namespace not in self._key_overflow_logged_ns:
+                    self._key_overflow_logged_ns.add(namespace)
                     logger.warning(
                         f"Rate limit key-namespace tracked-key cap "
                         f"({self._key_namespace_max_tracked_keys}) reached; "
@@ -257,6 +262,8 @@ class RateLimitService:
                 )
 
             count += 1
+            if effective_key not in self._key_counts and not is_overflow:
+                self._key_ns_tracked[namespace] = self._key_ns_tracked.get(namespace, 0) + 1
             self._key_counts[effective_key] = count
 
             return RateLimitState(
@@ -264,6 +271,17 @@ class RateLimitService:
                 reset_epoch=reset_epoch,
                 limit=effective_limit
             )
+
+    def reset_for_tests(self) -> None:
+        """Drop every counter (per-agent and keyed). Test isolation only."""
+        with self._lock:
+            self._counters = {}
+            self._cleanup_last_run_minute = None
+        with self._key_lock:
+            self._key_counts = {}
+            self._key_ns_tracked = {}
+            self._key_overflow_logged_ns = set()
+            self._key_overflow_denied_count = 0
 
     def _cleanup_if_needed(self):
         """Clean up stale app-agent counters at most once per minute."""
@@ -289,7 +307,7 @@ class RateLimitService:
 
     def get_app_agent_usage_stats(
         self, app_id: int, max_per_minute: int
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Return current-window usage for agents with activity in an app."""
         if max_per_minute <= 0:
             return []

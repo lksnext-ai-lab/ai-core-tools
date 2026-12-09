@@ -10,6 +10,8 @@ Mattin speaks protocol **v1.0**, with optional **v0.3 compatibility** for older 
 
 A global kill switch, `A2A_ENABLED` (default `true`), disables every A2A route (cards, catalog, root card, JSON-RPC) with a uniform 404 when set to `false`. The background retention/maintenance worker keeps running even when the switch is off, so existing data is still cleaned up.
 
+This page covers the **server** side (external agents calling Mattin). For the opposite direction, Mattin agents calling remote A2A agents as tools, see [A2A Client](a2a-client.md).
+
 Server-side implementation lives in `backend/services/a2a_server/` and `backend/routers/a2a_server/`. By convention **no module under `backend/` is ever named `a2a`**, because `backend/` is on `sys.path` and would shadow the `a2a-sdk` package.
 
 ## URLs
@@ -78,6 +80,7 @@ Their v0.3-compat equivalents (`message/send`, `message/stream`, `tasks/get`, `t
 - A message naming a `taskId` that is already terminal, belongs to another owner, or whose `contextId` doesn't match the task's own is rejected before anything executes.
 - Two concurrent turns on the same `contextId` both execute and both append to memory in completion order — same as two concurrent public-API calls on one conversation.
 - `return_immediately=true` returns the task in a non-terminal state right away; the turn keeps running in the background and a later `GetTask` shows the terminal result.
+- **Hop limit**: an incoming message whose `mattin.ai/hop` metadata exceeds `A2A_CLIENT_MAX_HOPS` (or is malformed) fails the task without running the agent (log `outcome=hop_limit`). It is enforced even with `A2A_CLIENT_ENABLED=false`. It is loop protection between cooperating Mattin instances, not a security boundary (see [A2A Client](a2a-client.md#accepted-risks)).
 - `GetTask` honors `historyLength`.
 - **Cancellation** works whether `CancelTask` lands on the same worker that is executing the task or a different one. A keepalive status update (`A2A_KEEPALIVE_SECONDS`, default 1.0 s) plus coalesced token flushing (`A2A_STREAM_COALESCE_MS`, default 250 ms) bound how long a remote cancel takes to land — typically **around one second**. Cancelling an already-terminal task returns a not-cancelable error instead of re-running cleanup.
 
@@ -298,6 +301,7 @@ These are documented, deliberate trade-offs — not bugs to silently work around
 ## See Also
 
 - [Public API](../api/public-api.md) — The API-key auth and rate-limiting model A2A reuses
+- [A2A Client](a2a-client.md) — The outbound direction: Mattin agents consuming remote A2A agents
 - [MCP Integration](mcp-integration.md) — The other external-tool-facing protocol Mattin supports
 - [Agent System](agent-system.md) — Agent execution engine that both surfaces drive
 - [Agent Metrics](../guides/agent-metrics.md) — Where the `A2A` channel shows up in dashboards

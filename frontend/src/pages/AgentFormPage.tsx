@@ -26,6 +26,8 @@ import type { AgentMCPUsage } from '../core/types';
 import type { MarketplaceVisibility, MarketplaceProfileUpdate } from '../types/marketplace';
 import { MARKETPLACE_CATEGORIES } from '../types/marketplace';
 import { AgentMetricsTab } from '../components/metrics/AgentMetricsTab';
+import { AgentA2AConnectionsCard } from '../components/a2a/AgentA2AConnectionsCard';
+import { a2aLinkErrorKey, a2aLinkPayload } from '../utils/a2aConnections';
 import { AgentA2ASettings } from '../components/forms/AgentA2ASettings';
 import type { A2ACardVisibility, AgentA2AFieldErrors, AgentA2AValue } from '../components/forms/AgentA2ASettings';
 import { useAppRole } from '../hooks/useAppRole';
@@ -60,6 +62,7 @@ interface Agent {
   temperature: number;
   tool_ids?: number[];
   mcp_config_ids?: number[];
+  a2a_connection_ids?: number[];
   skill_ids?: number[];
   exposed_chat_filters?: string[];
   created_at: string;
@@ -124,6 +127,7 @@ interface AgentFormData {
   temperature: number;
   tool_ids: number[];
   mcp_config_ids: number[];
+  a2a_connection_ids: number[];
   skill_ids: number[];
   exposed_chat_filters: string[];
   middleware_ids: number[];
@@ -272,6 +276,8 @@ function AgentFormPage() {
   const { hasMinRole } = useAppRole(appId);
   const canEditA2A = hasMinRole(AppRole.EDITOR);
   const [agent, setAgent] = useState<Agent | null>(null);
+  /** Linked A2A connection ids the backend knows; the baseline for "did the user change the selection". */
+  const [a2aBaselineIds, setA2aBaselineIds] = useState<number[]>([]);
   const [a2aCardUrl, setA2aCardUrl] = useState<string | null>(null);
   const [a2aRpcUrl, setA2aRpcUrl] = useState<string | null>(null);
   const [a2aFieldErrors, setA2aFieldErrors] = useState<AgentA2AFieldErrors>({});
@@ -345,6 +351,7 @@ function AgentFormPage() {
     temperature: DEFAULT_AGENT_TEMPERATURE,
     tool_ids: [],
     mcp_config_ids: [],
+    a2a_connection_ids: [],
     skill_ids: [],
     exposed_chat_filters: [],
     middleware_ids: [],
@@ -475,6 +482,7 @@ function AgentFormPage() {
       const response = await apiService.getAgent(Number.parseInt(appId), Number.parseInt(agentId));
       setAgent(response);
       setSavedRerankServiceId(response.rag_rerank_service_id ?? null);
+      setA2aBaselineIds(response.a2a_connection_ids || []);
 
       // Initialize form data
       setFormData({
@@ -495,6 +503,7 @@ function AgentFormPage() {
         temperature: response.temperature ?? DEFAULT_AGENT_TEMPERATURE,
         tool_ids: response.tool_ids || [],
         mcp_config_ids: response.mcp_config_ids || [],
+        a2a_connection_ids: response.a2a_connection_ids || [],
         skill_ids: response.skill_ids || [],
         exposed_chat_filters: response.exposed_chat_filters || [],
         middleware_ids: response.middleware_ids || [],
@@ -590,6 +599,22 @@ function AgentFormPage() {
       tool_ids: prev.tool_ids.includes(toolId)
         ? prev.tool_ids.filter(id => id !== toolId)
         : [...prev.tool_ids, toolId]
+    }));
+  };
+
+  /** Once the connection list is known, ids that no longer exist are dropped from the form and the baseline. */
+  const handleA2AConnectionsLoaded = useCallback((knownIds: readonly number[]) => {
+    const keep = (ids: number[]) => (ids.every((id) => knownIds.includes(id)) ? ids : ids.filter((id) => knownIds.includes(id)));
+    setA2aBaselineIds(keep);
+    setFormData((prev) => ({ ...prev, a2a_connection_ids: keep(prev.a2a_connection_ids) }));
+  }, []);
+
+  const handleA2AConnectionToggle = (connectionId: number) => {
+    setFormData(prev => ({
+      ...prev,
+      a2a_connection_ids: prev.a2a_connection_ids.includes(connectionId)
+        ? prev.a2a_connection_ids.filter(id => id !== connectionId)
+        : [...prev.a2a_connection_ids, connectionId]
     }));
   };
 
@@ -782,6 +807,8 @@ function AgentFormPage() {
       temperature: formData.temperature,
       tool_ids: formData.tool_ids,
       mcp_config_ids: formData.mcp_config_ids,
+      // Omitted = unchanged on the backend: only send the links when the user edited the selection.
+      ...a2aLinkPayload(a2aBaselineIds, formData.a2a_connection_ids),
       skill_ids: formData.skill_ids,
       exposed_chat_filters: formData.exposed_chat_filters,
       middleware_ids: formData.middleware_ids,
@@ -831,7 +858,10 @@ function AgentFormPage() {
     const result = await mutate(() => submitPromise, {
       loading: isNew ? t('agentFormPage.saving.creating') : t('agentFormPage.saving.updating'),
       success: isNew ? t('agentFormPage.saving.created') : t('agentFormPage.saving.updated'),
-      error: (err) => errorMessage(err, t('agentFormPage.saving.failed')),
+      error: (err) => {
+        const key = a2aLinkErrorKey(err);
+        return key ? t(key) : errorMessage(err, t('agentFormPage.saving.failed'));
+      },
     });
     setSaving(false);
 
@@ -849,7 +879,8 @@ function AgentFormPage() {
         setA2aFieldErrors(a2aErrors);
       }
       // Keep the existing top-level banner in addition to the per-field messages.
-      setError(errorMessage(err, t('agentFormPage.saving.failed')));
+      const linkErrorKey = a2aLinkErrorKey(err);
+      setError(linkErrorKey ? t(linkErrorKey) : errorMessage(err, t('agentFormPage.saving.failed')));
     }
   };
 
@@ -1660,6 +1691,18 @@ function AgentFormPage() {
                     </div>
                   )}
                 </CardApp>
+              )}
+
+              {/* Remote agents (A2A) Card - Only for regular agents */}
+              {formData.type !== 'ocr_agent' && (
+                <AgentA2AConnectionsCard
+                  appId={Number.parseInt(appId ?? '0')}
+                  selectedIds={formData.a2a_connection_ids}
+                  onToggle={handleA2AConnectionToggle}
+                  onLoaded={handleA2AConnectionsLoaded}
+                  canEdit={canEditA2A}
+                  onManage={() => navigate(`/apps/${appId}/settings/a2a-connections`)}
+                />
               )}
 
               {/* Middlewares Card - Only for regular agents */}

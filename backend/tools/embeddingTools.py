@@ -5,6 +5,7 @@ from langchain_azure_ai.embeddings import AzureAIEmbeddingsModel
 from huggingface_hub import InferenceClient
 from langchain_core.embeddings import Embeddings
 from models.embedding_service import EmbeddingProvider
+from tools.ai.ollama_auth import build_ollama_auth_headers
 from utils.config import Config
 from utils.logger import get_logger
 import json
@@ -78,16 +79,17 @@ def _build_huggingface_embeddings(embedding_service, model_id):
 
 
 def _build_ollama_embeddings(embedding_service, model_id):
+    client_kwargs = {
+        "verify": False,
+        "timeout": get_embedding_request_timeout(),
+    }
+    headers = build_ollama_auth_headers(embedding_service.api_key, embedding_service.endpoint)
+    if headers:
+        client_kwargs["headers"] = headers
     return OllamaEmbeddings(
         model=model_id,
         base_url=embedding_service.endpoint,
-        client_kwargs={
-            "verify": False,
-            "timeout": get_embedding_request_timeout(),
-            "headers": {
-                "Authorization": f"Bearer {embedding_service.api_key}"
-            }
-        }
+        client_kwargs=client_kwargs,
     )
 
 

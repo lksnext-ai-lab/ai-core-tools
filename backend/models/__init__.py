@@ -42,6 +42,7 @@ from .app_image import AppImage
 from .refresh_token import RefreshToken
 from .scheduled_task import ScheduledTask, ScheduledTaskRun
 from .a2a_context_link import A2AContextLink
+from .a2a_connection import A2AConnection, AgentA2AConnection, A2AConnectionContext
 from .internal_chat import ConversationTurn, ChatUserDefault, ChatConversationState
 from .output_delivery import OutputArtifact, OutputDestination, ScheduledTaskOutputBinding, OutputDelivery, OutputDeliveryAttempt
 

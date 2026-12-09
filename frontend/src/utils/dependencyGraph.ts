@@ -129,6 +129,7 @@ function formatLabel(type: string): string {
     rerank_service: 'Rerank Service',
     output_parser: 'Output Parser',
     mcp_config: 'MCP Config',
+    a2a_connection: 'Remote agent (A2A)',
     silo: 'Silo',
     repository: 'Repository',
     domain: 'Domain',

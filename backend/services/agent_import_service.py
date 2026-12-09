@@ -10,6 +10,7 @@ from models.output_parser import OutputParser
 from models.mcp_config import MCPConfig
 from schemas.export_schemas import (
     AgentExportFileSchema,
+    ExportAgentA2ARefSchema,
     ExportAgentSchema,
     MCPConfigExportFileSchema,
 )
@@ -27,6 +28,10 @@ from services.ai_service_import_service import AIServiceImportService
 from services.silo_import_service import SiloImportService
 from services.output_parser_import_service import OutputParserImportService
 from services.mcp_config_import_service import MCPConfigImportService
+from repositories.a2a_connection_repository import A2AConnectionRepository
+from services.a2a_client.factory import build_offline_a2a_connection_service
+from services.a2a_client.import_service import A2AConnectionImportService
+from utils.error_handlers import AppError
 from services.middleware_import_service import MiddlewareImportService
 from repositories.agent_repository import AgentRepository
 from repositories.ai_service_repository import AIServiceRepository
@@ -120,6 +125,7 @@ class AgentImportService:
         self.silo_import = SiloImportService(session)
         self.parser_import = OutputParserImportService(session)
         self.mcp_import = MCPConfigImportService(session)
+        self.a2a_import = A2AConnectionImportService(session)
         self.middleware_import = MiddlewareImportService(session)
 
     def get_by_name_and_app(
@@ -379,6 +385,19 @@ class AgentImportService:
                 bundled=True,
             ))
 
+        # Preview A2A connections
+        a2a_previews = []
+        for a2a in export_data.a2a_connections:
+            a2a_previews.append(self.a2a_import.preview_item(a2a, app_id))
+            dependencies.append(DependencyInfo(
+                source_type="agent",
+                source_name=export_data.agent.name,
+                depends_on_type="a2a_connection",
+                depends_on_name=a2a.name,
+                mandatory=False,
+                bundled=True,
+            ))
+
         # Preview agent tools
         tool_previews = []
         for tool in export_data.agent_tools:
@@ -408,6 +427,7 @@ class AgentImportService:
             silo_output_parser=silo_parser_preview,
             output_parser=parser_preview,
             mcp_configs=mcp_previews,
+            a2a_connections=a2a_previews,
             agent_tools=tool_previews,
             dependencies=dependencies,
             global_warnings=global_warnings,
@@ -460,6 +480,8 @@ class AgentImportService:
         import_bundled_mcp_configs: bool = True,
         import_bundled_agent_tools: bool = True,
         middleware_id_map: Optional[Dict[str, int]] = None,
+        import_bundled_a2a_connections: bool = True,
+        a2a_connection_id_map: Optional[Dict[str, int]] = None,
     ) -> ImportSummarySchema:
         """Import Agent configuration.
 
@@ -757,6 +779,19 @@ class AgentImportService:
                 logger.warning(f"Failed to import MCP config: {e}")
                 warnings.append(f"Failed to import MCP config: {e}")
 
+        # Step 4b: Import bundled A2A connections (an existing same-name one is linked, never overwritten)
+        imported_a2a_ids: Dict[str, int] = dict(a2a_connection_id_map or {})
+        _a2a_list = export_data.a2a_connections if import_bundled_a2a_connections else []
+        for a2a_item in _a2a_list:
+            try:
+                a2a_id, a2a_warnings = self.a2a_import.import_or_link(a2a_item, app_id)
+                imported_a2a_ids[a2a_item.name] = a2a_id
+                warnings.extend(a2a_warnings)
+            except Exception as e:
+                logger.warning("Failed to import A2A connection: %s", type(e).__name__)
+                reason = e.message if isinstance(e, AppError) else "unexpected error"
+                warnings.append(f"Failed to import A2A connection '{a2a_item.name}': {reason}")
+
         # Step 5: Import bundled agent tools
         imported_tool_ids = {}
         tool_renames: Dict[str, str] = {}
@@ -780,6 +815,7 @@ class AgentImportService:
                     app_id,
                     ConflictMode.RENAME,
                     selected_ai_service_id=service_id,
+                    a2a_connection_id_map=imported_a2a_ids,
                 )
                 imported_tool = (
                     self.session.query(Agent)
@@ -876,6 +912,16 @@ class AgentImportService:
                     export_data.agent.agent_mcp_refs,
                     imported_mcp_ids,
                     app_id,
+                )
+
+                # Update A2A connection links (same-name connections of the target App only)
+                self._update_agent_a2a_connections(
+                    existing_agent.agent_id,
+                    export_data.agent.agent_a2a_refs,
+                    imported_a2a_ids,
+                    app_id,
+                    warnings,
+                    replace=True,
                 )
 
                 if export_data.agent.middleware_names:
@@ -996,6 +1042,15 @@ class AgentImportService:
             app_id,
         )
 
+        # Step 9b: A2A connection links
+        self._update_agent_a2a_connections(
+            new_agent.agent_id,
+            export_data.agent.agent_a2a_refs,
+            imported_a2a_ids,
+            app_id,
+            warnings,
+        )
+
         # Step 10: Middlewares
         if middleware_ids:
             self._attach_middlewares(new_agent, middleware_ids, warnings)
@@ -1106,6 +1161,43 @@ class AgentImportService:
                 AgentRepository.create_agent_tool_association(
                     self.session, agent_id, tool_id
                 )
+
+    def _update_agent_a2a_connections(
+        self,
+        agent_id: int,
+        a2a_refs: List[ExportAgentA2ARefSchema],
+        imported_a2a_ids: Dict[str, int],
+        app_id: int,
+        warnings: List[str],
+        replace: bool = False,
+    ) -> None:
+        """Link an agent to A2A connections by name: an imported one, else an existing one of the target App.
+
+        The ids go through the connection service (``link_to_agent``), the single owner of the same-App rule,
+        so a name that only exists in another App can never be linked. ``replace`` (an overridden agent) also
+        applies an empty list, clearing the old links.
+        """
+        ids: List[int] = []
+        for ref in a2a_refs:
+            conn_id = imported_a2a_ids.get(ref.connection_name)
+            if conn_id is None:
+                existing = A2AConnectionRepository.get_by_name(
+                    self.session, app_id, ref.connection_name
+                )
+                conn_id = existing.id if existing is not None else None
+            if conn_id is None:
+                warnings.append(
+                    f"A2A connection '{ref.connection_name}' not found. Agent created without that link."
+                )
+            else:
+                ids.append(conn_id)
+        if not ids and not replace:
+            return
+        try:
+            build_offline_a2a_connection_service(self.session).apply_links(agent_id, ids)
+        except Exception as e:  # noqa: BLE001 - a link failure must not abort the agent import
+            logger.warning("Failed to link A2A connections: %s", type(e).__name__)
+            warnings.append("The A2A connection links of the agent could not be applied.")
 
     def _update_agent_mcps(
         self,

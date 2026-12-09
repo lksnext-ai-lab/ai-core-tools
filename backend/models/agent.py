@@ -222,6 +222,13 @@ class Agent(Base):
                                   primaryjoin=(agent_id == AgentMCP.agent_id),
                                   back_populates='agent')
 
+    # A2A client connections (remote agents used as tools). AgentA2AConnection.agent_id is ON DELETE CASCADE.
+    a2a_associations = relationship('AgentA2AConnection',
+                                    primaryjoin='Agent.agent_id == AgentA2AConnection.agent_id',
+                                    back_populates='agent',
+                                    cascade='all, delete-orphan',
+                                    passive_deletes=True)
+
     # Add Skill relationship
     skill_associations = relationship('AgentSkill',
                                      primaryjoin=(agent_id == AgentSkill.agent_id),

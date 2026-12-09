@@ -1195,7 +1195,7 @@ async def list_system_ai_service_provider_models(
     """List models for a provider using the credentials in the body (System AI Service wizard, OMNIADMIN only)."""
     body.purpose = "chat"
     try:
-        return ProviderModelsService.list_models(body)
+        return await run_in_threadpool(ProviderModelsService.list_models, body)
     except ProviderListingError as exc:
         raise HTTPException(
             status_code=PROVIDER_ERROR_STATUS.get(exc.code, 500),
@@ -1222,7 +1222,7 @@ async def list_system_embedding_service_provider_models(
     """List embedding models for a provider using the credentials in the body (System Embedding Service wizard, OMNIADMIN only)."""
     body.purpose = "embedding"
     try:
-        return ProviderModelsService.list_models(body)
+        return await run_in_threadpool(ProviderModelsService.list_models, body)
     except ProviderListingError as exc:
         raise HTTPException(
             status_code=PROVIDER_ERROR_STATUS.get(exc.code, 500),

@@ -31,6 +31,7 @@ export type ComponentType =
   | 'rerank_service'
   | 'output_parser'
   | 'mcp_config'
+  | 'a2a_connection'
   | 'middleware'
   | 'silo'
   | 'repository'

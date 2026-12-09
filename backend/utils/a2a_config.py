@@ -18,83 +18,16 @@ from functools import lru_cache
 from typing import Optional
 from urllib.parse import quote, urlsplit
 
+from utils.env_parsing import get_bool, get_float, get_int
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-_TRUTHY = {"true", "1", "yes", "on"}
-_FALSY = {"false", "0", "no", "off"}
 
 # "slug/id": the app slug charset mirrors the one enforced for App/MCPServer
 # slugs elsewhere in the codebase (``^[a-z0-9-]+$``), the id is a positive int.
 _ROOT_AGENT_PATTERN = re.compile(r"^[a-z0-9-]+/\d+$")
 
 _VALID_URL_SCHEMES = {"http", "https"}
-
-
-def _get_bool(name: str, default: bool) -> bool:
-    """Parse a boolean env var; malformed values fall back to ``default`` with a warning."""
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    value = raw.strip().lower()
-    if value in _TRUTHY:
-        return True
-    if value in _FALSY:
-        return False
-    logger.warning("Invalid boolean for %s=%r; using default %s", name, raw, default)
-    return default
-
-
-def _get_int(
-    name: str, default: int, *, min_value: Optional[int] = None, max_value: Optional[int] = None
-) -> int:
-    """Parse an int env var; malformed or out-of-[``min_value``, ``max_value``] values fall back to ``default``."""
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    try:
-        value = int(raw.strip())
-    except (TypeError, ValueError):
-        logger.warning("Invalid integer for %s=%r; using default %s", name, raw, default)
-        return default
-    if min_value is not None and value < min_value:
-        logger.warning(
-            "%s=%s is below the minimum %s; using default %s", name, value, min_value, default
-        )
-        return default
-    if max_value is not None and value > max_value:
-        logger.warning(
-            "%s=%s is above the maximum %s; using default %s", name, value, max_value, default
-        )
-        return default
-    return value
-
-
-def _get_float(
-    name: str, default: float, *, min_value: Optional[float] = None, exclusive: bool = False
-) -> float:
-    """Parse a float env var; malformed, non-finite or out-of-range values fall back to ``default``."""
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    try:
-        value = float(raw.strip())
-    except (TypeError, ValueError):
-        logger.warning("Invalid float for %s=%r; using default %s", name, raw, default)
-        return default
-    if not math.isfinite(value):
-        logger.warning("Non-finite float for %s=%r; using default %s", name, raw, default)
-        return default
-    if min_value is not None:
-        below = value <= min_value if exclusive else value < min_value
-        if below:
-            logger.warning(
-                "%s=%s is %s the minimum %s; using default %s",
-                name, value, "at or below" if exclusive else "below", min_value, default,
-            )
-            return default
-    return value
 
 
 def _get_root_agent(name: str = "A2A_ROOT_AGENT") -> Optional[str]:
@@ -196,36 +129,36 @@ def get_a2a_config() -> A2AConfig:
         )
 
     # 0ms is a legitimate "coalescing disabled" value.
-    stream_coalesce_ms = _get_int("A2A_STREAM_COALESCE_MS", 250)
-    keepalive_seconds = _get_float("A2A_KEEPALIVE_SECONDS", 1.0, min_value=0, exclusive=True)
+    stream_coalesce_ms = get_int("A2A_STREAM_COALESCE_MS", 250)
+    keepalive_seconds = get_float("A2A_KEEPALIVE_SECONDS", 1.0, min_value=0, exclusive=True)
 
     return A2AConfig(
-        enabled=_get_bool("A2A_ENABLED", True),
-        enable_v0_3_compat=_get_bool("A2A_ENABLE_V0_3_COMPAT", True),
+        enabled=get_bool("A2A_ENABLED", True),
+        enable_v0_3_compat=get_bool("A2A_ENABLE_V0_3_COMPAT", True),
         root_agent=_get_root_agent(),
         public_base_url=base_url,
         # 0 is a legitimate "unlimited" value for the discovery limiter, mirroring
         # the convention used by the other rate limiters in routers/controls/.
-        discovery_rate_limit_per_minute=_get_int("A2A_DISCOVERY_RATE_LIMIT_PER_MINUTE", 60),
-        max_request_mb=_get_int("A2A_MAX_REQUEST_MB", 32, min_value=1),
-        max_file_mb=_get_int("A2A_MAX_FILE_MB", 10, min_value=1),
-        inline_file_max_bytes=_get_int("A2A_INLINE_FILE_MAX_BYTES", 5242880, min_value=1),
+        discovery_rate_limit_per_minute=get_int("A2A_DISCOVERY_RATE_LIMIT_PER_MINUTE", 60),
+        max_request_mb=get_int("A2A_MAX_REQUEST_MB", 32, min_value=1),
+        max_file_mb=get_int("A2A_MAX_FILE_MB", 10, min_value=1),
+        inline_file_max_bytes=get_int("A2A_INLINE_FILE_MAX_BYTES", 5242880, min_value=1),
         # Capped at 24h (fix round 1, item 10): an unbounded TTL would let a
         # single signed output-file URL (AD-12) stay valid indefinitely if an
         # operator fat-fingers this env var, defeating the whole point of an
         # *expiring* signature.
-        file_url_ttl_seconds=_get_int("A2A_FILE_URL_TTL_SECONDS", 3600, min_value=1, max_value=86400),
-        uri_fetch_timeout_seconds=_get_int("A2A_URI_FETCH_TIMEOUT_SECONDS", 15, min_value=1),
-        task_retention_days=_get_int("A2A_TASK_RETENTION_DAYS", 30, min_value=1),
-        task_timeout_seconds=_get_int("A2A_TASK_TIMEOUT_SECONDS", 900, min_value=1),
+        file_url_ttl_seconds=get_int("A2A_FILE_URL_TTL_SECONDS", 3600, min_value=1, max_value=86400),
+        uri_fetch_timeout_seconds=get_int("A2A_URI_FETCH_TIMEOUT_SECONDS", 15, min_value=1),
+        task_retention_days=get_int("A2A_TASK_RETENTION_DAYS", 30, min_value=1),
+        task_timeout_seconds=get_int("A2A_TASK_TIMEOUT_SECONDS", 900, min_value=1),
         # Fix round 1, item 2 (RB-2 bridge side): a hard wall-clock cap on one
         # A2A turn's streaming section, independent of `task_timeout_seconds`
         # (which is the *sweep*'s staleness threshold for a worker-crash/
         # restart scenario, step_018 -- a different failure mode with a
         # different owner). Same default as a reasonable starting point; the
         # two are intentionally separately configurable.
-        turn_max_seconds=_get_int("A2A_TURN_MAX_SECONDS", 900, min_value=1),
-        sweep_interval_seconds=_get_int("A2A_SWEEP_INTERVAL_SECONDS", 600, min_value=1),
+        turn_max_seconds=get_int("A2A_TURN_MAX_SECONDS", 900, min_value=1),
+        sweep_interval_seconds=get_int("A2A_SWEEP_INTERVAL_SECONDS", 600, min_value=1),
         # RB-6 (step_002 reliability, carried to step_018): purges
         # `a2a_task_events` of terminal tasks after a short grace period,
         # separately from `task_retention_days`'s much longer full-task
@@ -233,21 +166,21 @@ def get_a2a_config() -> A2AConfig:
         # is still polling/subscribing for them) and are the single
         # highest-churn write in the whole A2A system (every in-flight turn
         # writes at least one per `A2A_KEEPALIVE_SECONDS`).
-        event_retention_minutes=_get_int("A2A_EVENT_RETENTION_MINUTES", 15, min_value=1),
-        event_poll_seconds=_get_float("A2A_EVENT_POLL_SECONDS", 0.5, min_value=0, exclusive=True),
+        event_retention_minutes=get_int("A2A_EVENT_RETENTION_MINUTES", 15, min_value=1),
+        event_poll_seconds=get_float("A2A_EVENT_POLL_SECONDS", 0.5, min_value=0, exclusive=True),
         stream_coalesce_ms=stream_coalesce_ms,
         keepalive_seconds=keepalive_seconds,
         # AD-10: must exceed keepalive + coalesce, or a remote producer's next save can recreate a
         # purged task (SDK 1.2.2 `ensure_task_id`); `_clamp_purge_grace` enforces that floor.
         purge_grace_seconds=_clamp_purge_grace(
-            _get_int("A2A_PURGE_GRACE_SECONDS", 5, min_value=0), keepalive_seconds, stream_coalesce_ms
+            get_int("A2A_PURGE_GRACE_SECONDS", 5, min_value=0), keepalive_seconds, stream_coalesce_ms
         ),
-        status_updates=_get_bool("A2A_STATUS_UPDATES", False),
-        sdk_debug=_get_bool("A2A_SDK_DEBUG", False),
+        status_updates=get_bool("A2A_STATUS_UPDATES", False),
+        sdk_debug=get_bool("A2A_SDK_DEBUG", False),
         # Input-processing caps (FR-18/NFR-5): bound how much work a single
         # inbound Message can make the server do before any fetch/upload runs.
-        max_parts=_get_int("A2A_MAX_PARTS", 64, min_value=1),
-        max_file_parts=_get_int("A2A_MAX_FILE_PARTS", 10, min_value=1),
+        max_parts=get_int("A2A_MAX_PARTS", 64, min_value=1),
+        max_file_parts=get_int("A2A_MAX_FILE_PARTS", 10, min_value=1),
         # RB-2 (step_017 router): a hard wall-clock cap on how long the router
         # keeps a SubscribeToTask/SendStreamingMessage SSE response open, plus
         # how often it re-checks task liveness via `store.get` while waiting
@@ -255,8 +188,8 @@ def get_a2a_config() -> A2AConfig:
         # bridge's own cap on *producing* events) because a remote tail
         # (another worker owns the task) has no bridge of its own driving it
         # and would otherwise poll forever once the owning worker is gone.
-        stream_max_seconds=_get_int("A2A_STREAM_MAX_SECONDS", 1800, min_value=1),
-        stream_liveness_seconds=_get_float(
+        stream_max_seconds=get_int("A2A_STREAM_MAX_SECONDS", 1800, min_value=1),
+        stream_liveness_seconds=get_float(
             "A2A_STREAM_LIVENESS_SECONDS", 5.0, min_value=0, exclusive=True
         ),
         # RB-3 (step_017 router): bulkhead caps on concurrent SSE streams.
@@ -271,20 +204,20 @@ def get_a2a_config() -> A2AConfig:
         # could never actually bind -- uvicorn would already be rejecting new
         # connections first. `_clamp_worker_cap` enforces this at resolution
         # time (fix round 1, HIGH-3), not just in the default.
-        max_concurrent_streams_per_app=_get_int(
+        max_concurrent_streams_per_app=get_int(
             "A2A_MAX_CONCURRENT_STREAMS_PER_APP", 10, min_value=0
         ),
-        max_concurrent_streams_per_key=_get_int(
+        max_concurrent_streams_per_key=get_int(
             "A2A_MAX_CONCURRENT_STREAMS_PER_KEY", 5, min_value=0
         ),
         max_concurrent_streams_worker=_clamp_worker_cap(
-            _get_int("A2A_MAX_CONCURRENT_STREAMS_WORKER", 40, min_value=1)
+            get_int("A2A_MAX_CONCURRENT_STREAMS_WORKER", 40, min_value=1)
         ),
         # MEDIUM-7 (fix round 1): a target-independent, per-IP limiter that
         # runs before any DB/auth work on the RPC route -- generous on
         # purpose (it is not meant to replace the per-agent `agent_rate_limit`
         # budget, only to bound raw request volume from one caller).
-        rpc_preauth_rate_limit_per_minute=_get_int(
+        rpc_preauth_rate_limit_per_minute=get_int(
             "A2A_RPC_PREAUTH_RATE_LIMIT_PER_MINUTE", 300
         ),
         # MEDIUM-8 (fix round 1): methods other than SendMessage/
@@ -293,7 +226,7 @@ def get_a2a_config() -> A2AConfig:
         # most a short id. 64 KiB leaves generous room for a pathological but
         # legitimate `params` dict without allowing a non-send call to pay the
         # full `A2A_MAX_REQUEST_MB` cost.
-        non_send_max_body_bytes=_get_int(
+        non_send_max_body_bytes=get_int(
             "A2A_NON_SEND_MAX_BODY_BYTES", 65536, min_value=1
         ),
     )
@@ -311,7 +244,7 @@ def _clamp_worker_cap(configured: int) -> int:
     be refusing new connections before this bulkhead ever saw them, and in the
     meantime it silently starves every *other* route this worker serves.
     """
-    limit_concurrency = _get_int("UVICORN_LIMIT_CONCURRENCY", 100, min_value=1)
+    limit_concurrency = get_int("UVICORN_LIMIT_CONCURRENCY", 100, min_value=1)
     if configured >= limit_concurrency:
         clamped = max(1, limit_concurrency - 1)
         logger.warning(

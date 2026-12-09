@@ -256,6 +256,15 @@ class AppService:
                 logger.info(f"Deleting MCP config {config.config_id}: {config.name}")
                 mcp_config_service.delete_mcp_config(self.db, app_id, config.config_id)
             
+            # 10b. Delete A2A connections (agent links and continuity rows go by FK cascade)
+            a2a_connections = self.app_repo.get_a2a_connections_by_app_id(app_id)
+            if a2a_connections:
+                from services.a2a_client.factory import build_offline_a2a_connection_service
+                a2a_service = build_offline_a2a_connection_service(self.db)
+                for connection in a2a_connections:
+                    logger.info(f"Deleting A2A connection {connection.id}")
+                    a2a_service.delete(app_id, connection.id)
+
             # 11. Delete API keys
             api_keys = self.app_repo.get_api_keys_by_app_id(app_id)
             for api_key in api_keys:
