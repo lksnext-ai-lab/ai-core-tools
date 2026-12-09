@@ -5,12 +5,12 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, or_
-
 from db.database import SessionLocal
-from models.output_delivery import OutputDelivery, OutputDeliveryAttempt, OutputDestination, ScheduledTaskOutputBinding
-from models.scheduled_task import ScheduledTask, ScheduledTaskRun
-from output.service import cleanup_spool_files, create_deliveries_for_run, process_delivery
+from repositories.output_delivery_repository import OutputDeliveryRepository
+from services.output_channels import delivery_policy
+from services.output_channels.delivery_factory import create_deliveries_for_run
+from services.output_channels.delivery_processor import process_delivery
+from services.output_channels.spool import cleanup_spool_files
 from utils.clock import utcnow_naive
 
 logger = logging.getLogger(__name__)
@@ -44,27 +44,12 @@ async def _reconcile_pending_deliveries() -> int:
         now = utcnow_naive()
         # Repair the exceptional case where a completed durable agent step was
         # persisted after an outbox transaction failure.
-        missing_outbox_runs = (
-            db.query(ScheduledTaskRun)
-            .join(ScheduledTask)
-            .join(ScheduledTaskOutputBinding, ScheduledTaskOutputBinding.scheduled_task_id == ScheduledTask.id)
-            .join(OutputDestination, OutputDestination.id == ScheduledTaskOutputBinding.destination_id)
-            .filter(
-                ScheduledTaskRun.status == "succeeded",
-                ScheduledTaskRun.outputs_reconciled.is_(False),
-                ScheduledTaskOutputBinding.enabled.is_(True),
-                OutputDestination.enabled.is_(True),
-                ~ScheduledTaskRun.output_deliveries.any(),
-            )
-            .order_by(ScheduledTaskRun.id)
-            .limit(100)
-            .all()
-        )
+        missing_outbox_runs = OutputDeliveryRepository.find_runs_missing_outbox(db, limit=100)
         for run in missing_outbox_runs:
             run_id = run.id
             try:
                 with db.begin_nested():
-                    from output.service import prepare_run_attachments
+                    from services.output_channels.attachments import prepare_run_attachments
                     artifacts, attachment_error = await prepare_run_attachments(db, task=run.task, run=run)
                     # Multipart bodies are written off the event loop; the session
                     # is only used by the thread while this coroutine awaits it.
@@ -76,50 +61,14 @@ async def _reconcile_pending_deliveries() -> int:
                     run.outputs_reconciled = True
             except Exception:
                 logger.exception("Could not repair output deliveries for scheduled task run %s", run_id)
-        rows = (
-            db.query(OutputDelivery)
-            .filter(or_(
-                OutputDelivery.status == "pending",
-                and_(
-                    OutputDelivery.status == "retry_wait",
-                    or_(OutputDelivery.next_attempt_at.is_(None), OutputDelivery.next_attempt_at <= now),
-                ),
-                and_(
-                    OutputDelivery.status == "sending",
-                    or_(OutputDelivery.lease_until.is_(None), OutputDelivery.lease_until <= now),
-                ),
-            ))
-            .order_by(OutputDelivery.id)
-            .limit(200)
-            .with_for_update(skip_locked=True)
-            .all()
-        )
+        rows = OutputDeliveryRepository.lock_due_for_reconcile(db, now, limit=200)
         for item in rows:
             if item.expires_at and item.expires_at <= now and item.status != "sending":
                 item.status = "failed"
                 item.error_summary = "Delivery expired before it was sent."
                 continue
             if item.status == "sending":
-                snapshot = item.destination_snapshot or {}
-                retry_deduplicated = (
-                    snapshot.get("provider_key") == "webhook"
-                    and snapshot.get("receiver_deduplicates") is True
-                    and item.attempt_count < 5
-                )
-                item.status = "retry_wait" if retry_deduplicated else "unknown"
-                item.error_summary = (
-                    "Webhook worker stopped during an idempotent request; retry scheduled."
-                    if retry_deduplicated else
-                    "Worker stopped while the external request was in flight; verify receipt before resending."
-                )
-                if retry_deduplicated:
-                    item.next_attempt_at = now + timedelta(seconds=30)
-                item.lease_until = None
-                if item.attempts:
-                    attempt = item.attempts[-1]
-                    attempt.status = item.status
-                    attempt.finished_at = now
-                    attempt.error_summary = item.error_summary
+                delivery_policy.apply_stale_sending(item, now)
                 continue
             if item.status == "retry_wait":
                 if item.next_attempt_at and item.next_attempt_at > now:
