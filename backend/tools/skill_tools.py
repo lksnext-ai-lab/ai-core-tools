@@ -42,6 +42,10 @@ _MAX_LISTED_PATHS = 50
 _wrap_untrusted = wrap_untrusted
 
 
+LOAD_SKILL_TOOL_NAME = "load_skill"
+READ_SKILL_FILE_TOOL_NAME = "read_skill_file"
+
+
 @dataclass(frozen=True)
 class SkillSnapshot:
     """Immutable, thread-safe snapshot of the ``Skill`` fields tool closures need (H1).
@@ -119,9 +123,21 @@ def resolve_agent_skills(skill_associations: List[AgentSkill]) -> List[Skill]:
     Returns:
         Ordered list of resolved Skill objects the agent should use this turn
     """
+    return resolve_skills(
+        assoc.skill for assoc in skill_associations
+    )
+
+
+def resolve_skills(skills: Iterable[Optional[Skill]]) -> List[Skill]:
+    """Resolve an iterable of ``Skill`` objects (``None`` entries ignored).
+
+    Same rules as :func:`resolve_agent_skills` (which delegates here): drops disabled
+    skills and ``fold_name`` collisions (app skill wins over system skill, ties by
+    ``skill_id``) and preserves the input ordering for the survivors. Also used by the
+    flexible chat, which selects skills directly instead of via ``AgentSkill``.
+    """
     candidates: List[Skill] = []
-    for assoc in skill_associations:
-        skill = assoc.skill
+    for skill in skills:
         if not skill:
             continue
         if skill.is_enabled is not None and not skill.is_enabled:
@@ -594,7 +610,7 @@ def create_skill_loader_tool(
         and payload_provider is not None
     )
 
-    @tool
+    @tool(LOAD_SKILL_TOOL_NAME)
     def load_skill(skill_name: str) -> str:
         """Load specialized instructions for a skill.
 
@@ -784,7 +800,7 @@ def create_skill_file_reader_tool(
         shown = paths[:_MAX_LISTED_PATHS]
         return f"{', '.join(shown)}, ... and {len(paths) - _MAX_LISTED_PATHS} more"
 
-    @tool
+    @tool(READ_SKILL_FILE_TOOL_NAME)
     def read_skill_file(skill_name: str, path: str) -> str:
         """Read one resource file bundled with a skill attached to this agent.
 

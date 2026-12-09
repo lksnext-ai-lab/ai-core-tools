@@ -7,10 +7,10 @@ R1  a ``str`` constant exactly equal to a registered provider key.  Skipped for
     ``connectors/registry.py`` and ``connectors/providers/<key>/**`` (a provider declares its own key).
 R2  (files OUTSIDE ``connectors/``) an import (or dynamic-import string) of ``connectors.providers``.
 R3  (``connectors/core/**``) allowlist: first-party imports only ``connectors.core.*``, ``utils.logger``,
-    ``utils.ssrf_guard``.  String literals naming a forbidden module (``import_module("services.x")``) too.
+    ``utils.log_redaction``, ``utils.ssrf_guard``.  String literals naming a forbidden module (``import_module("services.x")``) too.
 R7  (``connectors/**`` except ``connectors/registry.py``) allowlist: first-party imports only
     ``connectors.core.*``, the file's own provider package ``connectors.providers.<own>.*`` (relative or
-    absolute), ``utils.logger`` and ``utils.ssrf_guard``.  Sibling providers and every other first-party
+    absolute), ``utils.logger``, ``utils.log_redaction`` and ``utils.ssrf_guard``.  Sibling providers and every other first-party
     package are violations.  "First-party" = top-level dirs/modules present in ``backend/``.
 R4  (files outside ``connectors/``) a read of ``<expr>.credentials`` that is not an argument of
     ``read_credentials(...)`` (positional or keyword).  ``credentials`` is also a field of request / patch /
@@ -24,7 +24,8 @@ R5  (same scope) SQL predicates on the column: class-level ``OutputDestination.c
     ``<x>.credentials.is_/isnot/in_/...(...)`` and ``<x>.credentials ==/!=/is None`` (column is ``sa.JSON``).
 R6  (``backend/`` and ``tests/``, except ``connectors/core/inbound.py``) forging a ``VerifiedRequest``: any
     use of ``_VERIFY_TOKEN`` (name, attribute, import or string constant), ``VerifiedRequest.__new__``,
-    ``X.__new__(VerifiedRequest)`` and ``object.__new__/__setattr__`` whose first argument is not ``self``/``cls``.
+    ``X.__new__(VerifiedRequest)`` and, in files that name ``VerifiedRequest``, ``object.__new__/__setattr__``
+    whose first argument is not ``self``/``cls`` (elsewhere that idiom is legitimate, e.g. frozen dataclasses in tests).
     Limits: purely static; it cannot see reflection through computed names, ``copy``/``pickle`` round-trips or
     ``__class__`` games.  The runtime defence (a private sentinel checked in ``__post_init__``) is covered by
     ``test_inbound_contract.py``.
@@ -78,7 +79,7 @@ _RECEIVER_EXEMPTIONS: dict[tuple[str, ...], frozenset[str]] = {
 }
 _SQL_METHODS = frozenset({"is_", "isnot", "is_not", "in_", "not_in", "notin_", "like", "ilike", "contains", "op"})
 _CONTAINERS = frozenset({"connectors", "connectors.providers", "utils"})
-_UTILS_ALLOWED = ("utils.logger", "utils.ssrf_guard")
+_UTILS_ALLOWED = ("utils.logger", "utils.log_redaction", "utils.ssrf_guard")
 _KNOWN_ROOTS = ("connectors", "services", "scheduling", "routers", "repositories")
 _MODULE_STRING_RE = re.compile(r"^[A-Za-z_]\w*(\.\w+)*$")
 _STRING_LAYER_ONLY = frozenset({"services", "routers", "scheduling", "repositories", "models", "db", "schemas", "tools"})
@@ -333,7 +334,14 @@ def find_verified_request_forgeries(paths: Iterable[Path]) -> list[str]:
     out: list[str] = []
     for path in map(Path, paths):
         shown = _display(path)
-        for node in ast.walk(_parse(path)):
+        tree = _parse(path)
+        names_verified_request = any(
+            (isinstance(n, ast.Name) and n.id == "VerifiedRequest")
+            or (isinstance(n, ast.Attribute) and n.attr == "VerifiedRequest")
+            or (isinstance(n, ast.alias) and n.name == "VerifiedRequest")
+            for n in ast.walk(tree)
+        )
+        for node in ast.walk(tree):
             line = getattr(node, "lineno", 0)
             if (isinstance(node, ast.Name) and node.id == "_VERIFY_TOKEN") or (
                 isinstance(node, ast.Attribute) and node.attr == "_VERIFY_TOKEN"
@@ -353,7 +361,9 @@ def find_verified_request_forgeries(paths: Iterable[Path]) -> list[str]:
                 is_object = isinstance(node.func.value, ast.Name) and node.func.value.id == "object"
                 if isinstance(first, ast.Name) and first.id == "VerifiedRequest":
                     out.append(f"{shown}:{line}: R6 X.__new__(VerifiedRequest)")
-                elif is_object and not (isinstance(first, ast.Name) and first.id in {"self", "cls"}):
+                elif names_verified_request and is_object and not (
+                    isinstance(first, ast.Name) and first.id in {"self", "cls"}
+                ):
                     out.append(f"{shown}:{line}: R6 object.{node.func.attr}(<not self/cls>, ...)")
     return sorted(set(out), key=_line_key)
 
@@ -767,3 +777,11 @@ class TestVerifiedRequestRule:
             f"{p}:9: R6 object.__setattr__(<not self/cls>, ...)",
             f"{p}:10: R6 object.__new__(<not self/cls>, ...)",
         ]
+
+    def test_object_setattr_is_allowed_where_verified_request_is_not_named(self, tmp_path):
+        path = _write(tmp_path, "t.py", """\
+            cfg = make_frozen_config()
+            object.__setattr__(cfg, "ai_service", None)
+            x = object.__new__(SomethingElse)
+        """)
+        assert find_verified_request_forgeries([path]) == []

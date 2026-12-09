@@ -12,6 +12,7 @@ from schemas.export_schemas import (
     ExportEmbeddingServiceSchema,
     ExportOutputParserSchema,
     ExportMCPConfigSchema,
+    ExportA2AConnectionSchema,
     ExportSiloSchema,
     ExportRepositorySchema,
     ExportDomainSchema,
@@ -22,6 +23,7 @@ from services.ai_service_export_service import AIServiceExportService
 from services.embedding_service_export_service import EmbeddingServiceExportService
 from services.output_parser_export_service import OutputParserExportService
 from services.mcp_config_export_service import MCPConfigExportService
+from services.a2a_client.export_service import A2AConnectionExportService
 from services.silo_export_service import SiloExportService
 from services.repository_export_service import RepositoryExportService
 from services.domain_export_service import DomainExportService
@@ -70,13 +72,17 @@ class FullAppExportService(BaseExportService):
         self.middleware_export = MiddlewareExportService(session)
 
     def export_full_app(
-        self, app_id: int, user_id: Optional[int] = None
+        self,
+        app_id: int,
+        user_id: Optional[int] = None,
+        include_authenticated_a2a: bool = True,
     ) -> AppExportFileSchema:
         """Export complete app configuration to JSON structure.
 
         Args:
             app_id: ID of app to export
             user_id: User ID (for metadata, optional)
+            include_authenticated_a2a: Also export A2A connections that use authentication (administrators)
 
         Returns:
             AppExportFileSchema: Complete app export structure
@@ -96,6 +102,7 @@ class FullAppExportService(BaseExportService):
         embedding_services = self._export_all_embedding_services(app_id)
         output_parsers = self._export_all_output_parsers(app_id)
         mcp_configs = self._export_all_mcp_configs(app_id)
+        a2a_connections = self._export_all_a2a_connections(app_id, include_authenticated_a2a)
         silos = self._export_all_silos(app_id)
         repositories = self._export_all_repositories(app_id)
         domains = self._export_all_domains(app_id)
@@ -120,6 +127,7 @@ class FullAppExportService(BaseExportService):
             embedding_services=embedding_services,
             output_parsers=output_parsers,
             mcp_configs=mcp_configs,
+            a2a_connections=a2a_connections,
             silos=silos,
             repositories=repositories,
             domains=domains,
@@ -133,6 +141,7 @@ class FullAppExportService(BaseExportService):
             f"{len(embedding_services)} embedding services, "
             f"{len(output_parsers)} output parsers, "
             f"{len(mcp_configs)} MCP configs, "
+            f"{len(a2a_connections)} A2A connections, "
             f"{len(silos)} silos, "
             f"{len(repositories)} repositories, "
             f"{len(domains)} domains, "
@@ -207,7 +216,7 @@ class FullAppExportService(BaseExportService):
         Returns:
             List of output parser export schemas
         """
-        parsers = self.app_repo.get_output_parsers_by_app_id(app_id)
+        parsers = self.app_repo.get_output_parsers_by_app_id(app_id, visible_only=True)
         logger.info(f"Found {len(parsers)} output parsers for app {app_id}")
         exported = []
         for parser in parsers:
@@ -250,6 +259,14 @@ class FullAppExportService(BaseExportService):
         logger.info(f"Successfully exported {len(exported)}/{len(configs)} MCP configs")
         return exported
 
+    def _export_all_a2a_connections(
+        self, app_id: int, include_authenticated: bool = True
+    ) -> List[ExportA2AConnectionSchema]:
+        """Export all A2A connections of the app (credentials removed)."""
+        exported = A2AConnectionExportService(self.session).export_all(app_id, include_authenticated)
+        logger.info(f"Exported {len(exported)} A2A connections for app {app_id}")
+        return exported
+
     def _export_all_silos(self, app_id: int) -> List[ExportSiloSchema]:
         """Export all silos for app.
 
@@ -259,7 +276,7 @@ class FullAppExportService(BaseExportService):
         Returns:
             List of silo export schemas
         """
-        silos = self.app_repo.get_silos_by_app_id(app_id)
+        silos = self.app_repo.get_silos_by_app_id(app_id, visible_only=True)
         logger.info(f"Found {len(silos)} silos for app {app_id}")
         exported = []
         for silo in silos:
@@ -286,7 +303,7 @@ class FullAppExportService(BaseExportService):
             List of repository export schemas
         """
         repositories = self.app_repo.get_repositories_by_app_id(
-            app_id
+            app_id, visible_only=True
         )
         logger.info(
             f"Found {len(repositories)} repositories "
@@ -359,7 +376,8 @@ class FullAppExportService(BaseExportService):
         Returns:
             List of agent export schemas
         """
-        agents = self.app_repo.get_agents_by_app_id(app_id)
+        # The hidden internal chat agent is never part of an export (FR-13.4).
+        agents = [a for a in self.app_repo.get_agents_by_app_id(app_id) if not a.is_internal_chat]
         logger.info(f"Found {len(agents)} agents for app {app_id}")
         
         # Filter out agents without AI service (data inconsistency)
@@ -382,6 +400,7 @@ class FullAppExportService(BaseExportService):
                     include_output_parser=True,
                     include_mcp_configs=True,
                     include_agent_tools=True,
+                    include_a2a_connections=False,  # exported once at app level
                 )
                 exported.append(export_file.agent)
             except Exception as e:

@@ -29,8 +29,8 @@ The old `backend/output/` package no longer exists.
 |------|---------|
 | R1 | No `str` constant equal to a registered provider key, except in `connectors/registry.py` and inside the provider's own folder. The core never names providers |
 | R2 | Files outside `connectors/` never import `connectors.providers` |
-| R3 | `connectors/core/**` imports only `connectors.core.*`, `utils.logger`, `utils.ssrf_guard` (also as dynamic-import strings) |
-| R7 | `connectors/**` (except `registry.py`) may import only `connectors.core.*`, its own provider package, `utils.logger`, `utils.ssrf_guard`. No sibling providers |
+| R3 | `connectors/core/**` imports only `connectors.core.*`, `utils.logger`, `utils.log_redaction`, `utils.ssrf_guard` (also as dynamic-import strings) |
+| R7 | `connectors/**` (except `registry.py`) may import only `connectors.core.*`, its own provider package, `utils.logger`, `utils.log_redaction`, `utils.ssrf_guard`. No sibling providers |
 | R4 / R5 | Outside `connectors/`, `OutputDestination.credentials` is read only through `read_credentials(...)` and never used in SQL predicates (the column is JSON; `{}` and `None` must not be distinguished) |
 | R6 | `VerifiedRequest` is never forged (no `_VERIFY_TOKEN`, `__new__` tricks) in `backend/` or `tests/` |
 | R8 | Only `backend/connectors/**` and `backend/services/*_channels/**` may import `connectors` |
@@ -38,7 +38,7 @@ The old `backend/output/` package no longer exists.
 
 R1, R4 and R5 run on a watched set (fixed floor of files + globs + every backend file importing `connectors.*`, `services.*_channels*` or `models.output_delivery`), not on all of `backend/`. The schema Literal and the model default are intentionally outside it.
 
-`tests/unit/connectors/test_import_isolation.py` checks that connectors only load an allowlist of first-party modules (`utils`, `utils.logger`, `utils.ssrf_guard`) that importing `connectors.core` loads neither `connectors.providers.*` nor `connectors.registry`, and that every `connectors.*` and `services.output_channels.*` module, plus `services.scheduled_task_service`, `scheduling.output_delivery` and `routers.internal.output_providers`, imports cleanly in a fresh interpreter (no load-time cycles).
+`tests/unit/connectors/test_import_isolation.py` checks that connectors only load an allowlist of first-party modules (`utils`, `utils.logger`, `utils.log_redaction`, `utils.ssrf_guard`), that importing `connectors.core` loads neither `connectors.providers.*` nor `connectors.registry`, and that every `connectors.*` and `services.output_channels.*` module, plus `services.scheduled_task_service`, `scheduling.output_delivery` and `routers.internal.output_providers`, imports cleanly in a fresh interpreter (no load-time cycles).
 
 ## The `OutboundProvider` contract
 

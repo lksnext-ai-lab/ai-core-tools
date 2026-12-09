@@ -74,7 +74,7 @@ export interface BreakdownResponse {
 
 export interface ToolStats {
   tool_name: string;
-  tool_type: 'AGENT' | 'MCP' | 'RETRIEVER' | 'BUILTIN';
+  tool_type: 'AGENT' | 'MCP' | 'A2A' | 'RETRIEVER' | 'BUILTIN';
   calls: number;
   errors: number;
   error_rate: number;
@@ -98,7 +98,8 @@ export interface RecentError {
   started_at: string;
   app_id: number;
   app_name: string | null;
-  agent_id: number;
+  /** null for runs of the App Chat (no agent is exposed). */
+  agent_id: number | null;
   agent_name: string | null;
   caller_type: string;
   error_code: string | null;

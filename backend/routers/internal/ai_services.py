@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Query
+from fastapi.concurrency import run_in_threadpool
 from typing import Annotated
 from fastapi.responses import JSONResponse
 from lks_idprovider import AuthContext
@@ -93,7 +94,7 @@ async def list_ai_service_provider_models(
     """
     body.purpose = "chat"  # AI Services only — embeddings have their own route
     try:
-        return ProviderModelsService.list_models(body)
+        return await run_in_threadpool(ProviderModelsService.list_models, body)
     except ProviderListingError as exc:
         status_code = PROVIDER_ERROR_STATUS.get(exc.code, 500)
         raise HTTPException(status_code=status_code, detail=exc.message)

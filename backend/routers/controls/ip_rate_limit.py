@@ -9,11 +9,10 @@ dict in `RateLimitService`, so this traffic can never touch, and can never be
 drained by, an app's execution budget.
 """
 import ipaddress
-import time
 
-from fastapi import HTTPException, Request, status
-
-from services.rate_limit_service import RateLimitState, rate_limit_service
+from fastapi import Request
+from routers.controls.rate_limit import enforce_keyed_rate_limit
+from services.rate_limit_service import RateLimitState
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -55,26 +54,7 @@ def enforce_ip_rate_limit(namespace: str, client_ip: str, limit_per_minute: int)
         HTTPException: 429 if the limit is exceeded, with `Retry-After` and
             `X-RateLimit-*` headers, mirroring the shape used by `apply_agent_rate_limit`.
     """
-    key = f"{namespace}:{client_ip}"
-    state = rate_limit_service.check_and_consume_key(key, limit_per_minute)
-
-    if state.exceeded:
-        retry_after = max(1, state.reset_epoch - int(time.time()))
-
-        logger.info(f"IP rate limit exceeded for namespace '{namespace}': {limit_per_minute} requests per minute")
-
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Rate limit exceeded. Maximum {limit_per_minute} requests per minute allowed.",
-            headers={
-                "Retry-After": str(retry_after),
-                "X-RateLimit-Limit": str(state.limit),
-                "X-RateLimit-Remaining": "0",
-                "X-RateLimit-Reset": str(state.reset_epoch)
-            }
-        )
-
-    return state
+    return enforce_keyed_rate_limit(f"{namespace}:{client_ip}", limit_per_minute)
 
 
 def client_ip_from_request(request: Request) -> str:

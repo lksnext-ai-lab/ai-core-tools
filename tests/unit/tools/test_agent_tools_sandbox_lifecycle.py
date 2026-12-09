@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
 
 def _make_agent():
     return SimpleNamespace(
+        is_internal_chat=False,
         agent_id=7,
+        app_id=1,
         type="agent",
         ai_service=None,
         enable_code_interpreter=True,
@@ -107,7 +109,9 @@ async def test_create_agent_passes_parent_sandbox_to_agent_tools(tmp_path):
         attached_files=None,
         user_message=None,
         caller_filter={},
+        a2a_turn=ANY,
     )
+    assert create_tool.await_args.kwargs["a2a_turn"].root_agent_id == agent.agent_id
 
 
 @pytest.mark.asyncio

@@ -73,6 +73,12 @@ async def lifespan(app: FastAPI):
     try:
         validate_secret_key()
 
+        # A malformed A2A_CLIENT_ALLOWED_PRIVATE_HOSTS entry raises here and fails startup (AC-55),
+        # before any side effect (DBOS, seeding).
+        from utils.a2a_client_config import get_a2a_client_config, log_effective_a2a_client_config
+        from tools.stream_guard import AGENT_RUN_TIMEOUT_SECONDS
+        log_effective_a2a_client_config(get_a2a_client_config(), AGENT_RUN_TIMEOUT_SECONDS)
+
         from scheduling.periodic_agent_task import initialize_dbos
         app.state.dbos_enabled = await initialize_dbos()
 
@@ -218,6 +224,12 @@ async def lifespan(app: FastAPI):
                 await stop_file_cleanup_worker(file_cleanup_task)
         except Exception as exc:
             logger.warning("File cleanup worker shutdown failed: %s", exc, exc_info=True)
+
+        try:
+            from services.chat_attachment_service import shutdown_indexing_executor
+            shutdown_indexing_executor()  # wait=False, cancel_futures=True: a hung provider call must not block exit
+        except Exception as exc:
+            logger.warning("Chat indexing executor shutdown failed: %s", exc, exc_info=True)
 
         try:
             sharepoint_tasks = getattr(app.state, 'sharepoint_tasks', None)

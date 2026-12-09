@@ -32,6 +32,9 @@ class App(Base):
     
     api_keys = relationship('APIKey', back_populates='app', lazy=True)
     mcp_configs = relationship('MCPConfig', back_populates='app', lazy=True)
+    # A2AConnection.app_id is ON DELETE CASCADE: let the database remove them with the app.
+    a2a_connections = relationship('A2AConnection', back_populates='app', lazy=True,
+                                   cascade='all, delete-orphan', passive_deletes=True)
     # passive_deletes='all': never let the ORM UPDATE Skill.app_id=NULL on app deletion. Skill.app_id
     # IS NULL means "system/platform skill" (see models/skill.py), so an ORM-driven nullify on a
     # leftover row would silently promote a tenant's skill into a platform-wide one visible to every
@@ -44,7 +47,8 @@ class App(Base):
 
     silos = relationship('Silo', back_populates='app', lazy=True)
     ai_services = relationship('AIService', back_populates='app', lazy=True)
-    embedding_services = relationship('EmbeddingService', back_populates='app', lazy=True)
+    embedding_services = relationship('EmbeddingService', back_populates='app',
+                        foreign_keys='EmbeddingService.app_id', lazy=True)
     sandbox_services = relationship('SandboxService',
                         back_populates='app',
                         foreign_keys='SandboxService.app_id',
@@ -72,3 +76,24 @@ class App(Base):
                         nullable=True)
     default_sandbox_service = relationship('SandboxService',
                         foreign_keys=[default_sandbox_service_id])
+
+    # Default embedding service used by the app Chat to index attachments.
+    # NULL = attachments are not indexed. use_alter=True for the same
+    # App<->EmbeddingService creation cycle (embedding_service.app_id -> App.app_id);
+    # the ichat002 migration adds/drops this FK as a separate, named step.
+    default_embedding_service_id = Column(Integer,
+                        ForeignKey(
+                            'embedding_service.service_id',
+                            ondelete='SET NULL',
+                            use_alter=True,
+                            name='App_default_embedding_service_id_fkey',
+                        ),
+                        nullable=True)
+    default_embedding_service = relationship('EmbeddingService',
+                        foreign_keys=[default_embedding_service_id])
+
+    # Opt-in for the App Chat code interpreter: the Chat only gets one when this is true. It then uses the App
+    # default sandbox service or, when the App has none, the system default (like agents); a retired App default
+    # disables it (no fallback to the system default).
+    chat_code_interpreter_enabled = Column(Boolean, nullable=False, default=False,
+                        server_default='false')

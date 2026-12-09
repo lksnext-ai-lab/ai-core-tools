@@ -53,7 +53,7 @@ class Agent(Base):
 | `output_parser_id` | Structured output schema (optional) |
 | `temperature` | LLM sampling temperature (0.0-1.0) |
 | `marketplace_visibility` | `UNPUBLISHED` / `PRIVATE` / `PUBLIC` (default `UNPUBLISHED`) |
-| `enable_code_interpreter` | Enable code interpreter tool (default `false`) |
+| `enable_code_interpreter` | Enable code interpreter tool (default `false`). The App Chat does not use this flag: its code interpreter is an App-level switch, see [App Chat](app-chat.md#code-interpreter) |
 | `server_tools` | JSON list of server-side built-in tool configs (default `[]`) |
 
 **Linked resources**:
@@ -160,6 +160,30 @@ if agent.silo_id and search_params:
     docs = retriever.get_relevant_documents(message)
     # Add docs to context
 ```
+
+### Whole repository files (`get_repository_file`)
+
+When the agent's silo belongs to a **repository**, the agent also gets `get_repository_file`
+(`backend/tools/repository_file_tools.py`). Search returns only chunks; this tool fetches one entire file, for
+example a meeting-minutes template the agent must fill in, so users don't have to upload it every time.
+
+- **Lookup**: the file is identified by the `ref` or `name` in the search results' metadata, its path in the
+  repository, or its bare name. An ambiguous or unknown name returns an error listing the candidates or the
+  available files. Only the repository behind the agent's own silo is reachable (fixed when the tool is
+  built), and paths are resolved inside that repository's folder.
+- **Result**: the file's text, extracted the same way as chat uploads (`extract_text_from_path`: PDF, `.docx`,
+  txt/md/json/csv). Other types are still copied, without text.
+- **`destination="input"`** (default): copied to the turn's `input/<name>`, like an upload but **not** listed
+  in the conversation's files. With a code interpreter it is also available at `input/<name>` in the sandbox:
+  staged on the lazy handle (`_LazySandboxHandle.stage_input_file`) and pushed when the sandbox is first
+  prepared, or right away if it already is. It never creates a sandbox by itself.
+- **`destination="output"`**: copied to `output/<name>`, so it is registered at the end of the turn and the
+  user can download it from the files panel.
+- **Not available** in the App Chat, or for silos that are not backed by a repository (custom, domain,
+  SharePoint). No size limit yet.
+
+Prompt example: *"Before writing the minutes, call `get_repository_file` with `plantilla_acta.docx` and follow
+that template exactly."*
 
 ## Memory Management
 
@@ -471,6 +495,7 @@ When the quota is exceeded, the endpoint returns:
 - [LLM Integration](llm-integration.md) — AI service configuration
 - [RAG & Vector Stores](rag-vector-stores.md) — Silo and retrieval
 - [MCP Integration](mcp-integration.md) — MCP servers and tools
+- [App Chat](app-chat.md) — Hidden internal agent (`Agent.kind = 'internal_chat'`) and per-turn configuration
 - [Backend Architecture](../architecture/backend.md) — Agent execution service
 - [Database Schema](../architecture/database.md) — Agent model
 - [File Processing](../reference/file-processing.md) — File handling details

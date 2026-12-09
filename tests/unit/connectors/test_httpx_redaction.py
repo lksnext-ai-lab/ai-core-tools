@@ -9,18 +9,18 @@ from pathlib import Path
 import httpx
 import pytest
 from connectors.core import http as core_http
-from connectors.core.http import install_httpx_redaction
 from connectors.core.messages import OutboundRequest
 from connectors.providers.webhook import provider as module
+from utils.log_redaction import _RedactHttpxRequestUrls, install_httpx_url_redaction
 
 SECRET_URL = "https://hooks.example.com/mattin?token=s3cr3t"
 
 
 def test_install_httpx_redaction_is_idempotent():
-    install_httpx_redaction()
-    install_httpx_redaction()
+    install_httpx_url_redaction()
+    install_httpx_url_redaction()
 
-    filters = [item for item in logging.getLogger("httpx").filters if isinstance(item, core_http._RedactHttpxRequestUrls)]
+    filters = [item for item in logging.getLogger("httpx").filters if isinstance(item, _RedactHttpxRequestUrls)]
     assert len(filters) == 1
 
 

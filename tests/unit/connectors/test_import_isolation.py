@@ -27,7 +27,7 @@ _REPO = Path(__file__).resolve().parents[3]
 _BACKEND = _REPO / "backend"
 
 # First-party names that may be loaded as a side effect of importing connectors (besides connectors.*).
-_ALLOWED_FIRST_PARTY = ("connectors", "utils", "utils.logger", "utils.ssrf_guard")
+_ALLOWED_FIRST_PARTY = ("connectors", "utils", "utils.logger", "utils.log_redaction", "utils.ssrf_guard")
 
 
 def _first_party() -> list[str]:

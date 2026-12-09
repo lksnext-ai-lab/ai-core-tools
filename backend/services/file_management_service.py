@@ -11,6 +11,7 @@ from fastapi import UploadFile, HTTPException
 from tools.PDFTools import extract_text_from_pdf, convert_pdf_to_images, check_pdf_has_text
 from utils.logger import get_logger
 from utils.log_safety import sanitize_for_log
+from tools.sandbox.chat_guard import describe_exc
 from utils.path_safety import UnsafePathError, resolve_within
 from utils.async_files import read_json, read_text, write_json, write_temp_file, write_text
 
@@ -28,6 +29,26 @@ logger = get_logger(__name__)
 #   the background cleanup worker after TMP_PERSISTENT_TTL_DAYS of inactivity.
 STORAGE_STRATEGY_EPHEMERAL = "ephemeral"
 STORAGE_STRATEGY_PERSISTENT = "persistent"
+
+
+def extract_text_from_path(path: str, filename: str) -> Optional[str]:
+    """Text an agent gets for a file, with the same extractors as chat uploads.
+
+    PDF (text layer), ``.docx`` and plain-text types (txt, md, json, csv). Returns ``None`` for any other
+    type (images, ``.doc``, spreadsheets, presentations, unknown): there is no text extraction for them.
+    Synchronous; extraction errors propagate to the caller.
+    """
+    file_type = FileManagementService._get_file_type(filename)
+    if file_type == "pdf":
+        return extract_text_from_pdf(path)
+    if file_type == "text":
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    if file_type == "document" and filename.lower().endswith(".docx"):
+        import docx2txt
+
+        return docx2txt.process(path) or ""
+    return None
 
 
 class UnsupportedFileTypeError(Exception):
@@ -619,7 +640,8 @@ class FileManagementService:
             logger.error(f"Error registering output file: {e}")
             return None
 
-    def _get_file_type(self, filename: str) -> str:
+    @staticmethod
+    def _get_file_type(filename: str) -> str:
         """Get file type from filename"""
         if not filename:
             return "unknown"
@@ -672,13 +694,11 @@ class FileManagementService:
 
             try:
                 if file_type == "pdf":
-                    # Use existing PDF tools
-                    content = extract_text_from_pdf(temp_path)
+                    content = extract_text_from_path(temp_path, file.filename) or ""
                     return content, temp_path, file_size
 
                 elif file_type == "text":
-                    # Read text files
-                    content = await read_text(temp_path)
+                    content = await asyncio.to_thread(extract_text_from_path, temp_path, file.filename)
                     return content, temp_path, file_size
 
                 elif file_type == "image":
@@ -690,8 +710,7 @@ class FileManagementService:
                     return content, temp_path, file_size
 
                 elif file_type == "document" and file.filename.lower().endswith(".docx"):
-                    import docx2txt
-                    content = docx2txt.process(temp_path) or ""
+                    content = extract_text_from_path(temp_path, file.filename) or ""
                     return content, temp_path, file_size
 
                 elif file_type == "document":
@@ -1083,6 +1102,31 @@ class FileManagementService:
         if not removed:
             logger.warning("Could not remove attachment %s after a failed upload", sanitize_for_log(file_id))
 
+    async def remove_all_attached_files(
+        self,
+        agent_id: int,
+        user_context: Optional[Dict] = None,
+        conversation_id: Optional[str] = None,
+    ) -> int:
+        """Remove every attached file of a session (optionally one conversation's); returns how many were listed.
+
+        Used by the playground reset (the App Chat reset removes only a snapshot of ids, see ``InternalChatService``). A failure on one file is logged and does not
+        stop the others.
+        """
+        attached_files = await self.list_attached_files(agent_id, user_context, conversation_id)
+        for file_data in attached_files:
+            try:
+                await self.remove_file(
+                    file_id=file_data['file_id'],
+                    agent_id=agent_id,
+                    user_context=user_context,
+                    conversation_id=conversation_id,
+                )
+                logger.info(f"Removed file {file_data['filename']} during conversation reset")
+            except Exception as e:
+                logger.error(f"Error removing file {file_data['file_id']} during reset: {str(e)}")
+        return len(attached_files)
+
     async def remove_files(
         self,
         file_ids: List[str],
@@ -1105,15 +1149,18 @@ class FileManagementService:
         """Delete every file of a conversation: its session metadata and its working directory."""
         session_key = self._get_session_key(agent_id, user_context, conversation_id)
         self._files.pop(session_key, None)
-        paths = [os.path.join(self._persistent_dir, session_key)]
+        targets = [(self._persistent_dir, session_key)]
         if conversation_id:
-            paths.append(os.path.join(self._tmp_base_folder, "conversations", str(conversation_id)))
-        for path in paths:
+            targets.append((os.path.join(self._tmp_base_folder, "conversations"), str(conversation_id)))
+        for base_dir, part in targets:
             try:
-                if os.path.isdir(path):
+                path = resolve_within(base_dir, part)
+                if path != os.path.realpath(base_dir) and os.path.isdir(path):
                     shutil.rmtree(path)
+            except UnsafePathError:
+                logger.warning("Refusing to delete conversation storage outside %s", sanitize_for_log(base_dir))
             except Exception as e:
-                logger.error(f"Error deleting conversation storage {path}: {e}")
+                logger.error("Error deleting conversation storage under %s: %s", sanitize_for_log(base_dir), e)
 
     def delete_agent_storage(self, agent_id: int, conversation_ids: List[int]) -> None:
         """Delete every file stored for an agent: all its sessions and its conversations' working directories."""
@@ -1259,7 +1306,7 @@ class FileManagementService:
             return newly_registered
 
         except Exception as e:
-            logger.error("sync_output_files error: %s", e)
+            logger.error("sync_output_files error: %s", describe_exc(e))
             return []
 
     async def resolve_chat_files(

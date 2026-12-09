@@ -1,4 +1,3 @@
-import base64
 import json
 import re
 from dotenv import load_dotenv
@@ -18,6 +17,7 @@ from tools.outputParserTools import get_parser_model_by_id
 from typing import List
 from langchain_core.documents import Document
 from tools.embeddingTools import get_embeddings_model
+from tools.ai.ollama_auth import build_ollama_auth_headers
 from utils.logger import get_logger
 from utils.service_lifecycle import SERVICE_KIND_AI, SERVICE_KIND_EMBEDDING, ensure_service_active
 
@@ -83,14 +83,18 @@ def create_llm_from_service(ai_service, temperature=0, is_vision=False):
 
     return builder()
 
-def get_llm(agent, is_vision=False):
+def get_llm(agent, is_vision=False, ai_service_override=None):
     """
     Función base para obtener cualquier modelo LLM
     Args:
         agent: Agent object with model configuration
         is_vision: Boolean que indica si es un modelo de visión
+        ai_service_override: AIService to use instead of the agent's own (flexible chat,
+            per turn). Never assigned on the agent. Ignored when ``is_vision`` is True.
     """
-    if is_vision:
+    if ai_service_override is not None and not is_vision:
+        ai_service = ai_service_override
+    elif is_vision:
         ai_service = agent.vision_service_rel
     else:
         ai_service = agent.ai_service
@@ -215,48 +219,18 @@ def _build_mistral_llm(ai_service, temperature, is_vision):
     )
 
 
-def build_ollama_auth_headers(api_key: str | None, endpoint: str | None) -> dict[str, str]:
-    """Build auth headers for an Ollama-protocol endpoint.
-
-    Self-hosted Ollama instances are commonly placed behind a reverse
-    proxy. Two authentication patterns are supported:
-
-    * ``Authorization: Bearer <api_key>`` when an API key is provided.
-    * ``Authorization: Basic <base64(user:pass)>`` when the endpoint URL
-      embeds basic-auth credentials. Basic auth takes precedence — it
-      mirrors the behaviour the runtime has had since this provider was
-      introduced.
-
-    Used both by :func:`_build_custom_llm` (runtime) and by the listing
-    adapter in :mod:`tools.ai.provider_model_clients` so the two paths
-    cannot drift out of sync.
-    """
-    headers: dict[str, str] = {}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    if endpoint:
-        parsed = urlparse(endpoint)
-        if parsed.username and parsed.password:
-            credentials = f"{parsed.username}:{parsed.password}"
-            encoded = base64.b64encode(credentials.encode()).decode()
-            headers["Authorization"] = f"Basic {encoded}"
-    return headers
-
-
 def _build_custom_llm(ai_service, temperature):
     client_kwargs = {"verify": False}
     headers = build_ollama_auth_headers(ai_service.api_key, ai_service.endpoint)
     if headers:
         client_kwargs["headers"] = headers
 
-    service = ChatOllama(
+    return ChatOllama(
         model=ai_service.description,
         temperature=temperature,
         base_url=ai_service.endpoint,
         client_kwargs=client_kwargs,
     )
-    logger.info(f"Service: {service}")
-    return service
 
 
 def _build_azure_llm(ai_service, temperature):
