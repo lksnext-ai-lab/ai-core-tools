@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { apiService, type AgentRateLimitUsage } from '../services/api';
+import { ApiError, apiService, type AgentRateLimitUsage } from '../services/api';
 import {
   Bot,
   FolderOpen,
@@ -82,6 +82,7 @@ function AppDashboard() {
 
   const [currentApp, setCurrentApp] = useState<App | null>(null);
   const [loading, setLoading] = useState(true);
+  const [appBlocked, setAppBlocked] = useState(false);
 
   const [agentUsageStats, setAgentUsageStats] = useState<AgentRateLimitUsage[] | null>(null);
   const [usageLoading, setUsageLoading] = useState(true);
@@ -93,10 +94,12 @@ function AppDashboard() {
     if (!appId) return;
     try {
       setLoading(true);
+      setAppBlocked(false);
       const app = await apiService.getApp(Number.parseInt(appId));
       setCurrentApp(app || null);
     } catch (error) {
       console.error('Failed to load app data:', error);
+      setAppBlocked(error instanceof ApiError && error.errorCode === 'APP_ADMIN_BLOCKED');
       setCurrentApp(null);
     } finally {
       setLoading(false);
@@ -159,10 +162,12 @@ function AppDashboard() {
     return (
       <Alert
         type="error"
-        title={t('appDashboard.appNotFound')}
+        title={appBlocked ? t('appDashboard.appBlockedTitle') : t('appDashboard.appNotFound')}
         message={(
           <>
-            {t('appDashboard.requestedAppNotFound')}
+            {appBlocked
+              ? t('appDashboard.appBlockedMessage')
+              : t('appDashboard.requestedAppNotFound')}
             <Link to="/apps" className="mt-2 block underline">
               {t('appDashboard.backToApps')}
             </Link>

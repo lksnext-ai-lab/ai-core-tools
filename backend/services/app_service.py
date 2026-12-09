@@ -28,9 +28,9 @@ class AppService:
         """Get all apps."""
         return self.app_repo.get_all()
 
-    def get_apps(self, user_id: int) -> List[App]:
+    def get_apps(self, user_id: int, include_blocked: bool = False) -> List[App]:
         """Get all apps for a specific user (owned + collaborated) ordered by creation date"""
-        return self.collaboration_repo.get_user_accessible_apps(user_id)
+        return self.collaboration_repo.get_user_accessible_apps(user_id, include_blocked=include_blocked)
 
     def get_app(self, app_id: int) -> Optional[App]:
         """Get a specific app by ID"""

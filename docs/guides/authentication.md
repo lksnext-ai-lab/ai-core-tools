@@ -365,4 +365,4 @@ FAKE mode is retired. `AICT_LOGIN=FAKE` will not start the application. To migra
 - [Public API](../api/public-api.md) — API key authentication
 - [Role Authorization](../reference/role-authorization.md) — RBAC system
 - [Backend Architecture](../architecture/backend.md) — Auth router implementation
-- [User Deletion and App Ownership Transfer](user-deletion-and-app-transfer.md) — Safe user deletion and app ownership handoff
+- [Permissions Matrix](permissions-matrix.md) — Safe user deletion and app ownership handoff

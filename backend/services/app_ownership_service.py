@@ -80,10 +80,10 @@ class AppOwnershipService:
 
         # Remove any pre-existing collaborator row for the new owner (FR-C5).
         collab_repo = AppCollaborationRepository(db)
-        existing_collab: AppCollaborator | None = (
-            collab_repo.get_collaboration_by_app_and_user(app.app_id, new_owner_id)
+        existing_collaborations = collab_repo.get_collaborations_by_app_and_user(
+            app.app_id, new_owner_id
         )
-        if existing_collab is not None:
+        for existing_collab in existing_collaborations:
             logger.info(
                 f"transfer_owner: removing pre-existing collaborator row "
                 f"collab_id={existing_collab.id} app_id={app.app_id} "
@@ -369,23 +369,27 @@ class AppOwnershipService:
             )
 
             if prev_owner_collab is not None:
+                now = datetime.now()
                 prev_owner_collab.role = CollaborationRole.ADMINISTRATOR
                 prev_owner_collab.status = CollaborationStatus.ACCEPTED
-                prev_owner_collab.accepted_at = datetime.now()
+                prev_owner_collab.accepted_at = now
+                prev_owner_collab.role_granted_at = now
                 db.add(prev_owner_collab)
                 logger.info(
                     f"accept: updated previous owner row collab_id={prev_owner_collab.id} "
                     f"to ADMINISTRATOR/ACCEPTED app_id={app_id} user_id={previous_owner_id}"
                 )
             else:
+                now = datetime.now()
                 demoted_collab = AppCollaborator(
                     app_id=app_id,
                     user_id=previous_owner_id,
                     role=CollaborationRole.ADMINISTRATOR,
                     status=CollaborationStatus.ACCEPTED,
                     invited_by=actor_user_id,
-                    invited_at=datetime.now(),
-                    accepted_at=datetime.now(),
+                    invited_at=now,
+                    accepted_at=now,
+                    role_granted_at=now,
                 )
                 db.add(demoted_collab)
                 logger.info(

@@ -21,7 +21,7 @@ export interface TableProps<T = any> {
   readonly emptyIcon?: ReactNode;
   readonly loading?: boolean;
   readonly stickyEdgeColumns?: boolean;
-  readonly onRowClick?: (row: T) => void;
+  readonly onRowClick?: (row: T, event: React.MouseEvent<HTMLTableRowElement>) => void;
   readonly rowClassName?: string | ((row: T) => string);
   readonly className?: string;
 }
@@ -104,7 +104,7 @@ function Table<T = any>({
                   <tr
                     key={keyExtractor(row)}
                     className={`${rowClasses} ${stickyEdgeColumns ? 'group' : ''}`}
-                    onClick={onRowClick ? () => onRowClick(row) : undefined}
+                    onClick={onRowClick ? (event) => onRowClick(row, event) : undefined}
                     style={onRowClick ? { cursor: 'pointer' } : undefined}
                   >
                     {columns.map((column, index) => (

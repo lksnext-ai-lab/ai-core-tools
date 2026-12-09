@@ -33,6 +33,8 @@ class AppListItemSchema(BaseModel):
     silo_count: int = 0
     collaborator_count: int = 0
     is_frozen: bool = False
+    # Blocked by a platform admin: listed for members but not enterable; counts are zeroed.
+    is_admin_blocked: bool = False
     # Version of the App image (GET /apps/{id}/image?v=...); null = no image, show initials.
     image_updated_at: Optional[datetime] = None
 

@@ -74,7 +74,13 @@ def test_clean_line_and_block_order_and_cap():
 
 @pytest.mark.parametrize(
     "text",
-    ["a" * 100_000, "a" * 100_000 + ":", "1." * 50_000, "a1+" * 40_000 + ":/", "x:" * 50_000],
+    [
+        pytest.param("a" * 100_000, id="long-alnum"),
+        pytest.param("a" * 100_000 + ":", id="long-alnum-colon"),
+        pytest.param("1." * 50_000, id="repeated-dots"),
+        pytest.param("a1+" * 40_000 + ":/", id="repeated-scheme-chars"),
+        pytest.param("x:" * 50_000, id="repeated-colons"),
+    ],
 )
 def test_strip_urls_is_linear(text):
     import time

@@ -41,11 +41,13 @@ class APIKeyRepository:
         """
         return (
             db.query(APIKey)
+            .join(App, APIKey.app_id == App.app_id)
             .options(joinedload(APIKey.app).joinedload(App.owner))
             .filter(
                 APIKey.app_id == app_id,
                 APIKey.key == api_key,
-                APIKey.is_active.is_(True)
+                APIKey.is_active.is_(True),
+                App.is_admin_blocked.is_(False),
             )
             .first()
         )
@@ -66,6 +68,14 @@ class APIKeyRepository:
         return db.query(APIKey).filter(
             APIKey.key_id == key_id,
             APIKey.app_id == app_id
+        ).first()
+
+    @staticmethod
+    def get_by_id_and_user(db: Session, key_id: int, user_id: int) -> Optional[APIKey]:
+        """Get an API key only when it belongs to the specified user."""
+        return db.query(APIKey).filter(
+            APIKey.key_id == key_id,
+            APIKey.user_id == user_id
         ).first()
     
     @staticmethod

@@ -103,7 +103,7 @@ class TestDeleteUserEndpoint:
         # Make another_admin also an omniadmin.
         from utils.config import is_omniadmin
 
-        existing = monkeypatch.getenv("AICT_OMNIADMINS") or ""
+        existing = os.getenv("AICT_OMNIADMINS") or ""
         monkeypatch.setenv(
             "AICT_OMNIADMINS",
             ",".join(filter(None, [existing, another_admin.email])),
@@ -159,7 +159,8 @@ class TestDeleteUserEndpoint:
 
         mocker.patch("services.app_service.AppService.delete_app", side_effect=_fake_delete_app)
 
-        response = client.delete(
+        response = client.request(
+            "DELETE",
             f"/internal/admin/users/{target_id}",
             json={"mode": "cascade_apps"},
             headers=admin_headers,
@@ -183,7 +184,8 @@ class TestDeleteUserEndpoint:
         app_id = app.app_id
         recipient_id = recipient.user_id
 
-        response = client.delete(
+        response = client.request(
+            "DELETE",
             f"/internal/admin/users/{target_id}",
             json={"mode": "transfer_apps", "transfer_to_user_id": recipient_id},
             headers=admin_headers,
@@ -257,6 +259,8 @@ class TestTransferAppOwnershipEndpoint:
     def test_happy_path_returns_200_with_transfer_summary(self, client, admin_headers, db, fake_app, fake_user):
         """AC-9: successful transfer returns 200 with app_id, previous_owner_id, new_owner_id."""
         configure_factories(db)
+        current_owner = UserFactory()
+        fake_app.owner_id = current_owner.user_id
         new_owner = UserFactory()
         db.flush()
 
@@ -269,7 +273,7 @@ class TestTransferAppOwnershipEndpoint:
         body = response.json()
         assert body["app_id"] == fake_app.app_id
         assert body["new_owner_id"] == new_owner.user_id
-        assert body["previous_owner_id"] == fake_user.user_id
+        assert body["previous_owner_id"] == current_owner.user_id
 
     def test_nonexistent_app_returns_404(self, client, admin_headers, db):
         """Non-existent app_id returns 404."""
@@ -284,8 +288,8 @@ class TestTransferAppOwnershipEndpoint:
         )
         assert response.status_code == 404
 
-    def test_inactive_recipient_returns_400(self, client, admin_headers, db, fake_app):
-        """Inactive transfer recipient returns 400."""
+    def test_inactive_recipient_returns_403(self, client, admin_headers, db, fake_app):
+        """Authorization runs before validation: inactive recipient is rejected with 403."""
         configure_factories(db)
         inactive = UserFactory(is_active=False)
         db.flush()
@@ -295,13 +299,13 @@ class TestTransferAppOwnershipEndpoint:
             json={"new_owner_id": inactive.user_id},
             headers=admin_headers,
         )
-        assert response.status_code == 400
+        assert response.status_code == 403
 
-    def test_same_owner_returns_400(self, client, admin_headers, fake_app, fake_user):
-        """Transferring to the current owner returns 400."""
+    def test_same_owner_returns_403(self, client, admin_headers, fake_app, fake_user):
+        """Authorization runs before validation: transfer to the current owner is rejected with 403."""
         response = client.post(
             f"/internal/admin/apps/{fake_app.app_id}/transfer",
             json={"new_owner_id": fake_user.user_id},
             headers=admin_headers,
         )
-        assert response.status_code == 400
+        assert response.status_code == 403

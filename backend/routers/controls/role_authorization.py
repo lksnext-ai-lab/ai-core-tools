@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import List, Optional, Set, Union
+from typing import Optional, Set
 from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from lks_idprovider import AuthContext
@@ -54,17 +54,34 @@ def resolve_user_app_role(
     if not app:
         return None
 
+    is_owner = app.owner_id == user_id
+    collaboration = None
+    if not is_owner:
+        collaboration = db.query(AppCollaborator).filter(
+            AppCollaborator.app_id == app_id,
+            AppCollaborator.user_id == user_id,
+            AppCollaborator.status == CollaborationStatus.ACCEPTED
+        ).first()
+
+    if app.is_admin_blocked:
+        if is_owner or collaboration is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "APP_ADMIN_BLOCKED",
+                    "message": (
+                        "This app has been blocked by an administrator. "
+                        "Please contact the administrator for more information."
+                    ),
+                },
+            )
+        return None
+
     # 2. Check Ownership
-    if app.owner_id == user_id:
+    if is_owner:
         return AppRole.OWNER
 
     # 3. Check Collaboration
-    collaboration = db.query(AppCollaborator).filter(
-        AppCollaborator.app_id == app_id,
-        AppCollaborator.user_id == user_id,
-        AppCollaborator.status == CollaborationStatus.ACCEPTED
-    ).first()
-
     if collaboration:
         # Map CollaborationRole to AppRole
         try:
@@ -124,12 +141,12 @@ class RoleChecker:
         
         return role
 
-def require_min_role(role: Union[AppRole, str]):
+def require_min_role(role: AppRole | str):
     if isinstance(role, str):
         role = AppRole(role)
     return RoleChecker(required_min_role=role)
 
-def require_any_role(roles: Set[Union[AppRole, str]]):
+def require_any_role(roles: set[AppRole | str]):
     resolved_roles = set()
     for r in roles:
         if isinstance(r, str):

@@ -1,8 +1,9 @@
-import { type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, AlertCircle, Info } from 'lucide-react';
 import Modal from './Modal';
 import ButtonApp, { type ButtonAppVariant } from './ButtonApp';
+import FormField from './FormField';
 
 export type ConfirmVariant = 'danger' | 'warning' | 'info';
 
@@ -13,6 +14,7 @@ interface ConfirmationModalProps {
   readonly confirmLabel?: string;
   readonly cancelLabel?: string;
   readonly variant?: ConfirmVariant;
+  readonly requiredText?: string;
   readonly isLoading?: boolean;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
@@ -48,12 +50,19 @@ function ConfirmationModal({
   confirmLabel,
   cancelLabel,
   variant = 'danger',
+  requiredText,
   isLoading = false,
   onConfirm,
   onCancel,
 }: ConfirmationModalProps) {
   const { t } = useTranslation('common');
   const styles = variantStyles[variant];
+  const [typed, setTyped] = useState('');
+  const typedMatches = requiredText === undefined || typed === requiredText;
+
+  useEffect(() => {
+    if (isOpen) setTyped('');
+  }, [isOpen, requiredText]);
 
   return (
     <Modal isOpen={isOpen} onClose={isLoading ? () => {} : onCancel} title={title} size="small">
@@ -65,6 +74,19 @@ function ConfirmationModal({
         </div>
         <div className="flex-1 text-sm text-fg-secondary dark:text-fg-secondary-dark pt-2">{message}</div>
       </div>
+      {requiredText !== undefined && (
+        <div className="mt-4">
+          <FormField
+            id="confirm-required-text"
+            label={t('confirmTypeExactly', { phrase: requiredText })}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            disabled={isLoading}
+            autoComplete="off"
+            ariaRequired
+          />
+        </div>
+      )}
       <div className="mt-6 flex justify-end gap-3">
         <ButtonApp
           label={cancelLabel ?? t('cancel')}
@@ -76,6 +98,7 @@ function ConfirmationModal({
         <ButtonApp
           label={confirmLabel ?? t('confirm')}
           onClick={onConfirm}
+          disabled={!typedMatches}
           loading={isLoading}
           variant={styles.button}
           size="medium"

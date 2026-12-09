@@ -149,6 +149,8 @@ export interface App {
   onboarding_dismissed?: boolean;
   /** Version of the App image (GET /internal/apps/{id}/image); null/absent = no image. */
   image_updated_at?: string | null;
+  /** True when a platform admin blocked the App; members still see it but cannot open it. */
+  is_admin_blocked?: boolean;
 }
 
 /** Answer of the picture uploads (user avatar, App image). */
@@ -763,13 +765,11 @@ class ApiService {
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
-    } else {
-      if (MUTATING_METHODS.has(effectiveMethod)) {
+    } else if (MUTATING_METHODS.has(effectiveMethod)){
         const csrf = getCsrfToken();
         if (csrf) {
           headers['X-CSRF-Token'] = csrf;
         }
-      }
     }
 
     return headers;
@@ -807,9 +807,15 @@ class ApiService {
       if (errorData && typeof errorData === 'object' && 'detail' in (errorData as Record<string, unknown>)) {
         detail = (errorData as Record<string, unknown>)['detail'];
       }
-      const rawCode = errorData && typeof errorData === 'object'
-        ? (errorData as Record<string, unknown>)['error_code']
+      const errorRecord = errorData && typeof errorData === 'object'
+        ? errorData as Record<string, unknown>
         : undefined;
+      const detailRecord = detail && typeof detail === 'object'
+        ? detail as Record<string, unknown>
+        : undefined;
+      const rawCode = errorRecord?.['error_code']
+        ?? detailRecord?.['error_code']
+        ?? detailRecord?.['code'];
       if (typeof rawCode === 'string') {
         errorCode = rawCode;
       }
@@ -2136,6 +2142,17 @@ class ApiService {
     return this.request(`/internal/users/omniadmins`);
   }
 
+  async offerAppOwnership(appId: number, newOwnerId: number): Promise<void> {
+    await this.request(`/internal/apps/${appId}/ownership/offer`, {
+      method: 'POST',
+      body: JSON.stringify({ new_owner_id: newOwnerId }),
+    });
+  }
+
+  async cancelAppOwnershipOffer(appId: number): Promise<void> {
+    await this.request(`/internal/apps/${appId}/ownership/offer`, { method: 'DELETE' });
+  }
+
   async getCollaborators(appId: number): Promise<Collaborator[]> {
     return this.request(`/internal/collaboration/?app_id=${appId}`);
   }
@@ -2493,7 +2510,7 @@ class ApiService {
       await this.handleResponseError(response);
     }
     const serverMsHeader = response.headers.get('x-server-time-ms');
-    const serverMs = serverMsHeader !== null ? parseInt(serverMsHeader, 10) : null;
+    const serverMs = serverMsHeader !== null ? Number.parseInt(serverMsHeader, 10) : null;
     const data: { results: SearchResult[] } = await response.json();
     return { data, serverMs };
   }

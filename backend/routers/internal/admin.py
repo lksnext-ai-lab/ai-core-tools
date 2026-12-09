@@ -11,21 +11,43 @@ from db.database import get_db
 from models.agent import Agent
 from models.api_key import APIKey
 from models.app import App
+from models.app_collaborator import CollaborationRole
 from routers.internal.auth_utils import get_current_user_oauth
 from schemas.admin_schemas import (
+    AdminAppOption,
+    AdminAppBlockRequest,
+    AdminAppManagementResponse,
     AppTransferSummary,
     DeleteUserRequest,
     MarketplaceQuotaResetResponse,
     OwnedAppsConflictResponse,
     OwnedAppConflictItem,
     SetPlatformRoleRequest,
+    SetUserAPIKeyStatusRequest,
+    SetUserAppRoleRequest,
     SystemStatsResponse,
     TransferOwnerRequest,
+    UserDetailAPIKey,
+    UserDetailAPIKeyPermissions,
+    UserDetailAppPermissions,
+    UserDetailCollaboration,
+    UserDetailIdentity,
+    UserDetailOwnedApp,
+    UserDetailPlatformPermissions,
     UserDetailResponse,
+    UserDetailUsage,
     UserListResponse,
+    UserAPIKeyStatusResponse,
+    UserAppAccessResponse,
 )
 from schemas.system_setting_schemas import SystemSettingRead, SystemSettingUpdate
+from services.admin_user_detail_service import AdminUserDetailService
+from repositories.api_key_repository import APIKeyRepository
+from services.admin_user_policy import AppPolicyFlags
 from services.marketplace_quota_service import MarketplaceQuotaService
+from services.admin_app_management_service import AdminAppManagementService
+from services.api_key_service import APIKeyService
+from services.app_collaboration_service import AppCollaborationService
 from schemas.service_lifecycle_schemas import ServiceUsageSchema
 from services.service_lifecycle_service import ServiceLifecycleService
 from services.system_settings_service import SystemSettingsService
@@ -43,9 +65,21 @@ SYSTEM_AI_SERVICE_NOT_FOUND = "System AI service not found"
 SYSTEM_EMBEDDING_SERVICE_NOT_FOUND = "System embedding service not found"
 SYSTEM_SANDBOX_SERVICE_NOT_FOUND = "System sandbox service not found"
 SYSTEM_SKILL_NOT_FOUND = "System skill not found"
+NOT_FOUND_MESSAGE = "Not found."
+TEST_CONNECTION_FAILED_MESSAGE = "Test failed"
 
 
-async def require_admin(
+def _app_permissions(flags: AppPolicyFlags) -> UserDetailAppPermissions:
+    return UserDetailAppPermissions(
+        can_block=flags.can_block,
+        can_grant=flags.can_grant,
+        can_revoke=flags.can_revoke,
+        can_delete_app=flags.can_delete_app,
+        can_transfer=flags.can_transfer,
+    )
+
+
+def require_admin(
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
     db: Annotated[Session, Depends(get_db)],
 ):
@@ -104,27 +138,319 @@ async def get_user(
     auth_context: Annotated[AuthContext, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    """Get detailed user information"""
-    try:
-        user = UserService.get_user_by_id_with_relations(db, user_id)
-        if not user:
-            raise HTTPException(status_code=404, detail=USER_NOT_FOUND)
-        
-        return UserDetailResponse(
+    """Get explicitly selected user, app, collaboration, API-key, and usage metadata."""
+    detail = await run_in_threadpool(
+        AdminUserDetailService.get_user_detail,
+        db,
+        user_id,
+        int(auth_context.identity.id),
+    )
+    if detail is None:
+        raise HTTPException(status_code=404, detail=USER_NOT_FOUND)
+
+    user = detail.user
+    return UserDetailResponse(
+        identity=UserDetailIdentity(
             user_id=user.user_id,
             email=user.email,
             name=user.name,
-            created_at=user.created_at.isoformat(),
-            owned_apps_count=len(user.owned_apps) if user.owned_apps else 0,
-            api_keys_count=len(user.api_keys) if user.api_keys else 0,
+            created_at=user.create_date,
             is_active=user.is_active,
-            platform_role=user.platform_role or 'editor',
-            is_omniadmin=is_omniadmin(user.email),
+            auth_method=user.auth_method,
+            email_verified=user.email_verified,
+            platform_role=user.platform_role,
+            platform_role_changed_at=user.platform_role_changed_at,
+            is_omniadmin=detail.is_omniadmin,
+            permissions=UserDetailPlatformPermissions(
+                can_change_platform_role=detail.user_flags.can_change_platform_role,
+                can_delete_user=detail.user_flags.can_delete_user,
+            ),
+        ),
+        owned_apps=[
+            UserDetailOwnedApp(
+                app_id=app.app_id,
+                name=app.name,
+                is_frozen=app.is_frozen,
+                is_admin_blocked=app.is_admin_blocked,
+                permissions=_app_permissions(detail.owned_app_flags[app.app_id]),
+            )
+            for app in detail.owned_apps
+        ],
+        collaborations=[
+            UserDetailCollaboration(
+                collaboration_id=collaboration.collaboration_id,
+                app_id=collaboration.app_id,
+                app_name=collaboration.app_name,
+                role=collaboration.role.value,
+                status=collaboration.status.value,
+                invited_at=collaboration.invited_at,
+                accepted_at=collaboration.accepted_at,
+                role_granted_at=collaboration.role_granted_at,
+                is_frozen=collaboration.is_frozen,
+                app_is_admin_blocked=collaboration.app_is_admin_blocked,
+                permissions=_app_permissions(
+                    detail.collaboration_flags[collaboration.app_id]
+                ),
+            )
+            for collaboration in detail.collaborations
+        ],
+        api_keys=[
+            UserDetailAPIKey(
+                key_id=api_key.key_id,
+                name=api_key.name,
+                app_id=api_key.app_id,
+                app_name=api_key.app_name,
+                is_active=api_key.is_active,
+                app_is_admin_blocked=api_key.app_is_admin_blocked,
+                created_at=api_key.created_at,
+                last_used_at=api_key.last_used_at,
+                permissions=UserDetailAPIKeyPermissions(
+                    can_manage_api_keys=detail.api_key_flags[api_key.key_id]
+                ),
+            )
+            for api_key in detail.api_keys
+        ],
+        usage=UserDetailUsage(
+            call_count=detail.call_count,
+            billing_period_start=detail.billing_period_start,
+        ),
+        grantable_app_ids=detail.grantable_app_ids,
+    )
+
+
+@router.get("/apps")
+async def list_admin_apps(
+    auth_context: Annotated[AuthContext, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[AdminAppOption]:
+    """List apps available to platform admins when assigning user access."""
+    apps = await run_in_threadpool(AdminUserDetailService.get_apps, db)
+    return [AdminAppOption(app_id=app_id, name=name) for app_id, name in apps]
+
+
+@router.patch(
+    "/apps/{app_id}/block",
+    responses={404: {"description": "App not found"}},
+)
+async def set_admin_app_blocked(
+    app_id: int,
+    body: AdminAppBlockRequest,
+    auth_context: Annotated[AuthContext, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AdminAppManagementResponse:
+    app_service = AdminAppManagementService(db)
+    if await run_in_threadpool(app_service.app_repository.get_by_id, app_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+    if not await run_in_threadpool(app_service.can_block_app, int(auth_context.identity.id), app_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to block this app")
+    app = await run_in_threadpool(
+        app_service.set_blocked,
+        app_id,
+        body.is_admin_blocked,
+    )
+    if app is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+    logger.info(
+        "admin:set_app_blocked app_id=%s blocked=%s actor=%s",
+        app_id,
+        body.is_admin_blocked,
+        auth_context.identity.email,
+    )
+    return AdminAppManagementResponse(
+        message="App blocked." if body.is_admin_blocked else "App unblocked.",
+        app_id=app_id,
+        is_admin_blocked=app.is_admin_blocked,
+    )
+
+
+@router.delete(
+    "/apps/{app_id}",
+    responses={404: {"description": "App not found"}, 500: {"description": "App deletion failed"}},
+)
+async def delete_admin_app(
+    app_id: int,
+    auth_context: Annotated[AuthContext, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> UserAppAccessResponse:
+    app_service = AdminAppManagementService(db)
+    if await run_in_threadpool(app_service.app_repository.get_by_id, app_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+    if not await run_in_threadpool(app_service.can_delete_app, int(auth_context.identity.id), app_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to delete this app")
+    deleted = await run_in_threadpool(app_service.delete_app, app_id)
+    if deleted is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="App deletion failed. The app remains blocked; retry the deletion.",
         )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error retrieving user: {str(e)}")
+    logger.info("admin:delete_app app_id=%s actor=%s", app_id, auth_context.identity.email)
+    return UserAppAccessResponse(message="App deleted.", app_id=app_id)
+
+
+@router.put(
+    "/users/{user_id}/apps/{app_id}",
+    responses={
+        400: {"description": "The target user already owns this app or cannot hold the requested role"},
+        403: {"description": "The target account is protected"},
+        404: {"description": "User or app not found"},
+    },
+)
+async def set_user_app_role(
+    user_id: int,
+    app_id: int,
+    body: SetUserAppRoleRequest,
+    auth_context: Annotated[AuthContext, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> UserAppAccessResponse:
+    """Grant immediate app access or update an existing collaborator role."""
+    try:
+        target_user = await run_in_threadpool(
+            AdminUserDetailService.get_manageable_user,
+            db,
+            user_id,
+            int(auth_context.identity.id),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    if target_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND)
+    app_service = AdminAppManagementService(db)
+    if not await run_in_threadpool(
+        app_service.can_change_app_access,
+        int(auth_context.identity.id),
+        app_id,
+        user_id,
+        CollaborationRole(body.role),
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to change this app access")
+    try:
+        collaboration = await run_in_threadpool(
+            lambda: AppCollaborationService(db).grant_access_directly(
+                app_id,
+                user_id,
+                body.role,
+                int(auth_context.identity.id),
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if collaboration is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User or app not found")
+    return UserAppAccessResponse(
+        message="App access granted.",
+        app_id=app_id,
+        role=collaboration.role.value,
+    )
+
+
+@router.delete(
+    "/users/{user_id}/apps/{app_id}",
+    responses={
+        400: {"description": "App ownership cannot be removed here"},
+        403: {"description": "The target account is protected"},
+        404: {"description": "Membership not found"},
+    },
+)
+async def remove_user_app_access(
+    user_id: int,
+    app_id: int,
+    auth_context: Annotated[AuthContext, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> UserAppAccessResponse:
+    """Remove a user's app collaboration, including pending invitations."""
+    try:
+        target_user = await run_in_threadpool(
+            AdminUserDetailService.get_manageable_user,
+            db,
+            user_id,
+            int(auth_context.identity.id),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    if target_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND)
+    app_service = AdminAppManagementService(db)
+    if not await run_in_threadpool(
+        app_service.can_change_app_access,
+        int(auth_context.identity.id),
+        app_id,
+        user_id,
+        None,
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to change this app access")
+    try:
+        removed = await run_in_threadpool(
+            lambda: AppCollaborationService(db).remove_user_access_directly(
+                app_id,
+                user_id,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not removed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Membership not found")
+    return UserAppAccessResponse(message="App access removed.", app_id=app_id)
+
+
+@router.patch(
+    "/users/{user_id}/api-keys/{key_id}",
+    responses={
+        403: {"description": "The target account is protected"},
+        404: {"description": "API key not found for this user"},
+    },
+)
+async def set_user_api_key_status(
+    user_id: int,
+    key_id: int,
+    body: SetUserAPIKeyStatusRequest,
+    auth_context: Annotated[AuthContext, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> UserAPIKeyStatusResponse:
+    """Activate or deactivate one API key belonging to the selected user."""
+    try:
+        target_user = await run_in_threadpool(
+            AdminUserDetailService.get_manageable_user,
+            db,
+            user_id,
+            int(auth_context.identity.id),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    if target_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND)
+    api_key = await run_in_threadpool(APIKeyRepository.get_by_id_and_user, db, key_id, user_id)
+    if api_key is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found for this user")
+    if not await run_in_threadpool(
+        AdminAppManagementService(db).can_block_app,
+        int(auth_context.identity.id),
+        api_key.app_id,
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to manage this API key")
+    try:
+        is_active = await run_in_threadpool(
+            lambda: APIKeyService().set_status_for_user(
+                db,
+                user_id,
+                key_id,
+                body.is_active,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if is_active is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="API key not found for this user",
+        )
+    status_text = "activated" if is_active else "deactivated"
+    return UserAPIKeyStatusResponse(
+        message=f"API key {status_text}.",
+        key_id=key_id,
+        is_active=is_active,
+    )
 
 
 @router.delete(
@@ -188,6 +514,15 @@ async def delete_user(
         effective_mode = mode
         effective_transfer_to = transfer_to_user_id
     actor_user_id: int = int(auth_context.identity.id)
+
+    from services.admin_user_detail_service import AdminUserDetailService
+
+    flags = await run_in_threadpool(AdminUserDetailService.get_user_flags, db, user_id, actor_user_id)
+    if flags is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    # Self-deletion keeps its 400 (SelfDeletionError) from the service.
+    if actor_user_id != user_id and not flags.can_delete_user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to delete this user")
 
     try:
         UserService.delete_user(
@@ -253,12 +588,12 @@ async def delete_user(
 
 @router.post(
     "/apps/{app_id}/transfer",
-    response_model=AppTransferSummary,
     status_code=status.HTTP_200_OK,
     responses={
         400: {"description": "Recipient user is invalid (inactive, same as current owner, or does not exist)"},
         404: {"description": "App not found"},
         409: {"description": "Transfer would exceed the recipient's SaaS app-count limit"},
+        500: {"description": "Internal server error"},
     },
 )
 async def transfer_app_ownership(
@@ -267,7 +602,12 @@ async def transfer_app_ownership(
     auth_context: Annotated[AuthContext, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
 ) -> AppTransferSummary:
-    """Immediately reassign app ownership to another user (OMNIADMIN only, no handshake)."""
+    """Immediately reassign app ownership to another user (no handshake).
+
+    Allowed by can_transfer_app: OMNIADMIN may transfer any app not owned by another OMNIADMIN;
+    a non-OMNIADMIN admin may only transfer apps whose current owner is a regular user.
+    """
+    from services.admin_app_management_service import AdminAppManagementService
     from services.app_ownership_service import AppOwnershipService
     from services.app_ownership_errors import (
         AppNotFoundError,
@@ -276,6 +616,11 @@ async def transfer_app_ownership(
     )
 
     actor_user_id: int = int(auth_context.identity.id)
+    app_service = AdminAppManagementService(db)
+    if await run_in_threadpool(app_service.app_repository.get_by_id, app_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+    if not await run_in_threadpool(app_service.can_transfer_app, actor_user_id, app_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to transfer this app")
 
     try:
         app, previous_owner_id = AppOwnershipService.transfer_direct(
@@ -389,7 +734,20 @@ async def set_user_platform_role(
     auth_context: Annotated[AuthContext, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    """Set a user's platform role (viewer, editor, or admin)"""
+    """Set a user's platform role (viewer, editor, or admin).
+
+    Allowed only when the user-level policy grants can_change_platform_role
+    (see docs/guides/permissions-matrix.md).
+    """
+    from services.admin_user_detail_service import AdminUserDetailService
+
+    actor_user_id: int = int(auth_context.identity.id)
+    flags = await run_in_threadpool(AdminUserDetailService.get_user_flags, db, user_id, actor_user_id)
+    if flags is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not flags.can_change_platform_role:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to change this user's platform role")
+
     try:
         result = UserService.set_platform_role(db, user_id, body.role, auth_context.identity.email)
         user = result["user"]
@@ -735,7 +1093,11 @@ async def list_system_ai_services(
     return [AIServiceService.to_detail(svc, warning_days) for svc in services]
 
 
-@router.get("/system-ai-services/{service_id}", response_model=AIServiceDetailSchema)
+@router.get(
+    "/system-ai-services/{service_id}",
+    response_model=AIServiceDetailSchema,
+    responses={404: {"description": "System AI service not found"}},
+)
 async def get_system_ai_service(
     service_id: int,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -786,7 +1148,11 @@ async def create_system_ai_service(
     return AIServiceService._to_list_item(svc, is_system=True, warning_days=ServiceLifecycleService.warning_days(db))
 
 
-@router.put("/system-ai-services/{service_id}", response_model=AIServiceListItemSchema)
+@router.put(
+    "/system-ai-services/{service_id}",
+    response_model=AIServiceListItemSchema,
+    responses={404: {"description": "System AI service not found"}},
+)
 async def update_system_ai_service(
     service_id: int,
     body: CreateUpdateAIServiceSchema,
@@ -817,7 +1183,11 @@ async def update_system_ai_service(
     return AIServiceService._to_list_item(svc, is_system=True, warning_days=ServiceLifecycleService.warning_days(db))
 
 
-@router.delete("/system-ai-services/{service_id}", status_code=204)
+@router.delete(
+    "/system-ai-services/{service_id}",
+    status_code=204,
+    responses={404: {"description": "System AI service not found"}},
+)
 async def delete_system_ai_service(
     service_id: int,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -882,7 +1252,11 @@ async def create_system_embedding_service(
     )
 
 
-@router.put("/system-embedding-services/{service_id}", response_model=EmbeddingServiceListItemSchema)
+@router.put(
+    "/system-embedding-services/{service_id}",
+    response_model=EmbeddingServiceListItemSchema,
+    responses={404: {"description": "System embedding service not found"}},
+)
 async def update_system_embedding_service(
     service_id: int,
     body: CreateUpdateEmbeddingServiceSchema,
@@ -915,7 +1289,11 @@ async def update_system_embedding_service(
     )
 
 
-@router.get("/system-ai-services/{service_id}/used-by", response_model=ServiceUsageSchema)
+@router.get(
+    "/system-ai-services/{service_id}/used-by",
+    response_model=ServiceUsageSchema,
+    responses={404: {"description": "System AI service not found"}},
+)
 async def get_system_ai_service_used_by(
     service_id: int,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -928,7 +1306,11 @@ async def get_system_ai_service_used_by(
     return usage
 
 
-@router.get("/system-embedding-services/{service_id}/used-by", response_model=ServiceUsageSchema)
+@router.get(
+    "/system-embedding-services/{service_id}/used-by",
+    response_model=ServiceUsageSchema,
+    responses={404: {"description": "System embedding service not found"}},
+)
 async def get_system_embedding_service_used_by(
     service_id: int,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -941,7 +1323,11 @@ async def get_system_embedding_service_used_by(
     return usage
 
 
-@router.get("/system-embedding-services/{service_id}/impact", response_model=SystemEmbeddingServiceImpactSchema)
+@router.get(
+    "/system-embedding-services/{service_id}/impact",
+    response_model=SystemEmbeddingServiceImpactSchema,
+    responses={404: {"description": "System embedding service not found"}},
+)
 async def get_system_embedding_service_impact(
     service_id: int,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -981,7 +1367,11 @@ async def get_system_embedding_service_impact(
     )
 
 
-@router.delete("/system-embedding-services/{service_id}", status_code=204)
+@router.delete(
+    "/system-embedding-services/{service_id}",
+    status_code=204,
+    responses={404: {"description": "System embedding service not found"}},
+)
 async def delete_system_embedding_service(
     service_id: int,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -1176,6 +1566,7 @@ async def set_system_skill_enabled(
 @router.post(
     "/system-ai-services/list-models",
     response_model=ListProviderModelsResponse,
+    responses={500: {"description": "Internal server error"}},
 )
 async def list_system_ai_service_provider_models(
     body: ListProviderModelsRequest,
@@ -1203,6 +1594,7 @@ async def list_system_ai_service_provider_models(
 @router.post(
     "/system-embedding-services/list-models",
     response_model=ListProviderModelsResponse,
+    responses={500: {"description": "Internal server error"}},
 )
 async def list_system_embedding_service_provider_models(
     body: ListProviderModelsRequest,
@@ -1227,12 +1619,18 @@ async def list_system_embedding_service_provider_models(
         raise HTTPException(status_code=500, detail="Failed to list provider models")
 
 
-@router.post("/system-ai-services/test-connection")
+@router.post(
+    "/system-ai-services/test-connection",
+    responses={500: {"description": "Internal server error"}},
+)
 async def test_system_ai_service_connection_with_config(
     config: CreateUpdateAIServiceSchema,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
-    service_id: Optional[int] = Query(None, description="Edit-mode: recover stored API key when the request sends a masked placeholder"),
+    service_id: Annotated[
+        Optional[int],
+        Query(description="Edit-mode: recover stored API key when the request sends a masked placeholder"),
+    ] = None,
 ):
     """Test a system AI service connection (OMNIADMIN). Falls back to the stored key when api_key is empty or masked."""
     from services.ai_service_service import AIServiceService
@@ -1277,7 +1675,7 @@ async def test_system_ai_service_connection_with_config(
             type(e).__name__,
             exc_info=True,
         )
-        raise HTTPException(status_code=500, detail="Test failed")
+        raise HTTPException(status_code=500, detail=TEST_CONNECTION_FAILED_MESSAGE)
 
 
 @router.get("/system-sandbox-services", response_model=List[SandboxServiceDetailSchema])
@@ -1294,7 +1692,11 @@ async def list_system_sandbox_services(
     return [SandboxServiceService.to_detail(svc, warning_days) for svc in services]
 
 
-@router.get("/system-sandbox-services/{service_id}", response_model=SandboxServiceDetailSchema)
+@router.get(
+    "/system-sandbox-services/{service_id}",
+    response_model=SandboxServiceDetailSchema,
+    responses={404: {"description": "System sandbox service not found"}},
+)
 async def get_system_sandbox_service(
     service_id: int,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -1311,7 +1713,11 @@ async def get_system_sandbox_service(
     return SandboxServiceService.to_detail(svc, ServiceLifecycleService.warning_days(db))
 
 
-@router.get("/system-sandbox-services/{service_id}/used-by", response_model=ServiceUsageSchema)
+@router.get(
+    "/system-sandbox-services/{service_id}/used-by",
+    response_model=ServiceUsageSchema,
+    responses={404: {"description": "System sandbox service not found"}},
+)
 async def get_system_sandbox_service_used_by(
     service_id: int,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -1327,7 +1733,12 @@ async def get_system_sandbox_service_used_by(
     return usage
 
 
-@router.post("/system-sandbox-services", response_model=SandboxServiceListItemSchema, status_code=201)
+@router.post(
+    "/system-sandbox-services",
+    response_model=SandboxServiceListItemSchema,
+    status_code=201,
+    responses={400: {"description": "Sandbox provider is not available"}},
+)
 async def create_system_sandbox_service(
     body: CreateUpdateSandboxServiceSchema,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -1374,7 +1785,14 @@ async def create_system_sandbox_service(
     )
 
 
-@router.put("/system-sandbox-services/{service_id}", response_model=SandboxServiceListItemSchema)
+@router.put(
+    "/system-sandbox-services/{service_id}",
+    response_model=SandboxServiceListItemSchema,
+    responses={
+        400: {"description": "Sandbox provider is not available"},
+        404: {"description": "System sandbox service not found"},
+    },
+)
 async def update_system_sandbox_service(
     service_id: int,
     body: CreateUpdateSandboxServiceSchema,
@@ -1419,7 +1837,11 @@ async def update_system_sandbox_service(
     )
 
 
-@router.delete("/system-sandbox-services/{service_id}", status_code=204)
+@router.delete(
+    "/system-sandbox-services/{service_id}",
+    status_code=204,
+    responses={404: {"description": "System sandbox service not found"}},
+)
 async def delete_system_sandbox_service(
     service_id: int,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -1434,12 +1856,18 @@ async def delete_system_sandbox_service(
     SandboxServiceRepository.delete(db, svc)
 
 
-@router.post("/system-sandbox-services/test-connection")
+@router.post(
+    "/system-sandbox-services/test-connection",
+    responses={500: {"description": "Internal server error"}},
+)
 async def test_system_sandbox_service_connection_with_config(
     config: CreateUpdateSandboxServiceSchema,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
-    service_id: Optional[int] = Query(None, description="Edit-mode: recover stored API key when the request sends a masked placeholder"),
+    service_id: Annotated[
+        Optional[int],
+        Query(description="Edit-mode: recover stored API key when the request sends a masked placeholder"),
+    ] = None,
 ):
     """Test a system Sandbox Service connection (OMNIADMIN). Falls back to the stored key when api_key is empty or masked."""
     from services.sandbox_service_service import SandboxServiceService
@@ -1487,7 +1915,7 @@ async def test_system_sandbox_service_connection_with_config(
             type(e).__name__,
             exc_info=True,
         )
-        raise HTTPException(status_code=500, detail="Test failed")
+        raise HTTPException(status_code=500, detail=TEST_CONNECTION_FAILED_MESSAGE)
 
 
 from schemas.local_auth_schemas import AdminCreateUserRequest, AdminSetPasswordRequest
@@ -1513,7 +1941,7 @@ class _LocalUserCreatedResponse(BaseModel):
 
     user_id: int
     email: str
-    name: Optional[str]
+    name: Optional[str] = None
     set_password_token: str
     expires_at: str
 
@@ -1539,8 +1967,8 @@ class _SessionsRevokedResponse(BaseModel):
 
 @router.post(
     "/users/local",
-    response_model=_LocalUserCreatedResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={500: {"description": "Internal server error"}},
     summary="Create LOCAL auth user (admin)",
     description=(
         "Create a new LOCAL auth user account and return a one-time set-password "
@@ -1557,7 +1985,7 @@ async def create_local_user(
     from utils.auth_config import AuthConfig
 
     if AuthConfig.LOGIN_MODE != "LOCAL":
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND_MESSAGE)
 
     try:
         user = await _CredentialService.admin_create_user(db, email=str(body.email), name=body.name)
@@ -1591,7 +2019,6 @@ async def create_local_user(
 
 @router.post(
     "/users/{user_id}/set-password",
-    response_model=_PasswordUpdatedResponse,
     status_code=status.HTTP_200_OK,
     summary="Admin: forcibly set user password",
     description=(
@@ -1609,7 +2036,7 @@ async def admin_set_user_password(
     from utils.auth_config import AuthConfig
 
     if AuthConfig.LOGIN_MODE != "LOCAL":
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND_MESSAGE)
 
     user = UserService.get_user_by_id(db, user_id)
     if not user:
@@ -1632,7 +2059,6 @@ async def admin_set_user_password(
 
 @router.post(
     "/users/{user_id}/reset-link",
-    response_model=_ResetLinkResponse,
     status_code=status.HTTP_200_OK,
     summary="Admin: issue set-password reset link",
     description=(
@@ -1649,7 +2075,7 @@ async def issue_reset_link(
     from utils.auth_config import AuthConfig
 
     if AuthConfig.LOGIN_MODE != "LOCAL":
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND_MESSAGE)
 
     user = UserService.get_user_by_id(db, user_id)
     if not user:
@@ -1671,7 +2097,6 @@ async def issue_reset_link(
 
 @router.post(
     "/users/{user_id}/revoke-sessions",
-    response_model=_SessionsRevokedResponse,
     status_code=status.HTTP_200_OK,
     summary="Admin: revoke all sessions for a user",
     description="Revoke all refresh tokens for a user, forcing re-authentication on all devices.",
@@ -1685,7 +2110,7 @@ async def admin_revoke_sessions(
     from utils.auth_config import AuthConfig
 
     if AuthConfig.LOGIN_MODE != "LOCAL":
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND_MESSAGE)
 
     user = UserService.get_user_by_id(db, user_id)
     if not user:
@@ -1701,7 +2126,10 @@ async def admin_revoke_sessions(
     return _SessionsRevokedResponse(message=f"All sessions revoked for user {user_id}.")
 
 
-@router.post("/system-embedding-services/test-connection")
+@router.post(
+    "/system-embedding-services/test-connection",
+    responses={500: {"description": "Internal server error"}},
+)
 async def test_system_embedding_service_connection_with_config(
     config: CreateUpdateEmbeddingServiceSchema,
     auth_context: Annotated[AuthContext, Depends(require_admin)],
@@ -1747,4 +2175,4 @@ async def test_system_embedding_service_connection_with_config(
             type(e).__name__,
             exc_info=True,
         )
-        raise HTTPException(status_code=500, detail="Test failed")
+        raise HTTPException(status_code=500, detail=TEST_CONNECTION_FAILED_MESSAGE)
