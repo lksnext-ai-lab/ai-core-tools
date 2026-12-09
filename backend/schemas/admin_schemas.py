@@ -50,6 +50,7 @@ class UserDetailIdentity(BaseModel):
     auth_method: Optional[str] = None
     email_verified: bool
     platform_role: Optional[str] = None
+    platform_role_changed_at: Optional[datetime] = None
     is_omniadmin: bool = False
     permissions: UserDetailPlatformPermissions
 
@@ -74,6 +75,7 @@ class UserDetailCollaboration(BaseModel):
     status: str
     invited_at: datetime
     accepted_at: Optional[datetime] = None
+    role_granted_at: Optional[datetime] = None
     is_frozen: bool
     app_is_admin_blocked: bool
     permissions: UserDetailAppPermissions

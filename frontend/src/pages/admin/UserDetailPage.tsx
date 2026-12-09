@@ -79,6 +79,22 @@ function formatDate(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? 'Unavailable' : date.toLocaleString();
 }
 
+const ADMIN_CHANGE_REVERSIBLE_MS = 24 * 60 * 60 * 1000;
+
+// Moment (local time) after which a promotion becomes permanent: now + 24 h.
+function adminPromotionDeadline(): string {
+  return new Date(Date.now() + ADMIN_CHANGE_REVERSIBLE_MS).toLocaleString();
+}
+
+// Deadline computed from the server-side change timestamp; null once the window has closed.
+function reversibleUntil(changedAt: string | null): string | null {
+  if (!changedAt) return null;
+  const changed = new Date(changedAt).getTime();
+  if (Number.isNaN(changed)) return null;
+  const until = changed + ADMIN_CHANGE_REVERSIBLE_MS;
+  return until > Date.now() ? new Date(until).toLocaleString() : null;
+}
+
 function unavailable(value: string | null | undefined): string {
   return value ?? 'Unavailable';
 }
@@ -541,6 +557,11 @@ function AppMembershipsSection({
                   {t('adminAppManagement.blockedDescription')}
                 </p>
               )}
+              {membership.role === 'administrator' && reversibleUntil(membership.role_granted_at) && (
+                <p role="status" className="mt-3 rounded-md border border-bronze-border bg-bronze-bg p-2 text-sm text-bronze dark:border-bronze-border-dark dark:bg-bronze-bg-dark dark:text-bronze-dark">
+                  {t('adminAppManagement.adminPromotionNotice', { until: reversibleUntil(membership.role_granted_at) })}
+                </p>
+              )}
                 <AppAdminActions
                   appId={membership.app_id}
                   appName={membership.app_name}
@@ -672,6 +693,10 @@ function PlatformRoleControl({
   pendingAction,
   onSetPlatformRole,
 }: Pick<EditAccountSectionProps, 'identity' | 'pendingAction' | 'onSetPlatformRole'>) {
+  const { t } = useTranslation();
+  const platformReversibleUntil = identity.platform_role === 'admin'
+    ? reversibleUntil(identity.platform_role_changed_at)
+    : null;
   return (
     <section aria-labelledby="platform-role-actions">
       <CardApp variant="canvas" className="space-y-3">
@@ -679,6 +704,11 @@ function PlatformRoleControl({
         <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
           Current role: <span className="font-medium capitalize text-fg dark:text-fg-dark">{unavailable(identity.platform_role)}</span>
         </p>
+        {platformReversibleUntil && (
+          <p role="status" className="rounded-md border border-bronze-border bg-bronze-bg p-2 text-sm text-bronze dark:border-bronze-border-dark dark:bg-bronze-bg-dark dark:text-bronze-dark">
+            {t('adminAppManagement.adminPromotionNotice', { until: platformReversibleUntil })}
+          </p>
+        )}
         <p className="text-sm leading-5 text-fg-secondary dark:text-fg-secondary-dark">
           Viewer: read-only access. Editor: can create and edit resources. Admin: can manage platform users and settings. These settings do not change app membership roles.
         </p>
@@ -1134,7 +1164,9 @@ function UserDetailPage() {
         title: `Set role to ${roleLabels[role]}?`,
         message: downgradeWarning
           ? `${displayName} owns ${ownedAppCount} ${appNoun}. As a viewer, they will no longer be able to modify them but will retain ownership. Continue?`
-          : `Change ${displayName}'s platform role to ${roleLabels[role]}?`,
+          : role === 'admin'
+            ? `Change ${displayName}'s platform role to ${roleLabels[role]}?\n\n${t('adminAppManagement.adminPromotionWarning', { until: adminPromotionDeadline() })}`
+            : `Change ${displayName}'s platform role to ${roleLabels[role]}?`,
         variant: downgradeWarning ? 'warning' : undefined,
         confirmLabel: 'Confirm',
       },
@@ -1150,6 +1182,13 @@ function UserDetailPage() {
       'Granting app access',
       () => adminService.setUserAppRole(identity.user_id, Number(selectedAppId), role),
       'App access granted.',
+      role === 'administrator'
+        ? {
+            title: 'Grant admin access?',
+            message: t('adminAppManagement.adminPromotionWarning', { until: adminPromotionDeadline() }),
+            confirmLabel: 'Confirm',
+          }
+        : undefined,
     );
   }
 
@@ -1160,6 +1199,13 @@ function UserDetailPage() {
       'Updating app role',
       () => adminService.setUserAppRole(identity.user_id, appId, role),
       'App role updated.',
+      role === 'administrator'
+        ? {
+            title: 'Make app admin?',
+            message: t('adminAppManagement.adminPromotionWarning', { until: adminPromotionDeadline() }),
+            confirmLabel: 'Confirm',
+          }
+        : undefined,
     );
   }
 

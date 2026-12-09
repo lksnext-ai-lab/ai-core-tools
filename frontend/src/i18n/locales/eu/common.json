@@ -4251,6 +4251,8 @@
     "keysPaused": "Ezin da erabili aplikazioa blokeatuta dagoen bitartean",
     "blockConfirmTitle": "Aplikazioa blokeatu?",
     "blockConfirmMessage": "{{app}} blokeatu? Kide guztien sarbidea kenduko da eta haren API gako aktiboak desaktibatuko dira. Desblokeatzean, blokeoak desaktibatutako gakoak berrezarriko dira.",
+    "adminPromotionWarning": "Aldaketa hau {{until}}-ra arte itzul daiteke. Une horretatik aurrera betikoa bihurtzen da eta ezin da pantaila honetatik murriztu.",
+    "adminPromotionNotice": "Administratzaile aldaketa berria: {{until}}-ra arte itzul daiteke. Une horretatik aurrera betikoa bihurtzen da.",
     "deleteConfirmTitle": "Aplikazioa betiko ezabatu?",
     "deleteConfirmMessage": "{{app}} eta hari lotutako baliabide, datu, API gako eta kide guztiak ezabatu? Ekintza hau ezin da desegin.",
     "blocking": "Aplikazioa blokeatzen...",

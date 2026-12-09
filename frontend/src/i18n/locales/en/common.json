@@ -4227,6 +4227,8 @@
     "keysPaused": "Unavailable while the app is blocked",
     "blockConfirmTitle": "Block app?",
     "blockConfirmMessage": "Block {{app}}? This removes access for all members and disables its active API keys. Unblocking restores keys disabled by this block.",
+    "adminPromotionWarning": "This change can be reversed until {{until}}. After that, it becomes permanent and can no longer be downgraded from this screen.",
+    "adminPromotionNotice": "Recent admin change: reversible until {{until}}. After that, it becomes permanent.",
     "deleteConfirmTitle": "Delete app permanently?",
     "deleteConfirmMessage": "Delete {{app}} and all its associated resources, data, API keys, and memberships? This cannot be undone.",
     "blocking": "Blocking app...",

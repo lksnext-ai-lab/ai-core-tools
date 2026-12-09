@@ -34,6 +34,7 @@ export interface UserDetailIdentity {
   readonly auth_method: string | null;
   readonly email_verified: boolean;
   readonly platform_role: string | null;
+  readonly platform_role_changed_at: string | null;
   readonly is_omniadmin: boolean;
   readonly permissions: UserDetailPlatformPermissions;
 }
@@ -67,6 +68,7 @@ export interface UserDetailCollaboration {
   readonly status: string;
   readonly invited_at: string;
   readonly accepted_at: string | null;
+  readonly role_granted_at: string | null;
   readonly is_frozen: boolean;
   readonly app_is_admin_blocked: boolean;
   readonly permissions: UserDetailAppPermissions;

@@ -159,6 +159,7 @@ async def get_user(
             auth_method=user.auth_method,
             email_verified=user.email_verified,
             platform_role=user.platform_role,
+            platform_role_changed_at=user.platform_role_changed_at,
             is_omniadmin=detail.is_omniadmin,
             permissions=UserDetailPlatformPermissions(
                 can_change_platform_role=detail.user_flags.can_change_platform_role,
@@ -184,6 +185,7 @@ async def get_user(
                 status=collaboration.status.value,
                 invited_at=collaboration.invited_at,
                 accepted_at=collaboration.accepted_at,
+                role_granted_at=collaboration.role_granted_at,
                 is_frozen=collaboration.is_frozen,
                 app_is_admin_blocked=collaboration.app_is_admin_blocked,
                 permissions=_app_permissions(

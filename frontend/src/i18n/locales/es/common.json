@@ -4227,6 +4227,8 @@
     "keysPaused": "No disponible mientras la aplicación esté bloqueada",
     "blockConfirmTitle": "¿Bloquear aplicación?",
     "blockConfirmMessage": "¿Bloquear {{app}}? Se retirará el acceso a todos sus miembros y se desactivarán sus claves API activas. Al desbloquearla se restaurarán las claves desactivadas por este bloqueo.",
+    "adminPromotionWarning": "Este cambio se puede revertir hasta el {{until}}. A partir de ese momento se vuelve permanente y no se podrá degradar desde esta pantalla.",
+    "adminPromotionNotice": "Cambio reciente a administrador: revertible hasta el {{until}}. A partir de ese momento se vuelve permanente.",
     "deleteConfirmTitle": "¿Eliminar aplicación permanentemente?",
     "deleteConfirmMessage": "¿Eliminar {{app}} y todos sus recursos, datos, claves API y miembros asociados? Esta acción no se puede deshacer.",
     "blocking": "Bloqueando aplicación...",
