@@ -4,7 +4,7 @@ Used by the 24-hour downgrade window in docs/guides/permissions-matrix.md.
 Existing rows are left NULL on purpose (no backfill): they are outside the window.
 
 Revision ID: permmatrix001
-Revises: appadminscim001
+Revises: appadmin001
 Create Date: 2026-12-02
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "permmatrix001"
-down_revision = "appadminscim001"
+down_revision = "appadmin001"
 branch_labels = None
 depends_on = None
 
