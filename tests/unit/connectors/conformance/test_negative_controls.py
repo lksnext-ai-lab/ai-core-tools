@@ -5,7 +5,6 @@ Each control is a DummyEchoProvider variant with exactly one defect, and must fa
 """
 
 import dataclasses
-import hmac
 import logging
 import re
 from collections.abc import Callable
@@ -21,6 +20,7 @@ from connectors.core.contracts import UpdatePolicy
 from connectors.core.errors import DeliveryError
 from connectors.core.http import parse_retry_after, pinned_client
 from connectors.core.inbound import InboundMessage
+from connectors.core.inbound_types import InboundEventKind
 from connectors.core.messages import (
     DestinationExample,
     DestinationView,
@@ -30,11 +30,17 @@ from connectors.core.messages import (
     ValidatedDestination,
 )
 from connectors.core.settings import DestinationSettingsBase
+from pydantic import SecretStr
 from utils.ssrf_guard import is_blocked_ip
 
 from . import checks
 from .checks import DIRECTION_CHECKS, check_unconfigured_secret_fails_closed, run_check
-from .dummy_provider import DummyEchoProvider
+from .dummy_provider import (
+    DummyEchoProvider,
+    DummyInboundCredentials,
+    DummyInboundPublicConfig,
+    DummyInboundSettings,
+)
 from .env import make_env
 
 _BASE = DummyEchoProvider.descriptor
@@ -247,18 +253,43 @@ class _Lax:
 
     descriptor = DummyEchoProvider.descriptor
 
-    def verify(self, raw):
+    async def verify(self, raw, settings, scope):
         return raw
 
-    def parse(self, verified):
-        return InboundMessage("dummy_echo", None, None, None, (), None)
+    def parse(self, verified, *, scope):
+        return InboundMessage(
+            "dummy_echo", InboundEventKind.MESSAGE, None, None, None, None, False, None, None, None, None, 0,
+        )
+
+    # Members the Protocol requires but no control exercises, plus what check_verify_fails_closed needs for a channel.
+    restore_reply_reference = send_reply = send_typing = check_access = provider_identity = (
+        test_connection
+    ) = describe_config = lambda self, *args, **kwargs: None
+
+    def example_channel(self):
+        return DummyEchoProvider().example_channel()
+
+    def parse_channel_settings(self, public_config, credentials):
+        return DummyEchoProvider().parse_channel_settings(public_config, credentials)
 
 
-class _LaxBaseWithoutEmptyGuard(DummyEchoProvider):
-    def _authenticate(self, raw):
-        if not hmac.compare_digest(raw.headers.get("x-echo-token", "").encode(), self._inbound_token.encode()):
+class _AcceptsBlankSettings(DummyEchoProvider):
+    """Defect: a channel with an empty credential is accepted (validation bypassed)."""
+
+    def parse_channel_settings(self, public_config, credentials):
+        return DummyInboundSettings.model_construct(
+            provider_key="dummy_echo", public_config=DummyInboundPublicConfig(),
+            credentials=DummyInboundCredentials.model_construct(token=SecretStr("")),
+        )
+
+
+class _AcceptsEmptyHeader(DummyEchoProvider):
+    """Defect: ``_authenticate`` has no empty-credential guard (an empty header matches an empty secret)."""
+
+    def _authenticate(self, raw, settings, material):
+        if raw.headers.get("x-echo-token") != "":
             raise PermissionError("bad token")
-        return {"sender": "x"}
+        return {"channel": "x"}
 
 
 # ---- control table --------------------------------------------------------------------------------
@@ -371,9 +402,11 @@ async def test_check_rejects_broken_provider(control: Control, monkeypatch):
         await run_check(control.check, control.provider, _env(monkeypatch, control))
 
 
-def test_unconfigured_secret_check_rejects_provider_that_accepts_empty_credentials():
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", [_AcceptsBlankSettings(), _AcceptsEmptyHeader()], ids=lambda p: type(p).__name__)
+async def test_unconfigured_secret_check_rejects_provider_that_accepts_empty_credentials(provider):
     with pytest.raises(AssertionError, match="unconfigured"):
-        check_unconfigured_secret_fails_closed(_LaxBaseWithoutEmptyGuard(""))
+        await check_unconfigured_secret_fails_closed(provider)
 
 
 @pytest.mark.asyncio

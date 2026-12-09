@@ -9,7 +9,12 @@ from connectors import registry
 from connectors.core.contracts import Direction
 
 from . import dummy_provider
-from .checks import DIRECTION_CHECKS, check_unconfigured_secret_fails_closed, run_check
+from .checks import (
+    DIRECTION_CHECKS,
+    check_unconfigured_secret_fails_closed,
+    example_settings,
+    run_check,
+)
 from .dummy_provider import DummyEchoProvider
 from .env import make_env
 
@@ -49,17 +54,23 @@ async def test_dummy_conformance(direction, check, monkeypatch):
     await run_check(check, dummy, make_env(monkeypatch, dummy))
 
 
-def test_dummy_inbound_round_trip():
+@pytest.mark.asyncio
+async def test_dummy_inbound_round_trip():
     from connectors.core.inbound import RawInboundRequest
+    from connectors.core.inbound_types import InboundScope
 
     dummy = DummyEchoProvider()
+    scope = InboundScope(app_id=1, channel_id=2)
+    settings = example_settings(dummy)
+    body = b'{"id": "e1", "conversation": "c1", "sender": "u1", "text": "hello", "kind": "message"}'
     raw = RawInboundRequest(
-        method="POST", path="/x", headers={"x-echo-token": DummyEchoProvider.TEST_INBOUND_TOKEN, "x-echo-sender": "u1"},
-        query={}, body=b"hello",
+        method="POST", path="/x", headers={"x-echo-token": DummyEchoProvider.TEST_INBOUND_TOKEN}, query={}, body=body,
     )
-    message = dummy.parse(dummy.verify(raw))
+    message = dummy.parse(await dummy.verify(raw, settings, scope), scope=scope)
     assert (message.provider_key, message.sender_id, message.text) == ("dummy_echo", "u1", "hello")
+    assert message.reply_ref is not None and message.reply_ref.to_storage() == {"conversation": "c1"}
 
 
-def test_dummy_with_empty_secret_fails_closed():
-    check_unconfigured_secret_fails_closed(DummyEchoProvider(""))
+@pytest.mark.asyncio
+async def test_dummy_with_empty_secret_fails_closed():
+    await check_unconfigured_secret_fails_closed(DummyEchoProvider())

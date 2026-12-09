@@ -25,13 +25,24 @@ from connectors.core.inbound import (
     RawInboundRequest,
     VerifiedRequest,
 )
+from connectors.core.inbound_types import (
+    AccessDecision,
+    ConnectionTestResult,
+    ConnectionTestStatus,
+    InboundChannelExample,
+    InboundConfigDescription,
+    InboundScope,
+    ParsedInbound,
+    ReplyResult,
+)
 from connectors.core.messages import (
     DestinationExample,
     DestinationView,
+    JsonDict,
     JsonValue,
     OutboundRequest,
 )
-from connectors.core.settings import DestinationSettingsBase
+from connectors.core.settings import DestinationSettingsBase, InboundSettingsBase
 
 from .env import ConformanceEnv
 
@@ -397,6 +408,19 @@ OUTBOUND_CHECKS: tuple[Callable[..., Any], ...] = (
 # ---------------------------------------------------------------------------------------------------
 # inbound checks
 # ---------------------------------------------------------------------------------------------------
+_SCOPE = InboundScope(app_id=1, channel_id=1)
+
+
+class _ForeignSettings(InboundSettingsBase):
+    provider_key: str = "conformance_foreign"
+
+    def public_config_json(self) -> JsonDict:
+        return {}
+
+    def credentials_json(self) -> dict[str, str]:
+        return {}
+
+
 class _ForeignProvider(BaseInboundProvider):
     """Authenticates anything under another key: mints a genuine ``VerifiedRequest`` of a different provider."""
 
@@ -404,15 +428,58 @@ class _ForeignProvider(BaseInboundProvider):
         key="conformance_foreign", name="Foreign", directions=frozenset({Direction.INBOUND}), outbound=None,
     )
 
-    def _authenticate(self, raw: RawInboundRequest) -> Mapping[str, JsonValue]:
+    def _authenticate(
+        self, raw: RawInboundRequest, settings: InboundSettingsBase, material: object | None,
+    ) -> Mapping[str, JsonValue]:
         return {"who": "foreign"}
 
-    def _parse_verified(self, verified: VerifiedRequest) -> InboundMessage:
+    def _parse_verified(self, verified: VerifiedRequest) -> ParsedInbound:
+        raise NotImplementedError
+
+    def _validate_reply_data(self, data: Mapping[str, str]) -> None:
+        raise NotImplementedError
+
+    async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+        raise NotImplementedError
+
+    def parse_channel_settings(
+        self, public_config: Mapping[str, JsonValue] | None, credentials: Mapping[str, str] | None,
+    ) -> InboundSettingsBase:
+        raise NotImplementedError
+
+    def check_access(self, settings: InboundSettingsBase, message: InboundMessage) -> AccessDecision:
+        raise NotImplementedError
+
+    def provider_identity(self, settings: InboundSettingsBase) -> str | None:
+        raise NotImplementedError
+
+    async def test_connection(self, settings: InboundSettingsBase) -> ConnectionTestResult:
+        return ConnectionTestResult(ConnectionTestStatus.UNSUPPORTED)
+
+    def example_channel(self) -> InboundChannelExample:
+        raise NotImplementedError
+
+    def describe_config(self) -> InboundConfigDescription:
         raise NotImplementedError
 
 
 def _anonymous() -> RawInboundRequest:
     return RawInboundRequest(method="POST", path="/x", headers={}, query={}, body=b"{}")
+
+
+def example_settings(provider: InboundProvider) -> InboundSettingsBase:
+    example = provider.example_channel()
+    return provider.parse_channel_settings(example.public_config, example.credentials)
+
+
+async def _expect_auth_failure(call: Callable[[], Awaitable[Any]], what: str) -> None:
+    try:
+        await call()
+    except PermissionError:
+        return
+    except Exception as exc:
+        raise AssertionError(f"{what}: expected PermissionError, got {type(exc).__name__}") from exc
+    raise AssertionError(f"{what}: expected PermissionError, nothing was raised")
 
 
 def check_inbound_protocol(provider: InboundProvider, env: ConformanceEnv) -> None:
@@ -424,31 +491,45 @@ def check_inbound_protocol(provider: InboundProvider, env: ConformanceEnv) -> No
 
 def check_parse_rejects_unverified(provider: InboundProvider, env: ConformanceEnv) -> None:
     for forged in (_anonymous(), {"provider_key": provider.descriptor.key}, None):
-        _expect_raises(TypeError, lambda forged=forged: provider.parse(forged), f"parse({type(forged).__name__})")  # type: ignore[arg-type,misc]
+        _expect_raises(
+            TypeError, lambda forged=forged: provider.parse(forged, scope=_SCOPE),  # type: ignore[arg-type,misc]
+            f"parse({type(forged).__name__})",
+        )
 
 
-def check_parse_rejects_foreign_verified(provider: InboundProvider, env: ConformanceEnv) -> None:
-    foreign = _ForeignProvider().verify(_anonymous())
+async def check_parse_rejects_foreign_verified(provider: InboundProvider, env: ConformanceEnv) -> None:
+    foreign = await _ForeignProvider().verify(_anonymous(), _ForeignSettings(), _SCOPE)
     assert isinstance(foreign, VerifiedRequest)
-    _expect_raises(TypeError, lambda: provider.parse(foreign), "parse(VerifiedRequest of another provider)")
+    _expect_raises(TypeError, lambda: provider.parse(foreign, scope=_SCOPE), "parse(VerifiedRequest of another provider)")
 
 
-def check_verify_fails_closed(provider: InboundProvider, env: ConformanceEnv) -> None:
-    _expect_raises(PermissionError, lambda: provider.verify(_anonymous()), "verify(anonymous request)")
+async def check_verify_fails_closed(provider: InboundProvider, env: ConformanceEnv) -> None:
+    settings = example_settings(provider)
+    await _expect_auth_failure(lambda: provider.verify(_anonymous(), settings, _SCOPE), "verify(anonymous request)")
     garbage = RawInboundRequest(
         method="POST", path="/x", headers={"authorization": "Bearer wrong", "x-signature": "bad"}, query={"token": "bad"},
         body=b"\xff\xfe",
     )
-    _expect_raises(PermissionError, lambda: provider.verify(garbage), "verify(request with wrong credentials)")
+    await _expect_auth_failure(lambda: provider.verify(garbage, settings, _SCOPE), "verify(request with wrong credentials)")
 
 
-def check_unconfigured_secret_fails_closed(unconfigured: InboundProvider) -> None:
-    """Factory-level check: a provider built with an EMPTY secret must not let an empty credential through."""
+async def check_unconfigured_secret_fails_closed(provider: InboundProvider) -> None:
+    """A channel configured with EMPTY credentials must be refused, and an empty credential must not authenticate."""
+    example = provider.example_channel()
+    if example.credentials:
+        blank = {name: "" for name in example.credentials}
+        _expect_raises(
+            ValueError, lambda: provider.parse_channel_settings(example.public_config, blank),
+            "parse_channel_settings accepted an unconfigured (empty) secret",
+        )
     empty_header = RawInboundRequest(
         method="POST", path="/x", headers={"x-echo-token": ""}, query={}, body=b"{}",
     )
+    settings = example_settings(provider)
     for raw in (_anonymous(), empty_header):
-        _expect_raises(PermissionError, lambda raw=raw: unconfigured.verify(raw), "verify with an unconfigured (empty) secret")
+        await _expect_auth_failure(
+            lambda raw=raw: provider.verify(raw, settings, _SCOPE), "verify with an unconfigured (empty) secret",
+        )
 
 
 INBOUND_CHECKS: tuple[Callable[..., Any], ...] = (
