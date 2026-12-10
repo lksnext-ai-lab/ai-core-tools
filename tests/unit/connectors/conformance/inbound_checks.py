@@ -614,7 +614,7 @@ async def check_test_connection_returns_typed_result(provider: InboundProvider, 
 
     async def probe() -> ConnectionTestResult:
         try:
-            result = await provider.test_connection(rig.settings)
+            result = await provider.test_connection(rig.settings, rig.scope)
         except Exception as exc:
             raise AssertionError(f"test_connection raised {type(exc).__name__}") from exc
         assert type(result) is ConnectionTestResult, "test_connection must return a ConnectionTestResult"

@@ -99,7 +99,7 @@ class _Echo(BaseInboundProvider):
         if set(data) != {"conversation"}:
             raise ValueError("invalid reply data")
 
-    async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+    async def _send_reply(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str) -> ReplyResult:
         self.sent.append((data["conversation"], text))
         return ReplyResult(ReplyStatus.ACCEPTED)
 
@@ -114,7 +114,7 @@ class _Echo(BaseInboundProvider):
     def provider_identity(self, settings: InboundSettingsBase) -> str | None:
         return None
 
-    async def test_connection(self, settings: InboundSettingsBase) -> ConnectionTestResult:
+    async def test_connection(self, settings: InboundSettingsBase, scope: InboundScope | None = None) -> ConnectionTestResult:
         return ConnectionTestResult(ConnectionTestStatus.OK)
 
     def example_channel(self) -> InboundChannelExample:
@@ -505,7 +505,7 @@ async def test_send_reply_rejects_empty_or_too_long_text_without_calling_provide
 @pytest.mark.asyncio
 async def test_send_reply_provider_exception_is_unknown_and_logs_only_the_class() -> None:
     class _Boom(_Echo):
-        async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+        async def _send_reply(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str) -> ReplyResult:
             raise RuntimeError("secret-text-in-error")
 
     provider = _Boom()
@@ -648,7 +648,7 @@ async def test_parse_converts_provider_errors_to_fixed_value_error(error: Except
 @pytest.mark.asyncio
 async def test_non_reply_result_from_provider_is_unknown() -> None:
     class _Wrong(_Echo):
-        async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+        async def _send_reply(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str) -> ReplyResult:
             return "accepted"  # type: ignore[return-value]
 
     provider = _Wrong()
@@ -659,7 +659,7 @@ async def test_non_reply_result_from_provider_is_unknown() -> None:
 @pytest.mark.asyncio
 async def test_cancellation_propagates_from_send_reply() -> None:
     class _Cancelled(_Echo):
-        async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+        async def _send_reply(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str) -> ReplyResult:
             raise asyncio.CancelledError
 
     provider = _Cancelled()
@@ -675,7 +675,7 @@ class _Typing(_Echo):
     )
     typed = 0
 
-    async def _send_typing(self, settings: InboundSettingsBase, data: Mapping[str, str]) -> ReplyResult:
+    async def _send_typing(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str]) -> ReplyResult:
         self.typed += 1
         return ReplyResult(ReplyStatus.ACCEPTED)
 
@@ -685,7 +685,7 @@ async def test_send_typing_is_not_forwarded_when_the_capability_is_off() -> None
     class _NoTyping(_Echo):
         called = False
 
-        async def _send_typing(self, settings: InboundSettingsBase, data: Mapping[str, str]) -> ReplyResult:
+        async def _send_typing(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str]) -> ReplyResult:
             self.called = True
             return ReplyResult(ReplyStatus.ACCEPTED)
 
@@ -702,7 +702,7 @@ async def test_send_typing_is_forwarded_when_enabled_and_provider_errors_are_unk
     assert provider.typed == 1
 
     class _Boom(_Typing):
-        async def _send_typing(self, settings: InboundSettingsBase, data: Mapping[str, str]) -> ReplyResult:
+        async def _send_typing(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str]) -> ReplyResult:
             raise RuntimeError("secret")
 
     boom = _Boom()
@@ -842,11 +842,11 @@ async def test_invalid_reply_results_from_provider_become_unknown() -> None:
         pass
 
     class _Forged(_Echo):
-        async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+        async def _send_reply(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str) -> ReplyResult:
             return ReplyResult(ReplyStatus.ACCEPTED, retry_after=-1)  # raises ValueError inside the provider
 
     class _Sub(_Echo):
-        async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+        async def _send_reply(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str) -> ReplyResult:
             return _Subclassed(ReplyStatus.ACCEPTED)
 
     for provider in (_Forged(), _Sub()):
@@ -928,3 +928,23 @@ def test_fingerprint_is_keyed(monkeypatch: pytest.MonkeyPatch) -> None:
     assert before != hashlib.sha256(canonical.encode()).hexdigest()
     monkeypatch.setattr(settings_module, "_FINGERPRINT_KEY", b"another-key-of-32-bytes-long-0000")
     assert settings.fingerprint() != before
+
+
+@pytest.mark.asyncio
+async def test_send_hooks_receive_the_checked_scope() -> None:
+    seen: list[InboundScope] = []
+
+    class _Scoped(_Typing):
+        async def _send_reply(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str) -> ReplyResult:
+            seen.append(scope)
+            return ReplyResult(ReplyStatus.ACCEPTED)
+
+        async def _send_typing(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str]) -> ReplyResult:
+            seen.append(scope)
+            return ReplyResult(ReplyStatus.ACCEPTED)
+
+    provider = _Scoped()
+    ref = await _reference(provider)
+    await provider.send_reply(_settings(), SCOPE, ref, "hi")
+    await provider.send_typing(_settings(), SCOPE, ref)
+    assert seen == [SCOPE, SCOPE]

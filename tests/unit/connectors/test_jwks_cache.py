@@ -2,10 +2,12 @@
 
 import asyncio
 import dataclasses
+import gc
 import json
 import logging
 import socket
 import uuid
+import weakref
 
 import httpx
 import jwt
@@ -114,6 +116,9 @@ def test_constructor_validation(clock):
         _cache(clock, metadata_url="http://login.example.com/x")
     with pytest.raises(ValueError):
         _cache(clock, metadata_url="https://other.example.org/x")
+    for cap in (0.0, -1.0):
+        with pytest.raises(ValueError):
+            _cache(clock, cold_backoff_cap_s=cap)
 
 
 async def test_unknown_kid_one_refresh_then_throttled(monkeypatch, clock):
@@ -307,20 +312,36 @@ async def test_long_outage_recovers_within_a_minute(monkeypatch, clock):
     assert "a" in (await cache.snapshot_for("a")).keys
 
 
-async def test_cache_bound_to_first_event_loop(monkeypatch, clock):
-    Net(monkeypatch)
+async def test_cache_works_from_two_loops_in_two_threads_with_one_download(monkeypatch, clock):
+    net = Net(monkeypatch)
     cache = _cache(clock)
-    await cache.snapshot_for("a")
-    errors: list[BaseException] = []
 
-    def other_loop() -> None:
-        try:
-            asyncio.run(cache.snapshot_for("a"))
-        except RuntimeError as exc:
-            errors.append(exc)
+    def in_new_loop(kid: str):
+        async def run():
+            snapshots = await asyncio.gather(*(cache.snapshot_for(kid) for _ in range(5)))  # single flight per loop
+            return snapshots[0]
 
-    await asyncio.to_thread(other_loop)
-    assert len(errors) == 1 and "different event loop" in str(errors[0])
+        return asyncio.run(run())
+
+    first = await asyncio.to_thread(in_new_loop, "a")  # cold: this loop downloads (metadata + keys)
+    downloads = len(net.seen)
+    second = await asyncio.to_thread(in_new_loop, "a")  # another thread and loop: shared keys, nothing to download
+    third = await cache.snapshot_for("a")  # and this loop too
+    assert "a" in first.keys and second.keys == first.keys == third.keys
+    assert len(net.seen) == downloads
+    # An unknown kid from any loop is limited by the shared throttle: still no extra download.
+    assert "a" in (await asyncio.to_thread(in_new_loop, "unknown")).keys
+    assert "a" in (await cache.snapshot_for("unknown")).keys
+    assert len(net.seen) == downloads
+
+
+async def test_cold_cache_claimed_by_one_loop_is_not_downloaded_twice(monkeypatch, clock):
+    net = Net(monkeypatch)
+    cache = _cache(clock)
+    cache._last_attempt = clock()  # another loop's refresh is in flight (claimed, nothing stored yet)
+    with pytest.raises(KeysUnavailableError):
+        await cache.snapshot_for("a")
+    assert net.seen == []
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -471,3 +492,98 @@ async def test_no_url_paths_or_key_material_in_logs_or_errors(monkeypatch, clock
     assert "outcome=stale keys=1 host=login.example.com" in text and "outcome=failed" in text
     for secret in ("secret-meta-path", "secret-keys-path", "SECRETMODULUS", "evil.example.net"):
         assert secret not in text
+
+
+async def test_cold_download_in_flight_on_another_loop_is_not_repeated_after_the_backoff(monkeypatch, clock):
+    net = Net(monkeypatch)
+    net.sleep = 0.6  # the first download stays blocked on its own loop
+    cache = _cache(clock)
+
+    def first_loop():
+        return asyncio.run(cache.snapshot_for("a"))
+
+    worker = asyncio.create_task(asyncio.to_thread(first_loop))
+    while not net.seen:
+        await asyncio.sleep(0.01)
+    clock.t += 2.0  # beyond the 1 s cold backoff, still inside the 2 * fetch_timeout_s deadline
+    with pytest.raises(KeysUnavailableError):
+        await cache.snapshot_for("a")
+    assert len(net.seen) == 1
+    assert "a" in (await worker).keys
+    assert cache._inflight is None
+
+
+async def test_budget_denial_is_a_deferral_not_a_failure(monkeypatch, clock):
+    net = Net(monkeypatch)
+    allowed = [True]
+    cache = _cache(clock, download_allowed=lambda: allowed[0])
+    await cache.snapshot_for("a")
+    clock.t += 43_300  # expired: wants a refresh
+    allowed[0] = False
+    assert "a" in (await cache.snapshot_for("a")).keys  # stale keys still served
+    assert cache._failures == 0 and len(net.seen) == 2
+    await cache.snapshot_for("a")  # inside the deferral window: no new attempt
+    clock.t += 2.1
+    allowed[0] = True
+    await cache.snapshot_for("a")
+    assert len(net.seen) == 4 and cache._failures == 0
+
+
+async def test_budget_denial_on_a_cold_cache_fails_closed_and_retries_soon(monkeypatch, clock):
+    net = Net(monkeypatch)
+    allowed = [False]
+    cache = _cache(clock, download_allowed=lambda: allowed[0])
+    with pytest.raises(KeysUnavailableError):
+        await cache.snapshot_for("a")
+    assert net.seen == [] and cache._failures == 0 and not cache.has_succeeded
+    allowed[0] = True
+    clock.t += 2.1
+    assert "a" in (await cache.snapshot_for("a")).keys and cache.has_succeeded
+
+
+async def test_cold_backoff_cap_is_configurable(monkeypatch, clock):
+    net = Net(monkeypatch)
+    net.fail = True
+    cache = _cache(clock, cold_backoff_cap_s=900.0)
+    for _ in range(14):
+        clock.t += 1000
+        with pytest.raises(KeysUnavailableError):
+            await cache.snapshot_for("a")
+    assert 800 < cache._next_backoff() <= 900
+    assert _cache(clock)._cold_cap == 60.0
+
+
+async def test_only_the_first_cancellation_restores_the_throttle(monkeypatch, clock):
+    net = Net(monkeypatch)
+    net.sleep = 5
+    cache = _cache(clock)
+
+    async def cancelled_attempt():
+        task = asyncio.create_task(cache.snapshot_for("a"))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    await cancelled_attempt()
+    assert cache._failures == 0 and cache._last_attempt is None  # restored once
+    await cancelled_attempt()  # the second one keeps the backoff
+    assert cache._failures == 1 and cache._last_attempt is not None
+    downloads = len(net.seen)
+    with pytest.raises(KeysUnavailableError):  # throttled: no third download
+        await cache.snapshot_for("a")
+    assert len(net.seen) == downloads
+
+
+def test_loop_slots_are_released_and_the_loop_can_be_collected(monkeypatch, clock):
+    Net(monkeypatch)
+    cache = _cache(clock)
+    refs = []
+
+    async def contend():
+        refs.append(weakref.ref(asyncio.get_running_loop()))
+        await asyncio.gather(*(cache.snapshot_for("a") for _ in range(4)))
+
+    asyncio.run(contend())
+    gc.collect()
+    assert cache._slots == {} and refs[0]() is None

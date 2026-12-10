@@ -73,10 +73,7 @@ class Net:
         async def public(host):
             return ["52.1.2.3"]
 
-        # service_url imported the name directly
-        import connectors.providers.teams_bot.service_url as su
-
-        monkeypatch.setattr(su, "resolve_host_async", public)
+        monkeypatch.setattr(ssrf_guard, "resolve_host_async", public)
 
     def entra_requests(self):
         return [r for r in self.seen if r.url.host == "login.microsoftonline.com"]
@@ -128,12 +125,11 @@ async def test_rejected_service_urls_make_no_request(net, url):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ip", ["10.0.0.1", "127.0.0.1", "169.254.169.254"])
 async def test_host_resolving_to_private_address_is_rejected(net, monkeypatch, ip):
-    import connectors.providers.teams_bot.service_url as su
 
     async def private(host):
         return ["52.1.2.3", ip]
 
-    monkeypatch.setattr(su, "resolve_host_async", private)
+    monkeypatch.setattr(ssrf_guard, "resolve_host_async", private)
     result = await reply(net)
     assert result.error_code is Code.REPLY_ENDPOINT_REJECTED
     assert net.seen == []
@@ -143,12 +139,11 @@ async def test_host_resolving_to_private_address_is_rejected(net, monkeypatch, i
 async def test_dns_error_is_retryable_without_requests(net, monkeypatch):
     import socket
 
-    import connectors.providers.teams_bot.service_url as su
 
     async def boom(host):
         raise socket.gaierror
 
-    monkeypatch.setattr(su, "resolve_host_async", boom)
+    monkeypatch.setattr(ssrf_guard, "resolve_host_async", boom)
     result = await reply(net)
     assert (result.status, result.error_code) == (Status.RETRYABLE, Code.NETWORK_ERROR)
     assert net.seen == []
@@ -166,7 +161,7 @@ async def test_dns_empty_or_slow_is_retryable_without_requests(
             await asyncio.sleep(10)
         return []
 
-    monkeypatch.setattr(su, "resolve_host_async", resolver)
+    monkeypatch.setattr(ssrf_guard, "resolve_host_async", resolver)
     monkeypatch.setattr(su, "SERVICE_URL_DNS_TIMEOUT_S", 0.05)
     result = await reply(net)
     assert (result.status, result.error_code) == (Status.RETRYABLE, Code.NETWORK_ERROR)

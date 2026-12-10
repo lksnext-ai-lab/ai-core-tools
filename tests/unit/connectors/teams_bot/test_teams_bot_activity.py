@@ -252,7 +252,7 @@ def test_entities_beyond_cap_ignored():
     assert parse_activity(_activity("group", entities=entities)).addressed_to_bot is False
 
 
-@pytest.mark.parametrize("payload", ["<b>" * 33_000, "<" * 99_000, "<!--" * 24_000, "&amp" * 24_000, "<a " * 33_000, "<at>" * 24_000])
+@pytest.mark.parametrize("payload", ["<b>" * 13_000, "<" * 39_000, "<!--" * 9_500, "&amp" * 9_500, "<a " * 13_000, "<at>" * 9_500])
 def test_pathological_html_is_fast(payload):
     start = time.monotonic()
     p = parse_activity(_activity(text=payload))
@@ -331,8 +331,8 @@ def test_separators_and_at_whitespace():
 
 
 def test_text_cap_malformed():
-    assert parse_activity(_activity(text="a" * 100_001)).ignore_reason == "malformed"
-    assert parse_activity(_activity(text="a" * 100_000)).kind is InboundEventKind.MESSAGE
+    assert parse_activity(_activity(text="a" * 40_001)).ignore_reason == "malformed"
+    assert parse_activity(_activity(text="a" * 40_000)).kind is InboundEventKind.MESSAGE
 
 
 def test_unexpected_error_logged_by_class_only(monkeypatch):

@@ -105,7 +105,9 @@ class _SealedProof:
 class VerifiedRequest(_SealedProof):
     """Proof that a ``RawInboundRequest`` passed ``BaseInboundProvider.verify`` for one scope.
 
-    ``claims`` is frozen only at the top level (nested values stay mutable).
+    ``claims`` is frozen only at the top level (nested values stay mutable). Claims are identity only (issuer,
+    audience, key id...): they must never carry message content (text, sender, payload), which is parsed from
+    ``request.body`` by ``_parse_verified``.
     """
 
     __slots__ = ("claims", "provider_key", "request", "scope")
@@ -217,7 +219,7 @@ class BaseInboundProvider(metaclass=_InboundMeta):
     def _authenticate(
         self, raw: RawInboundRequest, settings: InboundSettingsBase, material: object | None,
     ) -> Mapping[str, JsonValue]:
-        """Authenticate ``raw`` synchronously and return identifying claims; raise ``InboundAuthError`` on failure."""
+        """Authenticate ``raw`` synchronously and return identifying claims (identity only, never message content); raise ``InboundAuthError`` on failure."""
 
     @abstractmethod
     def _parse_verified(self, verified: VerifiedRequest) -> ParsedInbound:
@@ -232,10 +234,17 @@ class BaseInboundProvider(metaclass=_InboundMeta):
         """Raise ``ValueError`` (without echoing ``data``) when ``data`` is not valid reply data."""
 
     @abstractmethod
-    async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
-        """Send ``text`` as the answer described by ``data`` (``text`` is already length-checked)."""
+    async def _send_reply(
+        self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str,
+    ) -> ReplyResult:
+        """Send ``text`` as the answer described by ``data`` (``text`` is already length-checked).
 
-    async def _send_typing(self, settings: InboundSettingsBase, data: Mapping[str, str]) -> ReplyResult:
+        ``scope`` is the channel the reference was issued for (already checked): key per-channel state on it.
+        """
+
+    async def _send_typing(
+        self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str],
+    ) -> ReplyResult:
         return ReplyResult(ReplyStatus.FAILED, InboundErrorCode.UNSUPPORTED)
 
     # ---- public provider API --------------------------------------------------------------------
@@ -253,7 +262,10 @@ class BaseInboundProvider(metaclass=_InboundMeta):
         """Identity that must be unique across all channels of this provider, if any."""
 
     @abstractmethod
-    async def test_connection(self, settings: InboundSettingsBase) -> ConnectionTestResult: ...
+    async def test_connection(
+        self, settings: InboundSettingsBase, scope: InboundScope | None = None,
+    ) -> ConnectionTestResult:
+        """Probe the credentials; ``scope`` is ``None`` while the channel does not exist yet."""
 
     @abstractmethod
     def example_channel(self) -> InboundChannelExample: ...
@@ -336,14 +348,14 @@ class BaseInboundProvider(metaclass=_InboundMeta):
             raise TypeError("reply text must be a string")
         if not text or len(text) > self._inbound_capabilities().max_reply_chars:
             return ReplyResult(ReplyStatus.FAILED, InboundErrorCode.REPLY_TOO_LONG)
-        return await self._call_provider(self._send_reply(settings, ref.data, text))
+        return await self._call_provider(self._send_reply(settings, scope, ref.data, text))
 
     @final
     async def send_typing(self, settings: InboundSettingsBase, scope: InboundScope, ref: ReplyReference) -> ReplyResult:
         self._check_reply_target(settings, scope, ref)
         if not self._inbound_capabilities().typing_indicator:
             return ReplyResult(ReplyStatus.FAILED, InboundErrorCode.UNSUPPORTED)
-        return await self._call_provider(self._send_typing(settings, ref.data))
+        return await self._call_provider(self._send_typing(settings, scope, ref.data))
 
     # ---- internals ------------------------------------------------------------------------------
     def _inbound_capabilities(self) -> "InboundCapabilities":

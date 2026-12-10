@@ -14,6 +14,8 @@ from connectors.core.contracts import (
 from connectors.core.messages import JsonValue
 from connectors.core.registry import ProviderRegistry
 from connectors.core.settings import DestinationSettingsBase, InboundSettingsBase
+from connectors.providers.teams_bot import TeamsBotProvider
+from connectors.providers.teams_bot.config import TeamsBotChannelSettings
 from connectors.providers.teams_workflow import TeamsWorkflowProvider
 from connectors.providers.teams_workflow.config import TeamsWorkflowSettings
 from connectors.providers.webhook import WebhookProvider
@@ -26,10 +28,18 @@ DESTINATION_SETTINGS_ADAPTER: TypeAdapter[DestinationSettingsBase] = TypeAdapter
     DestinationSettings, config=ConfigDict(hide_input_in_errors=True),
 )
 
+# Single member today: a one-element union cannot carry a ``discriminator``, so the type is used directly and a test
+# (``test_input_union_members_match_providers``) requires the members to equal the settings types of the registered
+# input providers. When a second provider arrives, switch to ``Annotated[A | B, Field(discriminator="provider_key")]``.
+InputChannelSettings = TeamsBotChannelSettings
+# The settings model already carries ``hide_input_in_errors`` (Pydantic forbids ``config`` on a BaseModel adapter).
+INPUT_CHANNEL_SETTINGS_ADAPTER: TypeAdapter[InboundSettingsBase] = TypeAdapter(InputChannelSettings)
+
 # Provider assumed for stored rows that predate the ``provider_key`` column semantics.
 LEGACY_DEFAULT_PROVIDER_KEY = "teams_workflow"
 
 _REGISTRY = ProviderRegistry({
+    "teams_bot": TeamsBotProvider(),
     "teams_workflow": TeamsWorkflowProvider(),
     "webhook": WebhookProvider(),
 })

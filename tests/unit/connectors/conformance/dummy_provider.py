@@ -37,6 +37,7 @@ from connectors.core.inbound_types import (
     InboundConfigDescription,
     InboundErrorCode,
     InboundEventKind,
+    InboundScope,
     ParsedInbound,
     ReplyResult,
     ReplyStatus,
@@ -274,7 +275,7 @@ class DummyEchoProvider(BaseInboundProvider):
         if set(data) != {"conversation"} or not isinstance(conversation, str) or not 0 < len(conversation) <= 200:
             raise ValueError("Invalid dummy reply data")
 
-    async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+    async def _send_reply(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str) -> ReplyResult:
         return await self._post_reply(self._inbound_settings(settings).credentials.token.get_secret_value(), data, text)
 
     async def _post_reply(self, token: str, data: Mapping[str, str], text: str) -> ReplyResult:
@@ -328,7 +329,7 @@ class DummyEchoProvider(BaseInboundProvider):
     def provider_identity(self, settings: InboundSettingsBase) -> str | None:
         return None
 
-    async def test_connection(self, settings: InboundSettingsBase) -> ConnectionTestResult:
+    async def test_connection(self, settings: InboundSettingsBase, scope: InboundScope | None = None) -> ConnectionTestResult:
         token = self._inbound_settings(settings).credentials.token.get_secret_value()
         try:
             async with pinned_client(10.0) as client:
@@ -359,7 +360,7 @@ class TypingDummyProvider(DummyEchoProvider):
         inbound=InboundCapabilities(max_reply_chars=2000, typing_indicator=True, typing_refresh_seconds=5.0),
     )
 
-    async def _send_typing(self, settings: InboundSettingsBase, data: Mapping[str, str]) -> ReplyResult:
+    async def _send_typing(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str]) -> ReplyResult:
         token = self._inbound_settings(settings).credentials.token.get_secret_value()
         url = self.REPLY_URL + quote(data["conversation"], safe="") + "/typing"
         try:
@@ -391,7 +392,7 @@ class TokenDummyProvider(DummyEchoProvider):
             raise TokenRejectedError
         raise httpx.ConnectError("token endpoint unavailable")
 
-    async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+    async def _send_reply(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str) -> ReplyResult:
         try:
             token = await self._access_token(settings)
         except TokenRejectedError:
@@ -400,7 +401,7 @@ class TokenDummyProvider(DummyEchoProvider):
             return ReplyResult(ReplyStatus.RETRYABLE, InboundErrorCode.NETWORK_ERROR)
         return await self._post_reply(token, data, text)
 
-    async def test_connection(self, settings: InboundSettingsBase) -> ConnectionTestResult:
+    async def test_connection(self, settings: InboundSettingsBase, scope: InboundScope | None = None) -> ConnectionTestResult:
         try:
             await self._access_token(settings)
         except TokenRejectedError:

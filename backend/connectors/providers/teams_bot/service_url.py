@@ -9,8 +9,9 @@ import asyncio
 import re
 from enum import StrEnum
 
+from utils import ssrf_guard
 from utils.logger import get_logger
-from utils.ssrf_guard import is_blocked_ip, resolve_host_async
+from utils.ssrf_guard import is_blocked_ip
 
 from connectors.providers.teams_bot.constants import (
     MAX_SERVICE_URL_LENGTH,
@@ -66,7 +67,8 @@ async def check_service_url(url: str) -> str | ServiceUrlFault:
     host, base = parsed
     try:
         async with asyncio.timeout(SERVICE_URL_DNS_TIMEOUT_S):
-            addresses = await resolve_host_async(host)
+            # Called through the module so test harnesses can patch it.
+            addresses = await ssrf_guard.resolve_host_async(host)
     except (OSError, TimeoutError):
         return ServiceUrlFault.UNRESOLVED
     if not addresses:

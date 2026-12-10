@@ -25,6 +25,7 @@ from connectors.core.inbound_types import (
     InboundConfigDescription,
     InboundErrorCode,
     InboundEventKind,
+    InboundScope,
     ParsedInbound,
     ReplyResult,
     ReplyStatus,
@@ -92,7 +93,6 @@ async def test_dummy_conformance(direction, check, monkeypatch):
 @pytest.mark.asyncio
 async def test_dummy_inbound_round_trip():
     from connectors.core.inbound import RawInboundRequest
-    from connectors.core.inbound_types import InboundScope
 
     dummy = DummyEchoProvider()
     scope = InboundScope(app_id=1, channel_id=2)
@@ -205,7 +205,7 @@ class MinimalInboundProvider(BaseInboundProvider):
         if set(data) != {"chat"} or not 0 < len(data["chat"]) <= 100:
             raise ValueError("Invalid reply data")
 
-    async def _send_reply(self, settings, data, text) -> ReplyResult:
+    async def _send_reply(self, settings, scope, data, text) -> ReplyResult:
         headers = {"X-Key": settings.credentials.api_key.get_secret_value()}
         try:
             async with pinned_client(10.0) as client:
@@ -241,7 +241,7 @@ class MinimalInboundProvider(BaseInboundProvider):
     def provider_identity(self, settings):
         return None
 
-    async def test_connection(self, settings) -> ConnectionTestResult:
+    async def test_connection(self, settings, scope=None) -> ConnectionTestResult:
         return ConnectionTestResult(ConnectionTestStatus.UNSUPPORTED)
 
     def example_channel(self):

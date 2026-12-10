@@ -78,3 +78,12 @@ MAX_SERVICE_URL_LENGTH = 512
 
 # Overall deadline of the serviceUrl DNS lookup.
 SERVICE_URL_DNS_TIMEOUT_S = 5.0
+
+# Global budget of Entra key downloads (all tenants together): evicting a tenant's cache must not buy it a fresh
+# refresh throttle, so rotating over many tenants cannot make the backend download keys without bound.
+ENTRA_KEY_DOWNLOADS_PER_MINUTE = 30
+# Share of that budget reserved for caches that already hold keys (refreshes of known tenants); caches that never
+# succeeded share the rest and cannot touch the reserve, so unknown tenants cannot starve known ones.
+ENTRA_KEY_DOWNLOADS_RESERVED = 10
+# Longest wait between attempts of an Entra cache that never obtained keys (consecutive failures double the delay).
+ENTRA_COLD_BACKOFF_CAP_S = 900.0

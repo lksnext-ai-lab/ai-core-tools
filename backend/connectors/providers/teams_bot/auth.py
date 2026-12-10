@@ -37,6 +37,21 @@ def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def load_activity_body(body: bytes) -> dict[str, JsonValue]:
+    """Decode an activity body: duplicate keys, deep nesting, bad JSON and non-objects are refused.
+
+    Raises:
+        ValueError: with a fixed message (never the body).
+    """
+    try:
+        activity = json.loads(body, object_pairs_hook=_no_duplicate_keys)
+    except (ValueError, TypeError, RecursionError):
+        raise ValueError("invalid activity body") from None
+    if not isinstance(activity, dict):
+        raise ValueError("invalid activity body")  # noqa: TRY004 - same error class as bad JSON
+    return activity  # type: ignore[return-value]
+
+
 class IssuerKind(StrEnum):
     BOT_FRAMEWORK = "bot_framework"
     ENTRA_V1 = "entra_v1"
@@ -204,11 +219,9 @@ def validate_activity_request(
     # in the bot tenant can mint a token with aud == bot_app_id), so it must never become optional.
     claim_service_url = _service_url_claim(claims)
     try:
-        activity = json.loads(body, object_pairs_hook=_no_duplicate_keys)
-    except (ValueError, TypeError, RecursionError):
+        activity = load_activity_body(body)
+    except ValueError:
         raise _reject() from None
-    if not isinstance(activity, dict):
-        raise _reject()
     if activity.get("serviceUrl") != claim_service_url or activity.get("channelId") != CHANNEL_ID:
         raise _reject()
     return {"iss": expected_iss, "aud": cfg.bot_app_id, "kid": kid, "serviceUrl": claim_service_url}, activity

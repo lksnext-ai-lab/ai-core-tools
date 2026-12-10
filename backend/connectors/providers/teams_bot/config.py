@@ -135,12 +135,19 @@ def parse_teams_bot_settings(
     """
     if not credentials:
         raise ValueError(CREDENTIALS_REQUIRED_MESSAGE)
+    # The errors are raised outside the ``except`` blocks: a ValidationError kept as ``__context__`` would
+    # still carry the (attacker-shaped) input names for anything that walks the exception chain.
+    cfg = creds = None
     try:
         cfg = TeamsBotPublicConfig(**dict(public_config or {}))
     except (ValidationError, TypeError, ValueError):
+        pass
+    if cfg is None:
         raise ValueError(INVALID_CONFIG_MESSAGE) from None
     try:
         creds = TeamsBotCredentials(**dict(credentials))
     except (ValidationError, TypeError, ValueError):
+        pass
+    if creds is None:
         raise ValueError(INVALID_CREDENTIALS_MESSAGE) from None
     return TeamsBotChannelSettings(provider_key="teams_bot", public_config=cfg, credentials=creds)

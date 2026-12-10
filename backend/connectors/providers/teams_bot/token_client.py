@@ -235,10 +235,16 @@ async def _request_token(settings: TeamsBotChannelSettings) -> tuple[str, float]
 
 @dataclass
 class _Slot:
-    """A single-flight lock plus the number of callers using it (a used slot is never evicted)."""
+    """A single-flight lock plus the number of callers using it (a used slot is never evicted).
+
+    The slot is removed as soon as the last user leaves: a lock that saw contention references its loop, so keeping
+    it would keep a finished loop alive.
+    """
 
     lock: asyncio.Lock
     users: int = 0
+    key: object = None
+    loop: asyncio.AbstractEventLoop | None = None
 
 
 @dataclass(frozen=True)
@@ -295,10 +301,11 @@ class TokenClient:
             slots = self._slots.setdefault(loop, OrderedDict())
             slot = slots.get(key)
             if slot is None:
-                slot = slots[key] = _Slot(asyncio.Lock())
+                slot = slots[key] = _Slot(asyncio.Lock(), key=key, loop=loop)
             else:
                 slots.move_to_end(key)
             slot.users += 1
+            # Defensive: slots are dropped as soon as they are unused, so this bound is normally never reached.
             if len(slots) > TOKEN_CACHE_MAX_ENTRIES:
                 for old_key, old in list(slots.items()):
                     if len(slots) <= TOKEN_CACHE_MAX_ENTRIES:
@@ -310,6 +317,13 @@ class TokenClient:
     def _release_slot(self, slot: _Slot) -> None:
         with self._mutex:
             slot.users -= 1
+            if slot.users > 0 or slot.loop is None:
+                return
+            slots = self._slots.get(slot.loop)
+            if slots is not None and slots.get(slot.key) is slot:  # type: ignore[call-overload]
+                del slots[slot.key]  # type: ignore[arg-type]
+                if not slots:
+                    del self._slots[slot.loop]
 
     def _store(self, key: _CacheKey, token: str, lifetime: float) -> None:
         margin = min(TOKEN_REFRESH_MARGIN_S, lifetime / 2)

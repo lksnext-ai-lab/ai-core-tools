@@ -31,7 +31,9 @@ MAX_ID_LENGTH = 512
 MAX_NAME_LENGTH = 1024
 MAX_ENTITIES = 50
 MAX_ATTACHMENTS = 1000
-MAX_TEXT_CHARS = 100_000  # hard guard against absurd bodies; the service applies the real message cap
+# Longest ``text`` parsed (longer -> malformed). Tag-dense HTML costs ~1.3 ms per 1000 chars in HTMLParser, so the cap
+# bounds the time the event loop is blocked (~50 ms); the service applies the real, lower message cap afterwards.
+MAX_TEXT_CHARS = 40_000
 MAX_MENTION_TEXT = 1024
 _PRINTABLE_ASCII = re.compile(r"[\x21-\x7e]+")
 

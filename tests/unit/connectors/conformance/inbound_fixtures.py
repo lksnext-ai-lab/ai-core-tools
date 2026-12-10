@@ -55,7 +55,7 @@ class ForeignProvider(BaseInboundProvider):
     def _validate_reply_data(self, data: Mapping[str, str]) -> None:
         raise NotImplementedError
 
-    async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+    async def _send_reply(self, settings: InboundSettingsBase, scope: InboundScope, data: Mapping[str, str], text: str) -> ReplyResult:
         raise NotImplementedError
 
     def parse_channel_settings(
@@ -69,7 +69,7 @@ class ForeignProvider(BaseInboundProvider):
     def provider_identity(self, settings: InboundSettingsBase) -> str | None:
         raise NotImplementedError
 
-    async def test_connection(self, settings: InboundSettingsBase) -> ConnectionTestResult:
+    async def test_connection(self, settings: InboundSettingsBase, scope: InboundScope | None = None) -> ConnectionTestResult:
         return ConnectionTestResult(ConnectionTestStatus.UNSUPPORTED)
 
     def example_channel(self) -> InboundChannelExample:

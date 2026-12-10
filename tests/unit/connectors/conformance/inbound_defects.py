@@ -300,8 +300,8 @@ def loud_example(self) -> InboundChannelExample:
 
 # ---- replies --------------------------------------------------------------------------------------
 def remap_reply(rewrite: Callable[[ReplyResult], ReplyResult]) -> dict[str, Any]:
-    async def _send_reply(self, settings, data, text):
-        return rewrite(await DummyEchoProvider._send_reply(self, settings, data, text))
+    async def _send_reply(self, settings, scope, data, text):
+        return rewrite(await DummyEchoProvider._send_reply(self, settings, scope, data, text))
 
     return {"_send_reply": _send_reply}
 
@@ -318,7 +318,7 @@ def code_is(code: InboundErrorCode) -> Callable[[ReplyResult], bool]:
     return lambda r: r.error_code is code
 
 
-async def reply_following_redirects(self, settings, data, text):
+async def reply_following_redirects(self, settings, scope, data, text):
     try:
         async with httpx.AsyncClient(follow_redirects=True) as client:
             response = await client.post(self.REPLY_URL + data["conversation"], json={"text": text})
@@ -337,19 +337,19 @@ async def reply_following_redirects(self, settings, data, text):
     return ReplyResult(ReplyStatus.FAILED, code, http_status=status)
 
 
-async def reply_twice(self, settings, data, text):
-    await DummyEchoProvider._send_reply(self, settings, data, text)
-    return await DummyEchoProvider._send_reply(self, settings, data, text)
+async def reply_twice(self, settings, scope, data, text):
+    await DummyEchoProvider._send_reply(self, settings, scope, data, text)
+    return await DummyEchoProvider._send_reply(self, settings, scope, data, text)
 
 
-async def reply_logging_token(self, settings, data, text):
+async def reply_logging_token(self, settings, scope, data, text):
     LOG.info("replying with %s", settings.credentials.token.get_secret_value())
-    return await DummyEchoProvider._send_reply(self, settings, data, text)
+    return await DummyEchoProvider._send_reply(self, settings, scope, data, text)
 
 
-async def reply_logging_text(self, settings, data, text):
+async def reply_logging_text(self, settings, scope, data, text):
     LOG.info("replying: %s", text)
-    return await DummyEchoProvider._send_reply(self, settings, data, text)
+    return await DummyEchoProvider._send_reply(self, settings, scope, data, text)
 
 
 async def reply_ignores_ref_scope(self, settings, scope, ref, text):
@@ -414,34 +414,34 @@ async def typing_pretending(self, settings, scope, ref):
     return ReplyResult(ReplyStatus.ACCEPTED)
 
 
-async def typing_failing(self, settings, data):
+async def typing_failing(self, settings, scope, data):
     return ReplyResult(ReplyStatus.FAILED, InboundErrorCode.PROVIDER_REJECTED)
 
 
-async def typing_twice(self, settings, data):
-    await TypingDummyProvider._send_typing(self, settings, data)
-    return await TypingDummyProvider._send_typing(self, settings, data)
+async def typing_twice(self, settings, scope, data):
+    await TypingDummyProvider._send_typing(self, settings, scope, data)
+    return await TypingDummyProvider._send_typing(self, settings, scope, data)
 
 
-async def typing_ignoring_status(self, settings, data):
-    await TypingDummyProvider._send_typing(self, settings, data)
+async def typing_ignoring_status(self, settings, scope, data):
+    await TypingDummyProvider._send_typing(self, settings, scope, data)
     return ReplyResult(ReplyStatus.ACCEPTED)
 
 
 # ---- test_connection ------------------------------------------------------------------------------
-async def connection_raising(self, settings):
+async def connection_raising(self, settings, scope=None):
     raise RuntimeError("boom")
 
 
-async def connection_untyped(self, settings):
+async def connection_untyped(self, settings, scope=None):
     return ConnectionTestStatus.OK
 
 
-async def connection_bad_status(self, settings):
+async def connection_bad_status(self, settings, scope=None):
     return ConnectionTestResult("OK")  # type: ignore[arg-type]
 
 
-async def connection_ok_regardless(self, settings):
+async def connection_ok_regardless(self, settings, scope=None):
     return ConnectionTestResult(ConnectionTestStatus.OK)
 
 
@@ -453,27 +453,27 @@ async def _get_health(self):
         return None
 
 
-async def connection_ok_unless_http_error(self, settings):
+async def connection_ok_unless_http_error(self, settings, scope=None):
     response = await _get_health(self)
     bad = response is not None and response.status_code >= 400
     return ConnectionTestResult(ConnectionTestStatus.NETWORK_ERROR if bad else ConnectionTestStatus.OK)
 
 
-async def connection_ok_on_server_error(self, settings):
+async def connection_ok_on_server_error(self, settings, scope=None):
     response = await _get_health(self)
     if response is not None and response.status_code in (401, 403):
         return ConnectionTestResult(ConnectionTestStatus.INVALID_CREDENTIALS)
     return ConnectionTestResult(ConnectionTestStatus.OK if response is None or response.status_code >= 500 else ConnectionTestStatus.NETWORK_ERROR)
 
 
-async def connection_logging_error_body(self, settings):
+async def connection_logging_error_body(self, settings, scope=None):
     response = await _get_health(self)
     if response is not None and response.status_code >= 400:
         LOG.warning("probe answered %s", response.text)
-    return await DummyEchoProvider.test_connection(self, settings)
+    return await DummyEchoProvider.test_connection(self, settings, scope)
 
 
-async def token_connection_rejection_as_network_error(self, settings):
+async def token_connection_rejection_as_network_error(self, settings, scope=None):
     try:
         await self._access_token(settings)
     except TokenRejectedError:
@@ -483,9 +483,9 @@ async def token_connection_rejection_as_network_error(self, settings):
     return ConnectionTestResult(ConnectionTestStatus.OK)
 
 
-async def connection_logging_token(self, settings):
+async def connection_logging_token(self, settings, scope=None):
     LOG.info("probing with %s", settings.credentials.token.get_secret_value())
-    return await DummyEchoProvider.test_connection(self, settings)
+    return await DummyEchoProvider.test_connection(self, settings, scope)
 
 
 
@@ -493,7 +493,7 @@ def broken_token(**members: Any) -> TokenDummyProvider:
     return type("BrokenToken", (TokenDummyProvider,), members)()
 
 
-async def token_rejection_as_provider_rejected(self, settings, data, text):
+async def token_rejection_as_provider_rejected(self, settings, scope, data, text):
     try:
         token = await self._access_token(settings)
     except TokenRejectedError:

@@ -8,10 +8,12 @@ Nothing here logs or raises URLs, paths or key material; log lines only carry th
 import asyncio
 import json
 import random
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Any
 from urllib.parse import urlsplit
 
 from utils.logger import get_logger
@@ -71,6 +73,7 @@ class KeySnapshot:
 
 _ALGS = frozenset({"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"})
 _COLD_BACKOFF_CAP_S = 60.0
+_DEFERRED_RETRY_S = 2.0  # retry delay after ``download_allowed`` said no
 _PRIVATE_MEMBERS = frozenset({"d", "p", "q", "dp", "dq", "qi", "oth"})
 _MAX_KID_LEN = 256
 _SCALARS = (str, int, float, bool, type(None))
@@ -114,8 +117,13 @@ def _is_acceptable_jwk(item: object) -> bool:
 class AsyncJwksCache:
     """TTL cache of remote signing keys with single-flight refresh and bounded stale fallback.
 
-    Use one instance per event loop: it is bound to the first running loop and raises ``RuntimeError`` if
-    used from another one.
+    Safe across event loops and threads: the downloaded keys and the throttle/backoff state are shared under a
+    ``threading.Lock`` that is never held across an await, while the single-flight ``asyncio.Lock`` is kept per
+    running loop (a reference-counted slot, removed when its last user leaves). A claimed refresh is marked
+    in flight for at most ``2 * fetch_timeout_s`` (its own deadline): a loop that finds it in flight falls back to
+    the shared keys, so on a cold cache it is refused (fail closed) until the download ends, never a second
+    download. A refusal by ``download_allowed`` is a deferral, not a failure: no backoff is accumulated and the
+    next attempt is possible after ``_DEFERRED_RETRY_S``.
     """
 
     def __init__(
@@ -133,12 +141,14 @@ class AsyncJwksCache:
         clock: Callable[[], float] = time.monotonic,
         backoff_base_s: float = 1.0,
         rng: Callable[[], float] = random.random,
+        download_allowed: Callable[[], bool] | None = None,
+        cold_backoff_cap_s: float | None = None,
     ) -> None:
         if (metadata_url is None) == (jwks_url is None):
             raise ValueError("Exactly one of metadata_url or jwks_url is required")
         if ttl_s <= 0 or min_refresh_interval_s < 0 or max_stale_s < ttl_s or fetch_timeout_s <= 0:
             raise ValueError("Invalid cache timing parameters")
-        if max_response_bytes <= 0 or max_keys < 1 or backoff_base_s <= 0:
+        if max_response_bytes <= 0 or max_keys < 1 or backoff_base_s <= 0 or (cold_backoff_cap_s is not None and cold_backoff_cap_s <= 0):
             raise ValueError("Invalid cache size parameters")
         self._allowed = frozenset(h.lower() for h in allowed_hosts)
         _validated_host(metadata_url or jwks_url or "", self._allowed)
@@ -153,42 +163,84 @@ class AsyncJwksCache:
         self._clock = clock
         self._backoff_base = backoff_base_s
         self._rng = rng
-        self._lock = asyncio.Lock()
-        self._loop: asyncio.AbstractEventLoop | None = None
+        self._download_allowed = download_allowed  # e.g. a shared budget; False defers the refresh (not a failure)
+        # Longest wait between attempts while no usable keys exist (default: min(refresh interval, 60 s)).
+        self._cold_cap = cold_backoff_cap_s if cold_backoff_cap_s is not None else min(min_refresh_interval_s, _COLD_BACKOFF_CAP_S)
+        self._state = threading.Lock()  # guards the shared state below; never held across an await
+        self._slots: dict[asyncio.AbstractEventLoop, list[Any]] = {}  # loop -> [lock, users]
         self._keys: Mapping[str, Mapping[str, JsonValue]] = MappingProxyType({})
         self._fetched_at: float | None = None
         self._last_attempt: float | None = None
         self._failures = 0
         self._jitter = 0.0
+        self._cancels = 0  # consecutive cancellations of the claimant (only the first restores the throttle)
+        self._inflight: tuple[object, float] | None = None  # (claim token, deadline) of the refresh in progress
+        self._deferred_until = 0.0
+
+    @property
+    def has_succeeded(self) -> bool:
+        """True once a download has produced keys (lock-free read, for budgeting and eviction decisions)."""
+        return self._fetched_at is not None
+
+    @property
+    def has_usable_keys(self) -> bool:
+        """True while the cached keys are young enough to verify with (``max_stale_s``); lock-free read."""
+        fetched = self._fetched_at
+        return fetched is not None and self._clock() - fetched <= self._max_stale
 
     # ---- public ---------------------------------------------------------------------------------
     async def snapshot_for(self, kid: str | None) -> KeySnapshot:
         """Return the current keys, refreshing when expired or when ``kid`` is unknown (rate limited).
 
         Callers' request deadlines should exceed ``2 * fetch_timeout_s`` (the refresh deadline). If the caller
-        holding the refresh is cancelled, the throttle state is restored so the next waiter retries.
+        holding the refresh is cancelled, the throttle state is restored once; repeated cancellations keep the
+        backoff so a slow upstream is not downloaded from on every request.
 
         Raises:
             KeysUnavailableError: no valid keys could be obtained and none are usable from cache.
-            RuntimeError: the cache is used from a different event loop than the first one.
         """
         loop = asyncio.get_running_loop()
-        if self._loop is None:
-            self._loop = loop
-        elif self._loop is not loop:
-            raise RuntimeError("AsyncJwksCache used from a different event loop")
-        now = self._clock()
-        if not self._needs_refresh(kid, now) and self._usable(now):
-            return self._snapshot()
-        async with self._lock:
+        with self._state:
             now = self._clock()
-            if self._needs_refresh(kid, now):
-                previous = (self._last_attempt, self._failures, self._jitter)
-                try:
-                    await self._refresh(now)
-                except asyncio.CancelledError:
-                    self._last_attempt, self._failures, self._jitter = previous
-                    raise
+            if not self._needs_refresh(kid, now) and self._usable(now):
+                return self._snapshot()
+            slot = self._slots.setdefault(loop, [asyncio.Lock(), 0])
+            slot[1] += 1
+        try:
+            async with slot[0]:
+                return await self._locked_snapshot(kid)
+        finally:
+            with self._state:
+                slot[1] -= 1
+                if slot[1] == 0 and self._slots.get(loop) is slot:
+                    del self._slots[loop]
+
+    async def _locked_snapshot(self, kid: str | None) -> KeySnapshot:
+        with self._state:
+            now = self._clock()
+            refresh = self._needs_refresh(kid, now)
+            previous = (self._last_attempt, self._failures, self._jitter)
+            claim = object()
+            if refresh:
+                self._last_attempt = now  # claims the refresh: other loops see it as in flight / throttled
+                self._inflight = (claim, now + 2 * self._timeout)
+        if refresh:
+            try:
+                await self._refresh(now, previous[0])
+            except asyncio.CancelledError:
+                with self._state:
+                    self._cancels += 1
+                    if self._cancels == 1:
+                        self._last_attempt, self._failures, self._jitter = previous
+                    else:  # a slow upstream: keep the throttle and grow the backoff
+                        self._failures += 1
+                        self._jitter = self._rng()
+                raise
+            finally:
+                with self._state:
+                    if self._inflight is not None and self._inflight[0] is claim:
+                        self._inflight = None
+        with self._state:
             if not self._usable(now):
                 raise KeysUnavailableError()
             return self._snapshot()
@@ -204,6 +256,10 @@ class AsyncJwksCache:
 
     def _throttled(self, now: float) -> bool:
         """Throttle by the long interval while keys are usable, by short capped backoff otherwise."""
+        if self._inflight is not None and now < self._inflight[1]:
+            return True
+        if now < self._deferred_until:
+            return True
         if self._last_attempt is None:
             return False
         wait = self._min_interval if self._usable(now) else self._next_backoff()
@@ -213,12 +269,12 @@ class AsyncJwksCache:
         """Delay before retrying when no usable keys exist.
 
         The first delay equals ``backoff_base_s``; it doubles per consecutive failure, jitter (up to +25%) is
-        applied, then the result is capped at ``min(min_refresh_interval_s, 60 s)`` so recovery after a long
-        outage takes about a minute at most.
+        applied, then the result is capped at ``cold_backoff_cap_s`` (default ``min(min_refresh_interval_s, 60 s)``,
+        so recovery after a long outage takes about a minute at most).
         """
         exponent = max(self._failures - 1, 0)
         delay = self._backoff_base * (2 ** min(exponent, 30)) * (1 + 0.25 * self._jitter)
-        return min(delay, self._min_interval, _COLD_BACKOFF_CAP_S)
+        return min(delay, self._cold_cap)
 
     def _needs_refresh(self, kid: str | None, now: float) -> bool:
         """True when a download should be attempted now (expired or unknown kid, outside the throttle)."""
@@ -228,9 +284,14 @@ class AsyncJwksCache:
             return True
         return kid is not None and kid not in self._keys
 
-    async def _refresh(self, now: float) -> None:
-        self._last_attempt = now
+    async def _refresh(self, now: float, previous_attempt: float | None) -> None:
         host = urlsplit(self._metadata_url or self._jwks_url or "").hostname or "unknown"
+        if self._download_allowed is not None and not self._download_allowed():
+            with self._state:  # deferred, not failed: no backoff accumulates and no long interval is taken
+                self._last_attempt = previous_attempt
+                self._deferred_until = now + _DEFERRED_RETRY_S
+            logger.info("jwks.refresh outcome=deferred host=%s", host)
+            return
         try:
             async with asyncio.timeout(self._timeout * 2):
                 jwks_url = self._jwks_url
@@ -247,18 +308,23 @@ class AsyncJwksCache:
                 host = urlsplit(jwks_url).hostname or "unknown"
                 keys = self._parse_keys(await self._download_json(jwks_url))
         except Exception as exc:  # noqa: BLE001 - any failure falls back to stale keys; CancelledError propagates
-            self._failures += 1
-            self._jitter = self._rng()
-            usable = self._usable(now)
+            with self._state:
+                self._cancels = 0
+                self._failures += 1
+                self._jitter = self._rng()
+                usable = self._usable(now)
+                kept = len(self._keys) if usable else 0
             logger.warning(
                 "jwks.refresh outcome=%s keys=%d host=%s error=%s",
-                "stale" if usable else "failed", len(self._keys) if usable else 0, host, type(exc).__name__,
+                "stale" if usable else "failed", kept, host, type(exc).__name__,
             )
             return
-        self._keys = keys
-        self._fetched_at = now
-        self._failures = 0
-        self._jitter = 0.0
+        with self._state:
+            self._keys = keys
+            self._fetched_at = now
+            self._cancels = 0
+            self._failures = 0
+            self._jitter = 0.0
         logger.info("jwks.refresh outcome=ok keys=%d host=%s", len(keys), host)
 
     def _parse_keys(self, document: object) -> Mapping[str, Mapping[str, JsonValue]]:

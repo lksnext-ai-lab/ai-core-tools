@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from connectors import registry as connectors_registry
 from connectors.core.contracts import (
     Direction,
     InboundCapabilities,
@@ -18,6 +19,7 @@ from connectors.registry import (
     list_input_providers,
     list_output_providers,
 )
+from pydantic import ValidationError
 
 from .conformance.dummy_provider import DummyEchoProvider
 
@@ -145,8 +147,8 @@ def test_inbound_lookup_helpers():
     assert dummy in registry.list_outbound()  # bidirectional provider stays outbound-visible
 
 
-def test_real_registry_has_no_input_providers_and_unchanged_outputs():
-    assert list_input_providers() == []
+def test_real_registry_has_only_the_teams_bot_input_provider_and_unchanged_outputs():
+    assert [p.descriptor.key for p in list_input_providers()] == ["teams_bot"]
     assert find_input_provider("webhook") is None
     assert [p.descriptor.key for p in list_output_providers()] == ["teams_workflow", "webhook"]
 
@@ -163,3 +165,43 @@ def test_inbound_capabilities_accessor():
 def test_real_registry_input_capabilities_unknown_key():
     with pytest.raises(InboundProviderNotFoundError, match="Unsupported input provider: webhook"):
         get_input_capabilities("webhook")
+
+
+# ---- settings union ---------------------------------------------------------------------------------
+def test_input_union_members_match_providers():
+    expected = set()
+    for provider in connectors_registry.list_input_providers():
+        example = provider.example_channel()
+        expected.add(
+            type(
+                provider.parse_channel_settings(
+                    example.public_config, example.credentials
+                )
+            )
+        )
+    assert {
+        connectors_registry.InputChannelSettings
+    } == expected  # single member: no discriminator possible
+
+
+def test_union_adapter_roundtrips_and_rejects_extra_keys_without_echo():
+    example = connectors_registry.get_input_provider("teams_bot").example_channel()
+    data = {
+        "provider_key": "teams_bot",
+        "public_config": example.public_config,
+        "credentials": example.credentials,
+    }
+    assert (
+        connectors_registry.INPUT_CHANNEL_SETTINGS_ADAPTER.validate_python(data).provider_key
+        == "teams_bot"
+    )
+    marker = "unexpected-value-marker-8c1d"
+    for bad in (
+        {**data, "extra": marker},
+        {**data, "public_config": {**example.public_config, "extra": marker}},
+        {**data, "credentials": {**example.credentials, "extra": marker}},
+    ):
+        with pytest.raises(ValidationError) as exc:
+            connectors_registry.INPUT_CHANNEL_SETTINGS_ADAPTER.validate_python(bad)
+        text = f"{exc.value!s} {exc.value!r}"
+        assert marker not in text and example.credentials["client_secret"] not in text
