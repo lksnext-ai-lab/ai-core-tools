@@ -629,6 +629,23 @@ async def test_parse_requires_a_parsed_inbound_and_propagates_invalid_reply_data
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("error", [KeyError("leaky-key"), TypeError("leaky-type"), RecursionError(), ValueError("leaky")])
+async def test_parse_converts_provider_errors_to_fixed_value_error(error: Exception) -> None:
+    """Malformed attacker payloads surface as one fixed ValueError: no echo, no cause, no raw class."""
+
+    class _Raising(_Echo):
+        def _parse_verified(self, verified: VerifiedRequest) -> ParsedInbound:
+            raise error
+
+    provider = _Raising()
+    with pytest.raises(ValueError, match="^Malformed inbound payload$") as info:
+        provider.parse(await _verified(provider), scope=SCOPE)
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__ is True
+    assert "leaky" not in str(info.value)
+
+
+@pytest.mark.asyncio
 async def test_non_reply_result_from_provider_is_unknown() -> None:
     class _Wrong(_Echo):
         async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:

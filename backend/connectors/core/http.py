@@ -1,6 +1,7 @@
 """HTTP helpers shared by outbound providers (SSRF host check, Retry-After, log redaction)."""
 
-from datetime import datetime, timezone
+import math
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -33,19 +34,26 @@ def ensure_public_host(hostname: str, label: str) -> None:
         raise ValueError(f"{label} URL cannot target a private or reserved network")
 
 
+MAX_RETRY_AFTER_S = 86_400.0  # same ceiling as the outbound delivery processor clamp
+
+
 def parse_retry_after(value: str | None) -> float | None:
+    """Seconds to wait from a ``Retry-After`` header: ``None`` when absent/invalid, else in ``[0, MAX_RETRY_AFTER_S]``."""
     if not value:
         return None
     try:
-        return max(0.0, float(value))
+        seconds = float(value)
     except ValueError:
         try:
             target = parsedate_to_datetime(value)
             if target.tzinfo is None:
-                target = target.replace(tzinfo=timezone.utc)
-            return max(0.0, (target - datetime.now(timezone.utc)).total_seconds())
+                target = target.replace(tzinfo=UTC)
+            seconds = (target - datetime.now(UTC)).total_seconds()
         except (TypeError, ValueError, OverflowError):
             return None
+    if not math.isfinite(seconds):
+        return None
+    return min(max(0.0, seconds), MAX_RETRY_AFTER_S)
 
 
 install_httpx_url_redaction()

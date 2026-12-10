@@ -221,7 +221,11 @@ class BaseInboundProvider(metaclass=_InboundMeta):
 
     @abstractmethod
     def _parse_verified(self, verified: VerifiedRequest) -> ParsedInbound:
-        """Turn an already verified request into the provider-neutral fields."""
+        """Turn an already verified request into the provider-neutral fields.
+
+        Any exception raised here (malformed payload) becomes ``ValueError("Malformed inbound payload")``
+        in ``parse``; return an ``IGNORABLE`` ``ParsedInbound`` for well-formed events that need no turn.
+        """
 
     @abstractmethod
     def _validate_reply_data(self, data: Mapping[str, str]) -> None:
@@ -293,7 +297,11 @@ class BaseInboundProvider(metaclass=_InboundMeta):
             raise TypeError("VerifiedRequest was issued by a different provider")
         if type(scope) is not InboundScope or verified.scope != scope:
             raise TypeError("VerifiedRequest was issued for a different scope")
-        parsed = self._parse_verified(verified)
+        try:
+            parsed = self._parse_verified(verified)
+        except Exception as exc:  # noqa: BLE001 - attacker-shaped payloads must not leak details or raw errors
+            logger.warning("Inbound payload rejected: %s", type(exc).__name__)
+            raise ValueError("Malformed inbound payload") from None
         if not isinstance(parsed, ParsedInbound):
             raise TypeError("_parse_verified must return a ParsedInbound")
         reply_ref = None if parsed.reply_data is None else self.restore_reply_reference(verified.scope, parsed.reply_data)

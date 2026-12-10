@@ -3,6 +3,7 @@
 It is never registered globally: tests register it with ``monkeypatch`` only.
 """
 
+import dataclasses
 import hmac
 import json
 from collections.abc import Mapping
@@ -121,6 +122,7 @@ class DummyEchoProvider(BaseInboundProvider):
     )
     TEST_INBOUND_TOKEN = "dummy-inbound-token"  # test-only value, never a real secret
     REPLY_URL = "https://echo.example.com/replies/"
+    HEALTH_URL = "https://echo.example.com/health"
 
     # ---- outbound -------------------------------------------------------------------------------
     @staticmethod
@@ -273,7 +275,9 @@ class DummyEchoProvider(BaseInboundProvider):
             raise ValueError("Invalid dummy reply data")
 
     async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
-        token = self._inbound_settings(settings).credentials.token.get_secret_value()
+        return await self._post_reply(self._inbound_settings(settings).credentials.token.get_secret_value(), data, text)
+
+    async def _post_reply(self, token: str, data: Mapping[str, str], text: str) -> ReplyResult:
         url = self.REPLY_URL + quote(data["conversation"], safe="")
         try:
             async with pinned_client(20.0) as client:
@@ -284,12 +288,14 @@ class DummyEchoProvider(BaseInboundProvider):
             return ReplyResult(ReplyStatus.RETRYABLE, InboundErrorCode.NETWORK_ERROR)
         except httpx.RequestError:  # includes read timeouts: the reply may have been delivered
             return ReplyResult(ReplyStatus.UNKNOWN, InboundErrorCode.TIMEOUT_AFTER_SEND)
+        return self._classify_response(response)
+
+    def _classify_response(self, response: httpx.Response) -> ReplyResult:
         status = response.status_code
         if 200 <= status < 300:
             return ReplyResult(ReplyStatus.ACCEPTED, http_status=status)
         if status == 429:
-            retry_after = parse_retry_after(response.headers.get("Retry-After"))
-            return ReplyResult(ReplyStatus.RETRYABLE, InboundErrorCode.PROVIDER_THROTTLED, retry_after, status)
+            return ReplyResult(ReplyStatus.RETRYABLE, InboundErrorCode.PROVIDER_THROTTLED, self._retry_after(response), status)
         if status >= 500:
             return ReplyResult(ReplyStatus.RETRYABLE, InboundErrorCode.PROVIDER_UNAVAILABLE, http_status=status)
         if status in (401, 403):
@@ -297,6 +303,11 @@ class DummyEchoProvider(BaseInboundProvider):
         if status == 404:
             return ReplyResult(ReplyStatus.FAILED, InboundErrorCode.CONVERSATION_NOT_FOUND, http_status=status)
         return ReplyResult(ReplyStatus.FAILED, InboundErrorCode.PROVIDER_REJECTED, http_status=status)
+
+    @staticmethod
+    def _retry_after(response: httpx.Response) -> float | None:
+        """``parse_retry_after`` already returns None for invalid values and clamps to ``MAX_RETRY_AFTER_S``."""
+        return parse_retry_after(response.headers.get("Retry-After"))
 
     def parse_channel_settings(
         self, public_config: Mapping[str, JsonValue] | None, credentials: Mapping[str, str] | None,
@@ -318,7 +329,17 @@ class DummyEchoProvider(BaseInboundProvider):
         return None
 
     async def test_connection(self, settings: InboundSettingsBase) -> ConnectionTestResult:
-        return ConnectionTestResult(ConnectionTestStatus.OK)
+        token = self._inbound_settings(settings).credentials.token.get_secret_value()
+        try:
+            async with pinned_client(10.0) as client:
+                response = await client.get(self.HEALTH_URL, headers={"Authorization": f"Bearer {token}"})
+        except httpx.RequestError:
+            return ConnectionTestResult(ConnectionTestStatus.NETWORK_ERROR)
+        if 200 <= response.status_code < 300:
+            return ConnectionTestResult(ConnectionTestStatus.OK)
+        if response.status_code in (401, 403):
+            return ConnectionTestResult(ConnectionTestStatus.INVALID_CREDENTIALS)
+        return ConnectionTestResult(ConnectionTestStatus.NETWORK_ERROR)
 
     def example_channel(self) -> InboundChannelExample:
         return InboundChannelExample({"prefix": "echo"}, {"token": self.TEST_INBOUND_TOKEN})
@@ -328,3 +349,62 @@ class DummyEchoProvider(BaseInboundProvider):
             public_config_schema=cast(JsonDict, DummyInboundPublicConfig.model_json_schema()),
             credential_fields=(CredentialField("token", required=True),),
         )
+
+
+class TypingDummyProvider(DummyEchoProvider):
+    """The dummy with the typing indicator on: exercises the ``typing_indicator=True`` branch of the checks."""
+
+    descriptor = dataclasses.replace(
+        DummyEchoProvider.descriptor,
+        inbound=InboundCapabilities(max_reply_chars=2000, typing_indicator=True, typing_refresh_seconds=5.0),
+    )
+
+    async def _send_typing(self, settings: InboundSettingsBase, data: Mapping[str, str]) -> ReplyResult:
+        token = self._inbound_settings(settings).credentials.token.get_secret_value()
+        url = self.REPLY_URL + quote(data["conversation"], safe="") + "/typing"
+        try:
+            async with pinned_client(20.0) as client:
+                response = await client.post(url, headers={"Authorization": f"Bearer {token}"}, json={"type": "typing"})
+        except httpx.RequestError:
+            return ReplyResult(ReplyStatus.RETRYABLE, InboundErrorCode.NETWORK_ERROR)
+        if 200 <= response.status_code < 300:
+            return ReplyResult(ReplyStatus.ACCEPTED, http_status=response.status_code)
+        return ReplyResult(ReplyStatus.FAILED, InboundErrorCode.PROVIDER_REJECTED, http_status=response.status_code)
+
+
+class TokenRejectedError(Exception):
+    pass
+
+
+class TokenDummyProvider(DummyEchoProvider):
+    """The dummy with an auxiliary token endpoint: replies and the connection test authenticate through it."""
+
+    TOKEN_URL = "https://auth.echo.example.com/token"
+
+    async def _access_token(self, settings: InboundSettingsBase) -> str:
+        api_key = self._inbound_settings(settings).credentials.token.get_secret_value()
+        async with pinned_client(10.0) as client:
+            response = await client.post(self.TOKEN_URL, data={"key": api_key})
+        if 200 <= response.status_code < 300:
+            return str(response.json()["access_token"])
+        if response.status_code in (400, 401, 403):
+            raise TokenRejectedError
+        raise httpx.ConnectError("token endpoint unavailable")
+
+    async def _send_reply(self, settings: InboundSettingsBase, data: Mapping[str, str], text: str) -> ReplyResult:
+        try:
+            token = await self._access_token(settings)
+        except TokenRejectedError:
+            return ReplyResult(ReplyStatus.FAILED, InboundErrorCode.CREDENTIALS_REJECTED)
+        except httpx.RequestError:
+            return ReplyResult(ReplyStatus.RETRYABLE, InboundErrorCode.NETWORK_ERROR)
+        return await self._post_reply(token, data, text)
+
+    async def test_connection(self, settings: InboundSettingsBase) -> ConnectionTestResult:
+        try:
+            await self._access_token(settings)
+        except TokenRejectedError:
+            return ConnectionTestResult(ConnectionTestStatus.INVALID_CREDENTIALS)
+        except httpx.RequestError:
+            return ConnectionTestResult(ConnectionTestStatus.NETWORK_ERROR)
+        return ConnectionTestResult(ConnectionTestStatus.OK)
