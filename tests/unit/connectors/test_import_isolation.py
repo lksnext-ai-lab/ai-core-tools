@@ -40,17 +40,24 @@ def _connector_modules() -> list[str]:
     return ["connectors", *sorted(m.name for m in pkgutil.walk_packages(connectors.__path__, "connectors."))]
 
 
-def _output_channel_modules() -> list[str]:
-    return sorted(
-        "services.output_channels" if p.stem == "__init__" else f"services.output_channels.{p.stem}"
-        for p in (_BACKEND / "services" / "output_channels").glob("*.py")
-    )
+def _channel_service_modules() -> list[str]:
+    """Every module under ``services/*_channels`` (output and input), recursively; absent packages add nothing."""
+    out: set[str] = set()
+    for root in sorted((_BACKEND / "services").glob("*_channels")):
+        if not root.is_dir():
+            continue
+        for p in root.rglob("*.py"):
+            if "__pycache__" in p.parts:
+                continue
+            parts = ("services", *p.relative_to(_BACKEND / "services").with_suffix("").parts)
+            out.add(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+    return sorted(out)
 
 
 _CONNECTOR_MODULES = _connector_modules()
 _CORE_MODULES = [m for m in _CONNECTOR_MODULES if m == "connectors" or m.startswith("connectors.core")]
 _CLEAN_IMPORT_MODULES = [
-    *_output_channel_modules(), "services.scheduled_task_service", "scheduling.output_delivery",
+    *_channel_service_modules(), "services.scheduled_task_service", "scheduling.output_delivery",
     "routers.internal.output_providers",
 ]
 
@@ -124,7 +131,8 @@ def test_importing_core_does_not_load_providers_or_registry(results):
 
 def test_module_list_is_discovered_not_hard_coded():
     assert {"connectors.registry", "connectors.core.inbound", "connectors.providers.webhook.provider",
-            "connectors.providers.teams_workflow.card"} <= set(_CONNECTOR_MODULES)
+            "connectors.providers.teams_workflow.card", "connectors.providers.teams_bot.provider",
+            "connectors.core.jwks"} <= set(_CONNECTOR_MODULES)
     assert "services.output_channels.destinations" in _CLEAN_IMPORT_MODULES
     assert len(_CLEAN_IMPORT_MODULES) >= 12
 

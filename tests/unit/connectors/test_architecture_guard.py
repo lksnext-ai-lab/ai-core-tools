@@ -3,8 +3,9 @@
 AST based (not text grep), so prose such as "Webhook attachment limit ..." never
 triggers a rule.  Violations are reported as ``<path>:<line>: <RULE> ...``.
 
-R1  a ``str`` constant exactly equal to a registered provider key.  Skipped for
-    ``connectors/registry.py`` and ``connectors/providers/<key>/**`` (a provider declares its own key).
+R1  a ``str`` constant exactly equal to a registered provider key.  Skipped for ``connectors/registry.py``;
+    inside ``connectors/providers/<own>/**`` only the string equal to ``<own>`` is exempt (a provider declares its
+    own key, never a sibling's).
 R2  (files OUTSIDE ``connectors/``) an import (or dynamic-import string) of ``connectors.providers``.
 R3  (``connectors/core/**``) allowlist: first-party imports only ``connectors.core.*``, ``utils.logger``,
     ``utils.log_redaction``, ``utils.ssrf_guard``.  String literals naming a forbidden module (``import_module("services.x")``) too.
@@ -19,12 +20,15 @@ R4  (files outside ``connectors/``) a read of ``<expr>.credentials`` that is not
     whose JSON column must not be read raw (CB-2: no ``{}``/``None`` distinction).  Also flagged:
     ``getattr/hasattr(x, "credentials")``, ``x.__dict__["credentials"]``, ``del x.credentials`` (as a delete),
     and writes (``x.credentials = ...``, ``setattr(x, "credentials", ...)``) outside
-    ``services/output_channels/destinations.py``.
-R5  (same scope) SQL predicates on the column: class-level ``OutputDestination.credentials``,
-    ``<x>.credentials.is_/isnot/in_/...(...)`` and ``<x>.credentials ==/!=/is None`` (column is ``sa.JSON``).
-R6  (``backend/`` and ``tests/``, except ``connectors/core/inbound.py``) forging a ``VerifiedRequest``: any
-    use of ``_VERIFY_TOKEN`` (name, attribute, import or string constant), ``VerifiedRequest.__new__``,
-    ``X.__new__(VerifiedRequest)`` and, in files that name ``VerifiedRequest``, ``object.__new__/__setattr__``
+    ``services/output_channels/destinations.py`` and ``services/input_channels/channel_service.py``
+    (``_CREDENTIALS_WRITE_TAILS``).
+R5  (same scope) SQL predicates on the column: class-level ``<CredentialModel>.credentials``,
+    ``<x>.credentials.is_/isnot/in_/...(...)`` (class-level receivers: ``_CREDENTIAL_MODELS``,
+    i.e. ``OutputDestination`` and ``InputChannel``) and ``<x>.credentials ==/!=/is None`` (column is ``sa.JSON``).
+R6  (``backend/`` and ``tests/``, except ``connectors/core/inbound.py``) forging a ``VerifiedRequest`` or a
+    ``ReplyReference``: any use of ``_VERIFY_TOKEN`` (name, attribute, import or string constant),
+    ``<Sealed>.__new__``, ``X.__new__(<Sealed>)`` and, in files that name ``VerifiedRequest`` or ``ReplyReference``,
+    ``object.__new__/__setattr__``
     whose first argument is not ``self``/``cls`` (elsewhere that idiom is legitimate, e.g. frozen dataclasses in tests).
     Limits: purely static; it cannot see reflection through computed names, ``copy``/``pickle`` round-trips or
     ``__class__`` games.  The runtime defence (a private sentinel checked in ``__post_init__``) is covered by
@@ -32,7 +36,8 @@ R6  (``backend/`` and ``tests/``, except ``connectors/core/inbound.py``) forging
 R8  (all ``backend/**``) importing ``connectors``/``connectors.*`` is allowed only from ``backend/connectors/**``
     and ``backend/services/*_channels/**``.
 
-Watched set = fixed floor (must exist) + globs + every backend file outside ``connectors/`` that imports
+Watched set = fixed floor (must exist) + mandatory globs (must match) + optional globs (may match nothing yet:
+input-channel repositories/schemas/models) + every backend file outside ``connectors/`` that imports
 ``connectors.*``, ``services.*_channels*`` or ``models.output_delivery`` (derived, so new consumers are
 watched automatically).
 """
@@ -63,6 +68,11 @@ _FIXED_WATCHED = (
     "routers/internal/output_providers.py",
     "repositories/scheduled_task_output_binding_repository.py",
 )
+_OPTIONAL_GLOB_WATCHED = (  # may match nothing yet (arrive with step_011 onwards)
+    "repositories/*_channel*_repository.py",
+    "schemas/*_channel*_schemas.py",
+    "models/input_channel*.py",
+)
 _GLOB_WATCHED = (
     "connectors/**/*.py",
     "services/*_channels/**/*.py",  # glob: modules added later (input_channels too) are watched automatically
@@ -71,7 +81,28 @@ _GLOB_WATCHED = (
 _DERIVED_IMPORT_RE = re.compile(r"^(connectors(\.|$)|services\.[a-z_]+_channels(\.|$)|models\.output_delivery$)")
 
 _REGISTRY_TAIL = ("connectors", "registry.py")
-_CREDENTIALS_WRITE_TAIL = ("output_channels", "destinations.py")
+# Files allowed to WRITE ``.credentials`` (reads stay forbidden everywhere outside ``read_credentials``).
+_CREDENTIALS_WRITE_TAILS: tuple[tuple[str, ...], ...] = (
+    ("services", "output_channels", "destinations.py"),
+    ("services", "input_channels", "channel_service.py"),
+)
+_WRITE_MSG = "R4 write to .credentials outside " + " and ".join("/".join(t) for t in _CREDENTIALS_WRITE_TAILS)
+_CREDENTIAL_MODELS = frozenset({"OutputDestination", "InputChannel"})
+
+
+def _derive_sealed_proofs() -> frozenset[str]:
+    """``_SealedProof`` plus every class in ``connectors/core/inbound.py`` that derives from it."""
+    tree = ast.parse((_BACKEND / "connectors" / "core" / "inbound.py").read_text(encoding="utf-8-sig"))
+    names = {"_SealedProof"}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and any(isinstance(b, ast.Name) and b.id == "_SealedProof" for b in node.bases):
+            names.add(node.name)
+    # Fail at collection (not just one canary test) if inbound.py changes shape.
+    assert len(names) > 1, "no _SealedProof subclasses found in connectors/core/inbound.py"
+    return frozenset(names)
+
+
+_SEALED_PROOFS = _derive_sealed_proofs()
 # Receivers whose ``.credentials`` is a request/patch/validated object, not the ORM row -- per file.
 _RECEIVER_EXEMPTIONS: dict[tuple[str, ...], frozenset[str]] = {
     ("routers", "internal", "output_providers.py"): frozenset({"payload"}),
@@ -220,7 +251,7 @@ def _is_none(node: ast.AST) -> bool:
 def _credentials_violations(tree: ast.AST, path: Path) -> list[tuple[int, str]]:
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
     found: list[tuple[int, str]] = []
-    may_write = _has_tail(path, _CREDENTIALS_WRITE_TAIL)
+    may_write = any(_has_tail(path, tail) for tail in _CREDENTIALS_WRITE_TAILS)
     exempt = _exempt_receivers(path)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {
@@ -229,7 +260,7 @@ def _credentials_violations(tree: ast.AST, path: Path) -> list[tuple[int, str]]:
             if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and node.args[1].value == "credentials":
                 if node.func.id == "setattr":
                     if not may_write:
-                        found.append((node.lineno, "R4 setattr(..., 'credentials') outside destinations.py"))
+                        found.append((node.lineno, "R4 setattr(..., 'credentials') outside the credential-write modules"))
                 else:
                     found.append((node.lineno, f"R4 {node.func.id}(..., 'credentials'); use read_credentials()"))
             continue
@@ -241,13 +272,13 @@ def _credentials_violations(tree: ast.AST, path: Path) -> list[tuple[int, str]]:
         if not (isinstance(node, ast.Attribute) and node.attr == "credentials"):
             continue
         receiver, parent = node.value, parents.get(node)
-        if isinstance(receiver, ast.Name) and receiver.id == "OutputDestination":
-            found.append((node.lineno, "R5 SQL/class-level use of OutputDestination.credentials"))
+        if isinstance(receiver, ast.Name) and receiver.id in _CREDENTIAL_MODELS:
+            found.append((node.lineno, f"R5 SQL/class-level use of {receiver.id}.credentials"))
         elif isinstance(node.ctx, ast.Del):
             found.append((node.lineno, "R4 delete of .credentials"))
         elif isinstance(node.ctx, ast.Store):
             if not may_write:
-                found.append((node.lineno, "R4 write to .credentials outside services/output_channels/destinations.py"))
+                found.append((node.lineno, _WRITE_MSG))
         elif _root_name(receiver) in exempt:
             continue
         elif isinstance(parent, ast.Attribute) and parent.attr in _SQL_METHODS and isinstance(
@@ -293,11 +324,13 @@ def find_violations(
         in_connectors = _in_connectors(path)
         registry_file = _has_tail(path, _REGISTRY_TAIL)
         hits: list[tuple[int, str]] = []
-        if not (registry_file or _own_provider(path)):
+        if not registry_file:
+            own = _own_provider(path)
             hits += [
                 (n.lineno, f"R1 hard-coded provider key {n.value!r}")
                 for n in ast.walk(tree)
                 if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in provider_keys
+                and n.value != own
             ]
         if not in_connectors:
             for node in ast.walk(tree):
@@ -336,9 +369,9 @@ def find_verified_request_forgeries(paths: Iterable[Path]) -> list[str]:
         shown = _display(path)
         tree = _parse(path)
         names_verified_request = any(
-            (isinstance(n, ast.Name) and n.id == "VerifiedRequest")
-            or (isinstance(n, ast.Attribute) and n.attr == "VerifiedRequest")
-            or (isinstance(n, ast.alias) and n.name == "VerifiedRequest")
+            (isinstance(n, ast.Name) and n.id in _SEALED_PROOFS)
+            or (isinstance(n, ast.Attribute) and n.attr in _SEALED_PROOFS)
+            or (isinstance(n, ast.alias) and n.name in _SEALED_PROOFS)
             for n in ast.walk(tree)
         )
         for node in ast.walk(tree):
@@ -352,15 +385,15 @@ def find_verified_request_forgeries(paths: Iterable[Path]) -> list[str]:
             elif isinstance(node, ast.alias) and node.name == "_VERIFY_TOKEN":
                 out.append(f"{shown}:{node.lineno}: R6 imports _VERIFY_TOKEN")
             elif isinstance(node, ast.Attribute) and node.attr == "__new__" and (
-                isinstance(node.value, ast.Name) and node.value.id == "VerifiedRequest"
+                isinstance(node.value, ast.Name) and node.value.id in _SEALED_PROOFS
             ):
-                out.append(f"{shown}:{line}: R6 VerifiedRequest.__new__")
+                out.append(f"{shown}:{line}: R6 {node.value.id}.__new__")
             elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                   and node.func.attr in {"__new__", "__setattr__"} and node.args):
                 first = node.args[0]
                 is_object = isinstance(node.func.value, ast.Name) and node.func.value.id == "object"
-                if isinstance(first, ast.Name) and first.id == "VerifiedRequest":
-                    out.append(f"{shown}:{line}: R6 X.__new__(VerifiedRequest)")
+                if isinstance(first, ast.Name) and first.id in _SEALED_PROOFS:
+                    out.append(f"{shown}:{line}: R6 X.__new__({first.id})")
                 elif names_verified_request and is_object and not (
                     isinstance(first, ast.Name) and first.id in {"self", "cls"}
                 ):
@@ -376,6 +409,7 @@ def _line_key(violation: str) -> tuple[str, int]:
 
 def watched_files(
     backend: Path = _BACKEND, fixed: tuple[str, ...] = _FIXED_WATCHED, globs: tuple[str, ...] = _GLOB_WATCHED,
+    optional_globs: tuple[str, ...] = _OPTIONAL_GLOB_WATCHED,
 ) -> list[Path]:
     files: set[Path] = set()
     for rel in fixed:
@@ -386,6 +420,8 @@ def watched_files(
         matched = [p for p in backend.glob(pattern) if "__pycache__" not in p.parts]
         assert matched, f"watched glob matched nothing: {pattern}"
         files.update(matched)
+    for pattern in optional_globs:
+        files.update(p for p in backend.glob(pattern) if "__pycache__" not in p.parts)
     for path in _py_files(backend):
         if path in files or _in_connectors(path):
             continue
@@ -397,6 +433,17 @@ def watched_files(
 
 def _py_files(root: Path) -> list[Path]:
     return [p for p in root.rglob("*.py") if "__pycache__" not in p.parts]
+
+
+def _capped_files(backend: Path) -> list[Path]:
+    """Files under the 400-line cap; ``services/input_channels`` may not exist yet."""
+    roots = [backend / "services" / "output_channels", backend / "connectors", backend / "services" / "input_channels"]
+    return [p for root in roots if root.is_dir() for p in root.rglob("*.py")]
+
+
+def _oversized(files: Iterable[Path]) -> dict[str, int]:
+    sizes = {_display(p): len(p.read_text(encoding="utf-8").splitlines()) for p in files}
+    return {k: v for k, v in sizes.items() if v > 400}
 
 
 def _write(tmp_path: Path, rel: str, source: str) -> Path:
@@ -429,6 +476,9 @@ class TestRealTree:
             "backend/connectors/core/inbound.py",
             "backend/connectors/providers/webhook/provider.py",
             "backend/connectors/providers/teams_workflow/card.py",
+            "backend/connectors/core/jwks.py",
+            "backend/connectors/core/inbound_types.py",
+            "backend/connectors/providers/teams_bot/provider.py",
             "backend/connectors/registry.py",
             "backend/scheduling/output_delivery.py",
             "backend/routers/internal/output_providers.py",
@@ -476,10 +526,12 @@ class TestRealTree:
         assert "_VERIFY_TOKEN" in inbound.read_text(encoding="utf-8")
 
     def test_output_channel_and_connector_modules_stay_under_400_lines(self):
-        files = [*(_BACKEND / "services" / "output_channels").rglob("*.py"), *(_BACKEND / "connectors").rglob("*.py")]
+        files = _capped_files(_BACKEND)
         assert len(files) > 20
-        sizes = {_display(p): len(p.read_text(encoding="utf-8").splitlines()) for p in files}
-        assert {k: v for k, v in sizes.items() if v > 400} == {}
+        assert _oversized(files) == {}
+
+    def test_sealed_proofs_are_derived_from_inbound(self):
+        assert {"VerifiedRequest", "ReplyReference"} <= _SEALED_PROOFS
 
 
 # ---------------------------------------------------------------- negative controls
@@ -508,6 +560,40 @@ class TestWatchedSetControls:
             "services/output_channels/brand_new_module.py", "services/input_channels/future.py",
             "services/new_consumer.py", "services/uses_connectors.py", "services/uses_model.py",
         }
+
+
+class TestLineCapControls:
+    def test_cap_covers_input_channels_and_tolerates_its_absence(self, tmp_path):
+        _write(tmp_path, "connectors/core/a.py", "x = 1\n")
+        assert _capped_files(tmp_path) == [tmp_path / "connectors/core/a.py"]  # no services/input_channels: no failure
+        big = _write(tmp_path, "services/input_channels/sub/big.py", "x = 1\n" * 401)
+        ok = _write(tmp_path, "services/input_channels/ok.py", "x = 1\n" * 400)
+        assert big in _capped_files(tmp_path) and ok in _capped_files(tmp_path)
+        assert list(_oversized(_capped_files(tmp_path))) == [_display(big)]
+
+
+class TestOptionalWatchedGlobs:
+    def test_missing_optional_globs_do_not_fail_but_mandatory_ones_still_do(self, tmp_path):
+        _write(tmp_path, "connectors/core/a.py", "")
+        assert watched_files(tmp_path, (), ("connectors/**/*.py",)) == [tmp_path / "connectors/core/a.py"]
+        with pytest.raises(AssertionError, match="matched nothing"):
+            watched_files(tmp_path, (), ("repositories/*_channel*_repository.py",))
+
+    def test_input_channel_repository_schema_and_model_are_watched_and_checked(self, tmp_path):
+        repo = _write(tmp_path, "repositories/input_channel_repository.py", "def f(c):\n    c.credentials = {}\n")
+        schema = _write(tmp_path, "schemas/input_channel_schemas.py", 'from typing import Literal\nK = Literal["teams_bot"]\n')
+        model = _write(tmp_path, "models/input_channel.py", "X = 1\n")
+        _write(tmp_path, "connectors/core/a.py", "")
+        watched = watched_files(tmp_path, (), ("connectors/**/*.py",))
+        assert {repo, schema, model} <= set(watched)
+        found = find_violations(watched, registered_keys(), first_party=_FP)
+        assert f"{repo.as_posix()}:2: {_WRITE_MSG}" in found
+        assert f"{schema.as_posix()}:2: R1 hard-coded provider key 'teams_bot'" in found
+
+    def test_input_channel_files_are_not_watched_without_the_optional_globs(self, tmp_path):
+        repo = _write(tmp_path, "repositories/input_channel_repository.py", "")
+        _write(tmp_path, "connectors/core/a.py", "")
+        assert repo not in watched_files(tmp_path, (), ("connectors/**/*.py",), ())
 
 
 class TestKeyAndProviderImportRules:
@@ -720,10 +806,30 @@ class TestCredentialsRules:
         assert found_allowed == [f"{allowed.as_posix()}:4: R4 delete of .credentials"]
         d = denied.as_posix()
         assert found_denied == [
-            f"{d}:2: R4 write to .credentials outside services/output_channels/destinations.py",
-            f"{d}:3: R4 setattr(..., 'credentials') outside destinations.py",
+            f"{d}:2: {_WRITE_MSG}",
+            f"{d}:3: R4 setattr(..., 'credentials') outside the credential-write modules",
             f"{d}:4: R4 delete of .credentials",
         ]
+
+    def test_writes_allowed_in_input_channel_service_but_not_elsewhere_in_input_channels(self, tmp_path):
+        source = "def f(c):\n    c.credentials = {}\n    setattr(c, 'credentials', {})\n"
+        _, in_service = self._run(tmp_path, "services/input_channels/channel_service.py", source)
+        other, in_other = self._run(tmp_path, "services/input_channels/other.py", source)
+        assert in_service == []
+        assert in_other == [
+            f"{other.as_posix()}:2: {_WRITE_MSG}",
+            f"{other.as_posix()}:3: R4 setattr(..., 'credentials') outside the credential-write modules",
+        ]
+
+    def test_write_tails_are_anchored_on_services(self, tmp_path):
+        source = "def f(c):\n    c.credentials = {}\n"
+        for rel in ("routers/x/input_channels/channel_service.py", "routers/x/output_channels/destinations.py"):
+            path, found = self._run(tmp_path, rel, source)
+            assert found == [f"{path.as_posix()}:2: {_WRITE_MSG}"]
+
+    def test_input_channel_service_reads_are_still_forbidden(self, tmp_path):
+        _, found = self._run(tmp_path, "services/input_channels/channel_service.py", "def f(c):\n    return c.credentials\n")
+        assert len(found) == 1 and ":2: R4 raw .credentials read" in found[0]
 
     @pytest.mark.parametrize("expr", [
         "OutputDestination.credentials.is_(None)",
@@ -733,6 +839,8 @@ class TestCredentialsRules:
         "row.credentials is None",
         "row.credentials != None",
         "read_credentials(OutputDestination.credentials)",
+        "read_credentials(InputChannel.credentials)",
+        "InputChannel.credentials.is_(None)",
     ])
     def test_r5_sql_predicates(self, tmp_path, expr):
         path, found = self._run(tmp_path, "repositories/output_x_repository.py", f"def f(row):\n    return {expr}\n")
@@ -785,3 +893,111 @@ class TestVerifiedRequestRule:
             x = object.__new__(SomethingElse)
         """)
         assert find_verified_request_forgeries([path]) == []
+
+    def test_reply_reference_forgery_forms(self, tmp_path):
+        path = _write(tmp_path, "t.py", """\
+            a = object.__new__(ReplyReference)
+            b = ReplyReference.__new__
+            c = ReplyReference(_token=object())
+            d = object.__setattr__(other, "x", 1)
+            e = object.__new__(SomethingElse)
+            class K:
+                def m(self):
+                    object.__setattr__(self, "x", 1)
+        """)
+        p = path.as_posix()
+        assert find_verified_request_forgeries([path]) == [
+            f"{p}:1: R6 X.__new__(ReplyReference)",
+            f"{p}:2: R6 ReplyReference.__new__",
+            f"{p}:4: R6 object.__setattr__(<not self/cls>, ...)",
+            f"{p}:5: R6 object.__new__(<not self/cls>, ...)",
+        ]
+
+    def test_object_idiom_is_allowed_where_neither_proof_is_named(self, tmp_path):
+        path = _write(tmp_path, "t.py", "object.__setattr__(cfg, 'a', 1)\nx = object.__new__(Other)\n")
+        assert find_verified_request_forgeries([path]) == []
+
+    def test_reply_reference_attribute_reference_enables_object_idiom_check(self, tmp_path):
+        path = _write(tmp_path, "t.py", "import m\nT = m.ReplyReference\nobject.__setattr__(cfg, 'a', 1)\n")
+        assert find_verified_request_forgeries([path]) == [f"{path.as_posix()}:3: R6 object.__setattr__(<not self/cls>, ...)"]
+
+
+_PROVIDER_FOLDERS = sorted(k for k in registered_keys() if (_BACKEND / "connectors" / "providers" / k).is_dir())
+# Every registered provider lives in its own folder; an empty list would silently skip the parametrized tests.
+assert _PROVIDER_FOLDERS == sorted(registered_keys()), "a registered provider has no connectors/providers/<key>/ folder"
+
+
+def _other_key(key: str) -> str:
+    return next(k for k in sorted(registered_keys()) if k != key)
+
+
+class TestProviderKeyHardcodingR1:
+    """AC-36: a provider key must never be hard-coded outside its own package (real keys, incl. ``teams_bot``)."""
+
+    def test_real_registry_includes_teams_bot(self):
+        assert "teams_bot" in registered_keys()
+
+    def test_other_providers_key_in_teams_bot_package_is_reported(self, tmp_path):
+        path = _write(tmp_path, "connectors/providers/teams_bot/p.py", 'X = "webhook"\n')
+        assert find_violations([path], registered_keys(), first_party=_FP) == [
+            f"{path.as_posix()}:1: R1 hard-coded provider key 'webhook'",
+        ]
+
+    @pytest.mark.parametrize("rel", [
+        "connectors/core/x.py",
+        "services/input_channels/x.py",
+        "routers/internal/input_channels.py",
+        "routers/public/v1/input_channel_events.py",
+    ])
+    def test_teams_bot_key_is_reported(self, tmp_path, rel):
+        path = _write(tmp_path, rel, 'PROVIDER = "teams_bot"\n')
+        assert find_violations([path], registered_keys(), first_party=_FP) == [
+            f"{path.as_posix()}:1: R1 hard-coded provider key 'teams_bot'",
+        ]
+
+    @pytest.mark.parametrize("key", _PROVIDER_FOLDERS)
+    def test_own_key_is_allowed_but_sibling_key_is_not(self, tmp_path, key):
+        sibling = _other_key(key)
+        path = _write(tmp_path, f"connectors/providers/{key}/p.py", f'OWN = "{key}"\nOTHER = "{sibling}"\n')
+        assert find_violations([path], registered_keys(), first_party=_FP) == [
+            f"{path.as_posix()}:2: R1 hard-coded provider key '{sibling}'",
+        ]
+
+
+class TestProviderAllowlistR7AllProviders:
+    @pytest.mark.parametrize("key", _PROVIDER_FOLDERS)
+    @pytest.mark.parametrize(("source", "message"), [
+        ("from models.agent import Agent\n", "models.agent"),
+        ("from services.x import y\n", "services.x"),
+        ("from utils.config import c\n", "utils.config"),
+    ])
+    def test_forbidden_import_is_r7(self, tmp_path, key, source, message):
+        path = _write(tmp_path, f"connectors/providers/{key}/p.py", source)
+        assert find_violations([path], registered_keys(), first_party=_FP) == [
+            f"{path.as_posix()}:1: R7 connectors code must not import {message}",
+        ]
+
+    @pytest.mark.parametrize("key", _PROVIDER_FOLDERS)
+    def test_sibling_provider_import_is_r7(self, tmp_path, key):
+        other = _other_key(key)
+        path = _write(tmp_path, f"connectors/providers/{key}/p.py", f"""\
+            from connectors.providers.{other}.card import build
+            from ..{other} import card
+            from connectors.providers import {other}
+        """)
+        p = path.as_posix()
+        assert find_violations([path], registered_keys(), first_party=_FP) == [
+            f"{p}:1: R7 connectors code must not import sibling provider connectors.providers.{other}.card",
+            f"{p}:2: R7 connectors code must not import sibling provider connectors.providers.{other}",
+            f"{p}:3: R7 connectors code must not import sibling provider connectors.providers.{other}",
+        ]
+
+    @pytest.mark.parametrize("key", _PROVIDER_FOLDERS)
+    def test_own_package_core_and_allowed_utils_are_fine(self, tmp_path, key):
+        path = _write(tmp_path, f"connectors/providers/{key}/p.py", f"""\
+            from connectors.core.inbound import ParsedInbound
+            from connectors.providers.{key}.settings import S
+            from .token import T
+            from utils.logger import get_logger
+        """)
+        assert find_violations([path], registered_keys(), first_party=_FP) == []
