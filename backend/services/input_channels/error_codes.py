@@ -1,0 +1,31 @@
+"""Stable error codes of the input channels (stored in the database and translated by the frontend)."""
+
+from __future__ import annotations
+
+from connectors.core.inbound_types import InboundErrorCode
+
+AUTH_REJECTED = InboundErrorCode.AUTH_REJECTED.value
+ACCESS_DENIED = InboundErrorCode.ACCESS_DENIED.value
+CONFIG_INVALID = "CONFIG_INVALID"
+AGENT_ERROR = "AGENT_ERROR"
+SERVICE_RETIRED = "SERVICE_RETIRED"
+STEP_LIMIT_REACHED = "STEP_LIMIT_REACHED"
+APPROVAL_REQUIRED = "APPROVAL_REQUIRED"
+QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
+BILLING_FALLBACK_OWNER = "BILLING_FALLBACK_OWNER"
+
+SERVICE_ERROR_CODES = frozenset(
+    {
+        AUTH_REJECTED,
+        ACCESS_DENIED,
+        CONFIG_INVALID,
+        AGENT_ERROR,
+        SERVICE_RETIRED,
+        STEP_LIMIT_REACHED,
+        APPROVAL_REQUIRED,
+        QUOTA_EXCEEDED,
+        BILLING_FALLBACK_OWNER,
+    }
+)
+INBOUND_ERROR_CODES = frozenset(code.value for code in InboundErrorCode)
+ALL_ERROR_CODES = SERVICE_ERROR_CODES | INBOUND_ERROR_CODES

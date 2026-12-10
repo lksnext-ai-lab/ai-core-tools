@@ -966,6 +966,9 @@ def _quota_user_id(user_context: Optional[Dict]) -> Any:
     """User charged for system-LLM usage: scheduled tasks bill their creator (billing_user_id)."""
     if not user_context:
         return None
+    if user_context.get('input_channel_id') is not None:
+        # A channel's synthetic user_id is not a user: never charge (or skip charging) it.
+        return user_context.get('billing_user_id')
     return user_context.get('billing_user_id') or user_context.get('user_id')
 
 

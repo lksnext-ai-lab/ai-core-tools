@@ -144,6 +144,16 @@ class TestRootAgentParsing:
 
 
 class TestPublicBaseUrl:
+    @pytest.mark.parametrize(
+        "raw",
+        ["https://user:secret@ai.example.com", "https://ai.example.com:99999", "http://:80"],
+    )
+    def test_userinfo_bad_port_and_missing_host_are_ignored(self, monkeypatch, caplog, raw):
+        monkeypatch.setenv("A2A_PUBLIC_BASE_URL", raw)
+        a2a_config.get_a2a_config.cache_clear()
+        assert a2a_config.get_a2a_config().public_base_url is None
+        assert "secret" not in caplog.text
+
     def test_env_override_wins(self, monkeypatch):
         monkeypatch.setenv("A2A_PUBLIC_BASE_URL", "https://ai.example.com/")
         monkeypatch.setenv("FRONTEND_URL", "https://frontend.example.com")

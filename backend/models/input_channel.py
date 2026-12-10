@@ -81,6 +81,9 @@ class InputChannel(Base):
     # Billing warning for the owner (the channel agent's usage is charged to the App).
     warning_code = Column(String(64), nullable=True)
 
+    # Read-only navigation (eager-loaded by ``get_by_public_id``); deletes cascade in the database.
+    agent = relationship("Agent", foreign_keys=[agent_id], viewonly=True)
+    app = relationship("App", foreign_keys=[app_id], viewonly=True)
     threads = relationship(
         "InputChannelThread",
         back_populates="channel",

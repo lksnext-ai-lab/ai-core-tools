@@ -16,10 +16,11 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Optional
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from utils.env_parsing import get_bool, get_float, get_int
 from utils.logger import get_logger
+from utils.public_base_url import parse_public_base_url, resolve_public_base_url
 
 logger = get_logger(__name__)
 
@@ -27,7 +28,6 @@ logger = get_logger(__name__)
 # slugs elsewhere in the codebase (``^[a-z0-9-]+$``), the id is a positive int.
 _ROOT_AGENT_PATTERN = re.compile(r"^[a-z0-9-]+/\d+$")
 
-_VALID_URL_SCHEMES = {"http", "https"}
 
 
 def _get_root_agent(name: str = "A2A_ROOT_AGENT") -> Optional[str]:
@@ -45,34 +45,8 @@ def _get_root_agent(name: str = "A2A_ROOT_AGENT") -> Optional[str]:
 
 
 def _parse_public_base_url(name: str = "A2A_PUBLIC_BASE_URL") -> Optional[str]:
-    """Parse and validate ``A2A_PUBLIC_BASE_URL``.
-
-    Must be ``http(s)://host[:port][/path]`` with no query string or fragment
-    (it is a base to concatenate onto, not a full URL). Returns ``None`` — with
-    a warning — for anything else, including an unset/empty value.
-    """
-    raw = os.getenv(name)
-    if not raw:
-        return None
-    stripped = raw.strip().rstrip("/")
-    if not stripped:
-        return None
-
-    parts = urlsplit(stripped)
-    if parts.scheme not in _VALID_URL_SCHEMES:
-        logger.warning(
-            "Malformed %s=%r (scheme must be http or https); ignoring", name, raw
-        )
-        return None
-    if not parts.netloc:
-        logger.warning("Malformed %s=%r (missing host); ignoring", name, raw)
-        return None
-    if parts.query or parts.fragment:
-        logger.warning(
-            "Malformed %s=%r (must not include a query string or fragment); ignoring", name, raw
-        )
-        return None
-    return stripped
+    """Parse ``A2A_PUBLIC_BASE_URL`` (delegates to ``utils.public_base_url``)."""
+    return parse_public_base_url(name)
 
 
 @dataclass(frozen=True)
@@ -283,19 +257,7 @@ def public_base_url(request_base_url: Optional[str] = None) -> Optional[str]:
     config = get_a2a_config()
     if config.public_base_url:
         return config.public_base_url
-
-    frontend_url = os.getenv("FRONTEND_URL")
-    if frontend_url:
-        frontend_url = frontend_url.strip().rstrip("/")
-        if frontend_url:
-            return frontend_url
-
-    if request_base_url:
-        request_base_url = request_base_url.strip().rstrip("/")
-        if request_base_url:
-            return request_base_url
-
-    return None
+    return resolve_public_base_url(None, request_base_url)
 
 
 def agent_rpc_url(base: str, app_slug: str, agent_id: int) -> str:
