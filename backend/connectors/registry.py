@@ -5,10 +5,15 @@ from typing import Annotated
 
 from pydantic import ConfigDict, Field, TypeAdapter
 
-from connectors.core.contracts import Direction, OutboundProvider
+from connectors.core.contracts import (
+    Direction,
+    InboundCapabilities,
+    InboundProvider,
+    OutboundProvider,
+)
 from connectors.core.messages import JsonValue
 from connectors.core.registry import ProviderRegistry
-from connectors.core.settings import DestinationSettingsBase
+from connectors.core.settings import DestinationSettingsBase, InboundSettingsBase
 from connectors.providers.teams_workflow import TeamsWorkflowProvider
 from connectors.providers.teams_workflow.config import TeamsWorkflowSettings
 from connectors.providers.webhook import WebhookProvider
@@ -60,3 +65,32 @@ def parse_destination_settings(
 ) -> DestinationSettingsBase:
     """Parse typed settings through the provider (raises ``ValueError`` with the historical texts)."""
     return get_output_provider(provider_key).parse_settings(public_config, credentials)
+
+
+def get_input_provider(provider_key: str) -> InboundProvider:
+    """Return the inbound provider or raise ``InboundProviderNotFoundError`` (a ``ValueError``)."""
+    return _REGISTRY.get_inbound(provider_key)
+
+
+def get_input_capabilities(provider_key: str) -> InboundCapabilities:
+    """Return the provider's inbound capabilities or raise ``InboundProviderNotFoundError``."""
+    return _REGISTRY.inbound_capabilities(provider_key)
+
+
+def find_input_provider(provider_key: str | None) -> InboundProvider | None:
+    return _REGISTRY.find_inbound(provider_key)
+
+
+def list_input_providers() -> list[InboundProvider]:
+    return _REGISTRY.list_inbound()
+
+
+def parse_input_channel_settings(
+    provider_key: str, public_config: Mapping[str, JsonValue] | None, credentials: Mapping[str, str] | None,
+) -> InboundSettingsBase:
+    """Parse typed input-channel settings through the provider.
+
+    Raises ``InboundProviderNotFoundError`` for unknown keys; providers raise ``ValueError`` with fixed,
+    non-echoing messages.
+    """
+    return get_input_provider(provider_key).parse_channel_settings(public_config, credentials)
