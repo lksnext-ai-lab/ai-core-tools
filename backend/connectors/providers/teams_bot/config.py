@@ -96,6 +96,8 @@ class TeamsBotCredentials(BaseModel):
         secret = value.get_secret_value()
         if not 1 <= len(secret) <= 512 or not secret.strip():
             raise ValueError("invalid secret length")
+        if not all(0x20 <= ord(char) <= 0x7E for char in secret):
+            raise ValueError("invalid secret characters")
         return value
 
 

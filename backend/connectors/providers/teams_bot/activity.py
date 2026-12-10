@@ -23,12 +23,12 @@ from connectors.core.inbound_types import (
 )
 from connectors.core.messages import JsonValue
 from connectors.providers.teams_bot.config import TeamsBotChannelSettings
+from connectors.providers.teams_bot.constants import MAX_SERVICE_URL_LENGTH
 
 logger = get_logger(__name__)
 
 MAX_ID_LENGTH = 512
 MAX_NAME_LENGTH = 1024
-MAX_SERVICE_URL_LENGTH = 512
 MAX_ENTITIES = 50
 MAX_ATTACHMENTS = 1000
 MAX_TEXT_CHARS = 100_000  # hard guard against absurd bodies; the service applies the real message cap
@@ -326,6 +326,10 @@ def validate_reply_data(data: Mapping[str, str]) -> None:
         value = data[key]
         if not isinstance(value, str) or not value or len(value) > limit or not _PRINTABLE_ASCII.fullmatch(value):
             raise ValueError("Invalid reply data value")
+        if key != "service_url" and not value.strip("."):
+            # httpx removes dot segments from the request path, which would rewrite the URL.
+            raise ValueError("Invalid reply data value")
+    # Shape check only: ``service_url.check_service_url`` is authoritative for what is requested.
     try:
         parts = urlsplit(data["service_url"])
         raw = data["service_url"]
