@@ -79,6 +79,7 @@ def test_overrides(monkeypatch):
         ("MAX_QUEUED_PER_CONVERSATION", "-1"),
         ("MAX_REPLY_MESSAGES", "0"),
         ("MAX_INPUT_CHARS", "0"),
+        ("MAX_INPUT_CHARS", "65537"),
         ("REPLY_MAX_RETRY_DELAY_SECONDS", "-5"),
         ("TEST_RATE_LIMIT_PER_MINUTE", "1.5"),
     ],
@@ -106,6 +107,9 @@ def test_bounds_are_inclusive(monkeypatch):
     get_input_channels_config.cache_clear()
     monkeypatch.setenv("INPUT_CHANNELS_MAX_BODY_BYTES", str(10 * 1024 * 1024))
     assert get_input_channels_config().max_body_bytes == 10 * 1024 * 1024
+    get_input_channels_config.cache_clear()
+    monkeypatch.setenv("INPUT_CHANNELS_MAX_INPUT_CHARS", "65536")
+    assert get_input_channels_config().max_input_chars == 65536
 
 
 def test_public_base_url_normalised(monkeypatch):

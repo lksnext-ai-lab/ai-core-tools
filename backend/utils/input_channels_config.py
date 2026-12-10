@@ -109,7 +109,9 @@ def get_input_channels_config() -> InputChannelsConfig:
             "INPUT_CHANNELS_MAX_QUEUED_PER_CONVERSATION", 5
         ),
         max_reply_messages=_get_int("INPUT_CHANNELS_MAX_REPLY_MESSAGES", 3, minimum=1),
-        max_input_chars=_get_int("INPUT_CHANNELS_MAX_INPUT_CHARS", 16000, minimum=1),
+        max_input_chars=_get_int(
+            "INPUT_CHANNELS_MAX_INPUT_CHARS", 16000, minimum=1, maximum=65536
+        ),
         event_retention_days=_get_int(
             "INPUT_CHANNELS_EVENT_RETENTION_DAYS", 7, minimum=1
         ),
