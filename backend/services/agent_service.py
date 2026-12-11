@@ -1214,6 +1214,19 @@ class AgentService:
         # AD-10: capture app_id before deletion (OCRAgent is STI, so get_by_id covers it).
         agent = AgentRepository.get_by_id(db, agent_id)
         a2a_app_id = agent.app_id if agent else None
+        # Input channels bound to the agent own conversations (possibly of a previous agent), files and
+        # checkpoints that the FK cascade would leave behind (personal data): fail closed, nothing is deleted
+        # and the caller can retry (the purge is idempotent).
+        try:
+            from services.input_channels.purge import purge_for_agent as purge_input_channels
+            purge_input_channels(db, agent_id)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            import logging
+            logging.getLogger(__name__).error(
+                "Could not delete input channels of agent %s: %s", agent_id, type(exc).__name__
+            )
+            return False
         # Scheduled tasks own conversations, files, temp silos and DBOS schedules
         # that a plain FK cascade would leave behind.
         try:

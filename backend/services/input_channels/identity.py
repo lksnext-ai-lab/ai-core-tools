@@ -31,6 +31,11 @@ class BillingUserUnavailableError(Exception):
         super().__init__("no billable user for the input channel")
 
 
+def channel_storage_user_id(channel_id: int) -> str:
+    """The synthetic ``user_id`` of a channel (storage paths, conversation owner); no colon, like tasks."""
+    return f"input_channel_{channel_id}"
+
+
 def _resolve_billing_user(
     db: Session, channel: InputChannel
 ) -> tuple[int | None, str | None]:
@@ -65,8 +70,7 @@ def channel_user_context(
     """
     billing_user_id, warning_code = _resolve_billing_user(db, channel)
     context = {
-        # ``input_channel_<id>`` (no colon): the user id ends up in storage paths, like ``scheduled_task_<id>``.
-        "user_id": f"input_channel_{channel.id}",
+        "user_id": channel_storage_user_id(channel.id),
         "app_id": channel.app_id,
         "input_channel_id": channel.id,
         "billing_user_id": billing_user_id,

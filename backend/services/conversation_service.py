@@ -376,6 +376,25 @@ class ConversationService:
             logger.error(f"Error destroying sandbox on conversation delete: {e}")
 
     @staticmethod
+    def release_resources_by_ids(
+        db: Session, app_id: int, agent_id: int, session_id: str, conversation_id: int
+    ) -> None:
+        """Drop temp media and the sandbox of a conversation from plain ids (row may already be deleted).
+
+        Same cleanup as ``release_conversation_resources`` minus the sandbox-state columns. Best effort.
+        """
+        try:
+            from services.playground_media_service import PlaygroundMediaService
+            PlaygroundMediaService.cleanup(app_id, agent_id, session_id, db)
+        except Exception as e:
+            logger.error(f"Error cleaning up playground media during delete: {type(e).__name__}")
+        try:
+            from services.sandbox_session_service import sandbox_session_service, SandboxSessionService
+            sandbox_session_service.destroy(SandboxSessionService.session_key(agent_id, conversation_id))
+        except Exception as e:
+            logger.error(f"Error destroying sandbox on conversation delete: {type(e).__name__}")
+
+    @staticmethod
     def release_agent_conversations(db: Session, agent_id: int) -> List[tuple]:
         """Free the media and sandboxes of every conversation of an agent.
 
