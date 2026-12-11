@@ -78,6 +78,7 @@ class InputChannelsConfig:
     reply_max_attempts: int
     reply_max_retry_delay_seconds: int
     test_rate_limit_per_minute: int
+    max_channels_per_app: int
 
 
 @cache
@@ -128,4 +129,5 @@ def get_input_channels_config() -> InputChannelsConfig:
         test_rate_limit_per_minute=_get_int(
             "INPUT_CHANNELS_TEST_RATE_LIMIT_PER_MINUTE", 10
         ),
+        max_channels_per_app=_get_int("INPUT_CHANNELS_MAX_PER_APP", 20, minimum=1),
     )

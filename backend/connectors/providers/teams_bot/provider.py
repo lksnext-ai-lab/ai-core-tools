@@ -148,6 +148,7 @@ class TeamsBotProvider(BaseInboundProvider):
             mention_required_in_shared=True,
             max_body_bytes=262_144,
             credential_bound_fields=("bot_app_id",),
+            connection_test_fields=("app_type", "bot_tenant_id"),
         ),
     )
 

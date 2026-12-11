@@ -62,13 +62,18 @@ def _validate_inbound_capabilities(key: str, capabilities: InboundCapabilities) 
             or not math.isfinite(refresh) or refresh <= 0
         ):
             raise ValueError(f"Provider '{key}': typing_refresh_seconds must be a finite positive number")
-    fields = capabilities.credential_bound_fields
-    if (
-        not isinstance(fields, tuple)
-        or not all(isinstance(f, str) and f for f in fields)
-        or len(set(fields)) != len(fields)
-    ):
-        raise ValueError(f"Provider '{key}': credential_bound_fields must be a tuple of unique non-empty strings")
+    for name in ("credential_bound_fields", "connection_test_fields"):
+        fields = getattr(capabilities, name)
+        if (
+            not isinstance(fields, tuple)
+            or not all(isinstance(f, str) and f for f in fields)
+            or len(set(fields)) != len(fields)
+        ):
+            raise ValueError(f"Provider '{key}': {name} must be a tuple of unique non-empty strings")
+    if set(capabilities.credential_bound_fields) & set(capabilities.connection_test_fields):
+        raise ValueError(
+            f"Provider '{key}': connection_test_fields must not repeat credential_bound_fields (those are always tested)"
+        )
 
 
 class ProviderRegistry:

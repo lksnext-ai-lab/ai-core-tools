@@ -5,7 +5,7 @@ ON DELETE CASCADE) its conversation rows, but NOT their checkpoints, files, temp
 agent change a channel's conversations belong to the previous agent, so they are collected by
 ``input_channel_id`` and never by the channel's current agent.
 
-What is transactional: ONE transaction that (1) locks the channel rows ``FOR UPDATE`` (first statement; lock
+What is transactional: ONE transaction that (1) locks the channel rows ``FOR UPDATE`` (right after ``SET LOCAL lock_timeout``; lock
 order is channel first, then children, AD-8; this blocks ingestion's ``FOR KEY SHARE`` so no conversation can
 be bound meanwhile, and re-checks under the lock that each channel still matches the agent/App filter),
 (2) collects plain data of their conversations, (3) bulk-deletes the conversations and then the channels.
@@ -22,19 +22,37 @@ or files for a conversation that no longer exists; they stay orphaned until a gl
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from models.conversation import Conversation
 from models.input_channel import InputChannel
+from repositories.input_channel_repository import LOCK_TIMEOUT, InputChannelRepository
 from services.conversation_service import ConversationService
 from services.file_management_service import FileManagementService
 from services.input_channels.identity import channel_storage_user_id
 from sqlalchemy import delete, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
+from utils.db_errors import is_lock_timeout
 
 logger = logging.getLogger(__name__)
 
 Thread = tuple[int, str]
+
+# ``LOCK_TIMEOUT`` (imported above) is the longest a purge waits for a row lock: a purge that cannot get its locks
+# fails fast and is retryable (it is idempotent) instead of queueing behind a running ingestion step.
+
+
+class ChannelPurgeBusyError(RuntimeError):
+    """The channel rows could not be locked in time; nothing was deleted and the purge can be retried.
+
+    The message is fixed: callers map it to a retryable error (409 on the internal API; agent and App deletion
+    fail closed, as for any other purge failure).
+    """
+
+    def __init__(self) -> None:
+        super().__init__("input channel is busy")
 
 
 @dataclass(frozen=True)
@@ -48,15 +66,22 @@ class _Doomed:
     conversation_id: int
 
 
-def _purge_rows(db: Session, *criteria) -> tuple[int, list[_Doomed]]:
+def _purge_rows(db: Session, *criteria, commit: bool = True) -> tuple[int, list[_Doomed]]:
     """Delete the channels matching ``criteria`` and all their conversations in one transaction.
+
+    The lock timeout is local to the transaction. When nothing matched the previous value is put back, so it never
+    leaks into the caller's work. With ``commit=False`` and matches, the caller commits (or rolls back), the rows
+    stay locked and the timeout stays in force until then.
 
     Returns:
         ``(channel_count, doomed conversations)``; ``(0, [])`` (nothing locked, nothing deleted) when no
         channel matches, which also makes a repeated purge a no-op.
     """
     try:
-        # First statement: lock the channels (id order) and re-check the criteria under the lock.
+        # SET LOCAL lasts until the end of this transaction (it also bounds the deletes below). It must precede
+        # the FOR UPDATE, which is why the lock is the second statement.
+        previous = InputChannelRepository.set_local_lock_timeout(db, LOCK_TIMEOUT)
+        # Lock the channels (id order) and re-check the criteria under the lock.
         locked = list(
             db.execute(
                 select(InputChannel.id, InputChannel.app_id)
@@ -66,6 +91,7 @@ def _purge_rows(db: Session, *criteria) -> tuple[int, list[_Doomed]]:
             ).all()
         )
         if not locked:
+            InputChannelRepository.restore_lock_timeout(db, previous)
             return 0, []
         app_by_channel = {row.id: row.app_id for row in locked}
         rows = db.execute(
@@ -98,7 +124,14 @@ def _purge_rows(db: Session, *criteria) -> tuple[int, list[_Doomed]]:
         db.execute(
             delete(InputChannel).where(InputChannel.id.in_(list(app_by_channel)))
         )
-        db.commit()
+        if commit:
+            db.commit()
+        # commit=False: the timeout stays in force until the caller commits (its follow-up deletes are bounded too).
+    except DBAPIError as exc:
+        db.rollback()
+        if is_lock_timeout(exc):
+            raise ChannelPurgeBusyError from None
+        raise
     except Exception:
         db.rollback()
         raise
@@ -159,6 +192,38 @@ def purge_for_agent(db: Session, agent_id: int) -> None:
         ConversationService.delete_thread_histories_in_background(
             _cleanup(db, channels, doomed)
         )
+
+
+def purge_for_agent_in_transaction(db: Session, agent_id: int) -> Callable[[], None]:
+    """Last purge of an agent's channels, inside the caller's transaction (no commit).
+
+    Locks the Agent row ``FOR UPDATE`` first: channel creation and re-binding take ``KEY SHARE`` on it through
+    the foreign key, so they either finish before the lock (and are purged here) or wait until the caller's
+    commit and then fail on the deleted agent. The caller deletes the agent in the same transaction and commits;
+    nothing can bind a channel in between, so no conversation escapes the cleanup.
+
+    Returns:
+        ``finalize``: call it AFTER the commit to run the best-effort file/media/checkpoint cleanup. On any
+        failure the caller rolls back and refuses the deletion (fail closed).
+    """
+    try:
+        previous = InputChannelRepository.set_local_lock_timeout(db, LOCK_TIMEOUT)
+        InputChannelRepository.lock_agent_row(db, agent_id)
+        channels, doomed = _purge_rows(db, InputChannel.agent_id == agent_id, commit=False)
+        if not channels:
+            # Agent without channels: the caller's statements keep their previous (unbounded) behaviour.
+            InputChannelRepository.restore_lock_timeout(db, previous)
+    except DBAPIError as exc:
+        db.rollback()
+        if is_lock_timeout(exc):
+            raise ChannelPurgeBusyError from None
+        raise
+
+    def finalize() -> None:
+        if channels:
+            ConversationService.delete_thread_histories_in_background(_cleanup(db, channels, doomed))
+
+    return finalize
 
 
 def purge_for_app(db: Session, app_id: int) -> None:

@@ -120,6 +120,11 @@ def test_inbound_provider_not_deriving_from_base_is_rejected():
     ({"credential_bound_fields": ("a", "a")}, "credential_bound_fields must be a tuple"),
     ({"credential_bound_fields": ("",)}, "credential_bound_fields must be a tuple"),
     ({"credential_bound_fields": (1,)}, "credential_bound_fields must be a tuple"),
+    ({"connection_test_fields": ["bot_app_id"]}, "connection_test_fields must be a tuple"),
+    ({"connection_test_fields": ("a", "a")}, "connection_test_fields must be a tuple"),
+    ({"connection_test_fields": ("",)}, "connection_test_fields must be a tuple"),
+    ({"connection_test_fields": (1,)}, "connection_test_fields must be a tuple"),
+    ({"credential_bound_fields": ("a",), "connection_test_fields": ("a", "b")}, "connection_test_fields must not repeat"),
 ])
 def test_invalid_inbound_capabilities_are_rejected(overrides, match):
     overrides = {"typing_indicator": False, **overrides}

@@ -79,6 +79,11 @@ async def lifespan(app: FastAPI):
         from tools.stream_guard import AGENT_RUN_TIMEOUT_SECONDS
         log_effective_a2a_client_config(get_a2a_client_config(), AGENT_RUN_TIMEOUT_SECONDS)
 
+        # A malformed INPUT_CHANNELS_* value raises here and fails startup (names the variable, never the value),
+        # before any side effect.
+        from utils.input_channels_config import get_input_channels_config
+        get_input_channels_config()
+
         from scheduling.periodic_agent_task import initialize_dbos
         app.state.dbos_enabled = await initialize_dbos()
 

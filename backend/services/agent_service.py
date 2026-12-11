@@ -1275,8 +1275,32 @@ class AgentService:
             for row in db.query(Conversation.conversation_id).filter(Conversation.agent_id == agent_id)
         ]
         threads = ConversationService.release_agent_conversations(db, agent_id)
-        if not AgentRepository.delete_by_id(db, agent_id):
+        # A channel created or re-bound to this agent since the purge above would be removed by the FK cascade
+        # without its files and checkpoints. Lock the agent row, purge those stragglers and delete the agent in
+        # ONE transaction (channel inserts/updates need KEY SHARE on the agent row, so they serialise against
+        # the lock). Fail closed like the first purge.
+        try:
+            from services.input_channels.purge import purge_for_agent_in_transaction
+            finish_channel_purge = purge_for_agent_in_transaction(db, agent_id)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            log = logger.warning if type(exc).__name__ == "ChannelPurgeBusyError" else logger.error
+            log("Could not delete input channels of agent %s: %s", agent_id, type(exc).__name__)
             return False
+        try:
+            deleted = AgentRepository.delete_by_id(db, agent_id)
+        except Exception:
+            db.rollback()  # release the agent/channel locks before the error propagates
+            raise
+        if not deleted:
+            db.rollback()
+            return False
+        try:
+            finish_channel_purge()  # best-effort files/media/checkpoints of the stragglers; the agent is gone
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Input channel cleanup after deleting agent %s failed: %s", agent_id, type(exc).__name__
+            )
         if a2a_app_id is not None:
             schedule_owner_purge(a2a_app_id, agent_id=agent_id)  # FR-22: sync, never raises
         # Only once the rows are gone: checkpoints and files are not transactional.

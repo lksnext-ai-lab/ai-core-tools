@@ -318,6 +318,7 @@ async def test_test_connection_uses_the_token_probe(rig):
 def test_identity_and_credential_bound_fields(rig):
     assert rig.provider.provider_identity(rig.settings) == tb.APP_ID
     assert rig.provider.descriptor.inbound.credential_bound_fields == ("bot_app_id",)
+    assert rig.provider.descriptor.inbound.connection_test_fields == ("app_type", "bot_tenant_id")
 
 
 def test_describe_config_lists_the_secret_and_the_example_parses(rig):

@@ -41,6 +41,7 @@ def test_defaults():
         reply_max_attempts=3,
         reply_max_retry_delay_seconds=30,
         test_rate_limit_per_minute=10,
+        max_channels_per_app=20,
     )
 
 
@@ -82,6 +83,9 @@ def test_overrides(monkeypatch):
         ("MAX_INPUT_CHARS", "65537"),
         ("REPLY_MAX_RETRY_DELAY_SECONDS", "-5"),
         ("TEST_RATE_LIMIT_PER_MINUTE", "1.5"),
+        ("MAX_PER_APP", "0"),
+        ("MAX_PER_APP", "-3"),
+        ("MAX_PER_APP", "many"),
     ],
 )
 def test_invalid_value_raises_naming_variable_not_value(monkeypatch, var, value):
@@ -90,6 +94,13 @@ def test_invalid_value_raises_naming_variable_not_value(monkeypatch, var, value)
         get_input_channels_config()
     assert f"{_PREFIX}{var}" in str(caught.value)
     assert isinstance(caught.value, ValueError)
+
+
+def test_max_channels_per_app_default_and_minimum(monkeypatch):
+    assert get_input_channels_config().max_channels_per_app == 20
+    get_input_channels_config.cache_clear()
+    monkeypatch.setenv("INPUT_CHANNELS_MAX_PER_APP", "1")
+    assert get_input_channels_config().max_channels_per_app == 1
 
 
 def test_error_never_contains_the_raw_value(monkeypatch):

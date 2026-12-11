@@ -1,4 +1,7 @@
-"""Stable error codes of the input channels (stored in the database and translated by the frontend)."""
+"""Stable error codes of the input channels persisted by the runtime (database, translated by the frontend).
+
+The codes of the admin API HTTP responses are in ``api_errors.py``.
+"""
 
 from __future__ import annotations
 

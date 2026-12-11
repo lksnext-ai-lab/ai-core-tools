@@ -67,6 +67,11 @@ class InboundCapabilities:
     mention_required_in_shared: bool = False  # in GROUP/CHANNEL only messages addressed to the bot are processed
     max_body_bytes: int = 262_144
     credential_bound_fields: tuple[str, ...] = ()  # public_config fields whose change requires new credentials
+    # EXTRA public_config fields whose change requires a successful ``test_connection`` before saving (typically the
+    # account/tenant the credentials are validated against). Creation, a credentials replacement and a change of any
+    # ``credential_bound_fields`` entry are always tested too, so those fields must NOT be repeated here (the
+    # registry rejects an overlap).
+    connection_test_fields: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

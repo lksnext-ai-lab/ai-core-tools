@@ -59,6 +59,7 @@ _CORE_MODULES = [m for m in _CONNECTOR_MODULES if m == "connectors" or m.startsw
 _CLEAN_IMPORT_MODULES = [
     *_channel_service_modules(), "services.scheduled_task_service", "scheduling.output_delivery",
     "routers.internal.output_providers",
+    "routers.internal.input_channels",
 ]
 
 

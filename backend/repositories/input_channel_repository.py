@@ -9,9 +9,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from models.agent import Agent
+from models.app import App
 from models.input_channel import InputChannel
-from sqlalchemy import select, update
-from sqlalchemy.orm import Session, joinedload
+from models.ocr_agent import OCRAgent
+from repositories.agent_repository import AgentRepository
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session, joinedload, selectinload
+
+# Longest a request waits for a row lock taken by the channel code (purge, App lock of a creation, re-read before a
+# write). Fixed on purpose: a contended lock fails fast as a retryable 409 instead of queueing behind another writer.
+LOCK_TIMEOUT = "5s"
 
 # The only columns ``touch_status`` may write (runtime status, never configuration or secrets).
 STATUS_FIELDS = frozenset(
@@ -28,11 +36,21 @@ STATUS_FIELDS = frozenset(
 
 class InputChannelRepository:
     @staticmethod
-    def get_for_app(db: Session, app_id: int, channel_id: int) -> InputChannel | None:
-        """The channel, or ``None`` when it does not exist in ``app_id`` (another App's id too)."""
+    def get_for_app(
+        db: Session, app_id: int, channel_id: int, *, for_update: bool = False
+    ) -> InputChannel | None:
+        """The channel, or ``None`` when it does not exist in ``app_id`` (another App's id too).
+
+        ``for_update`` takes ``FOR NO KEY UPDATE`` (re-read before a write that follows a network wait).
+        """
         stmt = select(InputChannel).where(
             InputChannel.id == channel_id, InputChannel.app_id == app_id
         )
+        if for_update:
+            InputChannelRepository.set_local_lock_timeout(db)
+            stmt = stmt.with_for_update(key_share=True).execution_options(
+                populate_existing=True
+            )
         return db.execute(stmt).scalars().first()
 
     @staticmethod
@@ -111,3 +129,100 @@ class InputChannelRepository:
             update(InputChannel).where(InputChannel.id == channel_id).values(**fields)
         )
         return bool(result.rowcount)
+
+    @staticmethod
+    def set_local_lock_timeout(db: Session, value: str | None = None) -> str:
+        """Bound row-lock waits for the rest of the current transaction; returns the previous setting.
+
+        ``set_config(..., true)`` is ``SET LOCAL`` without raw SQL: it lapses at commit/rollback. A caller that
+        keeps using the transaction afterwards puts the previous value back with :meth:`restore_lock_timeout`.
+        """
+        previous = db.execute(select(func.current_setting("lock_timeout"))).scalar_one()
+        db.execute(select(func.set_config("lock_timeout", value or LOCK_TIMEOUT, True)))
+        return str(previous)
+
+    @staticmethod
+    def restore_lock_timeout(db: Session, previous: str) -> None:
+        db.execute(select(func.set_config("lock_timeout", previous, True)))
+
+    @staticmethod
+    def lock_agent_row(db: Session, agent_id: int) -> bool:
+        """``FOR UPDATE`` on the Agent row: serialises against channel inserts/updates (FK ``KEY SHARE``)."""
+        stmt = select(Agent.agent_id).where(Agent.agent_id == agent_id).with_for_update()
+        return db.execute(stmt).scalar_one_or_none() is not None
+
+    @staticmethod
+    def lock_app_and_count(db: Session, app_id: int) -> int | None:
+        """Lock the App row (``FOR NO KEY UPDATE``) and return its channel count; ``None`` if the App is gone.
+
+        The lock serialises concurrent creations in the same App until the caller commits, so the cap check
+        that follows cannot be raced. It does not block the foreign-key checks of other writers (``KEY SHARE``).
+        """
+        InputChannelRepository.set_local_lock_timeout(db)
+        locked = db.execute(
+            select(App.app_id).where(App.app_id == app_id).with_for_update(key_share=True)
+        ).scalar_one_or_none()
+        if locked is None:
+            return None
+        return InputChannelRepository.count_for_app(db, app_id)
+
+    @staticmethod
+    def count_for_app(db: Session, app_id: int) -> int:
+        stmt = select(func.count(InputChannel.id)).where(InputChannel.app_id == app_id)
+        return int(db.execute(stmt).scalar_one())
+
+    @staticmethod
+    def name_exists(
+        db: Session, app_id: int, name: str, *, exclude_id: int | None = None
+    ) -> bool:
+        stmt = select(InputChannel.id).where(
+            InputChannel.app_id == app_id, InputChannel.name == name
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(InputChannel.id != exclude_id)
+        return db.execute(stmt.limit(1)).first() is not None
+
+    @staticmethod
+    def _eligible_agents_clause(app_id: int) -> tuple:
+        """THE eligibility rule for a channel's agent: of ``app_id``, visible (not the hidden App Chat agent), not OCR.
+
+        Every lookup and listing of eligible agents goes through this clause.
+        """
+        return (
+            Agent.app_id == app_id,
+            AgentRepository.visible_agents_clause(),
+            Agent.type != OCRAgent.__mapper__.polymorphic_identity,
+        )
+
+    @staticmethod
+    def get_eligible_agent(db: Session, app_id: int, agent_id: int) -> Agent | None:
+        """The agent when a channel of ``app_id`` may be bound to it, else ``None``."""
+        stmt = select(Agent).where(
+            Agent.agent_id == agent_id, *InputChannelRepository._eligible_agents_clause(app_id)
+        )
+        return db.execute(stmt).scalars().first()
+
+    @staticmethod
+    def list_eligible_agents(db: Session, app_id: int) -> list[Agent]:
+        """Eligible agents with the associations that tell which tools they use (no N+1)."""
+        stmt = (
+            select(Agent)
+            .options(
+                selectinload(Agent.mcp_associations),
+                selectinload(Agent.a2a_associations),
+                selectinload(Agent.tool_associations),
+            )
+            .where(*InputChannelRepository._eligible_agents_clause(app_id))
+            .order_by(Agent.name, Agent.agent_id)
+        )
+        return list(db.execute(stmt).scalars())
+
+    @staticmethod
+    def agent_names(db: Session, agent_ids: set[int]) -> dict[int, str]:
+        """``{agent_id: name}`` for the given ids (empty input, no query)."""
+        if not agent_ids:
+            return {}
+        rows = db.execute(
+            select(Agent.agent_id, Agent.name).where(Agent.agent_id.in_(agent_ids))
+        ).all()
+        return {row.agent_id: row.name for row in rows}

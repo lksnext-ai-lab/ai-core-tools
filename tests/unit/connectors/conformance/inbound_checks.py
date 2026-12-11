@@ -200,6 +200,10 @@ def check_inbound_descriptor(provider: InboundProvider, env: ConformanceEnv) -> 
     assert isinstance(bound, tuple) and all(isinstance(f, str) and f for f in bound), (
         "credential_bound_fields must be a tuple of field names"
     )
+    tested = caps.connection_test_fields
+    assert isinstance(tested, tuple) and all(isinstance(f, str) and f for f in tested), (
+        "connection_test_fields must be a tuple of field names"
+    )
     assert not inspect.iscoroutinefunction(provider._authenticate), "_authenticate must be synchronous"  # type: ignore[attr-defined]
     for name in _ASYNC_HOOKS:
         assert inspect.iscoroutinefunction(getattr(provider, name)), f"{name} must be async"
@@ -212,6 +216,7 @@ def check_inbound_descriptor(provider: InboundProvider, env: ConformanceEnv) -> 
     properties = description.public_config_schema.get("properties")
     if isinstance(properties, dict):
         assert set(bound) <= set(properties), "credential_bound_fields names a field the public config does not have"
+        assert set(tested) <= set(properties), "connection_test_fields names a field the public config does not have"
 
 
 def check_kit_available(provider: InboundProvider, env: ConformanceEnv) -> None:
