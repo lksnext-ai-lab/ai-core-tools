@@ -419,6 +419,32 @@ Outbound calls to remote Agent2Agent agents (see [A2A Client](../ai/a2a-client.m
 
 The effective configuration is logged once at INFO on startup (no secrets). Details, logging, error codes and accepted risks: [A2A Client](../ai/a2a-client.md#operations).
 
+### Input Channels
+
+Teams bot input channels (see [Input Channels](../ai/input-channels.md), [Teams bot guide](../guides/teams-bot-channel.md)). All optional; source of truth is `backend/utils/input_channels_config.py`, also commented in `backend/.env.example` and `docker/.env.example` and passed through `docker/docker-compose.yaml`. Read once at startup (restart to change). Unlike A2A, a malformed or out-of-range value **fails startup** (the message names the variable, not the value); empty counts as unset. Booleans accept `true/1/yes/on` and `false/0/no/off`. Rate limits are counted **per process** in memory (effective limit = value x workers x replicas) and `0` means unlimited.
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `INPUT_CHANNELS_ENABLED` | No | `true` | Kill switch. `false`: the webhook answers 404, create/enable/test answer 503 `INPUT_CHANNELS_DISABLED`, queued events are cancelled (text deleted); reads, delete and disable still work. Read once at startup: in Docker apply it with `docker compose up -d backend` (`restart` does not re-read `.env`); restarting also re-runs turns in progress, see the drain procedure in [Input Channels](../ai/input-channels.md#draining) |
+| `INPUT_CHANNELS_PUBLIC_BASE_URL` | No | empty | Base of the messaging endpoint URL (`{base}/public/v1/channels/{public_id}/events`); falls back to `FRONTEND_URL`, then the request host. A malformed value is ignored with a warning. Set it in production (https) |
+| `INPUT_CHANNELS_MAX_BODY_BYTES` | No | `262144` | Global webhook body cap before parsing (1024 to 10485760) |
+| `INPUT_CHANNELS_IP_RATE_LIMIT_PER_MINUTE` | No | `600` | Pre-authentication limit per IP (also per IP and channel id); the shared per-IP ceiling is 10x this. High because Teams traffic comes from few Microsoft IPs |
+| `INPUT_CHANNELS_CHANNEL_RATE_LIMIT_PER_MINUTE` | No | `60` | Per channel, after verification |
+| `INPUT_CHANNELS_SENDER_RATE_LIMIT_PER_MINUTE` | No | `10` | Per sender and channel, after verification. Over the limit: message discarded, one notice per minute and conversation |
+| `INPUT_CHANNELS_MAX_QUEUED_PER_CONVERSATION` | No | `5` | Turns waiting per conversation (the running one does not count). Over it: "busy" notice. Not a rate limit: `0` is **not** unlimited, it makes every message a "busy" notice (nothing runs) |
+| `INPUT_CHANNELS_MAX_REPLY_MESSAGES` | No | `3` | Parts a reply is split into (1 to **10**) |
+| `INPUT_CHANNELS_MAX_INPUT_CHARS` | No | `16000` | Characters of a message passed to the agent (1 to 65536); the rest is cut |
+| `INPUT_CHANNELS_EVENT_RETENTION_DAYS` | No | `7` | Terminal events (no text) are deleted after this many days; also retention of the channels' finished DBOS workflows (>= 1) |
+| `INPUT_CHANNELS_STUCK_EVENT_HOURS` | No | `24` | Non-terminal events older than this fail as `STUCK_EVENT` with text deleted (>= 1). Raised automatically to the longest a healthy event can wait (about 9 h with defaults) |
+| `INPUT_CHANNELS_MAX_CONCURRENT_TURNS` | No | `4` | Concurrent turns **per process** (1 to 16): `worker_concurrency` of the DBOS turn and notice queues and size of the conversation guard pool. Persisted by DBOS: **identical on all replicas**, restart after a change; counts in the Postgres connection budget |
+| `INPUT_CHANNELS_REPLY_MAX_ATTEMPTS` | No | `3` | Attempts of one reply-part send (1 to 10). Persisted with the DBOS step: restart after a change |
+| `INPUT_CHANNELS_REPLY_MAX_RETRY_DELAY_SECONDS` | No | `30` | Longest wait honouring a provider `Retry-After` before retrying (0 to **300**) |
+| `INPUT_CHANNELS_TEST_RATE_LIMIT_PER_MINUTE` | No | `10` | `POST .../input-channels/{id}/test` (and the connection test on save), per user and App, per process |
+| `INPUT_CHANNELS_MAX_PER_APP` | No | `20` | Maximum channels per App (>= 1); over it: 409 `INPUT_CHANNEL_LIMIT_REACHED` |
+| `DBOS_APPLICATION_VERSION` | No | empty (uses `APP_VERSION`) | `application_version` DBOS registers with. DBOS recovers and dequeues only workflows of its own version, so a changed `APP_VERSION` strands queued and pending work. Pin it where `APP_VERSION` changes per release. **Setting, changing or removing it is a DBOS version change that strands the queued and pending work of every DBOS feature** (scheduled tasks and output deliveries too): drain first. With a pinned version, a release that changes the step sequence of a workflow needs a drain or a version bump. To keep today's behaviour, pin the version DBOS **already uses**: `docker-compose.yaml` does not pass `APP_VERSION`, so Docker deployments run `0.2.37` (code default in `backend/scheduling/periodic_agent_task.py`; changing that default is itself a DBOS version change). Find it with `SELECT application_version, count(*) FROM dbos.workflow_status WHERE status IN ('PENDING','ENQUEUED') GROUP BY 1` |
+
+Related existing variables: `DBOS_ENABLED` (input channels need DBOS to process; without it the webhook answers 503), `DBOS_DATABASE_URL` (may carry `connect_timeout` and `lock_timeout`; never `statement_timeout`, DBOS retries it forever) and `DBOS_SYS_DB_POOL_SIZE` (default 20, minimum 5; part of the connection budget). Runbook, connection budget and rollback: [Input Channels, Operations & runbook](../ai/input-channels.md#operations--runbook).
+
 ## Frontend Variables
 
 All frontend variables use the `VITE_` prefix (Vite convention).

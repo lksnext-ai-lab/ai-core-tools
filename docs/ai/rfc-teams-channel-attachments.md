@@ -1,3 +1,5 @@
+> Looking for the implemented Teams bot (messages **into** Mattin AI)? See [Input Channels](input-channels.md). This document is about scheduled-task **output** to Teams.
+
 # Future Design: Native Attachments in Teams Channels
 
 **Status:** reference for a future extension; outside the first iteration and not implemented.  

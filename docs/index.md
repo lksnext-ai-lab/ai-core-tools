@@ -42,6 +42,7 @@
 - [App Chat](ai/app-chat.md) — Per-App Chat: hidden internal agent, per-turn model/source/skills/MCP selection, code interpreter (sandbox), API, isolation, privacy, migrations `ichat001`-`ichat004`
 - [A2A Integration](ai/a2a-integration.md) — Agent2Agent protocol JSON-RPC server, visibility, task lifecycle, and deployment runbook
 - [A2A Client](ai/a2a-client.md) — Consuming remote A2A agents as tools: connections, SSRF policy and allowlist, credentials, continuity, file exchange, limits, error codes
+- [Input Channels (Teams Bot)](ai/input-channels.md) — Chatting with an agent from Microsoft Teams: inbound provider contract, webhook flow, DBOS processing (at-least-once), privacy, operations and rollback runbook, adding a provider
 
 ### API Reference
 - [Internal API](api/internal-api.md) — Frontend-backend communication endpoints (session/OIDC auth)
@@ -57,6 +58,7 @@
 - [Human approval in the public API](guides/human-approval.md) — Answer agents' tool-approval requests from your application: pending results, decisions by id, expiry and error codes
 - [Skills](guides/skills.md) — Skill packages (SKILL.md frontmatter contract), zip import/export, system skills, sandbox activation, the opt-in skill router, and Claude Code plugin import
 - [Chat in an App](guides/chat-bot/app-chat.md) — User guide to the App Chat: picking model, source, skills and MCP per message, files, privacy, warnings, hiding the menu entry
+- [Teams Bot Channel](guides/teams-bot-channel.md) — Set up an Azure Bot and a Teams app so people can chat with an agent from Teams: channel form, endpoint, manifest, privacy, troubleshooting
 - [Git Workflow & Release Process](guides/git-workflow.md) — GitFlow branching model, release workflow, hotfix process, versioning convention, and commit rules
 - [SharePoint Sync](guides/sharepoint-sync.md) — Index SharePoint and OneDrive drives into silos via Microsoft Graph delta queries; Azure setup and sync behaviour
 - [Agent Metrics](guides/agent-metrics.md) — Platform, app and agent dashboards: executions, errors, latency, time to first token, tokens, tools and channels; how runs are captured and counted

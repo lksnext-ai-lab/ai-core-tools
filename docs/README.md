@@ -51,6 +51,7 @@ The project aims to simplify the integration and use of AI technologies within L
 - [MCP Integration](ai/mcp-integration.md) — Model Context Protocol servers, handlers, and configuration
 - [A2A Integration](ai/a2a-integration.md) — Agent2Agent protocol JSON-RPC server, visibility, task lifecycle, and deployment runbook
 - [A2A Client](ai/a2a-client.md) — Consuming remote A2A agents as tools: connections, SSRF policy and allowlist, credentials, continuity, file exchange, limits, error codes
+- [Input Channels (Teams Bot)](ai/input-channels.md) — Chatting with an agent from Microsoft Teams: webhook flow, DBOS processing (at-least-once), privacy, operations and rollback runbook
 
 ### API Reference
 - [Internal API](api/internal-api.md) — Frontend-backend communication endpoints (session/OIDC auth)
@@ -62,6 +63,7 @@ The project aims to simplify the integration and use of AI technologies within L
 - [App Export and Import](guides/app-export-import.md) — Export app configuration and import into a new workspace
 - [Agent Marketplace](guides/marketplace.md) — Publish agents to the platform-wide marketplace, manage profiles, ratings, and quotas
 - [Platform Chatbot](guides/platform-chatbot.md) — Configure a global AI assistant widget backed by any agent; includes knowledge base files and prompt template for a platform guide agent
+- [Teams Bot Channel](guides/teams-bot-channel.md) — Set up an Azure Bot and a Teams app so people can chat with an agent from Teams
 
 ### Testing
 - [Testing Overview](testing/README.md) — Test pyramid, quick start, running tests for the first time
