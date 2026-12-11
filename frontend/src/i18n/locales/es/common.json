@@ -5509,9 +5509,131 @@
       "title": "Acerca de los canales de entrada",
       "description": "Un canal de entrada conecta un agente con una plataforma de mensajería externa. Las personas escriben al canal allí, el agente responde en la misma conversación y cada mensaje se ejecuta con los permisos del canal, no con los de quien escribe."
     },
+    "createdToast": "Canal de entrada creado.",
+    "savedToast": "Canal de entrada guardado.",
     "form": {
-      "placeholderCreate": "El formulario del canal aún no está disponible.",
-      "placeholderEdit": "El editor del canal aún no está disponible."
+      "loading": "Cargando el formulario...",
+      "loadFailed": "No se pudieron cargar los datos del formulario.",
+      "errorTitle": "No se pudo guardar el canal",
+      "saveFailed": "No se pudo guardar el canal de entrada.",
+      "name": "Nombre",
+      "nameHelp": "Se muestra en la lista de canales. Debe ser único en la App.",
+      "provider": "Proveedor",
+      "providerReadOnly": "Proveedor: {{provider}}",
+      "providerSection": "Configuración de {{provider}}",
+      "noProviders": "Este servidor no tiene proveedores de canales de entrada disponibles.",
+      "agent": "Agente",
+      "agentPlaceholder": "Selecciona un agente",
+      "agentHelp": "El agente que responde a los mensajes de este canal.",
+      "noAgents": "No hay agentes en esta App que un canal pueda usar.",
+      "replyLanguage": "Idioma de los mensajes del sistema",
+      "replyLanguageHelp": "Idioma de los avisos que el canal envía por sí mismo, como \"demasiados mensajes\". El agente responde en su propio idioma.",
+      "enabled": "Habilitado",
+      "enabledHelp": "Si está deshabilitado, el canal no responde y sus mensajes pendientes se cancelan.",
+      "testOnSave": "Al guardar se probará la conexión con el proveedor. Si la prueba falla, los cambios no se guardan.",
+      "testSection": "Prueba de conexión",
+      "testHelp": "Prueba la configuración y las credenciales guardadas. Los cambios sin guardar no se incluyen.",
+      "validation": {
+        "nameRequired": "Introduce un nombre.",
+        "agentRequired": "Selecciona un agente.",
+        "providerRequired": "Selecciona un proveedor."
+      },
+      "created": {
+        "title": "Canal de entrada creado",
+        "message": "\"{{name}}\" está listo. Copia el endpoint de mensajería de abajo en el proveedor para empezar a recibir mensajes."
+      }
+    },
+    "secret": {
+      "configured": "Configurado",
+      "notConfigured": "No configurado",
+      "replace": "Reemplazar",
+      "replaceFor": "Reemplazar {{field}}",
+      "keep": "Conservar el actual",
+      "keepFor": "Conservar el actual: {{field}}",
+      "newFor": "{{field}} nuevo",
+      "reentry": "Introdúcelo de nuevo: un ajuste que has cambiado está ligado a este secreto, así que no se puede reutilizar el guardado.",
+      "replaceHelp": "El secreto guardado se reemplaza al guardar. Nunca se muestra.",
+      "required": "Introduce el nuevo secreto."
+    },
+    "endpoint": {
+      "label": "URL del endpoint de mensajería",
+      "help": "Pega esta URL en el proveedor como el endpoint que recibe los mensajes.",
+      "copy": "Copiar",
+      "copyAria": "Copiar la URL del endpoint de mensajería",
+      "copied": "URL copiada al portapapeles.",
+      "copyFailed": "No se pudo copiar la URL. Selecciónala y cópiala manualmente.",
+      "unavailable": "No disponible: el servidor no tiene configurada una URL pública para los canales de entrada."
+    },
+    "exposure": {
+      "title": "Qué expone este canal",
+      "providerFallback": "el proveedor",
+      "access": "Cualquier persona autorizada a usar este canal en {{provider}} puede hablar con el agente y usar todas sus herramientas. Cada mensaje se ejecuta con los permisos del canal, no con los de quien escribe.",
+      "selectAgent": "Selecciona un agente para ver qué herramientas puede usar.",
+      "noTools": "{{agent}} no tiene herramientas: solo puede responder con sus propias instrucciones y su modelo.",
+      "tools": "{{agent}} puede usar estas herramientas:",
+      "toolsListLabel": "Herramientas del agente",
+      "toolKinds": {
+        "rag": "Búsqueda en la base de conocimiento (RAG)",
+        "mcp": "Herramientas MCP externas",
+        "a2a": "Agentes remotos (A2A)",
+        "code_interpreter": "Intérprete de código",
+        "agent_tools": "Otros agentes usados como herramientas",
+        "unknown": "Otras herramientas"
+      },
+      "billing": "El consumo se factura a quien creó el canal.",
+      "names": "En grupos y canales, el nombre visible de cada remitente se envía al modelo junto con el mensaje.",
+      "hint": "Los mensajes de grupos empiezan con un prefijo [sender: nombre]. Es solo una pista para el modelo, nunca una autorización: no te apoyes en él para decidir quién puede hacer qué.",
+      "steering": "El texto de un mensaje puede intentar que el agente haga un mal uso de sus herramientas. Da al agente solo las herramientas que este canal necesita."
+    },
+    "unsupportedProvider": {
+      "title": "Proveedor no soportado",
+      "message": "Esta versión no tiene formulario para este proveedor, así que su configuración no se puede editar aquí. Aun así puedes renombrar el canal, cambiar su agente, habilitarlo o deshabilitarlo, o borrarlo."
+    },
+    "teamsBot": {
+      "appTypes": {
+        "single_tenant": "Tenant único",
+        "multi_tenant": "Multi-tenant"
+      },
+      "exposureAccess": "Cualquier persona de los tenants de Microsoft Entra permitidos que pueda acceder a la app de Teams puede usar este agente y todas sus herramientas, en chats personales y en los chats de grupo o canales donde se añada la app. Cada mensaje se ejecuta con los permisos del canal, no con los de quien escribe.",
+      "appTypeHelp": {
+        "single_tenant": "El bot pertenece a un único tenant de Microsoft Entra. Recomendado.",
+        "multi_tenant": "El bot acepta cuentas de cualquier tenant; los tenants permitidos de abajo limitan quién puede usarlo."
+      },
+      "fields": {
+        "appType": "Tipo de bot",
+        "botAppId": "Microsoft App ID (client ID)",
+        "botAppIdHelp": "ID de aplicación (client) del Azure Bot. Un GUID.",
+        "botTenantId": "ID del tenant del bot",
+        "botTenantIdHelp": "ID de directorio (tenant) del Azure Bot. Un GUID.",
+        "allowedTenants": "Tenants permitidos",
+        "allowedTenantsHelp": "Solo las personas de estos tenants de Microsoft Entra pueden usar el canal. Cada uno es un GUID.",
+        "allowedTenantN": "Tenant permitido {{index}}",
+        "removeTenant": "Quitar el tenant permitido {{index}}",
+        "addTenant": "Añadir tenant",
+        "clientSecret": "Client secret",
+        "clientSecretHelp": "Valor del secreto creado para el registro de aplicación del Azure Bot. Se guarda en el servidor y no se vuelve a mostrar."
+      },
+      "validation": {
+        "required": "Este campo es obligatorio.",
+        "guid": "Introduce un GUID válido, como 00000000-0000-0000-0000-000000000000.",
+        "duplicate": "Este tenant ya está en la lista.",
+        "allowedRequired": "Añade al menos un tenant permitido.",
+        "allowedTooMany": "Hay demasiados tenants permitidos.",
+        "secretRequired": "Introduce el client secret.",
+        "secretInvalid": "El client secret debe tener entre 1 y 512 caracteres ASCII imprimibles."
+      },
+      "setup": {
+        "title": "Cómo configurar el bot de Teams",
+        "steps": {
+          "azureBot": "En Azure, crea un Azure Bot (se recomienda tenant único) y anota su App ID y el ID de su tenant.",
+          "secret": "En el registro de aplicación del bot, crea un client secret y copia su valor.",
+          "endpoint": "Guarda este canal y pega después su URL de endpoint de mensajería en la configuración del Azure Bot.",
+          "teamsChannel": "En el Azure Bot, habilita el canal de Microsoft Teams.",
+          "install": "Sube a tu tenant una aplicación de Teams que use el bot e instálala para las personas que deban usarla."
+        },
+        "endpointAfterCreate": "La URL del endpoint de mensajería se crea con el canal y se muestra justo después de guardar.",
+        "guide": "Guía completa:"
+      }
     },
     "warnings": {
       "BILLING_FALLBACK_OWNER": "La persona que creó este canal ya no tiene acceso a la App, por lo que el consumo se factura al propietario de la App.",

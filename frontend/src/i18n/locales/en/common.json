@@ -5509,9 +5509,131 @@
       "title": "About input channels",
       "description": "An input channel connects one agent to an external messaging platform. People write to the channel there, the agent answers in the same conversation, and every message runs with the permissions of the channel, not of the person writing."
     },
+    "createdToast": "Input channel created.",
+    "savedToast": "Input channel saved.",
     "form": {
-      "placeholderCreate": "The channel form is not available yet.",
-      "placeholderEdit": "The channel editor is not available yet."
+      "loading": "Loading the form...",
+      "loadFailed": "The form data could not be loaded.",
+      "errorTitle": "The channel could not be saved",
+      "saveFailed": "The input channel could not be saved.",
+      "name": "Name",
+      "nameHelp": "Shown in the channel list. It must be unique in the App.",
+      "provider": "Provider",
+      "providerReadOnly": "Provider: {{provider}}",
+      "providerSection": "{{provider}} settings",
+      "noProviders": "This server has no input channel providers available.",
+      "agent": "Agent",
+      "agentPlaceholder": "Select an agent",
+      "agentHelp": "The agent that answers the messages of this channel.",
+      "noAgents": "There are no agents in this App that a channel can use.",
+      "replyLanguage": "Language of system messages",
+      "replyLanguageHelp": "Language of the notices the channel sends by itself, such as \"too many messages\". The agent answers in its own language.",
+      "enabled": "Enabled",
+      "enabledHelp": "When disabled, the channel does not answer and its pending messages are cancelled.",
+      "testOnSave": "Saving will test the connection with the provider. If the test fails, the changes are not saved.",
+      "testSection": "Connection test",
+      "testHelp": "Tests the saved configuration and credentials. Unsaved changes are not included.",
+      "validation": {
+        "nameRequired": "Enter a name.",
+        "agentRequired": "Select an agent.",
+        "providerRequired": "Select a provider."
+      },
+      "created": {
+        "title": "Input channel created",
+        "message": "\"{{name}}\" is ready. Copy the messaging endpoint below into the provider to start receiving messages."
+      }
+    },
+    "secret": {
+      "configured": "Configured",
+      "notConfigured": "Not configured",
+      "replace": "Replace",
+      "replaceFor": "Replace {{field}}",
+      "keep": "Keep current",
+      "keepFor": "Keep current {{field}}",
+      "newFor": "New {{field}}",
+      "reentry": "Enter it again: a setting you changed is tied to this secret, so the stored one cannot be reused.",
+      "replaceHelp": "The stored secret is replaced when you save. It is never shown.",
+      "required": "Enter the new secret."
+    },
+    "endpoint": {
+      "label": "Messaging endpoint URL",
+      "help": "Paste this URL into the provider as the endpoint that receives messages.",
+      "copy": "Copy",
+      "copyAria": "Copy the messaging endpoint URL",
+      "copied": "URL copied to the clipboard.",
+      "copyFailed": "The URL could not be copied. Select it and copy it manually.",
+      "unavailable": "Not available: the server has no public URL configured for input channels."
+    },
+    "exposure": {
+      "title": "What this channel exposes",
+      "providerFallback": "the provider",
+      "access": "Anyone allowed to use this channel on {{provider}} can talk to the agent and use all of its tools. Every message runs with the permissions of the channel, not of the person writing.",
+      "selectAgent": "Select an agent to see which tools it can use.",
+      "noTools": "{{agent}} has no tools: it can only answer with its own instructions and model.",
+      "tools": "{{agent}} can use these tools:",
+      "toolsListLabel": "Tools of the agent",
+      "toolKinds": {
+        "rag": "Knowledge base search (RAG)",
+        "mcp": "External MCP tools",
+        "a2a": "Remote agents (A2A)",
+        "code_interpreter": "Code interpreter",
+        "agent_tools": "Other agents used as tools",
+        "unknown": "Other tools"
+      },
+      "billing": "Usage is billed to the creator of the channel.",
+      "names": "In groups and channels, the display name of each sender is sent to the model together with the message.",
+      "hint": "Messages from groups start with a [sender: name] prefix. It is only a hint for the model, never an authorization: do not rely on it to decide who may do what.",
+      "steering": "The text of a message can try to steer the agent into misusing its tools. Give the agent only the tools this channel needs."
+    },
+    "unsupportedProvider": {
+      "title": "Provider not supported",
+      "message": "This version has no form for this provider, so its settings cannot be edited here. You can still rename the channel, change its agent, enable or disable it, or delete it."
+    },
+    "teamsBot": {
+      "appTypes": {
+        "single_tenant": "Single tenant",
+        "multi_tenant": "Multi tenant"
+      },
+      "exposureAccess": "Anyone in the allowed Microsoft Entra tenants who can reach the Teams app can use this agent and all of its tools, in personal chats and in the group chats or channels where the app is added. Every message runs with the permissions of the channel, not of the person writing.",
+      "appTypeHelp": {
+        "single_tenant": "The bot belongs to one Microsoft Entra tenant. Recommended.",
+        "multi_tenant": "The bot accepts accounts from any tenant; the allowed tenants below limit who can use it."
+      },
+      "fields": {
+        "appType": "Bot type",
+        "botAppId": "Microsoft App ID (client ID)",
+        "botAppIdHelp": "Application (client) ID of the Azure Bot. A GUID.",
+        "botTenantId": "Bot tenant ID",
+        "botTenantIdHelp": "Directory (tenant) ID of the Azure Bot. A GUID.",
+        "allowedTenants": "Allowed tenants",
+        "allowedTenantsHelp": "Only people from these Microsoft Entra tenants can use the channel. Each one is a GUID.",
+        "allowedTenantN": "Allowed tenant {{index}}",
+        "removeTenant": "Remove allowed tenant {{index}}",
+        "addTenant": "Add tenant",
+        "clientSecret": "Client secret",
+        "clientSecretHelp": "Secret value created for the app registration of the Azure Bot. It is stored on the server and never shown again."
+      },
+      "validation": {
+        "required": "This field is required.",
+        "guid": "Enter a valid GUID, like 00000000-0000-0000-0000-000000000000.",
+        "duplicate": "This tenant is already in the list.",
+        "allowedRequired": "Add at least one allowed tenant.",
+        "allowedTooMany": "There are too many allowed tenants.",
+        "secretRequired": "Enter the client secret.",
+        "secretInvalid": "The client secret must have 1 to 512 printable ASCII characters."
+      },
+      "setup": {
+        "title": "How to set up the Teams bot",
+        "steps": {
+          "azureBot": "In Azure, create an Azure Bot (single tenant is recommended) and note its App ID and tenant ID.",
+          "secret": "In the app registration of the bot, create a client secret and copy its value.",
+          "endpoint": "Save this channel, then paste its messaging endpoint URL in the Azure Bot configuration.",
+          "teamsChannel": "In the Azure Bot, enable the Microsoft Teams channel.",
+          "install": "Upload to your tenant a Teams app that uses the bot, and install it for the people who should use it."
+        },
+        "endpointAfterCreate": "The messaging endpoint URL is created with the channel and shown right after saving.",
+        "guide": "Full guide:"
+      }
     },
     "warnings": {
       "BILLING_FALLBACK_OWNER": "The creator of this channel no longer has access to the App, so usage is billed to the App owner.",

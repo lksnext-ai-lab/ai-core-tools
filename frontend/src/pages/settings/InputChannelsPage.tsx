@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import Modal from '../../components/ui/Modal';
@@ -8,7 +9,7 @@ import { LoadingState } from '../../components/ui/LoadingState';
 import { Title } from '../../components/ui/Title';
 import ButtonApp from '../../components/ui/ButtonApp';
 import InputChannelList from '../../components/inputChannels/InputChannelList';
-import InputChannelFormPlaceholder from '../../components/inputChannels/InputChannelFormPlaceholder';
+import InputChannelForm from '../../components/inputChannels/InputChannelForm';
 import { useAppRole } from '../../hooks/useAppRole';
 import { useInputChannels } from '../../hooks/useInputChannels';
 import { AppRole } from '../../types/roles';
@@ -20,6 +21,7 @@ function InputChannelsPage() {
   const { t } = useTranslation('common');
   const { hasMinRole, userRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.ADMINISTRATOR);
+  const numericAppId = appId ? Number.parseInt(appId, 10) : undefined;
   const state = useInputChannels(appId);
   const { channels, loading, error, enabled, processingAvailable, busy } = state;
   const [formTarget, setFormTarget] = useState<FormTarget | null>(null);
@@ -43,6 +45,16 @@ function InputChannelsPage() {
     const deleted = await state.remove(channel);
     // The row (and its menu trigger) is gone: keep keyboard focus on the page.
     if (deleted) headingRef.current?.focus();
+  }
+
+  const editChannel = formTarget?.mode === 'edit' ? channels.find((item) => item.id === formTarget.id) : undefined;
+  const formOpen = formTarget?.mode === 'create' || editChannel !== undefined;
+
+  function handleSaved(_saved: unknown, mode: 'create' | 'edit') {
+    toast.success(mode === 'create' ? t('inputChannels.createdToast') : t('inputChannels.savedToast'));
+    void state.load();
+    // After a creation the form stays open: it shows the messaging endpoint URL to configure on the provider.
+    if (mode === 'edit') setFormTarget(null);
   }
 
   const header = (
@@ -152,12 +164,24 @@ function InputChannelsPage() {
       />
 
       <Modal
-        isOpen={formTarget !== null}
+        isOpen={formOpen}
         onClose={() => setFormTarget(null)}
         title={formTarget?.mode === 'edit' ? t('inputChannels.editTitle') : t('inputChannels.createTitle')}
         size="xlarge"
       >
-        {formTarget && <InputChannelFormPlaceholder mode={formTarget.mode} onCancel={() => setFormTarget(null)} />}
+        {formOpen && numericAppId !== undefined && (
+          <InputChannelForm
+            key={editChannel?.updated_at ?? 'create'}
+            appId={numericAppId}
+            channel={editChannel}
+            onSaved={handleSaved}
+            onCancel={() => setFormTarget(null)}
+            onStale={(message) => {
+              toast.error(message);
+              void state.load();
+            }}
+          />
+        )}
       </Modal>
     </div>
   );

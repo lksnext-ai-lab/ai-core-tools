@@ -177,12 +177,34 @@ describe('Input channels page', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
-  it('opens the create container from the add button', async () => {
+  it('opens the channel form from the add button', async () => {
+    apiMock.listInputChannelProviders.mockResolvedValue([] as never);
+    apiMock.listInputChannelAgentOptions.mockResolvedValue([] as never);
     const { user } = setup('administrator');
     await rowLoaded();
     await user.click(addButton()!);
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(tr('inputChannels.createTitle'))).toBeInTheDocument();
+    expect(await within(dialog).findByLabelText(new RegExp(`^${tr('inputChannels.form.name')}`), { selector: 'input' })).toBeInTheDocument();
+  });
+
+  it('edits a channel in the form, saves only what changed and closes it', async () => {
+    apiMock.listInputChannelProviders.mockResolvedValue([] as never);
+    apiMock.listInputChannelAgentOptions.mockResolvedValue([{ id: 2, name: 'Helper agent', tool_kinds: [] }] as never);
+    apiMock.updateInputChannel.mockResolvedValue({ ...CHANNEL, name: 'Renamed' } as never);
+    const { user } = setup('administrator');
+    await rowLoaded();
+    await user.click(menuButton()!);
+    await user.click(await screen.findByRole('button', { name: tr('inputChannels.actions.edit') }));
+    const dialog = await screen.findByRole('dialog');
+    const name = await within(dialog).findByLabelText(new RegExp(`^${tr('inputChannels.form.name')}`), { selector: 'input' });
+    expect(name).toHaveValue(CHANNEL.name);
+    await user.clear(name);
+    await user.type(name, 'Renamed');
+    await user.click(within(dialog).getByRole('button', { name: tr('formActions.update') }));
+    await waitFor(() => expect(apiMock.updateInputChannel).toHaveBeenCalledWith(7, 5, { name: 'Renamed' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(toast.success).toHaveBeenCalledWith(tr('inputChannels.savedToast'));
   });
 
   it('disables a channel from the row menu', async () => {

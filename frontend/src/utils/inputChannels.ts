@@ -25,6 +25,15 @@ export const INPUT_CHANNEL_API_ERROR_CODES = [
 ] as const;
 export type InputChannelApiErrorCode = (typeof INPUT_CHANNEL_API_ERROR_CODES)[number];
 
+/** Named access to the codes the UI reacts to (a typo no longer compiles). */
+export const API_ERROR = {
+  CREDENTIALS_REQUIRED: 'INPUT_CHANNEL_CREDENTIALS_REQUIRED',
+  NAME_CONFLICT: 'INPUT_CHANNEL_NAME_CONFLICT',
+  INVALID_AGENT: 'INPUT_CHANNEL_INVALID_AGENT',
+  CHANGED: 'INPUT_CHANNEL_CHANGED',
+  NOT_FOUND: 'INPUT_CHANNEL_NOT_FOUND',
+} as const satisfies Record<string, InputChannelApiErrorCode>;
+
 /** Persisted `last_error_code` values (`services/input_channels/error_codes.py`), `inputChannels.errors.<CODE>`. */
 export const INPUT_CHANNEL_RUNTIME_ERROR_CODES = [
   'AUTH_REJECTED',

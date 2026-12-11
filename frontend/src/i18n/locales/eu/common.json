@@ -5538,9 +5538,131 @@
       "title": "Sarrera-kanalei buruz",
       "description": "Sarrera-kanal batek agente bat kanpoko mezularitza-plataforma batekin konektatzen du. Jendeak bertan idazten dio kanalari, agenteak elkarrizketa berean erantzuten du, eta mezu bakoitza kanalaren baimenekin exekutatzen da, ez idazten duenaren baimenekin."
     },
+    "createdToast": "Sarrera-kanala sortu da.",
+    "savedToast": "Sarrera-kanala gorde da.",
     "form": {
-      "placeholderCreate": "Kanalaren formularioa ez dago oraindik erabilgarri.",
-      "placeholderEdit": "Kanalaren editorea ez dago oraindik erabilgarri."
+      "loading": "Formularioa kargatzen...",
+      "loadFailed": "Ezin izan dira formularioaren datuak kargatu.",
+      "errorTitle": "Ezin izan da kanala gorde",
+      "saveFailed": "Ezin izan da sarrera-kanala gorde.",
+      "name": "Izena",
+      "nameHelp": "Kanalen zerrendan agertzen da. Bakarra izan behar da App-ean.",
+      "provider": "Hornitzailea",
+      "providerReadOnly": "Hornitzailea: {{provider}}",
+      "providerSection": "{{provider}} hornitzailearen ezarpenak",
+      "noProviders": "Zerbitzari honek ez du sarrera-kanalen hornitzailerik erabilgarri.",
+      "agent": "Agentea",
+      "agentPlaceholder": "Hautatu agente bat",
+      "agentHelp": "Kanal honetako mezuei erantzuten dien agentea.",
+      "noAgents": "App honetan ez dago kanal batek erabil dezakeen agenterik.",
+      "replyLanguage": "Sistemaren mezuen hizkuntza",
+      "replyLanguageHelp": "Kanalak berak bidaltzen dituen oharren hizkuntza, adibidez \"mezu gehiegi\". Agenteak bere hizkuntzan erantzuten du.",
+      "enabled": "Gaituta",
+      "enabledHelp": "Desgaituta dagoenean, kanalak ez du erantzuten eta zain dauden mezuak bertan behera geratzen dira.",
+      "testOnSave": "Gordetzean hornitzailearekiko konexioa probatuko da. Probak huts egiten badu, aldaketak ez dira gordeko.",
+      "testSection": "Konexio-proba",
+      "testHelp": "Gordetako konfigurazioa eta kredentzialak probatzen ditu. Gorde gabeko aldaketak ez dira sartzen.",
+      "validation": {
+        "nameRequired": "Idatzi izen bat.",
+        "agentRequired": "Hautatu agente bat.",
+        "providerRequired": "Hautatu hornitzaile bat."
+      },
+      "created": {
+        "title": "Sarrera-kanala sortu da",
+        "message": "\"{{name}}\" prest dago. Kopiatu beheko mezularitza-endpointa hornitzailean, mezuak jasotzen hasteko."
+      }
+    },
+    "secret": {
+      "configured": "Konfiguratuta",
+      "notConfigured": "Konfiguratu gabe",
+      "replace": "Ordezkatu",
+      "replaceFor": "Ordezkatu: {{field}}",
+      "keep": "Mantendu oraingoa",
+      "keepFor": "Mantendu oraingoa: {{field}}",
+      "newFor": "{{field}} berria",
+      "reentry": "Idatzi berriro: aldatu duzun ezarpen bat sekretu honi lotuta dago, beraz ezin da gordetakoa berrerabili.",
+      "replaceHelp": "Gordetako sekretua ordezkatu egingo da gordetzean. Ez da inoiz erakusten.",
+      "required": "Idatzi sekretu berria."
+    },
+    "endpoint": {
+      "label": "Mezularitza-endpointaren URLa",
+      "help": "Itsatsi URL hau hornitzailean, mezuak jasotzen dituen endpoint gisa.",
+      "copy": "Kopiatu",
+      "copyAria": "Kopiatu mezularitza-endpointaren URLa",
+      "copied": "URLa arbelera kopiatu da.",
+      "copyFailed": "Ezin izan da URLa kopiatu. Hautatu eta kopiatu eskuz.",
+      "unavailable": "Ez dago erabilgarri: zerbitzariak ez du sarrera-kanalentzako URL publikorik konfiguratuta."
+    },
+    "exposure": {
+      "title": "Zer agerian uzten duen kanal honek",
+      "providerFallback": "hornitzailea",
+      "access": "{{provider}} plataforman kanal hau erabiltzeko baimena duen edonork agentearekin hitz egin dezake eta haren tresna guztiak erabil ditzake. Mezu bakoitza kanalaren baimenekin exekutatzen da, ez idazten duenaren baimenekin.",
+      "selectAgent": "Hautatu agente bat, zer tresna erabil ditzakeen ikusteko.",
+      "noTools": "{{agent}} agenteak ez du tresnarik: bere jarraibideekin eta ereduarekin bakarrik erantzun dezake.",
+      "tools": "{{agent}} agenteak tresna hauek erabil ditzake:",
+      "toolsListLabel": "Agentearen tresnak",
+      "toolKinds": {
+        "rag": "Ezagutza-basean bilatzea (RAG)",
+        "mcp": "Kanpoko MCP tresnak",
+        "a2a": "Urruneko agenteak (A2A)",
+        "code_interpreter": "Kode-interpretatzailea",
+        "agent_tools": "Tresna gisa erabiltzen diren beste agente batzuk",
+        "unknown": "Beste tresna batzuk"
+      },
+      "billing": "Erabilera kanalaren sortzaileari kobratzen zaio.",
+      "names": "Talde eta kanaletan, bidaltzaile bakoitzaren bistaratzeko izena ereduari bidaltzen zaio mezuarekin batera.",
+      "hint": "Taldeetako mezuak [sender: izena] aurrizkiarekin hasten dira. Ereduarentzako pista bat baino ez da, inoiz ez baimen bat: ez zaitez horretan oinarritu nork zer egin dezakeen erabakitzeko.",
+      "steering": "Mezu baten testuak agenteak bere tresnak gaizki erabil ditzan saiatu daiteke. Eman agenteari kanal honek behar dituen tresnak bakarrik."
+    },
+    "unsupportedProvider": {
+      "title": "Hornitzailea ez da onartzen",
+      "message": "Bertsio honek ez du hornitzaile honen formulariorik, beraz bere ezarpenak ezin dira hemen editatu. Hala ere, kanalari izena alda diezaiokezu, agentea aldatu, gaitu edo desgaitu, edo ezabatu."
+    },
+    "teamsBot": {
+      "appTypes": {
+        "single_tenant": "Tenant bakarra",
+        "multi_tenant": "Tenant anitz"
+      },
+      "exposureAccess": "Baimendutako Microsoft Entra tenant-etako edonork, Teams aplikaziora iristen bada, agente hau eta haren tresna guztiak erabil ditzake, txat pertsonaletan eta aplikazioa gehitu den talde-txatetan edo kanaletan. Mezu bakoitza kanalaren baimenekin exekutatzen da, ez idazten duenaren baimenekin.",
+      "appTypeHelp": {
+        "single_tenant": "Bot-a Microsoft Entra tenant bakar bati dagokio. Gomendatua.",
+        "multi_tenant": "Botak edozein tenant-etako kontuak onartzen ditu; beheko tenant onartuek mugatzen dute nork erabil dezakeen."
+      },
+      "fields": {
+        "appType": "Bot mota",
+        "botAppId": "Microsoft App ID (client ID)",
+        "botAppIdHelp": "Azure Bot-aren aplikazio (client) IDa. GUID bat.",
+        "botTenantId": "Bot-aren tenant IDa",
+        "botTenantIdHelp": "Azure Bot-aren direktorio (tenant) IDa. GUID bat.",
+        "allowedTenants": "Onartutako tenant-ak",
+        "allowedTenantsHelp": "Microsoft Entra tenant hauetako pertsonek bakarrik erabil dezakete kanala. Bakoitza GUID bat da.",
+        "allowedTenantN": "{{index}}. onartutako tenant-a",
+        "removeTenant": "Kendu {{index}}. onartutako tenant-a",
+        "addTenant": "Gehitu tenant-a",
+        "clientSecret": "Client secret",
+        "clientSecretHelp": "Azure Bot-aren aplikazio-erregistroarentzat sortutako sekretuaren balioa. Zerbitzarian gordetzen da eta ez da berriro erakusten."
+      },
+      "validation": {
+        "required": "Eremu hau beharrezkoa da.",
+        "guid": "Idatzi baliozko GUID bat, adibidez 00000000-0000-0000-0000-000000000000.",
+        "duplicate": "Tenant hau dagoeneko zerrendan dago.",
+        "allowedRequired": "Gehitu onartutako tenant bat gutxienez.",
+        "allowedTooMany": "Onartutako tenant gehiegi daude.",
+        "secretRequired": "Idatzi client secret-a.",
+        "secretInvalid": "Client secret-ak 1etik 512ra bitarteko ASCII karaktere inprimagarriak izan behar ditu."
+      },
+      "setup": {
+        "title": "Nola konfiguratu Teams bot-a",
+        "steps": {
+          "azureBot": "Azure-n, sortu Azure Bot bat (tenant bakarra gomendatzen da) eta idatzi haren App IDa eta tenant IDa.",
+          "secret": "Bot-aren aplikazio-erregistroan, sortu client secret bat eta kopiatu haren balioa.",
+          "endpoint": "Gorde kanal hau eta itsatsi gero haren mezularitza-endpointaren URLa Azure Bot-aren konfigurazioan.",
+          "teamsChannel": "Azure Bot-ean, gaitu Microsoft Teams kanala.",
+          "install": "Igo zure tenant-era bot-a erabiltzen duen Teams aplikazio bat eta instalatu erabili behar duten pertsonentzat."
+        },
+        "endpointAfterCreate": "Mezularitza-endpointaren URLa kanalarekin batera sortzen da eta gorde ondoren erakusten da.",
+        "guide": "Gida osoa:"
+      }
     },
     "warnings": {
       "BILLING_FALLBACK_OWNER": "Kanal hau sortu zuen pertsonak ez du dagoeneko App-erako sarbiderik, beraz erabilera App-aren jabeari kobratzen zaio.",
