@@ -13,6 +13,7 @@ variables pytest-env injects (SECRET_KEY, ...) are inherited from this process.
 
 from __future__ import annotations
 
+import ast
 import os
 import pkgutil
 import subprocess
@@ -129,6 +130,82 @@ def test_core_loads_only_core_and_allowlisted_modules(results):
 
 def test_importing_core_does_not_load_providers_or_registry(results):
     assert results["core_does_not_load_providers"].returncode == 0, _out(results["core_does_not_load_providers"])
+
+
+def _module_level_imports(tree: ast.Module) -> list[str]:
+    """Every module name imported at module level (top-level statements, including ``try`` / ``if`` / ``with``
+    blocks at module level), never inside a function or class body."""
+    found: list[str] = []
+
+    def visit(statements: list[ast.stmt]) -> None:
+        for node in statements:
+            if isinstance(node, ast.Import):
+                found.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                base = ("." * node.level) + (node.module or "")
+                found.append(base)
+                if not node.module:  # ``from .. import dbos``: the imported names are the modules
+                    found.extend(("." * node.level) + alias.name for alias in node.names)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            else:
+                for field in ("body", "orelse", "finalbody"):
+                    visit(getattr(node, field, []) or [])
+                for handler in getattr(node, "handlers", []) or []:
+                    visit(handler.body)
+
+    visit(tree.body)
+    return found
+
+
+def _is_dbos_or_scheduling(name: str) -> bool:
+    # Relative imports keep their leading dots (``from ..scheduling import x``, ``from .. import dbos``): the root is
+    # the first real segment, and ``from .. import dbos`` is recorded as ``..`` + the imported names below.
+    return name.lstrip(".").split(".")[0] in ("dbos", "scheduling")
+
+
+def _input_channel_files() -> list[Path]:
+    root = _BACKEND / "services" / "input_channels"
+    return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def test_input_channel_modules_are_discovered_including_channel_service():
+    assert "services.input_channels.channel_service" in _channel_service_modules()
+    assert "services.input_channels.channel_service" in _CLEAN_IMPORT_MODULES
+    assert {"routers.internal.input_channels", "routers.public.v1.input_channel_events"} <= set(_CLEAN_IMPORT_MODULES)
+
+
+def test_no_input_channel_service_imports_dbos_or_scheduling_at_module_level():
+    """AD-1: the services stay free of the DBOS engine and of ``scheduling`` (both are reached lazily or injected)."""
+    files = _input_channel_files()
+    seen = {p.name for p in files}
+    assert {"ingest.py", "turn_processor.py", "channel_service.py"} <= seen  # the walk really sees the package
+    offenders = {
+        str(path.relative_to(_BACKEND)): [n for n in _module_level_imports(ast.parse(path.read_text("utf-8-sig"))) if _is_dbos_or_scheduling(n)]
+        for path in files
+    }
+    assert {k: v for k, v in offenders.items() if v} == {}
+
+
+def test_module_level_import_scan_sees_what_it_must_and_skips_function_bodies():
+    """Negative control of the scan above (it would otherwise pass vacuously)."""
+    tree = ast.parse(
+        "import dbos\n"
+        "from scheduling.x import y\n"
+        "try:\n    from dbos import DBOS\nexcept ImportError:\n    DBOS = None\n"
+        "from ..scheduling import rel\n"
+        "from .. import dbos as rel_dbos\n"
+        "def f():\n    import dbos\n    from scheduling import z\n"
+    )
+    names = _module_level_imports(tree)
+    assert [n for n in names if _is_dbos_or_scheduling(n)] == [
+        "dbos",
+        "scheduling.x",
+        "dbos",
+        "..scheduling",
+        "..dbos",
+    ]
+    assert not any(_is_dbos_or_scheduling(n) for n in _module_level_imports(ast.parse("def f():\n    import dbos\n")))
 
 
 def test_module_list_is_discovered_not_hard_coded():

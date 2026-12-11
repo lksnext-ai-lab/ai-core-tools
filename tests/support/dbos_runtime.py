@@ -15,6 +15,7 @@ import os
 import socket
 import threading
 import time
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -27,6 +28,8 @@ TERMINAL_WORKFLOW_STATUSES = frozenset(
     {"SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"}
 )
 WORKFLOW_PREFIX = "input-channel-event-"
+SCHEDULE_PREFIX = "sched-input-channel-maintenance-"
+VERSION_ENV = "IC_TEST_DBOS_APP_VERSION"
 
 _state: dict[str, Any] = {"engine": None, "tables": None}
 
@@ -104,6 +107,20 @@ def wait_until(predicate, timeout_s: float = 30.0, what: str = "condition") -> N
     raise TimeoutError(f"{what} not reached in {timeout_s} s")
 
 
+def table_rows(table: str, prefix: str = WORKFLOW_PREFIX) -> list[dict[str, Any]]:
+    """Every row of a ``dbos`` table keyed by ``workflow_uuid`` (events, notifications' destination, streams) whose
+    workflow id starts with ``prefix``; ``[]`` when this DBOS version has no such table."""
+    metadata = MetaData()
+    try:
+        metadata.reflect(_engine(), schema="dbos", only=[table])
+    except Exception:  # noqa: BLE001 - the table does not exist in this DBOS version
+        return []
+    tbl = metadata.tables[f"dbos.{table}"]
+    column = tbl.c.workflow_uuid if "workflow_uuid" in tbl.c else tbl.c.destination_uuid
+    with _engine().connect() as conn:
+        return [dict(r._mapping) for r in conn.execute(select(tbl).where(column.like(prefix + "%")))]
+
+
 def purge_workflows(prefix: str = WORKFLOW_PREFIX) -> None:
     """Delete the rows of the workflows of the tests (outputs first: the foreign key may not cascade)."""
     status, outputs = _tables()
@@ -130,10 +147,21 @@ def _allow_database_host_lookups(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
 
 
+def session_application_version() -> str:
+    """The DBOS ``application_version`` of this test session: one per pytest session (``test-input-channels-<uuid8>``),
+    so a workflow stranded in the shared test database by another or an earlier session is never dequeued or recovered
+    here. Exported in the environment so the child processes of a test (crash recovery) join the same version."""
+    version = os.environ.get(VERSION_ENV)
+    if not version:
+        version = f"test-input-channels-{uuid.uuid4().hex[:8]}"
+        os.environ[VERSION_ENV] = version
+    return version
+
+
 def dbos_config() -> dict[str, Any]:
     return {
         "name": "mattin-ai-test-input-channels",
-        "application_version": "test-input-channels",
+        "application_version": session_application_version(),
         "system_database_url": os.environ["SQLALCHEMY_DATABASE_URI"],
         "run_admin_server": False,
         "enable_otlp": False,
@@ -158,11 +186,13 @@ async def launch_dbos_in_loop(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @contextmanager
-def running_dbos(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def running_dbos(monkeypatch: pytest.MonkeyPatch, *, purge_first: bool = True) -> Iterator[None]:
     """DBOS launched on the test database with the input channel queues registered; destroyed afterwards.
 
     Launching also recovers every ``PENDING`` workflow of the ``local`` executor left in the database (what a crash
-    recovery test relies on): the contextmanager form lets a test launch it at the moment it chooses.
+    recovery test relies on): the contextmanager form lets a test launch it at the moment it chooses. By default
+    the rows of earlier runs are purged first and again at teardown (event workflows and maintenance schedule runs);
+    a crash recovery test passes ``purge_first=False`` because the workflow it wants recovered is already there.
     """
     from dbos import DBOS
     from scheduling import periodic_agent_task
@@ -170,6 +200,9 @@ def running_dbos(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     _state["tables"] = None
     _allow_database_host_lookups(monkeypatch)
+    if purge_first:
+        purge_workflows()
+        purge_workflows(SCHEDULE_PREFIX)
     DBOS(config=dbos_config())
     DBOS.launch()
     # The registration is async and DBOS makes the calling loop use its own thread pool as default executor, so
@@ -196,6 +229,7 @@ def running_dbos(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         loop.close()
         try:
             purge_workflows()
+            purge_workflows(SCHEDULE_PREFIX)
         finally:
             _state["tables"] = None
             engine, _state["engine"] = _state["engine"], None

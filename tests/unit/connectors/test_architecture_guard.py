@@ -68,6 +68,9 @@ _FIXED_WATCHED = (
     "routers/internal/output_providers.py",
     "routers/internal/input_channels.py",
     "routers/public/v1/input_channel_events.py",
+    "services/input_channels/ingest.py",
+    "services/input_channels/turn_processor.py",
+    "scheduling/input_channel_turns.py",
     "repositories/scheduled_task_output_binding_repository.py",
 )
 _OPTIONAL_GLOB_WATCHED = (  # may match nothing yet (arrive with step_011 onwards)
@@ -484,9 +487,16 @@ class TestRealTree:
             "backend/connectors/registry.py",
             "backend/scheduling/output_delivery.py",
             "backend/routers/internal/output_providers.py",
+            "backend/routers/internal/input_channels.py",
+            "backend/routers/public/v1/input_channel_events.py",
+            "backend/services/input_channels/ingest.py",
+            "backend/services/input_channels/turn_processor.py",
+            "backend/scheduling/input_channel_turns.py",
         ):
             assert expected in names
         for path in (_BACKEND / "services" / "output_channels").glob("*.py"):
+            assert _display(path) in names
+        for path in (_BACKEND / "services" / "input_channels").glob("*.py"):
             assert _display(path) in names
 
     def test_real_files_have_no_violations(self):

@@ -14,7 +14,6 @@ sent again. The variant that dies after the reply was stored on the event does N
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -30,6 +29,7 @@ from repositories.input_channel_runtime_repository import (
 from services.input_channels import workflow_port
 from sqlalchemy import func, select
 
+from tests.integration.input_channels.child_support import REPO, child_environment
 from tests.integration.input_channels.dbos_flow_support import (
     Gate,
     close_gates,
@@ -54,33 +54,7 @@ from tests.support.dbos_runtime import (
 
 pytestmark = pytest.mark.integration
 
-REPO = Path(__file__).resolve().parents[3]
 CHILD = Path(__file__).with_name("dbos_crash_child.py")
-
-
-# The child gets only what it needs (interpreter, database, the application's required settings), never the whole
-# environment of the test run (which may hold API keys of a developer's shell).
-_CHILD_ENV_KEYS = (
-    "PATH",
-    "HOME",
-    "LANG",
-    "LC_ALL",
-    "TMPDIR",
-    "VIRTUAL_ENV",
-    "SQLALCHEMY_DATABASE_URI",
-    "SECRET_KEY",
-    "AICT_LOGIN",
-    "AICT_OMNIADMINS",
-    "AICT_MODE",
-    "FRONTEND_URL",
-    "DBOS_ENABLED",
-)
-
-
-def _child_environment() -> dict[str, str]:
-    env = {k: os.environ[k] for k in _CHILD_ENV_KEYS if k in os.environ}
-    env.update({k: v for k, v in os.environ.items() if k.startswith(("INPUT_CHANNELS_", "DBOS_"))})
-    return env
 
 
 def launch(monkeypatch):
@@ -88,7 +62,7 @@ def launch(monkeypatch):
     real enqueuer installed."""
     monkeypatch.setattr(workflow_port, "is_available", REAL_IS_AVAILABLE)
     workflow_port.set_event_enqueuer(None)
-    return running_dbos(monkeypatch)
+    return running_dbos(monkeypatch, purge_first=False)  # the crashed workflow must survive the launch
 
 
 def _crash_a_turn(hook, tmp_path, crash: str) -> tuple[int, list[dict]]:
@@ -111,10 +85,8 @@ def _crash_a_turn(hook, tmp_path, crash: str) -> tuple[int, list[dict]]:
         "crash": crash,
     }
     env = {
-        **_child_environment(),
+        **child_environment(),
         "IC_CRASH_ARGS": json.dumps(args),
-        "PYTHONPATH": os.pathsep.join([str(REPO / "backend"), str(REPO)]),
-        "LANGSMITH_TRACING": "false",
     }
     done = subprocess.run(
         [sys.executable, str(CHILD)],
