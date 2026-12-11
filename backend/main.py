@@ -79,8 +79,18 @@ async def lifespan(app: FastAPI):
         from tools.stream_guard import AGENT_RUN_TIMEOUT_SECONDS
         log_effective_a2a_client_config(get_a2a_client_config(), AGENT_RUN_TIMEOUT_SECONDS)
 
+        # A malformed INPUT_CHANNELS_* value raises here and fails startup (names the variable, never the value),
+        # before any side effect.
+        from utils.input_channels_config import get_input_channels_config
+        get_input_channels_config()
+
+        from services.input_channels.runtime_state import reset_runtime_after_shutdown
+        reset_runtime_after_shutdown()  # before DBOS starts: recovered workflows may run at once
+
         from scheduling.periodic_agent_task import initialize_dbos
         app.state.dbos_enabled = await initialize_dbos()
+        if get_input_channels_config().enabled and not app.state.dbos_enabled:
+            logger.warning("Input channels are enabled but DBOS is not running: the channel webhook answers 503")
 
         if is_saas_mode():
             validate_saas_env()
@@ -204,10 +214,34 @@ async def lifespan(app: FastAPI):
         # previously these shared one outer try, with only a handful of
         # steps individually guarded.
         try:
+            # First of all: no new enqueue starts while the turns are cancelled and DBOS goes down.
+            from services.input_channels.ingest_effects import close_enqueues
+            close_enqueues()
+        except Exception as exc:
+            logger.warning("Input channel enqueue shutdown failed: %s", type(exc).__name__)
+
+        try:
+            # DBOS runs async workflows on this loop and destroy() does not cancel them: cancel the channel turns
+            # first (a cancelled turn takes no failure path, its workflow stays PENDING and is recovered after the
+            # restart), then destroy DBOS.
+            from services.input_channels.turn_flow import cancel_running_workflows
+            await cancel_running_workflows(timeout=10.0)
+        except Exception as exc:
+            logger.warning("Input channel workflow cancellation failed: %s", type(exc).__name__)
+
+        try:
             from scheduling.periodic_agent_task import shutdown_dbos
             shutdown_dbos()
         except Exception as exc:
             logger.warning("DBOS shutdown failed: %s", exc, exc_info=True)
+
+        try:
+            # After the turns were cancelled and DBOS destroyed. Final: a straggler gets GuardUnavailableError
+            # instead of lazily rebuilding the pool.
+            from services.input_channels.conversation_guard import dispose_guard_engine
+            dispose_guard_engine(final=True)
+        except Exception as exc:
+            logger.warning("Input channel guard pool shutdown failed: %s", type(exc).__name__)
 
         try:
             crawl_tasks = getattr(app.state, 'crawl_tasks', None)

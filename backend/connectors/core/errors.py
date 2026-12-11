@@ -22,3 +22,11 @@ class ProviderNotFoundError(ValueError):
     def __init__(self, key: str):
         super().__init__(f"Unsupported output provider: {key}")
         self.key = key
+
+
+class InboundProviderNotFoundError(ValueError):
+    """Raised when an input provider key is not registered."""
+
+    def __init__(self, key: str):
+        super().__init__(f"Unsupported input provider: {key}")
+        self.key = key

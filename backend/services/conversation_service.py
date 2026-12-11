@@ -76,6 +76,7 @@ class ConversationService:
         scheduled_task_id: Optional[int] = None,
         auto_title: bool = True,
         commit: bool = True,
+        input_channel_id: int | None = None,
     ) -> Conversation:
         """
         Create a new conversation for a user and agent
@@ -91,19 +92,26 @@ class ConversationService:
                 False and keeps ``title=None`` so the UI can derive it)
             commit: when False the row is only flushed and refreshed, so the caller can create other rows
                 in the same transaction and commit (or roll back) once
+            input_channel_id: the input channel that owns the conversation (``source`` must be
+                ``INPUT_CHANNEL``, and only then); such conversations have no user and no API key
             
         Returns:
             Created Conversation object
 
         Raises:
             ValidationError: ``source`` and agent kind disagree (App Chat source on a normal agent, or a
-                normal source on the internal chat agent)
+                normal source on the internal chat agent), or ``input_channel_id`` and the INPUT_CHANNEL
+                source do not go together
         """
         from repositories.agent_repository import AgentRepository
 
         is_internal_agent = bool(AgentRepository.get_internal_chat_ids(db, [agent_id]))
         if is_internal_agent != (source == ConversationSource.INTERNAL_CHAT):
             raise ValidationError("Conversation source does not match the agent kind")
+        if (input_channel_id is not None) != (source == ConversationSource.INPUT_CHANNEL):
+            raise ValidationError("input_channel_id must be set exactly for the INPUT_CHANNEL source")
+        if input_channel_id is not None and scheduled_task_id is not None:
+            raise ValidationError("an input channel conversation cannot belong to a scheduled task")
 
         # Generate unique conversation UUID
         conversation_uuid = str(uuid.uuid4())
@@ -120,6 +128,11 @@ class ConversationService:
         if isinstance(user_id, str) and (user_id.startswith('apikey_') or not user_id.isdigit()):
             user_id = None
         
+        if input_channel_id is not None:
+            # Owned by the channel only: never by a user or an API key.
+            user_id = None
+            api_key = None
+
         if api_key:
             # Hash the API key for tracking (without storing the actual key)
             api_key_hash = hash_api_key(api_key)
@@ -137,6 +150,7 @@ class ConversationService:
             api_key_hash=api_key_hash,
             source=source,
             scheduled_task_id=scheduled_task_id,
+            input_channel_id=input_channel_id,
             message_count=0
         )
         
@@ -244,7 +258,10 @@ class ConversationService:
             Tuple of (list of conversations, total count)
         """
         # Build query with user filtering
-        query = db.query(Conversation).filter(Conversation.agent_id == agent_id)
+        # Input channel conversations belong to the channel (user_id and api_key_hash are NULL): never listed here.
+        query = db.query(Conversation).filter(
+            Conversation.agent_id == agent_id, Conversation.input_channel_id.is_(None)
+        )
         if not include_internal_chat:
             # Listing by the hidden internal chat agent id yields nothing (same as a missing agent).
             query = ConversationService._exclude_internal_chat(query)
@@ -357,6 +374,25 @@ class ConversationService:
                 conversation.sandbox_state = None
         except Exception as e:
             logger.error(f"Error destroying sandbox on conversation delete: {e}")
+
+    @staticmethod
+    def release_resources_by_ids(
+        db: Session, app_id: int, agent_id: int, session_id: str, conversation_id: int
+    ) -> None:
+        """Drop temp media and the sandbox of a conversation from plain ids (row may already be deleted).
+
+        Same cleanup as ``release_conversation_resources`` minus the sandbox-state columns. Best effort.
+        """
+        try:
+            from services.playground_media_service import PlaygroundMediaService
+            PlaygroundMediaService.cleanup(app_id, agent_id, session_id, db)
+        except Exception as e:
+            logger.error(f"Error cleaning up playground media during delete: {type(e).__name__}")
+        try:
+            from services.sandbox_session_service import sandbox_session_service, SandboxSessionService
+            sandbox_session_service.destroy(SandboxSessionService.session_key(agent_id, conversation_id))
+        except Exception as e:
+            logger.error(f"Error destroying sandbox on conversation delete: {type(e).__name__}")
 
     @staticmethod
     def release_agent_conversations(db: Session, agent_id: int) -> List[tuple]:
@@ -688,6 +724,13 @@ class ConversationService:
         # Server-side resolution of an expired approval: access to that one conversation only.
         if isinstance(user_context, dict) and user_context.get('hitl_conversation_id') is not None:
             return user_context['hitl_conversation_id'] == conversation.conversation_id
+
+        # Input channel conversations belong to their channel only (not to users, API keys or tasks).
+        if conversation.input_channel_id is not None:
+            return (
+                isinstance(user_context, dict)
+                and user_context.get('input_channel_id') == conversation.input_channel_id
+            )
 
         # Scheduled-task executions own their conversations; users never do.
         if conversation.scheduled_task_id is not None:

@@ -28,6 +28,7 @@ import {
   Activity,
   MessageSquare,
   Network,
+  Inbox,
 } from 'lucide-react';
 import type { NavigationConfig } from './types';
 
@@ -194,6 +195,12 @@ export const defaultNavigation: NavigationConfig = {
       path: '/apps/:appId/settings/a2a-connections',
       name: 'Remote agents (A2A)',
       icon: <Network size={16} />,
+      section: 'settings'
+    },
+    {
+      path: '/apps/:appId/settings/input-channels',
+      name: 'Input Channels',
+      icon: <Inbox size={16} />,
       section: 'settings'
     },
     {

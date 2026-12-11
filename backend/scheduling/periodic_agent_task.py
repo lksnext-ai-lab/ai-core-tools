@@ -303,6 +303,23 @@ def dbos_running() -> bool:
     return bool(getattr(initialize_dbos, "started", False))
 
 
+def _dbos_application_version() -> str:
+    """The ``application_version`` DBOS registers this process with.
+
+    DBOS only recovers and dequeues workflows of its own ``application_version``: anything pending or enqueued
+    under another version is stranded forever. By default the version follows ``APP_VERSION`` (unchanged
+    behaviour). Deployments where ``APP_VERSION`` changes on every release can set ``DBOS_APPLICATION_VERSION``
+    to a fixed value instead, decoupling DBOS from the release version (a blank value counts as unset).
+
+    Caution: with a pinned version, workflows started by an older release are recovered and REPLAYED by the new
+    code. DBOS replays a workflow body by step order, so a release that adds, removes or reorders steps of the
+    turn / notice / maintenance workflows must first drain the queues (and wait for pending ones to finish) or
+    bump the pinned version.
+    """
+    override = os.getenv("DBOS_APPLICATION_VERSION", "").strip()
+    return override or os.getenv("APP_VERSION", "0.2.37")
+
+
 async def initialize_dbos() -> bool:
     """Initialize DBOS once when enabled and a system database is available."""
     system_database_url = _system_database_url()
@@ -312,12 +329,16 @@ async def initialize_dbos() -> bool:
         return True
     config: DBOSConfig = {
         "name": os.getenv("DBOS_APPLICATION_NAME", "mattin-ai"),
-        "application_version": os.getenv("APP_VERSION", "0.2.37"),
+        "application_version": _dbos_application_version(),
         "system_database_url": system_database_url,
     }
     sys_db_pool_size = _sys_db_pool_size()
     if sys_db_pool_size is not None:
         config["sys_db_pool_size"] = sys_db_pool_size
+    # Imported before the launch: DBOS recovers pending workflows while launching and each one needs its
+    # function registered (the decorators run at import).
+    from scheduling.input_channel_turns import register_input_channel_queues
+
     DBOS(config=config)
     DBOS.launch()
     await DBOS.register_queue_async(
@@ -339,6 +360,7 @@ async def initialize_dbos() -> bool:
         "queue_name": "output-delivery-reconciler",
     }])
     DBOS.resume_schedule("output-delivery-reconciler")
+    await register_input_channel_queues()
     # Reconcile application-active schedules with DBOS after a restart. DBOS
     # persists a paused state, while the application row can still be active.
     db = SessionLocal()

@@ -41,6 +41,24 @@ class TestChatRedaction:
         assert _build("INTERNAL_CHAT", code, "our text")["event"]["error_message"] == "our text"
 
 
+class TestInputChannelRedaction:
+    """Channel turns pass no ``turn_config`` but are redacted exactly like the Chat (same sensitive-caller set)."""
+
+    def test_unmarked_text_and_tool_errors_are_withheld(self):
+        payload = _build("INPUT_CHANNEL", "ValidationError", f"parser echoes {MARK}", [TOOL])
+        assert MARK not in str(payload)
+        assert payload["event"]["error_message"] == "ValidationError (details withheld)"
+        assert payload["tool_calls"][0]["error_message"] == "Tool error (details withheld)"
+
+    def test_the_class_chain_summary_and_our_own_texts_are_kept(self):
+        summary = chat_failure_summary(RuntimeError("x"))
+        assert _build("INPUT_CHANNEL", "RuntimeError", summary)["event"]["error_message"] == summary
+        assert _build("INPUT_CHANNEL", "TIMEOUT", "our text")["event"]["error_message"] == "our text"
+
+    def test_a_success_keeps_no_error_text_to_withhold(self):
+        assert _build("INPUT_CHANNEL", None, None)["event"]["error_message"] is None
+
+
 class TestOtherChannelsUnchanged:
     @pytest.mark.parametrize("caller", [None, "PUBLIC_API", "SCHEDULED_TASK", "A2A"])
     def test_text_and_tool_errors_are_stored_as_before(self, caller):

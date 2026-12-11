@@ -10,6 +10,7 @@ from .resources import resources_router
 from .silos import silos_router
 from .openai import openai_router
 from .approvals import approvals_router
+from .input_channel_events import input_channel_events_router
 from routers.controls import enforce_allowed_origins, enforce_file_size_limit
 
 # Create the main public v1 router
@@ -27,3 +28,6 @@ public_v1_router.include_router(resources_router, prefix="/app/{app_id}/resource
 public_v1_router.include_router(silos_router, prefix="/app/{app_id}/silos", dependencies=[Depends(enforce_file_size_limit), Depends(enforce_allowed_origins)])
 public_v1_router.include_router(openai_router, prefix="/app/{app_id}/openai/v1", dependencies=[Depends(enforce_file_size_limit), Depends(enforce_allowed_origins)])
 public_v1_router.include_router(approvals_router, prefix="/app/{app_id}/approvals", dependencies=[Depends(enforce_allowed_origins)])
+# Webhook called by the messaging platforms: no API key and no origin check (the provider proves the caller);
+# the route itself is excluded from the OpenAPI schema.
+public_v1_router.include_router(input_channel_events_router)

@@ -115,6 +115,10 @@ def _usage_from_messages(messages: list) -> tuple[Optional[int], Optional[int], 
 
 
 CHAT_CALLER_TYPE = "INTERNAL_CHAT"  # == chat_service.CALLER_TYPE_INTERNAL_CHAT
+INPUT_CHANNEL_CALLER_TYPE = "INPUT_CHANNEL"  # == input_channels.identity.CALLER_TYPE_INPUT_CHANNEL
+# Callers whose failures must never store provider/tool text (it can echo the end user's message, name or the
+# agent's answer). Same set as ``agent_execution_service._redacts_turn_failure`` (App Chat + input channels).
+_REDACTED_CALLER_TYPES = frozenset({CHAT_CALLER_TYPE, INPUT_CHANNEL_CALLER_TYPE})
 # Codes whose text is built by our own code (never from provider/tool output).
 _SAFE_CHAT_ERROR_CODES = {"TIMEOUT", "CancelledError", "Cancelled", "SERVICE_RETIRED", "STEP_LIMIT_REACHED"}
 
@@ -138,7 +142,7 @@ def build_metrics_payload(*, event_id, fresh_agent, user_context, started_at,
     messages = _turn_messages(result)
 
     tool_calls = list(collector.tool_calls) if collector is not None else []
-    if caller_type == CHAT_CALLER_TYPE:
+    if caller_type in _REDACTED_CALLER_TYPES:
         # The Chat's stored text must never carry content of a user's turn (a provider or tool error can echo
         # it, and app admins read these columns): only text built from class names / ids survives.
         if error_message and not isinstance(error_message, SafeText) and not _is_safe_chat_error(error_code):

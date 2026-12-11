@@ -154,6 +154,10 @@ class AppService:
 
             # Delete in the correct order to respect foreign key constraints
             
+            # 0. Purge input channels (conversations of any agent, files, checkpoints; the cascade skips them)
+            from .input_channels.purge import purge_for_app as purge_input_channels
+            purge_input_channels(self.db, app_id)
+
             # 1. Delete agents (they depend on AI services, silos, output parsers)
             agents = self.app_repo.get_agents_by_app_id(app_id)
             for agent in agents:

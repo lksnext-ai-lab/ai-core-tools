@@ -76,6 +76,15 @@ import type {
   A2AUsageResponse,
 } from '../types/a2aConnection';
 import type {
+  InputChannel,
+  InputChannelAgentOption,
+  InputChannelCreate,
+  InputChannelListResponse,
+  InputChannelProvider,
+  InputChannelTestResult,
+  InputChannelUpdate,
+} from '../types/inputChannel';
+import type {
   MCPConfig,
   Skill,
   MCPServer,
@@ -1684,6 +1693,50 @@ class ApiService {
     }
 
     return response.json();
+  }
+
+  // ---- Input channels (inbound messaging). Errors carry `ApiError.errorCode` (see `InputChannelApiErrorCode`). ----
+
+  async listInputChannelProviders(appId: number): Promise<InputChannelProvider[]> {
+    return this.request(`/internal/apps/${appId}/input-channel-providers`);
+  }
+
+  async listInputChannels(appId: number): Promise<InputChannelListResponse> {
+    return this.request(`/internal/apps/${appId}/input-channels`);
+  }
+
+  async listInputChannelAgentOptions(appId: number): Promise<InputChannelAgentOption[]> {
+    return this.request(`/internal/apps/${appId}/input-channels/agent-options`);
+  }
+
+  async getInputChannel(appId: number, channelId: number): Promise<InputChannel> {
+    return this.request(`/internal/apps/${appId}/input-channels/${channelId}`);
+  }
+
+  async createInputChannel(appId: number, data: InputChannelCreate): Promise<InputChannel> {
+    return this.request(`/internal/apps/${appId}/input-channels`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateInputChannel(appId: number, channelId: number, data: InputChannelUpdate): Promise<InputChannel> {
+    return this.request(`/internal/apps/${appId}/input-channels/${channelId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteInputChannel(appId: number, channelId: number): Promise<void> {
+    return this.request(`/internal/apps/${appId}/input-channels/${channelId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async testInputChannel(appId: number, channelId: number): Promise<InputChannelTestResult> {
+    return this.request(`/internal/apps/${appId}/input-channels/${channelId}/test`, {
+      method: 'POST',
+    });
   }
 
   // ---- Remote agents (A2A connections). Errors carry `ApiError.errorCode` (see `A2AErrorCode`). ----

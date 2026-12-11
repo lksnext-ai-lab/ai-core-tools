@@ -30,6 +30,7 @@ from routers.controls.role_authorization import require_min_role, AppRole, has_m
 from utils.secret_utils import mask_api_key, is_masked_key, normalize_credential_map
 
 from .a2a_connections import a2a_connections_router
+from .input_channels import input_channels_router
 from .agents import agents_router
 from .app_images import app_images_router
 from .silos import silos_router
@@ -497,6 +498,7 @@ apps_router.include_router(domains_router, prefix="/{app_id}/domains", tags=["Do
 apps_router.include_router(embedding_services_router, prefix="/{app_id}/embedding-services", tags=["Embedding Services"])
 apps_router.include_router(sandbox_services_router, prefix="/{app_id}/sandbox-services", tags=["Sandbox Services"])
 apps_router.include_router(a2a_connections_router, prefix="/{app_id}/a2a-connections", tags=["A2A Connections"])
+apps_router.include_router(input_channels_router, prefix="/{app_id}", tags=["Input Channels"])
 apps_router.include_router(mcp_configs_router, prefix="/{app_id}/mcp-configs", tags=["MCP Configs"])
 apps_router.include_router(ocr_router, prefix="/{app_id}/ocr", tags=["OCR"])
 apps_router.include_router(output_parsers_router, prefix="/{app_id}/output-parsers", tags=["Output Parsers"])

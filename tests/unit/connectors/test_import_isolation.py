@@ -13,6 +13,7 @@ variables pytest-env injects (SECRET_KEY, ...) are inherited from this process.
 
 from __future__ import annotations
 
+import ast
 import os
 import pkgutil
 import subprocess
@@ -40,18 +41,27 @@ def _connector_modules() -> list[str]:
     return ["connectors", *sorted(m.name for m in pkgutil.walk_packages(connectors.__path__, "connectors."))]
 
 
-def _output_channel_modules() -> list[str]:
-    return sorted(
-        "services.output_channels" if p.stem == "__init__" else f"services.output_channels.{p.stem}"
-        for p in (_BACKEND / "services" / "output_channels").glob("*.py")
-    )
+def _channel_service_modules() -> list[str]:
+    """Every module under ``services/*_channels`` (output and input), recursively; absent packages add nothing."""
+    out: set[str] = set()
+    for root in sorted((_BACKEND / "services").glob("*_channels")):
+        if not root.is_dir():
+            continue
+        for p in root.rglob("*.py"):
+            if "__pycache__" in p.parts:
+                continue
+            parts = ("services", *p.relative_to(_BACKEND / "services").with_suffix("").parts)
+            out.add(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+    return sorted(out)
 
 
 _CONNECTOR_MODULES = _connector_modules()
 _CORE_MODULES = [m for m in _CONNECTOR_MODULES if m == "connectors" or m.startswith("connectors.core")]
 _CLEAN_IMPORT_MODULES = [
-    *_output_channel_modules(), "services.scheduled_task_service", "scheduling.output_delivery",
+    *_channel_service_modules(), "services.scheduled_task_service", "scheduling.output_delivery",
     "routers.internal.output_providers",
+    "routers.internal.input_channels",
+    "routers.public.v1.input_channel_events",
 ]
 
 
@@ -122,9 +132,86 @@ def test_importing_core_does_not_load_providers_or_registry(results):
     assert results["core_does_not_load_providers"].returncode == 0, _out(results["core_does_not_load_providers"])
 
 
+def _module_level_imports(tree: ast.Module) -> list[str]:
+    """Every module name imported at module level (top-level statements, including ``try`` / ``if`` / ``with``
+    blocks at module level), never inside a function or class body."""
+    found: list[str] = []
+
+    def visit(statements: list[ast.stmt]) -> None:
+        for node in statements:
+            if isinstance(node, ast.Import):
+                found.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                base = ("." * node.level) + (node.module or "")
+                found.append(base)
+                if not node.module:  # ``from .. import dbos``: the imported names are the modules
+                    found.extend(("." * node.level) + alias.name for alias in node.names)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            else:
+                for field in ("body", "orelse", "finalbody"):
+                    visit(getattr(node, field, []) or [])
+                for handler in getattr(node, "handlers", []) or []:
+                    visit(handler.body)
+
+    visit(tree.body)
+    return found
+
+
+def _is_dbos_or_scheduling(name: str) -> bool:
+    # Relative imports keep their leading dots (``from ..scheduling import x``, ``from .. import dbos``): the root is
+    # the first real segment, and ``from .. import dbos`` is recorded as ``..`` + the imported names below.
+    return name.lstrip(".").split(".")[0] in ("dbos", "scheduling")
+
+
+def _input_channel_files() -> list[Path]:
+    root = _BACKEND / "services" / "input_channels"
+    return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def test_input_channel_modules_are_discovered_including_channel_service():
+    assert "services.input_channels.channel_service" in _channel_service_modules()
+    assert "services.input_channels.channel_service" in _CLEAN_IMPORT_MODULES
+    assert {"routers.internal.input_channels", "routers.public.v1.input_channel_events"} <= set(_CLEAN_IMPORT_MODULES)
+
+
+def test_no_input_channel_service_imports_dbos_or_scheduling_at_module_level():
+    """AD-1: the services stay free of the DBOS engine and of ``scheduling`` (both are reached lazily or injected)."""
+    files = _input_channel_files()
+    seen = {p.name for p in files}
+    assert {"ingest.py", "turn_processor.py", "channel_service.py"} <= seen  # the walk really sees the package
+    offenders = {
+        str(path.relative_to(_BACKEND)): [n for n in _module_level_imports(ast.parse(path.read_text("utf-8-sig"))) if _is_dbos_or_scheduling(n)]
+        for path in files
+    }
+    assert {k: v for k, v in offenders.items() if v} == {}
+
+
+def test_module_level_import_scan_sees_what_it_must_and_skips_function_bodies():
+    """Negative control of the scan above (it would otherwise pass vacuously)."""
+    tree = ast.parse(
+        "import dbos\n"
+        "from scheduling.x import y\n"
+        "try:\n    from dbos import DBOS\nexcept ImportError:\n    DBOS = None\n"
+        "from ..scheduling import rel\n"
+        "from .. import dbos as rel_dbos\n"
+        "def f():\n    import dbos\n    from scheduling import z\n"
+    )
+    names = _module_level_imports(tree)
+    assert [n for n in names if _is_dbos_or_scheduling(n)] == [
+        "dbos",
+        "scheduling.x",
+        "dbos",
+        "..scheduling",
+        "..dbos",
+    ]
+    assert not any(_is_dbos_or_scheduling(n) for n in _module_level_imports(ast.parse("def f():\n    import dbos\n")))
+
+
 def test_module_list_is_discovered_not_hard_coded():
     assert {"connectors.registry", "connectors.core.inbound", "connectors.providers.webhook.provider",
-            "connectors.providers.teams_workflow.card"} <= set(_CONNECTOR_MODULES)
+            "connectors.providers.teams_workflow.card", "connectors.providers.teams_bot.provider",
+            "connectors.core.jwks"} <= set(_CONNECTOR_MODULES)
     assert "services.output_channels.destinations" in _CLEAN_IMPORT_MODULES
     assert len(_CLEAN_IMPORT_MODULES) >= 12
 
