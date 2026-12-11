@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 
@@ -10,7 +11,7 @@ from db.database import SessionLocal
 from models.input_channel import InputChannel
 from repositories import input_channel_repository as repo_module
 from services.input_channels import event_registry as registry
-from services.input_channels import ingest, workflow_port
+from services.input_channels import ingest, turn_processor, workflow_port
 from services.input_channels.event_registry import cancel_queued_for_channel
 
 from tests.integration.input_channels.webhook_support import (  # noqa: F401 - fixture
@@ -321,9 +322,9 @@ def test_last_event_at_is_written_once_per_interval(hook):  # noqa: F811
 
 
 def test_message_read_before_a_concurrent_disable_stays_queued_on_a_disabled_channel(hook, monkeypatch):  # noqa: F811
-    """Documented current behaviour: the channel was enabled when the request read it; a disable that commits (and
-    cancels the queued events) before the registration leaves the new event ``queued``. step_019's event start
-    checks ``enabled`` and cancels it; extend this test there to assert the final ``cancelled`` status."""
+    """The channel was enabled when the request read it; a disable that commits (and cancels the queued events)
+    before the registration leaves the new event ``queued``. The event start (``turn_processor.begin_event``) sees
+    the disabled channel and cancels it without running the agent or replying (step_018)."""
     real = registry.register
 
     def disable_then_register(db, **kwargs):
@@ -345,3 +346,9 @@ def test_message_read_before_a_concurrent_disable_stays_queued_on_a_disabled_cha
     monkeypatch.setattr(ingest.registry, "register", real)
     assert hook.post().status_code == 404
     assert len(hook.events()) == 1
+    # The workflow's first step closes the gap: stop, and the event becomes cancelled with its text cleared.
+    assert asyncio.run(turn_processor.begin_event(event.id)).action == "stop"
+    (cancelled,) = hook.events()
+    assert cancelled.status == "cancelled" and cancelled.finished_at is not None
+    assert (cancelled.pending_text, cancelled.pending_reply, cancelled.reply_ref) == (None, None, None)
+    assert asyncio.run(turn_processor.begin_event(event.id)).action == "stop"  # reentrant

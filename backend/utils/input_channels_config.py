@@ -109,7 +109,9 @@ def get_input_channels_config() -> InputChannelsConfig:
         max_queued_per_conversation=_get_int(
             "INPUT_CHANNELS_MAX_QUEUED_PER_CONVERSATION", 5
         ),
-        max_reply_messages=_get_int("INPUT_CHANNELS_MAX_REPLY_MESSAGES", 3, minimum=1),
+        max_reply_messages=_get_int(
+            "INPUT_CHANNELS_MAX_REPLY_MESSAGES", 3, minimum=1, maximum=10
+        ),
         max_input_chars=_get_int(
             "INPUT_CHANNELS_MAX_INPUT_CHARS", 16000, minimum=1, maximum=65536
         ),
@@ -124,7 +126,7 @@ def get_input_channels_config() -> InputChannelsConfig:
             "INPUT_CHANNELS_REPLY_MAX_ATTEMPTS", 3, minimum=1, maximum=10
         ),
         reply_max_retry_delay_seconds=_get_int(
-            "INPUT_CHANNELS_REPLY_MAX_RETRY_DELAY_SECONDS", 30
+            "INPUT_CHANNELS_REPLY_MAX_RETRY_DELAY_SECONDS", 30, maximum=300
         ),
         test_rate_limit_per_minute=_get_int(
             "INPUT_CHANNELS_TEST_RATE_LIMIT_PER_MINUTE", 10

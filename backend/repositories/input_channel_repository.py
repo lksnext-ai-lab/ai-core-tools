@@ -68,6 +68,14 @@ class InputChannelRepository:
         return db.execute(stmt).scalars().first()
 
     @staticmethod
+    def get_by_id(db: Session, channel_id: int) -> InputChannel | None:
+        """The channel by primary key, fresh from the database (no relations, no lock)."""
+        stmt = select(InputChannel).where(InputChannel.id == channel_id)
+        return db.execute(
+            stmt.execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+
+    @staticmethod
     def list_for_app(db: Session, app_id: int) -> list[InputChannel]:
         stmt = (
             select(InputChannel)

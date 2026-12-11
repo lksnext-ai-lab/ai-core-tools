@@ -29,6 +29,7 @@ OUTCOMES = frozenset(
         "rate_limited",
         "busy",
         "executed",
+        "agent_failed",
         "recovered_rerun",
         "replied",
         "failed",

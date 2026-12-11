@@ -7,7 +7,9 @@ machine and the Teams connector is never contacted.
 from __future__ import annotations
 
 import json
+import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from connectors.core.settings import read_credentials
@@ -52,9 +54,15 @@ def cfg_holder():
 
 
 @pytest.fixture(autouse=True)
-def _wire(cfg_holder):
+def _wire(cfg_holder, monkeypatch):
     find_input_provider("teams_bot").reset_caches()
     rate_limit_service.reset_for_tests()
+    # Pin the limiters' one-minute window: a minute rollover in the middle of a test cannot reset a counter.
+    frozen = time.monotonic()
+    monkeypatch.setattr(
+        "services.rate_limit_service.time",
+        SimpleNamespace(monotonic=lambda: frozen, time=time.time),
+    )
     fastapi_app.dependency_overrides[get_input_cfg] = lambda: cfg_holder["cfg"]
     yield
     fastapi_app.dependency_overrides.pop(get_input_cfg, None)

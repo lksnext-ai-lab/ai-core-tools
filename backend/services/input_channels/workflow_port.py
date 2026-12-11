@@ -8,12 +8,13 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from services.input_channels.runtime_errors import FixedMessageError
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 
-class ProcessingUnavailableError(RuntimeError):
+class ProcessingUnavailableError(FixedMessageError):
     """Event processing is not running in this process. The message is fixed."""
 
     def __init__(self) -> None:

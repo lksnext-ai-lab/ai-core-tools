@@ -962,6 +962,12 @@ def last_ai_message_id(state: Any, *, current_turn_only: bool = False) -> Option
     return None
 
 
+def _redacts_turn_failure(turn_config: Optional[Any], channel: ApprovalChannel) -> bool:
+    """True when a failed turn must be logged with class names only: App Chat turns and input channel turns
+    (provider bodies and SQL parameters in the exception text can hold the user's message)."""
+    return turn_config is not None or channel == ApprovalChannel.INPUT_CHANNEL
+
+
 def _quota_user_id(user_context: Optional[Dict]) -> Any:
     """User charged for system-LLM usage: scheduled tasks bill their creator (billing_user_id)."""
     if not user_context:
@@ -1201,7 +1207,7 @@ class AgentExecutionService:
                 await self.handle_chat_step_limit(ctx, e)
                 raise ChatStepLimitError() from e
             log_turn_failure(
-                logger, "Error executing agent chat", e, chat_turn=turn_config is not None,
+                logger, "Error executing agent chat", e, chat_turn=_redacts_turn_failure(turn_config, channel),
                 agent_id=agent_id, conversation_id=ctx.effective_conv_id if ctx is not None else conversation_id,
             )
             if turn_config is not None:

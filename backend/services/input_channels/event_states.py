@@ -33,6 +33,9 @@ class InvalidTransitionError(ValueError):
     def __init__(self) -> None:
         super().__init__("invalid input channel event transition")
 
+    def __reduce__(self):  # a no-argument __init__ would not unpickle from args=(message,)
+        return (type(self), ())
+
 
 def is_allowed(old: str, new: str, action: str | None = None) -> bool:
     """True when ``old -> new`` is listed; with ``action`` the notice-only / turn-only edges are enforced too."""

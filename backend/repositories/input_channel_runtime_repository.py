@@ -108,6 +108,14 @@ class InputChannelRuntimeRepository:
         return db.execute(stmt).scalar_one()
 
     @staticmethod
+    def get_thread(db: Session, thread_id: int) -> InputChannelThread | None:
+        """The thread by id, without a lock (its ``conversation_key_hash`` is immutable)."""
+        stmt = select(InputChannelThread).where(InputChannelThread.id == thread_id)
+        return db.execute(
+            stmt.execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+
+    @staticmethod
     def set_thread_notice(db: Session, thread_id: int, now: datetime) -> None:
         """Record that the conversation just got a "too many messages" notice (caller holds the thread lock)."""
         db.execute(
@@ -207,6 +215,32 @@ class InputChannelRuntimeRepository:
                 InputChannelEvent.status.in_(sorted(expected)),
             )
             .values(**fields)
+        )
+        return bool(db.execute(stmt).rowcount)
+
+    @staticmethod
+    def store_pending_reply(
+        db: Session,
+        event_id: int,
+        expected: frozenset[str],
+        parts: list[str],
+        error_code: str | None,
+    ) -> bool:
+        """Write the converted reply once: only while ``pending_reply IS NULL`` (never overwrite a stored reply).
+
+        ``False`` when nothing matched: the event moved on, or a reply is already stored (the caller re-reads).
+        """
+        values: dict[str, Any] = {"pending_reply": list(parts)}
+        if error_code:
+            values["error_code"] = error_code
+        stmt = (
+            update(InputChannelEvent)
+            .where(
+                InputChannelEvent.id == event_id,
+                InputChannelEvent.status.in_(sorted(expected)),
+                InputChannelEvent.pending_reply.is_(None),
+            )
+            .values(**values)
         )
         return bool(db.execute(stmt).rowcount)
 

@@ -80,9 +80,11 @@ def test_overrides(monkeypatch):
         ("CHANNEL_RATE_LIMIT_PER_MINUTE", "-1"),
         ("MAX_QUEUED_PER_CONVERSATION", "-1"),
         ("MAX_REPLY_MESSAGES", "0"),
+        ("MAX_REPLY_MESSAGES", "11"),
         ("MAX_INPUT_CHARS", "0"),
         ("MAX_INPUT_CHARS", "65537"),
         ("REPLY_MAX_RETRY_DELAY_SECONDS", "-5"),
+        ("REPLY_MAX_RETRY_DELAY_SECONDS", "301"),
         ("TEST_RATE_LIMIT_PER_MINUTE", "1.5"),
         ("MAX_PER_APP", "0"),
         ("MAX_PER_APP", "-3"),
@@ -200,3 +202,10 @@ def test_resolve_public_base_url_fallback_chain(monkeypatch):
     monkeypatch.delenv("INPUT_CHANNELS_PUBLIC_BASE_URL")
     monkeypatch.delenv("FRONTEND_URL")
     assert resolve_public_base_url(None, None) is None
+
+
+def test_reply_bounds_accept_their_maximum(monkeypatch):
+    monkeypatch.setenv("INPUT_CHANNELS_MAX_REPLY_MESSAGES", "10")
+    monkeypatch.setenv("INPUT_CHANNELS_REPLY_MAX_RETRY_DELAY_SECONDS", "300")
+    cfg = get_input_channels_config()
+    assert (cfg.max_reply_messages, cfg.reply_max_retry_delay_seconds) == (10, 300)

@@ -26,7 +26,10 @@ from typing import Any, TypeVar
 
 from db.advisory_lock import derive_lock_key
 from db.database import DATABASE_URL, DB_POOL_RECYCLE
-from services.input_channels.runtime_errors import GuardUnavailableError
+from services.input_channels.runtime_errors import (
+    FixedMessageError,
+    GuardUnavailableError,
+)
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
@@ -51,7 +54,7 @@ def get_guard_engine() -> Engine:
 
     Pool = ``INPUT_CHANNELS_MAX_CONCURRENT_TURNS`` (+ a small overflow): a process runs at most that many turn
     workflows and each holds (or waits with) exactly one guard connection, so the pool covers them; polling waiters
-    and holders share it. A saturated pool fails fast (``pool_timeout``) as :class:`ConversationBusyTimeout`.
+    and holders share it. A saturated pool fails fast (``pool_timeout``) as :class:`GuardUnavailableError` (retryable; not a busy conversation).
     Being separate, the guard can never take connections from (nor be starved by) the HTTP pool; its connections
     count in the per-process budget (``tests/unit/db/test_connection_budget.py``, step_019).
     """
@@ -91,7 +94,7 @@ def dispose_guard_engine() -> None:
         engine.dispose()
 
 
-class ConversationBusyTimeout(RuntimeError):
+class ConversationBusyTimeout(FixedMessageError):
     """The conversation lock was not obtained within ``wait_s``. The message is fixed."""
 
     def __init__(self) -> None:
