@@ -40,7 +40,7 @@ def test_queue_schedule_and_prefix_names_are_stable():
 def test_the_retention_ids_and_queues_are_stable():
     # Phase (f) deletes only what matches these: renaming one leaves rows behind (or deletes the wrong ones).
     assert ict.RETENTION_ID_PREFIXES == ["input-channel-event-", "sched-input-channel-maintenance-"]
-    assert ict.RETENTION_QUEUES == ["input-channel-turns", "input-channel-notices", "input-channel-maintenance"]
+    assert not hasattr(ict, "RETENTION_QUEUES")  # DBOS clears queue_name on cancel/dead-letter
 
 
 def test_workflow_id_format_is_stable():

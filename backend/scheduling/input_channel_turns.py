@@ -127,10 +127,9 @@ def workflow_timeout_seconds() -> float:
     )
 
 
-# DBOS retention (maintenance phase f): the workflow ids this feature creates (events; the schedule's runs) and the
-# queues they run on.
+# DBOS retention (maintenance phase f): the workflow ids this feature creates (events; the schedule's runs). No queue
+# filter: DBOS clears ``queue_name`` when it cancels or dead-letters a workflow, so those rows would never be deleted.
 RETENTION_ID_PREFIXES = [f"{WORKFLOW_ID_PREFIX}-", f"sched-{MAINTENANCE_SCHEDULE}-"]
-RETENTION_QUEUES = [TURN_QUEUE, NOTICE_QUEUE, MAINTENANCE_QUEUE]
 
 
 def _lookup_states(workflow_ids: list[str]) -> dict[str, WorkflowState]:
@@ -143,11 +142,11 @@ def _lookup_states(workflow_ids: list[str]) -> dict[str, WorkflowState]:
 
 
 def _delete_finished_before(before: datetime, limit: int) -> int:
-    """Delete up to ``limit`` input channel workflows (and, by cascade, their steps) COMPLETED before ``before``:
-    ``DBOS.list_workflows`` (id prefixes, our queues, final statuses, ``completed_before``) + ``DBOS.delete_workflows``."""
+    """Delete up to ``limit`` input channel workflows (and, by cascade, their steps) finished before ``before``, in
+    any final status: ``DBOS.list_workflows`` (id prefixes, final statuses, ``completed_before``) +
+    ``DBOS.delete_workflows``."""
     rows = DBOS.list_workflows(
         workflow_id_prefix=RETENTION_ID_PREFIXES,
-        queue_name=RETENTION_QUEUES,
         status=sorted(FINAL_STATUSES),
         completed_before=before.isoformat(),
         limit=limit,

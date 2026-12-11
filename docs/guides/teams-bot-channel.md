@@ -78,7 +78,7 @@ The channel list shows when the last message arrived and the last error, if any.
 - Answers are split into up to three messages (by default) and cut with a note if longer.
 - Messages in the same conversation are answered one at a time, in order. If someone writes many messages quickly, extra ones get a short "busy" or "too many messages" notice.
 - Agents that need human approval for a tool cannot run it here: the bot answers that approval is not available in this channel.
-- **Delivery is at-least-once.** If the server crashes, or is restarted or redeployed, while a question is being answered, the question can be processed again afterwards: the answer may reach Teams **twice**, and the model usage may be **billed twice** to the channel's creator (or the App owner).
+- **Delivery is at-least-once.** If the server crashes, or is restarted or redeployed, while a question is being answered, the question can be processed again afterwards: the answer may reach Teams **twice**, and the model usage may be **billed twice** to the channel's creator (or the App owner). If the agent has tools that act on other systems (create a ticket, send an email), those actions can also happen twice; agents that only answer questions are not affected.
 - Some messages get no answer: while background processing is down the endpoint answers 503 and the message is not recorded, and a message whose processing is lost or stuck (internal codes `WORKFLOW_LOST`, `STUCK_EVENT`) is never answered in Teams. If someone gets no reply, ask them to send the message again.
 
 ## Privacy and exposure

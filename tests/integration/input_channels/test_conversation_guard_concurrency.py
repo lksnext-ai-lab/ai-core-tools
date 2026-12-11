@@ -14,6 +14,7 @@ from services.input_channels.conversation_guard import (
     conversation_guard,
     dispose_guard_engine,
     guard_key,
+    reopen_guard_engine,
 )
 from services.input_channels.hashing import conversation_key_hash
 from services.input_channels.runtime_errors import GuardUnavailableError
@@ -31,6 +32,9 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(autouse=True)
 def fresh_guard_engine():
+    # An earlier test that ran the application lifespan (TestClient) leaves the guard closed by its final
+    # shutdown dispose; this module needs a usable guard whatever ran before it.
+    reopen_guard_engine()
     dispose_guard_engine()
     yield
     dispose_guard_engine()

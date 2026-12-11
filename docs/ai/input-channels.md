@@ -179,6 +179,7 @@ Processing is **at-least-once**, an accepted trade-off of reusing DBOS. This is 
 - The reply may arrive **twice** in Teams.
 - The LLM usage is billed **twice** to the channel creator (or App owner).
 - The conversation memory can hold the turn twice.
+- **Tools with side effects run again.** If the agent has tools that act outside Mattin AI (an MCP tool that creates a ticket, sends an email or writes to another system), the re-run calls them again. Read-only agents (RAG, Q&A, search) are not affected. For channels whose agent has such tools, make those tools idempotent (for example, keyed on the message) or accept the duplicate.
 - A reply part sent just before the interruption and not yet recorded is sent again.
 - If the kill switch was turned off (or the channel disabled or deleted) during that restart, the re-run still happens (and is billed) but the send is suppressed: **no reply and double billing**.
 
@@ -326,7 +327,7 @@ DBOS recovers and dequeues only workflows whose `application_version` equals its
 | (c2) | Open events whose workflow is `PENDING` or `ENQUEUED` past its deadline plus **10 min**: workflow cancelled in DBOS, event `failed` / `WORKFLOW_LOST`. `PENDING` judged by DBOS's deadline (else `started_at` + workflow timeout); `ENQUEUED` by `created + (max_queued + 1) x timeout`. Workflows of any application version are judged equally | deadline + 600 s |
 | (d) | Open events older than `INPUT_CHANNELS_STUCK_EVENT_HOURS` (default 24 h): workflow cancelled, event `failed` / `STUCK_EVENT`, text, reply and reference set NULL. The limit is raised to the longest a healthy event can wait (about 9 h with defaults; one warning is logged) | 24 h |
 | (e) | Terminal events older than `INPUT_CHANNELS_EVENT_RETENTION_DAYS` (7) are deleted; `discarded` notices of rate-limited senders after **2 h** (`RATE_LIMITED_RETENTION`: a delivery retried within the platform's token lifetime must still hit its dedupe row) | 7 d / 2 h |
-| (f) | DBOS rows (`input-channel-event-%` and `sched-input-channel-maintenance-%`, filtered **by queue** `input-channel-turns`, `-notices`, `-maintenance`, final status) completed before the retention are deleted with `DBOS.delete_workflows`; runs once per hour (minute 0). **Known gap:** DBOS sets `queue_name` to NULL on `CANCELLED` and `MAX_RECOVERY_ATTEMPTS_EXCEEDED` rows, so those are not matched and stay in `dbos.workflow_status` (ids and statuses only, no text); a code fix is planned | 7 d |
+| (f) | DBOS rows (`input-channel-event-%` and `sched-input-channel-maintenance-%`, any final status, including `CANCELLED` and `MAX_RECOVERY_ATTEMPTS_EXCEEDED`) finished before the retention are deleted with `DBOS.delete_workflows`; runs once per hour (minute 0). Selected by id prefix only, not by queue: DBOS clears `queue_name` when it cancels or dead-letters a workflow | 7 d |
 
 `WORKFLOW_LOST` and `STUCK_EVENT` events are **never answered in Teams**: the user simply gets no reply. They show as the channel's `last_error_code` and in the metrics.
 
@@ -510,7 +511,6 @@ and make the front proxy **overwrite** `X-Forwarded-For`. Otherwise every reques
 ### Known limitations
 
 - The output-delivery reconciler queue `output-delivery-reconciler` (in `backend/scheduling/periodic_agent_task.py`) is registered with `global_concurrency=1`. DBOS counts `PENDING` rows of all versions against it, so one run stranded by a crash or a version change blocks it. This is pre-existing, outside input channels, and not fixed here; the input channel maintenance queue avoids the trap with `worker_concurrency=1`.
-- DBOS retention (maintenance phase f) selects by queue, and DBOS clears `queue_name` on `CANCELLED` and `MAX_RECOVERY_ATTEMPTS_EXCEEDED` workflows, so those rows are not deleted automatically (a code fix is planned).
 - Attachments are not processed (only text); see [Teams attachments design](rfc-teams-channel-attachments.md) for the deferred work.
 - `input_truncated` is stored but not surfaced.
 

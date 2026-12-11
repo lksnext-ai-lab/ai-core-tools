@@ -100,6 +100,24 @@ def test_the_dbos_retention_deletes_old_finished_workflows_with_their_steps_and_
     assert workflow_rows(wid) == [] and operation_rows(wid) == []
 
 
+def test_the_dbos_retention_also_deletes_old_cancelled_workflows_whose_queue_dbos_cleared(flow, agent, server):
+    # DBOS sets queue_name=NULL on cancel (and on dead-letter): the retention must not filter by queue.
+    gate = Gate()
+    agent.gate = gate
+    event_id = post_text(flow, "cancelled long ago")
+    assert gate.entered.wait(30)
+    wid = event_workflow_id(flow, event_id)
+    ict.DBOS.cancel_workflow(wid)
+    gate.release.set()
+    agent.gate = None
+    wait_until(lambda: workflow_status_of(wid) == "CANCELLED", 30, "workflow cancelled")
+    assert workflow_rows(wid)[0]["queue_name"] is None
+
+    report = _sweep_at((datetime.now(UTC) + timedelta(days=8)).replace(minute=0), stuck_event_hours=24 * 365)
+    assert report.dbos_workflows_deleted >= 1 and report.failed_phases == []
+    assert workflow_rows(wid) == [] and operation_rows(wid) == []
+
+
 def test_the_scheduled_workflow_runs_the_sweep_without_recording_dbos_calls_as_its_own_steps(flow, agent, server):
     stuck = put({"a": flow.channel_id}, "running", received_at=datetime.now(UTC) - timedelta(hours=30),
                 enqueued_at=datetime.now(UTC) - timedelta(hours=30))
