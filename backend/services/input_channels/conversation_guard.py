@@ -32,6 +32,7 @@ from services.input_channels.runtime_errors import (
 )
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from utils.input_channels_config import get_input_channels_config
 from utils.logger import get_logger
@@ -46,6 +47,9 @@ GUARD_POOL_TIMEOUT_S = 5
 GUARD_MAX_OVERFLOW = 2
 
 _guard_engine: Engine | None = None
+_guard_closed = (
+    False  # set by a final dispose (shutdown): a late turn must not recreate the pool
+)
 _guard_engine_lock = threading.Lock()
 
 
@@ -60,6 +64,8 @@ def get_guard_engine() -> Engine:
     """
     global _guard_engine
     with _guard_engine_lock:
+        if _guard_closed:
+            raise GuardUnavailableError
         if _guard_engine is None:
             postgres = not DATABASE_URL.startswith("sqlite")
             _guard_engine = create_engine(
@@ -85,13 +91,30 @@ def get_guard_engine() -> Engine:
         return _guard_engine
 
 
-def dispose_guard_engine() -> None:
-    """Close the guard's pool (shutdown and tests); the next guard creates a new engine."""
-    global _guard_engine
+def dispose_guard_engine(*, final: bool = False) -> None:
+    """Close the guard's pool (tests: the next guard creates a new engine).
+
+    With ``final=True`` (application shutdown) no engine is created any more until :func:`reopen_guard_engine`:
+    a turn still running then gets :class:`GuardUnavailableError` instead of lazily rebuilding the pool.
+    """
+    global _guard_engine, _guard_closed
     with _guard_engine_lock:
         engine, _guard_engine = _guard_engine, None
+        if final:
+            _guard_closed = True
     if engine is not None:
         engine.dispose()
+
+
+def reopen_guard_engine() -> None:
+    """Allow engines again (application startup, after a final dispose of a previous lifespan); also lets the
+    turn workflows run again."""
+    global _guard_closed
+    from services.input_channels import turn_flow
+
+    turn_flow.reset_draining()
+    with _guard_engine_lock:
+        _guard_closed = False
 
 
 class ConversationBusyTimeout(FixedMessageError):
@@ -199,6 +222,13 @@ async def conversation_guard(
             except PoolTimeoutError:
                 logger.warning("Input channel guard pool exhausted")
                 raise GuardUnavailableError from None
+            except SQLAlchemyError as exc:
+                logger.warning("Input channel guard failed: %s", type(exc).__name__)
+                unavailable = True
+            else:
+                unavailable = False
+            if unavailable:
+                raise GuardUnavailableError
             if conn is not None:
                 break
             remaining = deadline - time.monotonic()

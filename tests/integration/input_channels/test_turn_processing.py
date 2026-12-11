@@ -27,6 +27,7 @@ from tests.integration.input_channels.runtime_support import row
 from tests.integration.input_channels.turn_support import (
     arun,
     assert_no_payload,
+    begin_event,
     post_event,
     run_turn,
 )
@@ -155,7 +156,7 @@ def test_run_agent_twice_calls_the_agent_once_when_the_reply_is_stored(
     event_id = post_event(hook)
 
     async def twice():
-        assert (await turn_processor.begin_event(event_id)).action == "run"
+        assert (await begin_event(event_id)).action == "run"
         first = await turn_processor.run_agent_for_event(event_id)
         second = await turn_processor.run_agent_for_event(event_id)
         return first, second
@@ -171,9 +172,9 @@ def test_run_agent_twice_calls_the_agent_once_when_the_reply_is_stored(
 
 def test_begin_event_is_reentrant_for_a_running_event(hook, agent, server):
     event_id = post_event(hook)
-    assert arun(turn_processor.begin_event(event_id)).action == "run"
+    assert arun(begin_event(event_id)).action == "run"
     started = row(event_id).started_at
-    assert arun(turn_processor.begin_event(event_id)).action == "run"
+    assert arun(begin_event(event_id)).action == "run"
     assert row(event_id).status == "running" and row(event_id).started_at == started
 
 
@@ -183,7 +184,7 @@ def test_a_recovered_execution_reruns_the_agent_on_the_same_conversation(
     run_turn(post_event(hook))
     first_conversation = agent.calls[0]["conversation_id"]
     event_id = post_event(hook)
-    assert arun(turn_processor.begin_event(event_id)).action == "run"
+    assert arun(begin_event(event_id)).action == "run"
     s = SessionLocal()
     try:  # the crash: the agent had started and nothing was stored
         s.query(InputChannelEvent).filter_by(id=event_id).update(
@@ -267,7 +268,7 @@ def test_a_channel_deleted_after_the_agent_ran_sends_nothing(hook, agent, server
     event_id = post_event(hook)
 
     async def until_agent():
-        await turn_processor.begin_event(event_id)
+        await begin_event(event_id)
         return await turn_processor.run_agent_for_event(event_id)
 
     assert arun(until_agent()).parts == 1
@@ -275,7 +276,7 @@ def test_a_channel_deleted_after_the_agent_ran_sends_nothing(hook, agent, server
     server.requests.clear()
     assert arun(reply_sender.send_part(event_id, 0)).outcome == "cancelled"
     assert server.requests == []  # no HTTP request of any kind
-    assert arun(turn_processor.begin_event(event_id)).action == "stop"
+    assert arun(begin_event(event_id)).action == "stop"
     assert arun(turn_processor.run_agent_for_event(event_id)).parts == 0
     arun(
         turn_processor.finish_event(event_id, "replied", None)
@@ -317,7 +318,7 @@ def test_kill_switch_off_cancels_without_agent_or_reply(
 
 def test_disabling_after_begin_stops_the_run_and_the_send(hook, agent, server):
     event_id = post_event(hook)
-    assert arun(turn_processor.begin_event(event_id)).action == "run"
+    assert arun(begin_event(event_id)).action == "run"
     hook.update_channel(enabled=False)
     assert arun(turn_processor.run_agent_for_event(event_id)).parts == 0
     assert agent.calls == [] and row(event_id).status == "cancelled"

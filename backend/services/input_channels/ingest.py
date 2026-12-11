@@ -386,6 +386,7 @@ async def _after_registration(
         notice=outcome.notice,
         touch_last_event=isinstance(outcome, Registered),
         now=now,
+        deadline_s=flow.remaining(),
     )
     if not queued:
         return flow.finish(HTTPStatus.SERVICE_UNAVAILABLE, "enqueue_failed")

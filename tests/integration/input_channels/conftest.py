@@ -13,9 +13,11 @@ from services.internal_chat.errors import ChatResourceNotFoundError
 from services.internal_chat.system_prompt import get_internal_chat_system_prompt
 from services.marketplace_service import MarketplaceService
 
+from tests.integration.input_channels.dbos_flow_support import flow  # noqa: F401 - DBOS flow fixture (step_019)
 from tests.integration.input_channels.runtime_support import short_waits, world  # noqa: F401 - shared fixtures
 from tests.integration.input_channels.turn_support import agent, server, sleeps  # noqa: F401 - turn fixtures
 from tests.integration.input_channels.webhook_support import hook  # noqa: F401 - shared fixture
+from tests.support.dbos_runtime import dbos_runtime  # noqa: F401 - real DBOS fixture (step_019)
 
 FALLBACK_API_KEY = "h" * 64
 

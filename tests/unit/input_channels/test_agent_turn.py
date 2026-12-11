@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from services.input_channels import agent_turn, turn_processor
 from services.input_channels import system_messages as sm
+from services.input_channels.runtime_errors import RuntimeBusyError, TurnStorageError
 from services.input_channels.step_results import (
     AgentTurnResult,
 )
@@ -192,8 +193,6 @@ def test_store_reply_retries_transient_errors_with_backoff(monkeypatch):
 
 
 def test_store_reply_gives_up_after_three_retries(monkeypatch):
-    from services.input_channels.runtime_errors import TurnStorageError
-
     calls, slept = _flaky(monkeypatch, [TurnStorageError(True) for _ in range(5)])
     with pytest.raises(TurnStorageError):
         agent_turn.store_reply(1, ["a"], None)
@@ -201,8 +200,6 @@ def test_store_reply_gives_up_after_three_retries(monkeypatch):
 
 
 def test_store_reply_does_not_retry_a_permanent_error(monkeypatch):
-    from services.input_channels.runtime_errors import TurnStorageError
-
     calls, slept = _flaky(monkeypatch, [TurnStorageError(False)])
     with pytest.raises(TurnStorageError):
         agent_turn.store_reply(1, ["a"], None)
@@ -277,3 +274,68 @@ def test_the_store_lock_wait_matches_the_repository_lock_timeout():
 
     assert turn_budget.STORE_LOCK_WAIT_SECONDS == float(LOCK_TIMEOUT.rstrip("s"))
     assert LOCK_TIMEOUT.endswith("s")
+
+
+# ------------------------------------------------------------------ preparation retries (step_019)
+
+
+@pytest.fixture
+def prepare_attempts(monkeypatch):
+    """``prepare_turn`` raising the queued exceptions, then returning ``AgentTurnResult(0)``; sleeps are recorded."""
+    state = {"raises": [], "calls": 0, "slept": []}
+
+    def prepare(event_id):
+        state["calls"] += 1
+        if state["raises"]:
+            raise state["raises"].pop(0)
+        return AgentTurnResult(0)
+
+    async def sleep(delay):
+        state["slept"].append(delay)
+
+    monkeypatch.setattr(agent_turn, "prepare_turn", prepare)
+    monkeypatch.setattr(turn_processor.asyncio, "sleep", sleep)
+    return state
+
+
+@pytest.mark.asyncio
+async def test_a_lock_timeout_in_the_preparation_is_retried_before_the_agent_starts(prepare_attempts):
+    prepare_attempts["raises"] = [RuntimeBusyError(), TurnStorageError(transient=True)]
+    assert await turn_processor.run_agent_for_event(7) == AgentTurnResult(0)
+    assert prepare_attempts["calls"] == 3
+    assert prepare_attempts["slept"] == list(agent_turn.STORE_RETRY_BACKOFF_SECONDS[:2])
+
+
+@pytest.mark.asyncio
+async def test_a_permanent_storage_error_in_the_preparation_is_not_retried(prepare_attempts):
+    prepare_attempts["raises"] = [TurnStorageError(transient=False)]
+    with pytest.raises(TurnStorageError):
+        await turn_processor.run_agent_for_event(7)
+    assert prepare_attempts["calls"] == 1 and prepare_attempts["slept"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_preparation_gives_up_after_its_retries(prepare_attempts):
+    prepare_attempts["raises"] = [RuntimeBusyError() for _ in range(10)]
+    with pytest.raises(RuntimeBusyError):
+        await turn_processor.run_agent_for_event(7)
+    assert prepare_attempts["calls"] == len(agent_turn.STORE_RETRY_BACKOFF_SECONDS) + 1
+
+
+@pytest.mark.asyncio
+async def test_a_failing_reply_write_after_the_agent_ran_never_runs_the_agent_again(steps, monkeypatch):
+    steps.state["prepare"] = SimpleNamespace(runtime=SimpleNamespace(), reply_ref={})
+    monkeypatch.setattr(turn_processor, "start_typing", lambda runtime, ref: None)
+
+    async def stop(task):
+        return None
+
+    monkeypatch.setattr(turn_processor, "stop_typing", stop)
+
+    def store(event_id, parts, code):
+        raise RuntimeBusyError
+
+    monkeypatch.setattr(agent_turn, "store_reply", store)
+    with pytest.raises(RuntimeBusyError):
+        await turn_processor.run_agent_for_event(7)
+    assert steps.calls["execute"] == 1  # the error propagates (the agent step is not retried by DBOS either)

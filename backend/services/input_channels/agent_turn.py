@@ -82,6 +82,7 @@ class TurnPlan:
     correlation_id: str
     event_hash: str
     attachments_ignored: bool
+    session_id: str = field(default="", repr=False)  # thread of the conversation (orphan cleanup, step_019)
 
 
 @dataclass(frozen=True)
@@ -155,6 +156,9 @@ def prepare_turn(event_id: int) -> TurnPlan | AgentTurnResult:
             return _terminate(db, event_id, states.CANCELLED, None)
         if new_warning != warning:
             _store_warning(db, runtime.channel_id, new_warning)
+        session_id = Repo.get_conversation_session_id(db, conversation_id)
+        if session_id is None:  # purged between the bind and now
+            return _GONE
         now = utcnow()
         # ``bind_conversation`` / ``_store_warning`` committed: the SET LOCAL of this transaction lapsed.
         InputChannelRepository.set_local_lock_timeout(db)
@@ -185,6 +189,7 @@ def prepare_turn(event_id: int) -> TurnPlan | AgentTurnResult:
             correlation_id=snapshot[0],
             event_hash=snapshot[1],
             attachments_ignored=attachments_ignored,
+            session_id=session_id,
         )
     finally:
         db.close()

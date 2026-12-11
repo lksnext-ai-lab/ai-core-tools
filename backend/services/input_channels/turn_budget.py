@@ -2,7 +2,7 @@
 
 ``turn_holder_budget(cfg)`` = prepare + agent + store + typing stop + reply sends:
 
-* prepare: ``PREPARE_BUDGET_SECONDS`` (a few bounded lock waits and the conversation bind);
+* prepare: ``PREPARE_BUDGET_SECONDS`` (one attempt plus the retries that start inside the retry window);
 * agent: ``agent_turn.agent_turn_timeout()`` (2 x the run timeout for the in-place HITL reject, plus a margin);
 * store: ``(retries + 1)`` lock waits plus the backoff of ``agent_turn.store_reply``;
 * typing stop: ``TYPING_STOP_SECONDS``;
@@ -20,7 +20,9 @@ from services.input_channels import agent_turn
 from services.input_channels.typing_indicator import TYPING_STOP_SECONDS
 from utils.input_channels_config import InputChannelsConfig
 
-PREPARE_BUDGET_SECONDS = 30.0
+PREPARE_ATTEMPT_SECONDS = 30.0  # one ``prepare_turn`` (a few bounded lock waits and the conversation bind)
+PREPARE_RETRY_WINDOW_SECONDS = 15.0  # no new attempt starts after this (``turn_processor._prepare_with_retries``)
+PREPARE_BUDGET_SECONDS = PREPARE_ATTEMPT_SECONDS + PREPARE_RETRY_WINDOW_SECONDS
 # One row-lock wait of the repository (``LOCK_TIMEOUT``, e.g. "5s"), derived so the two can never drift apart.
 STORE_LOCK_WAIT_SECONDS = float(LOCK_TIMEOUT.rstrip("s"))
 PROVIDER_SEND_BUDGET_SECONDS = 100.0

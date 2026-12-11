@@ -8,7 +8,12 @@ from services.input_channels import reply_sender, turn_processor
 from services.input_channels.reply_sender import RetryableReplyError
 
 from tests.integration.input_channels.runtime_support import row
-from tests.integration.input_channels.turn_support import arun, post_event, run_turn
+from tests.integration.input_channels.turn_support import (
+    arun,
+    begin_event,
+    post_event,
+    run_turn,
+)
 from tests.integration.input_channels.webhook_support import (
     CONVERSATION,
     NAME,
@@ -49,7 +54,7 @@ def test_a_flow_with_success_failure_and_retries_logs_no_message_data(
         server.script.append(
             httpx.Response(429, headers={"Retry-After": "2"}, text=LLM_ERROR)
         )
-        arun(turn_processor.begin_event(event_id))
+        arun(begin_event(event_id))
         arun(turn_processor.run_agent_for_event(event_id))
         with pytest.raises(RetryableReplyError):
             arun(reply_sender.send_part(event_id, 0))
@@ -69,7 +74,7 @@ def test_step_results_are_plain_picklable_values(hook, agent, server):
     event_id = post_event(hook)
 
     async def chain():
-        begin = await turn_processor.begin_event(event_id)
+        begin = await begin_event(event_id)
         turn = await turn_processor.run_agent_for_event(event_id)
         part = await reply_sender.send_part(event_id, 0)
         done = await turn_processor.finish_event(event_id, "replied", None)
@@ -107,7 +112,7 @@ def test_finish_event_does_exactly_what_it_is_told(hook, agent, server):
     event_id = post_event(hook)
 
     async def until_sent():
-        await turn_processor.begin_event(event_id)
+        await begin_event(event_id)
         await turn_processor.run_agent_for_event(event_id)
         await reply_sender.send_part(event_id, 0)
 
@@ -121,7 +126,7 @@ def test_reentry_with_a_stored_reply_returns_the_same_error_code(hook, agent, se
     event_id = post_event(hook)
 
     async def twice():
-        await turn_processor.begin_event(event_id)
+        await begin_event(event_id)
         return (
             await turn_processor.run_agent_for_event(event_id),
             await turn_processor.run_agent_for_event(event_id),

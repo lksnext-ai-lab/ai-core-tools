@@ -177,7 +177,7 @@ opensandbox-code-interpreter = "0.1.2"
 daytona = "0.173.0"
 e2b-code-interpreter = "2.5.0"
 e2b = "2.7.0"
-dbos = ">=2.0.0,<3.0.0"
+dbos = ">=2.31.1,<3.0.0"  # partitioned queues (partition_concurrency) need >= 2.31.0
 croniter = ">=6.0.0,<7.0.0"  # used directly by scheduled_task_service (was only pulled in transitively)
 # Exact pin: services/a2a_server/storage.py overrides private SDK attributes; bump only after tests/integration/a2a_server/test_sdk_contract.py passes
 # and the client suites pass: tests/unit/services/a2a_client/test_sdk_client_contract_static.py + tests/integration/a2a_client/test_sdk_client_contract.py (services/a2a_client/sdk_adapter.py)

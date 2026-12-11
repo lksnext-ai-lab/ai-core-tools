@@ -11,9 +11,10 @@ from db.database import SessionLocal
 from models.input_channel import InputChannel
 from repositories import input_channel_repository as repo_module
 from services.input_channels import event_registry as registry
-from services.input_channels import ingest, turn_processor, workflow_port
+from services.input_channels import ingest, workflow_port
 from services.input_channels.event_registry import cancel_queued_for_channel
 
+from tests.integration.input_channels.turn_support import begin_event
 from tests.integration.input_channels.webhook_support import (  # noqa: F401 - fixture
     CONVERSATION,
     NAME,
@@ -77,17 +78,25 @@ def test_processing_unavailable_is_503_and_registers_nothing(hook):  # noqa: F81
     assert hook.events() == [] and hook.enqueuer.calls == []
 
 
-def test_dbos_running_without_an_installed_enqueuer_is_503_and_registers_nothing(hook, monkeypatch):  # noqa: F811
-    import scheduling.periodic_agent_task as periodic
+def test_the_default_enqueuer_is_the_dbos_one_and_a_failing_enqueue_is_503(hook, monkeypatch):  # noqa: F811
+    """step_019 replaced the "unavailable" stub: with no installed double the default enqueuer is the DBOS one
+    (``scheduling.input_channel_turns.enqueue_event``). It is made to fail here (no dependence on whether DBOS is
+    launched), and a failed enqueue is the retryable 503 with the row kept (FR-7.9)."""
+    import scheduling.input_channel_turns as turns
 
-    monkeypatch.setattr(workflow_port, "is_available", REAL_IS_AVAILABLE)
-    monkeypatch.setattr(periodic, "dbos_running", lambda: True)
-    workflow_port.set_event_enqueuer(None)  # the default: raises ProcessingUnavailableError
-    resp = hook.post()
+    def failing(**_kwargs):
+        raise RuntimeError("enqueue exploded")
+
+    monkeypatch.setattr(turns, "enqueue_event", failing)
+    workflow_port.set_event_enqueuer(None)  # the default
+    assert workflow_port.get_event_enqueuer() is workflow_port._dbos_enqueuer
+    payload = hook.message()
+    resp = hook.post(payload)
     assert (resp.status_code, resp.json()) == (503, {"detail": "Service Unavailable"})
-    assert hook.events() == []
+    (event,) = hook.events()
+    assert (event.status, event.enqueued_at) == ("queued", None)
     workflow_port.set_event_enqueuer(hook.enqueuer)
-    assert hook.post().status_code == 200  # DBOS running and an enqueuer installed: available
+    assert hook.post(payload).status_code == 200  # the platform's retry (a duplicate) is enqueued
 
 
 def test_enqueue_failure_is_503_leaves_the_row_queued_and_the_retry_succeeds(hook):  # noqa: F811
@@ -347,8 +356,8 @@ def test_message_read_before_a_concurrent_disable_stays_queued_on_a_disabled_cha
     assert hook.post().status_code == 404
     assert len(hook.events()) == 1
     # The workflow's first step closes the gap: stop, and the event becomes cancelled with its text cleared.
-    assert asyncio.run(turn_processor.begin_event(event.id)).action == "stop"
+    assert asyncio.run(begin_event(event.id)).action == "stop"
     (cancelled,) = hook.events()
     assert cancelled.status == "cancelled" and cancelled.finished_at is not None
     assert (cancelled.pending_text, cancelled.pending_reply, cancelled.reply_ref) == (None, None, None)
-    assert asyncio.run(turn_processor.begin_event(event.id)).action == "stop"  # reentrant
+    assert asyncio.run(begin_event(event.id)).action == "stop"  # reentrant

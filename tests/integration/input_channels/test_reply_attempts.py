@@ -15,6 +15,7 @@ from utils.input_channels_config import get_input_channels_config
 from tests.integration.input_channels.runtime_support import row
 from tests.integration.input_channels.turn_support import (
     arun,
+    begin_event,
     post_event,
 )
 from tests.integration.input_channels.webhook_support import TEXT
@@ -29,7 +30,7 @@ def ready(hook, agent, server):
     event_id = post_event(hook)
 
     async def until_agent():
-        assert (await turn_processor.begin_event(event_id)).action == "run"
+        assert (await begin_event(event_id)).action == "run"
         return await turn_processor.run_agent_for_event(event_id)
 
     assert arun(until_agent()).parts == 1
@@ -151,7 +152,7 @@ def test_a_part_that_does_not_exist_is_an_error_code_not_a_request(ready, server
 def test_a_notice_is_rendered_from_the_catalogue_in_the_channel_language(hook, server):
     hook.update_channel(reply_language="es")
     event_id = post_event(hook, hook.message(text=""))
-    assert arun(turn_processor.begin_event(event_id)).action == "notice"
+    assert arun(begin_event(event_id)).action == "notice"
     assert arun(send_part(event_id, 0)).outcome == "accepted"
     assert server.replies == ["Escribe una pregunta, por favor."]
     assert row(event_id).status == "replying"

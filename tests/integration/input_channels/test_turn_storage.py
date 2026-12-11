@@ -17,7 +17,12 @@ from services.input_channels.runtime_errors import RuntimeBusyError, TurnStorage
 from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from tests.integration.input_channels.runtime_support import row
-from tests.integration.input_channels.turn_support import arun, post_event
+from tests.integration.input_channels.turn_support import (
+    arun,
+    begin_event,
+    post_event,
+    workflow_id_of,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -55,7 +60,7 @@ def test_store_reply_leaves_only_a_fixed_message(
     hook, agent, server, monkeypatch, kind
 ):
     event_id = post_event(hook)
-    arun(turn_processor.begin_event(event_id))
+    arun(begin_event(event_id))
 
     def boom(*args, **kwargs):
         raise _db_error(kind)
@@ -71,7 +76,7 @@ def test_store_reply_leaves_only_a_fixed_message(
 @pytest.mark.parametrize(
     "call",
     [
-        lambda eid: turn_processor._begin(eid),
+        lambda eid: turn_processor._begin(eid, workflow_id_of(eid)),
         lambda eid: agent_turn.prepare_turn(eid),
         lambda eid: turn_processor._finish(eid, "replied", None),
         lambda eid: reply_sender._prepare(eid, 0),
@@ -94,7 +99,7 @@ def test_a_transient_failure_after_the_write_returns_the_stored_reply(
     hook, agent, server, monkeypatch
 ):
     event_id = post_event(hook)
-    arun(turn_processor.begin_event(event_id))
+    arun(begin_event(event_id))
     real = agent_turn._store_once.__wrapped__
     state = {"n": 0}
 
@@ -114,7 +119,7 @@ def test_a_transient_failure_after_the_write_returns_the_stored_reply(
 
 def test_the_stored_reply_wins_over_a_second_writer(hook, agent, server):
     event_id = post_event(hook)
-    arun(turn_processor.begin_event(event_id))
+    arun(begin_event(event_id))
     first = agent_turn.store_reply(event_id, ["one", "two"], "AGENT_ERROR")
     second = agent_turn.store_reply(event_id, ["other"], None)
     assert first.parts == 2 and (second.parts, second.error_code) == (2, "AGENT_ERROR")
@@ -133,7 +138,7 @@ def test_agent_started_at_update_has_a_bounded_lock_wait(
 ):
     """The SET LOCAL of the first transaction lapsed when ``bind_conversation`` committed: the update re-arms it."""
     event_id = post_event(hook)
-    arun(turn_processor.begin_event(event_id))
+    arun(begin_event(event_id))
     monkeypatch.setattr(repo_module, "LOCK_TIMEOUT", "300ms")
     holder = SessionLocal()
     try:

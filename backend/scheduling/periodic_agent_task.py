@@ -318,6 +318,10 @@ async def initialize_dbos() -> bool:
     sys_db_pool_size = _sys_db_pool_size()
     if sys_db_pool_size is not None:
         config["sys_db_pool_size"] = sys_db_pool_size
+    # Imported before the launch: DBOS recovers pending workflows while launching and each one needs its
+    # function registered (the decorators run at import).
+    from scheduling.input_channel_turns import register_input_channel_queues
+
     DBOS(config=config)
     DBOS.launch()
     await DBOS.register_queue_async(
@@ -339,6 +343,7 @@ async def initialize_dbos() -> bool:
         "queue_name": "output-delivery-reconciler",
     }])
     DBOS.resume_schedule("output-delivery-reconciler")
+    await register_input_channel_queues()
     # Reconcile application-active schedules with DBOS after a restart. DBOS
     # persists a paused state, while the application row can still be active.
     db = SessionLocal()

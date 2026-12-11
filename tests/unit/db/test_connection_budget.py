@@ -91,6 +91,48 @@ class TestInputChannelGuardPool:
             get_input_channels_config.cache_clear()
 
 
+class TestInputChannelQueuesMatchTheGuardPool:
+    """Each running turn workflow holds one guard connection: the DBOS workers of the channel queues must never
+    outnumber the guard pool (``INPUT_CHANNELS_MAX_CONCURRENT_TURNS`` sizes both)."""
+
+    async def test_turn_and_notice_workers_equal_the_guard_pool_size(self, monkeypatch):
+        from scheduling import input_channel_turns as turns
+        from services.input_channels import conversation_guard as guard
+        from utils.input_channels_config import get_input_channels_config
+
+        monkeypatch.setenv("INPUT_CHANNELS_MAX_CONCURRENT_TURNS", "3")
+        get_input_channels_config.cache_clear()
+        registered = {}
+
+        class FakeDbos:
+            @staticmethod
+            async def register_queue_async(name, **options):
+                registered[name] = options
+
+            @staticmethod
+            async def apply_schedules_async(schedules):
+                return None
+
+            @staticmethod
+            def resume_schedule(name):
+                return None
+
+        create_engine = MagicMock(name="create_engine")
+        monkeypatch.setattr(turns, "DBOS", FakeDbos)
+        monkeypatch.setattr(guard, "create_engine", create_engine)
+        monkeypatch.setattr(guard, "_guard_engine", None)
+        try:
+            await turns.register_input_channel_queues()
+            guard.get_guard_engine()
+            pool_size = create_engine.call_args.kwargs["pool_size"]
+            assert registered[turns.TURN_QUEUE]["worker_concurrency"] == pool_size == 3
+            # Notices never take the guard, so this one is only an upper bound on connections they could use.
+            assert registered[turns.NOTICE_QUEUE]["worker_concurrency"] <= pool_size
+        finally:
+            monkeypatch.setattr(guard, "_guard_engine", None)
+            get_input_channels_config.cache_clear()
+
+
 class TestCheckpointerPool:
     async def test_pool_uses_configured_size_and_tags_its_connections(self, monkeypatch):
         pool = MagicMock()

@@ -29,10 +29,14 @@ class ReplyOutcome(StrEnum):
 
 @dataclass(frozen=True)
 class BeginOutcome:
-    """``notice_key`` is set for a notice (the workflow needs it to end BUSY / RATE_LIMITED as ``discarded``)."""
+    """``notice_key`` is set for a notice (the workflow needs it to end BUSY / RATE_LIMITED as ``discarded``).
+
+    ``conversation_key`` (a turn only) is the conversation key hash the guard locks on; it is already the DBOS
+    partition key, so persisting it in the step result exposes nothing new, and it replays with the step."""
 
     action: BeginAction
     notice_key: str | None = None
+    conversation_key: str | None = None
 
 
 @dataclass(frozen=True)

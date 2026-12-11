@@ -305,6 +305,40 @@ def finish(
         raise
 
 
+def finish_unstarted(
+    db: Session, event_id: int, error_code: str, now: datetime
+) -> bool:
+    """Atomically end an event ``failed`` only if nobody started it (see ``Repo.fail_unstarted``).
+
+    Same locking and channel bookkeeping as :func:`finish`; ``False`` when the event is gone, terminal or already
+    started by some holder (it then belongs to that holder and is left alone).
+    """
+    try:
+        InputChannelRepository.set_local_lock_timeout(db)
+        event = Repo.get_event(db, event_id)
+        if event is None or not Repo.lock_channel_no_key_update(
+            db, event.input_channel_id
+        ):
+            db.rollback()
+            return False
+        channel_id = event.input_channel_id
+        if not Repo.fail_unstarted(db, event_id, error_code, now):
+            db.rollback()
+            return False
+        InputChannelRepository.touch_status(
+            db, channel_id, last_error_code=error_code, last_error_at=now
+        )
+        db.commit()
+        return True
+    except DBAPIError as exc:
+        db.rollback()
+        raise_if_busy(exc)
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
 def cancel_queued_for_channel(
     db: Session, channel_id: int, now: datetime | None = None
 ) -> int:

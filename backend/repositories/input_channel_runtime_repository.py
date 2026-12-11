@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from models.agent import Agent
+from models.conversation import Conversation
 from models.input_channel import InputChannel
 from models.input_channel_runtime import (
     ACTION_RUN_AGENT,
@@ -202,6 +203,34 @@ class InputChannelRuntimeRepository:
             .values(**values)
         )
         return bool(db.execute(stmt).rowcount)
+
+    @staticmethod
+    def fail_unstarted(db: Session, event_id: int, error_code: str, now: datetime) -> bool:
+        """One CAS to ``failed``: only while nobody started the event (``queued``/``running``, no
+        ``agent_started_at``, no stored reply). Clears the payload and sets ``finished_at`` like any terminal write.
+        """
+        stmt = (
+            update(InputChannelEvent)
+            .where(
+                InputChannelEvent.id == event_id,
+                InputChannelEvent.status.in_(["queued", "running"]),
+                InputChannelEvent.agent_started_at.is_(None),
+                InputChannelEvent.pending_reply.is_(None),
+            )
+            .values(status="failed", error_code=error_code, finished_at=now, **_NO_PAYLOAD)
+        )
+        return bool(db.execute(stmt).rowcount)
+
+    @staticmethod
+    def get_conversation_session_id(db: Session, conversation_id: int) -> str | None:
+        """``Conversation.session_id`` (the checkpoint thread), or ``None`` when the conversation is gone."""
+        stmt = select(Conversation.session_id).where(Conversation.conversation_id == conversation_id)
+        return db.execute(stmt).scalar_one_or_none()
+
+    @staticmethod
+    def conversation_exists(db: Session, conversation_id: int) -> bool:
+        stmt = select(Conversation.conversation_id).where(Conversation.conversation_id == conversation_id)
+        return db.execute(stmt).first() is not None
 
     @staticmethod
     def update_fields(

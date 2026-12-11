@@ -21,6 +21,8 @@ QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
 BILLING_FALLBACK_OWNER = "BILLING_FALLBACK_OWNER"
 # Event failure code of a turn blocked by a stale approval (not the App Chat 409 CONVERSATION_BUSY meaning).
 CONVERSATION_BUSY = "CONVERSATION_BUSY"
+# The conversation lock was not obtained in time (a previous turn held it for the whole worst-case budget).
+CONVERSATION_BUSY_TIMEOUT = "CONVERSATION_BUSY_TIMEOUT"
 
 SERVICE_ERROR_CODES = frozenset(
     {
@@ -34,6 +36,7 @@ SERVICE_ERROR_CODES = frozenset(
         QUOTA_EXCEEDED,
         BILLING_FALLBACK_OWNER,
         CONVERSATION_BUSY,
+        CONVERSATION_BUSY_TIMEOUT,
     }
 )
 INBOUND_ERROR_CODES = frozenset(code.value for code in InboundErrorCode)

@@ -138,24 +138,45 @@ def _purge_rows(db: Session, *criteria, commit: bool = True) -> tuple[int, list[
     return len(app_by_channel), doomed
 
 
+def cleanup_conversation_artifacts(
+    db: Session,
+    *,
+    channel_id: int,
+    app_id: int,
+    agent_id: int,
+    session_id: str,
+    conversation_id: int,
+    storage: FileManagementService | None = None,
+) -> bool:
+    """Best-effort removal of the temp media, sandbox and files of ONE deleted conversation (shared by the purge
+    and by a turn that outlived its channel, ``orphan_cleanup``). Returns ``False`` when the file deletion failed."""
+    try:
+        ConversationService.release_resources_by_ids(db, app_id, agent_id, session_id, conversation_id)
+        (storage or FileManagementService()).delete_conversation_storage(
+            agent_id,
+            {"user_id": channel_storage_user_id(channel_id), "app_id": app_id},
+            str(conversation_id),
+        )
+    except Exception as exc:  # noqa: BLE001 - best effort after the commit; the caller counts it
+        logger.warning("Input channel artifact cleanup failed: %s", type(exc).__name__)
+        return False
+    return True
+
+
 def _cleanup(db: Session, channels: int, doomed: list[_Doomed]) -> list[Thread]:
     """Post-commit best-effort cleanup of media, sandboxes and files; returns the checkpoint threads."""
     storage = FileManagementService()
     failed_files = 0
     for item in doomed:
-        ConversationService.release_resources_by_ids(
-            db, item.app_id, item.agent_id, item.session_id, item.conversation_id
-        )
-        try:
-            storage.delete_conversation_storage(
-                item.agent_id,
-                {
-                    "user_id": channel_storage_user_id(item.channel_id),
-                    "app_id": item.app_id,
-                },
-                str(item.conversation_id),
-            )
-        except Exception:  # noqa: BLE001 - best effort after the commit; counted and logged below
+        if not cleanup_conversation_artifacts(
+            db,
+            channel_id=item.channel_id,
+            app_id=item.app_id,
+            agent_id=item.agent_id,
+            session_id=item.session_id,
+            conversation_id=item.conversation_id,
+            storage=storage,
+        ):
             failed_files += 1
     threads = list(dict.fromkeys((d.agent_id, d.session_id) for d in doomed))
     logger.info(

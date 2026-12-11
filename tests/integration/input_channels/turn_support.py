@@ -21,6 +21,7 @@ from services.input_channels.step_results import (
     BeginAction,
     ReplyOutcome,
 )
+from services.input_channels.workflow_port import workflow_id_for
 
 from tests.integration.input_channels.runtime_support import row
 from tests.integration.input_channels.webhook_support import Hook
@@ -121,6 +122,22 @@ def sleeps(monkeypatch):
     return waited
 
 
+_WORKFLOW_IDS: dict[int, str] = {}  # remembered so a deleted event can still be begun
+
+
+def workflow_id_of(event_id: int) -> str:
+    if event_id in _WORKFLOW_IDS:
+        return _WORKFLOW_IDS[event_id]
+    ev = row(event_id)
+    _WORKFLOW_IDS[event_id] = workflow_id_for(ev.input_channel_id, ev.event_key_hash)
+    return _WORKFLOW_IDS[event_id]
+
+
+def begin_event(event_id: int):
+    """``turn_processor.begin_event`` with the event's own workflow id (what the DBOS step passes)."""
+    return turn_processor.begin_event(event_id, workflow_id_of(event_id))
+
+
 def arun(coro):
     return asyncio.run(coro)
 
@@ -140,7 +157,7 @@ def run_turn(event_id: int) -> SimpleNamespace:
     """
 
     async def pipeline() -> SimpleNamespace:
-        begin = await turn_processor.begin_event(event_id)
+        begin = await begin_event(event_id)
         results: list[reply_sender.PartResult] = []
         turn = AgentTurnResult(0)
         if begin.action is BeginAction.RUN:
