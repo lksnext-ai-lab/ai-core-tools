@@ -84,8 +84,8 @@ async def lifespan(app: FastAPI):
         from utils.input_channels_config import get_input_channels_config
         get_input_channels_config()
 
-        from services.input_channels.conversation_guard import reopen_guard_engine
-        reopen_guard_engine()  # before DBOS starts: recovered workflows may run at once
+        from services.input_channels.runtime_state import reset_runtime_after_shutdown
+        reset_runtime_after_shutdown()  # before DBOS starts: recovered workflows may run at once
 
         from scheduling.periodic_agent_task import initialize_dbos
         app.state.dbos_enabled = await initialize_dbos()
@@ -214,6 +214,13 @@ async def lifespan(app: FastAPI):
         # previously these shared one outer try, with only a handful of
         # steps individually guarded.
         try:
+            # First of all: no new enqueue starts while the turns are cancelled and DBOS goes down.
+            from services.input_channels.ingest_effects import close_enqueues
+            close_enqueues()
+        except Exception as exc:
+            logger.warning("Input channel enqueue shutdown failed: %s", type(exc).__name__)
+
+        try:
             # DBOS runs async workflows on this loop and destroy() does not cancel them: cancel the channel turns
             # first (a cancelled turn takes no failure path, its workflow stays PENDING and is recovered after the
             # restart), then destroy DBOS.
@@ -233,8 +240,6 @@ async def lifespan(app: FastAPI):
             # instead of lazily rebuilding the pool.
             from services.input_channels.conversation_guard import dispose_guard_engine
             dispose_guard_engine(final=True)
-            from services.input_channels.ingest_effects import shutdown_enqueue_executor
-            shutdown_enqueue_executor()
         except Exception as exc:
             logger.warning("Input channel guard pool shutdown failed: %s", type(exc).__name__)
 

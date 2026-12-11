@@ -30,6 +30,7 @@ from models.input_channel_runtime import InputChannelEvent
 from models.user import User
 from routers.public.v1.input_channel_events import get_ingest_cfg
 from services.input_channels import workflow_port
+from services.input_channels.runtime_state import reset_runtime_after_shutdown
 from services.rate_limit_service import rate_limit_service
 from sqlalchemy import func, select
 from utils.input_channels_config import InputChannelsConfig, get_input_channels_config
@@ -216,6 +217,9 @@ def hook(test_engine, monkeypatch):
     fastapi_app.dependency_overrides[get_ingest_cfg] = lambda: cfg_holder["cfg"]
     enqueuer = Enqueuer()
     workflow_port.set_event_enqueuer(enqueuer)
+    # A test that ran the app lifespan (the ``client`` fixture) left enqueues, the guard pool and the turn
+    # workflows closed: back to start-up state, through the same function the application's start-up calls.
+    reset_runtime_after_shutdown()
     state = {"available": True}
     monkeypatch.setattr(workflow_port, "is_available", lambda: state["available"])
     yield Hook(ids, TestClient(fastapi_app), enqueuer, env, kit, state, cfg_holder)

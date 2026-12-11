@@ -27,6 +27,12 @@ from typing import Any
 
 from services.input_channels import turn_budget, turn_flow
 from services.input_channels.maintenance import run_maintenance
+from services.input_channels.maintenance_common import run_detached
+from services.input_channels.maintenance_workflows import (
+    FINAL_STATUSES,
+    WorkflowOps,
+    WorkflowState,
+)
 from services.input_channels.reply_sender import (
     RetryableReplyError,
     exhausted_error_code,
@@ -78,6 +84,7 @@ __all__ = [
     "NOTICE_QUEUE",
     "TURN_QUEUE",
     "WORKFLOW_ID_PREFIX",
+    "default_workflow_ops",
     "enqueue_event",
     "ic_begin_event_step",
     "ic_finish_event_step",
@@ -118,6 +125,57 @@ def workflow_timeout_seconds() -> float:
         2 * turn_budget.turn_holder_budget(get_input_channels_config())
         + WORKFLOW_TIMEOUT_MARGIN_SECONDS
     )
+
+
+# DBOS retention (maintenance phase f): the workflow ids this feature creates (events; the schedule's runs) and the
+# queues they run on.
+RETENTION_ID_PREFIXES = [f"{WORKFLOW_ID_PREFIX}-", f"sched-{MAINTENANCE_SCHEDULE}-"]
+RETENTION_QUEUES = [TURN_QUEUE, NOTICE_QUEUE, MAINTENANCE_QUEUE]
+
+
+def _lookup_states(workflow_ids: list[str]) -> dict[str, WorkflowState]:
+    """DBOS status, deadline, creation time and version of each workflow that exists (no inputs, no outputs are
+    loaded; every application version is visible). Sync, public API."""
+    rows = DBOS.list_workflows(workflow_ids=workflow_ids, load_input=False, load_output=False)
+    return {
+        r.workflow_id: WorkflowState(r.status, r.workflow_deadline_epoch_ms, r.created_at, r.app_version) for r in rows
+    }
+
+
+def _delete_finished_before(before: datetime, limit: int) -> int:
+    """Delete up to ``limit`` input channel workflows (and, by cascade, their steps) COMPLETED before ``before``:
+    ``DBOS.list_workflows`` (id prefixes, our queues, final statuses, ``completed_before``) + ``DBOS.delete_workflows``."""
+    rows = DBOS.list_workflows(
+        workflow_id_prefix=RETENTION_ID_PREFIXES,
+        queue_name=RETENTION_QUEUES,
+        status=sorted(FINAL_STATUSES),
+        completed_before=before.isoformat(),
+        limit=limit,
+        load_input=False,
+        load_output=False,
+    )
+    ids = [r.workflow_id for r in rows]
+    if ids:
+        DBOS.delete_workflows(ids)
+    return len(ids)
+
+
+def default_workflow_ops() -> WorkflowOps:
+    """The DBOS operations of the maintenance sweep. Every call runs detached from the sweep's own workflow
+    context (see ``maintenance_workflows``), on a worker thread (the sync DBOS API refuses a running loop)."""
+    if DBOS is None:
+        raise RuntimeError("DBOS input channel processing is not available")
+
+    async def lookup(workflow_ids):
+        return await run_detached(_lookup_states, list(workflow_ids))
+
+    async def cancel(workflow_id: str) -> None:
+        await run_detached(DBOS.cancel_workflow, workflow_id)
+
+    async def retention(before: datetime, limit: int) -> int:
+        return await run_detached(_delete_finished_before, before, limit)
+
+    return WorkflowOps(lookup, cancel, retention)
 
 
 def enqueue_event(
@@ -173,7 +231,10 @@ async def register_input_channel_queues() -> None:
     )
     await DBOS.register_queue_async(
         MAINTENANCE_QUEUE,
-        global_concurrency=1,
+        # NOT global_concurrency: DBOS counts the PENDING rows of EVERY application_version against it, so one run
+        # stranded by a crash or a version change would block all maintenance for ever. Concurrent sweeps (two
+        # replicas) are safe by construction (SKIP LOCKED + CAS writes), so one per process is enough.
+        worker_concurrency=1,
         polling_interval_sec=MAINTENANCE_POLLING_INTERVAL_SECONDS,
     )
     await DBOS.apply_schedules_async(

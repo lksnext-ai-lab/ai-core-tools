@@ -37,6 +37,12 @@ def test_queue_schedule_and_prefix_names_are_stable():
     assert ict.WORKFLOW_ID_PREFIX == "input-channel-event"
 
 
+def test_the_retention_ids_and_queues_are_stable():
+    # Phase (f) deletes only what matches these: renaming one leaves rows behind (or deletes the wrong ones).
+    assert ict.RETENTION_ID_PREFIXES == ["input-channel-event-", "sched-input-channel-maintenance-"]
+    assert ict.RETENTION_QUEUES == ["input-channel-turns", "input-channel-notices", "input-channel-maintenance"]
+
+
 def test_workflow_id_format_is_stable():
     assert ict.workflow_id_for(7, HASH) == "input-channel-event-7-" + HASH
 
@@ -325,7 +331,7 @@ async def test_the_queues_are_registered_with_the_agreed_limits_and_the_schedule
         ),
         (
             "input-channel-maintenance",
-            {"global_concurrency": 1, "polling_interval_sec": 5.0},
+            {"worker_concurrency": 1, "polling_interval_sec": 5.0},
         ),
     ]
     (schedule,) = fake.schedules

@@ -16,6 +16,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -156,9 +157,13 @@ async def launch_dbos_in_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-@pytest.fixture
-def dbos_runtime(test_engine, monkeypatch) -> Iterator[None]:
-    """DBOS launched on the test database with the input channel queues registered; destroyed afterwards."""
+@contextmanager
+def running_dbos(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """DBOS launched on the test database with the input channel queues registered; destroyed afterwards.
+
+    Launching also recovers every ``PENDING`` workflow of the ``local`` executor left in the database (what a crash
+    recovery test relies on): the contextmanager form lets a test launch it at the moment it chooses.
+    """
     from dbos import DBOS
     from scheduling import periodic_agent_task
     from scheduling.input_channel_turns import register_input_channel_queues
@@ -196,3 +201,10 @@ def dbos_runtime(test_engine, monkeypatch) -> Iterator[None]:
             engine, _state["engine"] = _state["engine"], None
             if engine is not None:
                 engine.dispose()
+
+
+@pytest.fixture
+def dbos_runtime(test_engine, monkeypatch) -> Iterator[None]:
+    """DBOS launched on the test database with the input channel queues registered; destroyed afterwards."""
+    with running_dbos(monkeypatch):
+        yield

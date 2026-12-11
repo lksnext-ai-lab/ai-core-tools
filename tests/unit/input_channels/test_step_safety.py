@@ -4,7 +4,6 @@ import asyncio
 import pickle
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -95,7 +94,6 @@ async def test_a_saturated_enqueue_answers_unavailable_without_starting_a_thread
     monkeypatch,
 ):
     monkeypatch.setattr(ingest_effects, "_enqueue_slots", threading.BoundedSemaphore(2))
-    monkeypatch.setattr(ingest_effects, "_enqueue_executor", None)
     release = threading.Event()
     workflow_port.set_event_enqueuer(lambda **_k: release.wait(20))
     try:
@@ -119,19 +117,16 @@ async def test_a_saturated_enqueue_answers_unavailable_without_starting_a_thread
     ingest_effects._enqueue_slots.release()  # the stalled calls gave their slots back
 
 
-async def test_cancelling_a_job_still_queued_in_the_executor_restores_its_slot(monkeypatch):
+async def test_each_enqueue_gives_its_slot_back_exactly_once_when_it_finishes(monkeypatch):
     monkeypatch.setattr(ingest_effects, "_enqueue_slots", threading.BoundedSemaphore(2))
-    monkeypatch.setattr(ingest_effects, "ENQUEUE_MAX_THREADS", 1)
-    monkeypatch.setattr(ingest_effects, "_enqueue_executor", ThreadPoolExecutor(max_workers=1))
     release = threading.Event()
     workflow_port.set_event_enqueuer(lambda **_k: release.wait(20))
     try:
-        assert await _enqueue() is False  # the only worker thread is now stalled; its slot is held
-        assert await _enqueue() is False  # queued behind it, then cancelled by the timeout: slot given back
+        assert await _enqueue() is False  # timeout: the stalled call keeps its slot
         free = 0
         while ingest_effects._enqueue_slots.acquire(blocking=False):
             free += 1
-        assert free == 1  # only the stalled call's slot is still held
+        assert free == 1  # only the stalled call's slot is held
         for _ in range(free):
             ingest_effects._enqueue_slots.release()
     finally:
@@ -146,8 +141,57 @@ async def test_cancelling_a_job_still_queued_in_the_executor_restores_its_slot(m
         if all(taken):
             break
         await asyncio.sleep(0.05)
-    assert all(taken)  # both slots are back, none leaked
-    ingest_effects.shutdown_enqueue_executor()
+    assert all(taken)  # both slots are back; a BoundedSemaphore raises on a second release, so none was doubled
+
+
+async def test_a_stalled_enqueue_runs_on_a_daemon_thread_so_it_cannot_hold_process_exit(monkeypatch):
+    monkeypatch.setattr(ingest_effects, "_enqueue_slots", threading.BoundedSemaphore(2))
+    seen: list[threading.Thread] = []
+    release = threading.Event()
+
+    def stalled(**_k):
+        seen.append(threading.current_thread())
+        release.wait(20)
+        return "wid"
+
+    workflow_port.set_event_enqueuer(stalled)
+    try:
+        assert await _enqueue() is False  # timed out while the thread still runs
+        assert len(seen) == 1 and seen[0].daemon and seen[0].is_alive()
+    finally:
+        release.set()
+        workflow_port.set_event_enqueuer(None)
+    seen[0].join(5)
+    assert not seen[0].is_alive()
+
+
+async def test_an_enqueue_after_shutdown_is_refused_and_starts_no_thread(monkeypatch):
+    monkeypatch.setattr(ingest_effects, "_enqueue_slots", threading.BoundedSemaphore(2))
+    calls: list[int] = []
+    workflow_port.set_event_enqueuer(lambda **_k: calls.append(1) or "wid")
+    ingest_effects.close_enqueues()
+    try:
+        before = threading.active_count()
+        assert await _enqueue() is False
+        assert calls == [] and threading.active_count() == before
+        # The slot was never taken: both are free.
+        assert all(ingest_effects._enqueue_slots.acquire(blocking=False) for _ in range(2))
+    finally:
+        ingest_effects.reopen_enqueues()
+        workflow_port.set_event_enqueuer(None)
+
+
+async def test_a_reopened_enqueue_runs_again(monkeypatch):
+    calls: list[int] = []
+    monkeypatch.setattr(ingest_effects, "_after_enqueue", lambda *_a: None)
+    workflow_port.set_event_enqueuer(lambda **_k: calls.append(1) or "wid")
+    ingest_effects.close_enqueues()
+    ingest_effects.reopen_enqueues()
+    try:
+        assert await _enqueue() is True
+    finally:
+        workflow_port.set_event_enqueuer(None)
+    assert calls == [1]
 
 
 async def test_a_sqlalchemy_error_of_the_guard_becomes_the_typed_unavailable_error(monkeypatch):

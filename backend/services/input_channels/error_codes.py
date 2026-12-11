@@ -23,6 +23,10 @@ BILLING_FALLBACK_OWNER = "BILLING_FALLBACK_OWNER"
 CONVERSATION_BUSY = "CONVERSATION_BUSY"
 # The conversation lock was not obtained in time (a previous turn held it for the whole worst-case budget).
 CONVERSATION_BUSY_TIMEOUT = "CONVERSATION_BUSY_TIMEOUT"
+# Set by the maintenance sweep (never by a turn): the event's DBOS workflow ended (or was cancelled as overdue)
+# without finishing the event / the event stayed open longer than ``INPUT_CHANNELS_STUCK_EVENT_HOURS``.
+WORKFLOW_LOST = "WORKFLOW_LOST"
+STUCK_EVENT = "STUCK_EVENT"
 
 SERVICE_ERROR_CODES = frozenset(
     {
@@ -37,6 +41,8 @@ SERVICE_ERROR_CODES = frozenset(
         BILLING_FALLBACK_OWNER,
         CONVERSATION_BUSY,
         CONVERSATION_BUSY_TIMEOUT,
+        WORKFLOW_LOST,
+        STUCK_EVENT,
     }
 )
 INBOUND_ERROR_CODES = frozenset(code.value for code in InboundErrorCode)

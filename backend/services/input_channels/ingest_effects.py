@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import Future
 from datetime import datetime, timedelta
 from functools import partial
 
@@ -33,38 +34,74 @@ LAST_EVENT_MIN_INTERVAL = timedelta(seconds=60)
 ENQUEUE_TIMEOUT_S = 5.0
 ENQUEUE_MARGIN_S = 0.5
 # DBOS retries connection errors of its system database without limit, so a call abandoned by the timeout can keep
-# its thread for as long as the outage lasts. The enqueue therefore runs on its OWN small executor behind a
-# non-blocking semaphore: when every slot is held by a stalled call the webhook answers 503 immediately and starts
-# no thread. Operators can additionally bound connecting and lock waits through the system database URL, e.g.
+# its thread for as long as the outage lasts. Each enqueue therefore runs on its OWN DAEMON thread (completing a
+# ``concurrent.futures.Future``) behind a non-blocking semaphore: when every slot is held by a stalled call the
+# webhook answers 503 immediately and starts no thread, and a stalled call never holds the process at exit (a
+# ``ThreadPoolExecutor`` worker is joined by the interpreter's exit handler; a daemon thread is not). Operators can
+# additionally bound connecting and lock waits through the system database URL, e.g.
 # ``DBOS_DATABASE_URL=postgresql://...?connect_timeout=5&options=-c%20lock_timeout=2000`` (the default URL is not
 # changed). Do NOT set ``statement_timeout``: DBOS retries a cancelled statement (57014) without limit.
 ENQUEUE_MAX_THREADS = 6
 _enqueue_slots = threading.BoundedSemaphore(ENQUEUE_MAX_THREADS)
-_enqueue_executor: ThreadPoolExecutor | None = None
-_enqueue_executor_lock = threading.Lock()
+# Set by ``close_enqueues``: an enqueue after shutdown is refused instead of starting new work.
+_closed = False
 
 
-def _executor() -> ThreadPoolExecutor:
-    global _enqueue_executor
-    with _enqueue_executor_lock:
-        if _enqueue_executor is None:
-            _enqueue_executor = ThreadPoolExecutor(
-                max_workers=ENQUEUE_MAX_THREADS, thread_name_prefix="ic-enqueue"
-            )
-        return _enqueue_executor
+def _spawn(call: Callable[[], str]) -> Future[str]:
+    """Run ``call`` on a new daemon thread; the returned future carries its result or exception.
 
-
-def shutdown_enqueue_executor() -> None:
-    """Application shutdown: cancel queued enqueue calls and do not wait for running ones here.
-
-    Known limit: the interpreter's exit handler still joins the executor's worker threads, so a call stalled on a
-    DBOS system-database outage holds the process until the orchestrator's stop timeout (SIGKILL) ends it.
+    The thread is started immediately and marks the future running as its first act, after which ``cancel()`` is
+    a no-op for it (before that, a cancelled future simply never runs ``call``). The slot is released by the
+    caller's done callback when the future finishes or is cancelled. A new thread starts with an EMPTY
+    ``contextvars`` context, so ``call`` never sees the caller's DBOS workflow context.
     """
-    global _enqueue_executor
-    with _enqueue_executor_lock:
-        executor, _enqueue_executor = _enqueue_executor, None
-    if executor is not None:
-        executor.shutdown(wait=False, cancel_futures=True)
+    future: Future[str] = Future()
+
+    def target() -> None:
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            result = call()
+        except BaseException as exc:  # noqa: BLE001 - handed to the waiter through the future
+            future.set_exception(exc)
+        else:
+            future.set_result(result)
+
+    threading.Thread(target=target, name="ic-enqueue", daemon=True).start()
+    return future
+
+
+def close_enqueues() -> None:
+    """Application shutdown: refuse new enqueues (:class:`ProcessingUnavailableError`) and do not wait for running
+    ones. Their threads are daemons, so a call stalled on a DBOS system-database outage never holds process exit.
+    """
+    global _closed
+    _closed = True
+
+
+def reopen_enqueues() -> None:
+    """Application startup (after a previous lifespan shut down): enqueues are accepted again."""
+    global _closed
+    _closed = False
+
+
+async def run_bounded(call: Callable[[], str], timeout: float) -> str:
+    """Run the enqueuer ``call`` on its own daemon thread, bounded by ``timeout`` seconds and by the slot semaphore.
+
+    Shared by the webhook and the maintenance sweep. Raises :class:`ProcessingUnavailableError` when enqueues are
+    closed (shutdown) or every slot is held by a stalled call (no thread is started), ``TimeoutError`` when the call
+    outlasts ``timeout`` (its thread finishes on its own), or whatever the call raised.
+    """
+    if _closed or not _enqueue_slots.acquire(blocking=False):
+        raise workflow_port.ProcessingUnavailableError
+    try:
+        submitted = _spawn(call)
+    except BaseException:
+        _enqueue_slots.release()
+        raise
+    # The slot is released exactly once, when the call finishes (or the future is cancelled before it ran).
+    submitted.add_done_callback(lambda _f: _enqueue_slots.release())
+    return await asyncio.wait_for(asyncio.wrap_future(submitted), timeout)
 
 
 def _warn(channel_id: int, what: str, exc: Exception) -> None:
@@ -151,16 +188,7 @@ async def enqueue(
     )
 
     try:
-        if not _enqueue_slots.acquire(blocking=False):
-            raise workflow_port.ProcessingUnavailableError
-        try:
-            submitted = _executor().submit(call)
-        except BaseException:
-            _enqueue_slots.release()
-            raise
-        # The slot is released exactly once, when the call finishes or when the queued job is cancelled.
-        submitted.add_done_callback(lambda _f: _enqueue_slots.release())
-        await asyncio.wait_for(asyncio.wrap_future(submitted), timeout)
+        await run_bounded(call, timeout)
     except Exception as exc:  # noqa: BLE001 - the row stays queued without enqueued_at
         logger.warning(
             "Input channel enqueue failed: %s",
