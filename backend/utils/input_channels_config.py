@@ -118,7 +118,7 @@ def get_input_channels_config() -> InputChannelsConfig:
         ),
         stuck_event_hours=_get_int("INPUT_CHANNELS_STUCK_EVENT_HOURS", 24, minimum=1),
         max_concurrent_turns=_get_int(
-            "INPUT_CHANNELS_MAX_CONCURRENT_TURNS", 4, minimum=1
+            "INPUT_CHANNELS_MAX_CONCURRENT_TURNS", 4, minimum=1, maximum=16
         ),
         reply_max_attempts=_get_int(
             "INPUT_CHANNELS_REPLY_MAX_ATTEMPTS", 3, minimum=1, maximum=10

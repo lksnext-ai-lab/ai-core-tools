@@ -72,6 +72,7 @@ def test_overrides(monkeypatch):
         ("MAX_BODY_BYTES", str(10 * 1024 * 1024 + 1)),
         ("MAX_BODY_BYTES", "abc"),
         ("MAX_CONCURRENT_TURNS", "0"),
+        ("MAX_CONCURRENT_TURNS", "17"),
         ("REPLY_MAX_ATTEMPTS", "0"),
         ("REPLY_MAX_ATTEMPTS", "11"),
         ("STUCK_EVENT_HOURS", "0"),

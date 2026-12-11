@@ -66,6 +66,7 @@ class FakeRepo:
         )
         self.create_error: IntegrityError | None = None
         self.lock_calls = 0
+        self.calls: list[str] = []
         self.re_read_hook = None
         self.lock_error: DBAPIError | None = None
         self.for_update_calls = 0
@@ -107,6 +108,10 @@ class FakeRepo:
             else self.cap_lock_count
         )
 
+    def set_local_lock_timeout(self, db, value=None):
+        self.calls.append("lock_timeout")
+        return "0"
+
     def get_eligible_agent(self, db, app_id, agent_id):
         return object() if agent_id in self.eligible else None
 
@@ -119,6 +124,7 @@ class FakeRepo:
         return channel
 
     def save(self, db, channel):
+        self.calls.append("save")
         return channel
 
 
@@ -150,7 +156,16 @@ def net(monkeypatch):
 @pytest.fixture
 def repo(monkeypatch):
     fake = FakeRepo()
+    fake.cancelled = []
     monkeypatch.setattr(svc_module, "Repo", fake)
+
+    # The event registry needs a real database (covered by tests/integration/input_channels): record the call.
+    def record_cancel(db, channel_id):
+        fake.calls.append("cancel")
+        fake.cancelled.append(channel_id)
+        return 0
+
+    monkeypatch.setattr(svc_module, "cancel_queued_for_channel", record_cancel)
     return fake
 
 
@@ -583,6 +598,19 @@ async def test_kill_switch_blocks_enabling_and_tests_but_not_disabling(repo, db,
     row.enabled = True
     read = await service.update(7, row.id, InputChannelUpdate(enabled=False))
     assert read.enabled is False and net.seen == []
+
+
+@pytest.mark.asyncio
+async def test_only_disabling_cancels_the_queued_events_in_the_same_transaction(service, repo, db, net):
+    row = seed(repo)
+    db.commit = lambda: repo.calls.append("commit")
+    await service.update(7, row.id, InputChannelUpdate(name="renamed"))
+    assert repo.cancelled == []
+    repo.calls.clear()
+    read = await service.update(7, row.id, InputChannelUpdate(enabled=False))
+    assert read.enabled is False and repo.cancelled == [row.id]
+    # Bounded waits first, then the channel UPDATE, then the cancellation, then ONE commit (same transaction).
+    assert repo.calls == ["lock_timeout", "save", "cancel", "commit"]
 
 
 @pytest.mark.asyncio

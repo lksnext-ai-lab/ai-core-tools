@@ -36,6 +36,24 @@ EVENT_STATUSES = (
     "cancelled",
 )
 EVENT_TERMINAL_STATUSES = ("replied", "failed", "unknown", "discarded", "cancelled")
+# Exactly the predicate of the partial index ``ix_input_channel_event_open_received``: queries over open events
+# must filter with ``status IN OPEN`` (``NOT IN terminal`` cannot use that index).
+EVENT_OPEN_STATUSES = ("queued", "running", "replying")
+
+STATUS_QUEUED, STATUS_RUNNING, STATUS_REPLYING = EVENT_OPEN_STATUSES
+STATUS_REPLIED, STATUS_FAILED, STATUS_UNKNOWN, STATUS_DISCARDED, STATUS_CANCELLED = EVENT_TERMINAL_STATUSES
+ACTION_RUN_AGENT, ACTION_NOTICE = EVENT_ACTIONS
+
+# AD-9 transition table (data only; services and the repository's CAS both read it). ``running -> running`` and
+# ``replying -> replying`` are the self-transitions of a recovered execution.
+EVENT_TRANSITIONS: dict[str, frozenset[str]] = {
+    STATUS_QUEUED: frozenset({STATUS_RUNNING, STATUS_REPLYING, STATUS_CANCELLED, STATUS_FAILED}),
+    STATUS_RUNNING: frozenset({STATUS_RUNNING, STATUS_REPLYING, STATUS_FAILED, STATUS_UNKNOWN, STATUS_CANCELLED}),
+    STATUS_REPLYING: frozenset(
+        {STATUS_REPLYING, STATUS_REPLIED, STATUS_FAILED, STATUS_UNKNOWN, STATUS_CANCELLED, STATUS_DISCARDED}
+    ),
+    **{status: frozenset() for status in EVENT_TERMINAL_STATUSES},
+}
 
 
 def _in_list(column: str, values: tuple) -> str:
@@ -141,7 +159,7 @@ class InputChannelEvent(Base):
         Index(
             "ix_input_channel_event_open_received",
             "received_at",
-            postgresql_where=text("status IN ('queued','running','replying')"),
+            postgresql_where=text(_in_list("status", EVENT_OPEN_STATUSES)),
         ),
         # Retention purge of finished events.
         Index(

@@ -53,6 +53,7 @@ from services.input_channels.connection_test import (
 )
 from services.input_channels.db_error_mapping import raise_db_error, raise_integrity
 from services.input_channels.dto import to_read
+from services.input_channels.event_registry import cancel_queued_for_channel
 from services.input_channels.purge import ChannelPurgeBusyError, purge_channel
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
@@ -235,6 +236,9 @@ class InputChannelService:
     ) -> InputChannelRead:
         fields = data.model_fields_set
         try:
+            # Bound every lock wait of this transaction (also the disable/rename-only paths, which take no lock
+            # in the re-read): a contended row fails fast as a retryable 409.
+            Repo.set_local_lock_timeout(self.db)
             # Re-read under a bounded row lock (after a network wait or not): the read-modify-write is atomic and
             # a concurrent change since the plan was made is refused instead of overwritten.
             channel = self._row(app_id, channel_id, for_update=plan.lock)
@@ -246,8 +250,6 @@ class InputChannelService:
                 channel.agent_id = data.agent_id  # type: ignore[assignment]
             if "enabled" in fields:
                 channel.enabled = data.enabled  # type: ignore[assignment]
-                # Disabling also cancels the channel's queued events in this same transaction: added by
-                # step_016, which introduces the event repository (until then no event exists).
             if "reply_language" in fields:
                 channel.reply_language = data.reply_language  # type: ignore[assignment]
             if plan.settings is not None and plan.provider is not None:
@@ -260,6 +262,8 @@ class InputChannelService:
                         plan.settings.credentials_json()
                     )
             Repo.save(self.db, channel)
+            if "enabled" in fields and not channel.enabled:  # FR-12: queued events end cancelled, text cleared
+                cancel_queued_for_channel(self.db, channel.id)  # after the channel UPDATE: lock order channel -> events
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()

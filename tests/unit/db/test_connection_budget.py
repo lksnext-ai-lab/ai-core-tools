@@ -67,6 +67,30 @@ class TestSqlAlchemyPools:
         assert async_kwargs["connect_args"]["application_name"] == "mattin-api-async"
 
 
+class TestInputChannelGuardPool:
+    """The conversation guard has its own small engine, counted in the per-worker connection budget."""
+
+    def test_guard_engine_is_sized_by_concurrent_turns_and_tagged(self, monkeypatch):
+        from services.input_channels import conversation_guard as guard
+
+        monkeypatch.setenv("INPUT_CHANNELS_MAX_CONCURRENT_TURNS", "6")
+        from utils.input_channels_config import get_input_channels_config
+
+        get_input_channels_config.cache_clear()
+        create_engine = MagicMock(name="create_engine")
+        monkeypatch.setattr(guard, "create_engine", create_engine)
+        monkeypatch.setattr(guard, "_guard_engine", None)
+        try:
+            guard.get_guard_engine()
+            kwargs = create_engine.call_args.kwargs
+            assert (kwargs["pool_size"], kwargs["max_overflow"]) == (6, guard.GUARD_MAX_OVERFLOW)
+            assert kwargs["connect_args"]["application_name"] == "mattin-input-channel-guard"
+            assert kwargs["pool_pre_ping"] is True
+        finally:
+            monkeypatch.setattr(guard, "_guard_engine", None)
+            get_input_channels_config.cache_clear()
+
+
 class TestCheckpointerPool:
     async def test_pool_uses_configured_size_and_tags_its_connections(self, monkeypatch):
         pool = MagicMock()

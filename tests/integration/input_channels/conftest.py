@@ -13,13 +13,17 @@ from services.internal_chat.errors import ChatResourceNotFoundError
 from services.internal_chat.system_prompt import get_internal_chat_system_prompt
 from services.marketplace_service import MarketplaceService
 
+from tests.integration.input_channels.runtime_support import short_waits, world  # noqa: F401 - shared fixtures
+
 FALLBACK_API_KEY = "h" * 64
 
 
 @pytest.fixture
 def app_chat_agent(db, fake_app) -> int:
     """Id of the App's hidden internal chat agent, created by the production creator."""
-    return InternalChatAgentRepository.get_or_create(db, fake_app.app_id, get_internal_chat_system_prompt())
+    return InternalChatAgentRepository.get_or_create(
+        db, fake_app.app_id, get_internal_chat_system_prompt()
+    )
 
 
 def _auth_context(user_id: int) -> AuthContext:
@@ -28,13 +32,30 @@ def _auth_context(user_id: int) -> AuthContext:
 
 
 def find_leaks(
-    db, conversation: Conversation, *, app_owner_user_id: int, app_chat_agent_id: int, api_key: str | None = None
+    db,
+    conversation: Conversation,
+    *,
+    app_owner_user_id: int,
+    app_chat_agent_id: int,
+    api_key: str | None = None,
 ) -> list[str]:
     """Names of every get/list path through which the conversation is visible (empty = hidden)."""
-    assert app_chat_agent_id is not None, "the App's internal chat agent is required (fixture app_chat_agent)"
-    cid, agent_id, app_id = conversation.conversation_id, conversation.agent_id, conversation.agent.app_id
-    if api_key is None:  # prefer a real key of the same App (fixture fake_api_key); constant only as fallback
-        row = db.query(APIKey).filter(APIKey.app_id == app_id, APIKey.is_active.is_(True)).first()
+    assert app_chat_agent_id is not None, (
+        "the App's internal chat agent is required (fixture app_chat_agent)"
+    )
+    cid, agent_id, app_id = (
+        conversation.conversation_id,
+        conversation.agent_id,
+        conversation.agent.app_id,
+    )
+    if (
+        api_key is None
+    ):  # prefer a real key of the same App (fixture fake_api_key); constant only as fallback
+        row = (
+            db.query(APIKey)
+            .filter(APIKey.app_id == app_id, APIKey.is_active.is_(True))
+            .first()
+        )
         api_key = row.key if row else FALLBACK_API_KEY
     owner_ctx = {"user_id": app_owner_user_id}
     contexts = {
@@ -59,9 +80,14 @@ def find_leaks(
             if cid in {c.conversation_id for c in listed}:
                 leaks.append(f"list[{name},include_internal_chat={flag}]")
 
-    if ConversationService.get_marketplace_conversation(db, cid, app_owner_user_id) is not None:
+    if (
+        ConversationService.get_marketplace_conversation(db, cid, app_owner_user_id)
+        is not None
+    ):
         leaks.append("marketplace_get")
-    listed, _ = MarketplaceService.get_marketplace_conversations(db, app_owner_user_id, limit=1000)
+    listed, _ = MarketplaceService.get_marketplace_conversations(
+        db, app_owner_user_id, limit=1000
+    )
     if cid in {item.conversation_id for item in listed}:
         leaks.append("marketplace_list")
 
@@ -75,7 +101,10 @@ def find_leaks(
         leaks.append("app_chat_load")
     except ChatResourceNotFoundError:
         pass
-    if get(db, cid, owner_ctx, agent_id=app_chat_agent_id, include_internal_chat=True) is not None:
+    if (
+        get(db, cid, owner_ctx, agent_id=app_chat_agent_id, include_internal_chat=True)
+        is not None
+    ):
         leaks.append("app_chat_get[internal_agent]")
     # Regression guard: listing the internal agent itself must never surface a conversation of another agent.
     listed, _ = list_(db, app_chat_agent_id, owner_ctx, include_internal_chat=True)
@@ -85,7 +114,12 @@ def find_leaks(
 
 
 def assert_conversation_hidden(
-    db, conversation: Conversation, *, app_owner_user_id: int, app_chat_agent_id: int, api_key: str | None = None
+    db,
+    conversation: Conversation,
+    *,
+    app_owner_user_id: int,
+    app_chat_agent_id: int,
+    api_key: str | None = None,
 ) -> None:
     """Assert that a conversation is invisible to the App owner, API keys, the marketplace and App Chat.
 
@@ -104,10 +138,20 @@ def assert_conversation_hidden(
     ``history_of_conversation`` (the latter two sit behind ``get_conversation`` once the row is loaded).
     """
     leaks = find_leaks(
-        db, conversation, app_owner_user_id=app_owner_user_id, app_chat_agent_id=app_chat_agent_id, api_key=api_key
+        db,
+        conversation,
+        app_owner_user_id=app_owner_user_id,
+        app_chat_agent_id=app_chat_agent_id,
+        api_key=api_key,
     )
-    assert not leaks, f"conversation {conversation.conversation_id} is visible through: {leaks}"
+    assert not leaks, (
+        f"conversation {conversation.conversation_id} is visible through: {leaks}"
+    )
     row = ConversationService.get_conversation(
-        db, conversation.conversation_id, {"hitl_conversation_id": conversation.conversation_id}
+        db,
+        conversation.conversation_id,
+        {"hitl_conversation_id": conversation.conversation_id},
     )
-    assert row is conversation, "hitl_conversation_id context must resolve exactly its conversation"
+    assert row is conversation, (
+        "hitl_conversation_id context must resolve exactly its conversation"
+    )
