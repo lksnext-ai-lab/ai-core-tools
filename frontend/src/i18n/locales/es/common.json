@@ -101,6 +101,7 @@
       "sandboxServices": "Servicios de sandbox",
       "mcpConfigs": "Configuraciones de MCP",
       "remoteAgentsA2a": "Agentes remotos (A2A)",
+      "inputChannels": "Canales de entrada",
       "apiKeys": "Claves de API",
       "dataStructures": "Estructuras de datos",
       "collaboration": "Colaboración",
@@ -4299,7 +4300,9 @@
       "playground": "Entorno de pruebas",
       "publicApi": "API pública",
       "agentAsTool": "Agente como herramienta",
-      "scheduledTask": "Tarea programada"
+      "scheduledTask": "Tarea programada",
+      "inputChannel": "Canal de entrada",
+      "internalChat": "Chat interno"
     },
     "table": {
       "runs": "Ejecuciones",
@@ -5430,6 +5433,143 @@
     "renameNamed": "Renombrar {{title}}",
     "deleteNamed": "Eliminar {{title}}",
     "renameFailed": "Error al actualizar título"
+  },
+  "inputChannels": {
+    "title": "Canales de entrada",
+    "subtitle": "Permite que las personas hablen con un agente desde otras plataformas de mensajería.",
+    "loading": "Cargando canales de entrada...",
+    "retry": "Reintentar",
+    "loadFailed": "No se pudieron cargar los canales de entrada.",
+    "addChannel": "Añadir canal",
+    "addFirstChannel": "Añade tu primer canal",
+    "createTitle": "Añadir canal de entrada",
+    "editTitle": "Editar canal de entrada",
+    "entity": "canal de entrada",
+    "confirmDelete": "¿Eliminar el canal de entrada \"{{name}}\"? También se eliminan sus conversaciones y los mensajes pendientes, y la plataforma dejará de responder a través de él. Esta acción no se puede deshacer.",
+    "deleting": "Eliminando canal de entrada...",
+    "deleted": "Canal de entrada eliminado.",
+    "deleteFailed": "No se pudo eliminar el canal de entrada.",
+    "updateFailed": "No se pudo actualizar el canal de entrada.",
+    "enabledToast": "Canal de entrada habilitado.",
+    "disabledToast": "Canal de entrada deshabilitado.",
+    "testing": "Probando la conexión...",
+    "testFailed": "La prueba de conexión ha fallado.",
+    "testResult": {
+      "ok": "La conexión funciona.",
+      "invalid_credentials": "El proveedor ha rechazado las credenciales guardadas.",
+      "account_not_found": "El proveedor no ha encontrado la cuenta configurada.",
+      "network_error": "No se pudo contactar con el proveedor. Inténtalo más tarde.",
+      "unsupported": "Este proveedor no admite pruebas de conexión."
+    },
+    "unsupported": "No soportado",
+    "agentUnknown": "Agente desconocido",
+    "noError": "Sin errores",
+    "noNotices": "Ninguno",
+    "never": "Nunca",
+    "columns": {
+      "name": "Nombre",
+      "provider": "Proveedor",
+      "agent": "Agente",
+      "status": "Estado",
+      "lastEvent": "Último mensaje",
+      "lastError": "Último error",
+      "notices": "Avisos",
+      "actions": "Acciones"
+    },
+    "status": {
+      "enabled": "Habilitado",
+      "disabled": "Deshabilitado"
+    },
+    "actions": {
+      "edit": "Editar",
+      "test": "Probar conexión",
+      "enable": "Habilitar",
+      "disable": "Deshabilitar",
+      "delete": "Eliminar",
+      "menuForChannel": "Acciones de {{name}}"
+    },
+    "empty": {
+      "title": "No hay canales de entrada",
+      "subtitle": "Conecta un agente a una plataforma de mensajería para que las personas puedan chatear con él allí."
+    },
+    "disabled": {
+      "title": "Los canales de entrada están desactivados",
+      "message": "Un operador ha desactivado los canales de entrada en este servidor. Los mensajes entrantes se rechazan y no se pueden crear, habilitar ni probar canales. Todavía puedes verlos, deshabilitarlos y eliminarlos."
+    },
+    "processingUnavailable": {
+      "title": "El procesamiento en segundo plano no está activo",
+      "message": "Este servidor no puede procesar mensajes entrantes ahora mismo, por lo que se rechazan temporalmente. Contacta con el administrador de la plataforma."
+    },
+    "publicUrlMissing": {
+      "title": "La URL pública no está configurada",
+      "message": "Este servidor no conoce su dirección pública, por lo que no se puede mostrar el endpoint de mensajería de tus canales. Pide al administrador de la plataforma que configure la URL pública de los canales de entrada.",
+      "short": "URL pública sin configurar"
+    },
+    "about": {
+      "title": "Acerca de los canales de entrada",
+      "description": "Un canal de entrada conecta un agente con una plataforma de mensajería externa. Las personas escriben al canal allí, el agente responde en la misma conversación y cada mensaje se ejecuta con los permisos del canal, no con los de quien escribe."
+    },
+    "form": {
+      "placeholderCreate": "El formulario del canal aún no está disponible.",
+      "placeholderEdit": "El editor del canal aún no está disponible."
+    },
+    "warnings": {
+      "BILLING_FALLBACK_OWNER": "La persona que creó este canal ya no tiene acceso a la App, por lo que el consumo se factura al propietario de la App.",
+      "UNKNOWN": "Este canal tiene un aviso que esta versión no puede mostrar."
+    },
+    "errors": {
+      "AUTH_REJECTED": "Se rechazó una petición entrante porque no se pudo autenticar.",
+      "TOKEN_EXPIRED": "Se rechazó una petición entrante porque su token había caducado.",
+      "TOKEN_NOT_YET_VALID": "Se rechazó una petición entrante porque su token aún no es válido. Revisa el reloj del servidor.",
+      "ACCESS_DENIED": "El remitente no tiene permiso para usar este canal.",
+      "CREDENTIALS_REJECTED": "El proveedor rechazó las credenciales guardadas. Actualízalas y prueba la conexión.",
+      "TOKEN_UNAVAILABLE": "No se pudo obtener un token de acceso del proveedor.",
+      "REPLY_ENDPOINT_REJECTED": "Se rechazó la dirección a la que enviar la respuesta.",
+      "CONVERSATION_NOT_FOUND": "El proveedor no encontró la conversación a la que responder.",
+      "PROVIDER_REJECTED": "El proveedor rechazó la respuesta.",
+      "PROVIDER_THROTTLED": "El proveedor está limitando las respuestas de este canal. Inténtalo más tarde.",
+      "PROVIDER_UNAVAILABLE": "El proveedor no está disponible temporalmente.",
+      "TIMEOUT_AFTER_SEND": "El proveedor no confirmó la respuesta a tiempo. Puede que se haya entregado o no.",
+      "NETWORK_ERROR": "Un error de red impidió enviar la respuesta.",
+      "REPLY_TOO_LONG": "La respuesta era demasiado larga para el proveedor.",
+      "UNSUPPORTED": "El proveedor no admite esta operación.",
+      "INTERNAL_ERROR": "Se produjo un error interno al procesar un mensaje.",
+      "CONFIG_INVALID": "La configuración del canal no es válida. Revísala y guárdala de nuevo.",
+      "AGENT_ERROR": "El agente falló al responder a un mensaje.",
+      "SERVICE_RETIRED": "Un servicio que usa el agente ha llegado a su fin de servicio.",
+      "STEP_LIMIT_REACHED": "El agente se quedó sin pasos antes de terminar un mensaje.",
+      "APPROVAL_REQUIRED": "El agente necesita una aprobación humana, que los canales no pueden solicitar.",
+      "QUOTA_EXCEEDED": "Se superó la cuota de uso.",
+      "BILLING_FALLBACK_OWNER": "El consumo se factura al propietario de la App porque la persona que creó el canal perdió el acceso.",
+      "CONVERSATION_BUSY": "La conversación estaba esperando una aprobación y no pudo aceptar nuevos mensajes.",
+      "CONVERSATION_BUSY_TIMEOUT": "La conversación estuvo ocupada con un mensaje anterior durante demasiado tiempo, por lo que no se procesó un mensaje nuevo.",
+      "WORKFLOW_LOST": "Un mensaje se perdió mientras se procesaba, por ejemplo durante un reinicio, y se marcó como fallido.",
+      "STUCK_EVENT": "Un mensaje estuvo sin procesar demasiado tiempo y se marcó como fallido.",
+      "UNKNOWN": "El último mensaje falló por un motivo que esta versión no puede describir."
+    },
+    "genericErrors": {
+      "validation": "La solicitud no es válida. Revisa los datos e inténtalo de nuevo.",
+      "notFound": "No se encontró el canal de entrada o un elemento relacionado.",
+      "conflict": "El cambio entra en conflicto con el estado actual. Recarga e inténtalo de nuevo."
+    },
+    "apiErrors": {
+      "INPUT_CHANNELS_DISABLED": "Los canales de entrada están desactivados en este servidor.",
+      "INPUT_CHANNEL_NOT_FOUND": "El canal de entrada ya no existe.",
+      "INPUT_CHANNEL_INVALID_CONFIG": "La configuración del canal no es válida.",
+      "INPUT_CHANNEL_INVALID_AGENT": "El agente seleccionado no se puede usar en un canal de entrada.",
+      "INPUT_CHANNEL_CREDENTIALS_REQUIRED": "Se necesitan credenciales para este cambio.",
+      "INPUT_CHANNEL_UNKNOWN_PROVIDER": "El proveedor es desconocido o no está soportado.",
+      "INPUT_CHANNEL_NAME_CONFLICT": "Ya existe un canal con este nombre en esta App.",
+      "INPUT_CHANNEL_IDENTITY_CONFLICT": "No se pudo guardar el canal por un conflicto.",
+      "INPUT_CHANNEL_RATE_LIMITED": "Demasiadas peticiones. Inténtalo de nuevo en un momento.",
+      "rateLimitedRetry_one": "Demasiadas peticiones. Inténtalo de nuevo en {{count}} segundo.",
+      "rateLimitedRetry_other": "Demasiadas peticiones. Inténtalo de nuevo en {{count}} segundos.",
+      "INPUT_CHANNEL_CONNECTION_TEST_FAILED": "La prueba de conexión falló; el canal no se guardó.",
+      "INPUT_CHANNEL_LIMIT_REACHED": "Esta App ha alcanzado el número máximo de canales de entrada.",
+      "INPUT_CHANNEL_BUSY": "El canal está ocupado. Inténtalo de nuevo en unos instantes.",
+      "INPUT_CHANNEL_INTERNAL_ERROR": "No se pudo guardar el canal. Inténtalo más tarde.",
+      "INPUT_CHANNEL_CHANGED": "El canal se modificó al mismo tiempo. Se ha recargado la lista; inténtalo de nuevo."
+    }
   },
   "alert": {
     "dismiss": "Descartar",

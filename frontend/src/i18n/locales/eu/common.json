@@ -101,6 +101,7 @@
       "sandboxServices": "Sandbox zerbitzuak",
       "mcpConfigs": "MCP konfigurazioak",
       "remoteAgentsA2a": "Urruneko agenteak (A2A)",
+      "inputChannels": "Sarrera-kanalak",
       "apiKeys": "API gakoak",
       "dataStructures": "Datu-egiturak",
       "collaboration": "Lankidetza",
@@ -4323,7 +4324,9 @@
       "playground": "Proba-ingurunea",
       "publicApi": "API publikoa",
       "agentAsTool": "Agentea tresna gisa",
-      "scheduledTask": "Programatutako zeregina"
+      "scheduledTask": "Programatutako zeregina",
+      "inputChannel": "Sarrera-kanala",
+      "internalChat": "Barne-txata"
     },
     "table": {
       "runs": "Exekuzioak",
@@ -5459,6 +5462,143 @@
     "renameNamed": "Aldatu {{title}} elkarrizketaren izena",
     "deleteNamed": "Ezabatu {{title}}",
     "renameFailed": "Ezin izan da izenburua eguneratu"
+  },
+  "inputChannels": {
+    "title": "Sarrera-kanalak",
+    "subtitle": "Utzi pertsonei agente batekin hitz egiten beste mezularitza-plataforma batzuetatik.",
+    "loading": "Sarrera-kanalak kargatzen...",
+    "retry": "Saiatu berriro",
+    "loadFailed": "Ezin izan dira sarrera-kanalak kargatu.",
+    "addChannel": "Gehitu kanala",
+    "addFirstChannel": "Gehitu zure lehen kanala",
+    "createTitle": "Gehitu sarrera-kanala",
+    "editTitle": "Editatu sarrera-kanala",
+    "entity": "sarrera-kanala",
+    "confirmDelete": "\"{{name}}\" sarrera-kanala ezabatu nahi duzu? Haren elkarrizketak eta zain dauden mezuak ere ezabatuko dira, eta plataformak ez du kanal horretatik erantzungo. Ekintza hau ezin da desegin.",
+    "deleting": "Sarrera-kanala ezabatzen...",
+    "deleted": "Sarrera-kanala ezabatu da.",
+    "deleteFailed": "Ezin izan da sarrera-kanala ezabatu.",
+    "updateFailed": "Ezin izan da sarrera-kanala eguneratu.",
+    "enabledToast": "Sarrera-kanala gaitu da.",
+    "disabledToast": "Sarrera-kanala desgaitu da.",
+    "testing": "Konexioa probatzen...",
+    "testFailed": "Konexio-probak huts egin du.",
+    "testResult": {
+      "ok": "Konexioak funtzionatzen du.",
+      "invalid_credentials": "Hornitzaileak gordetako kredentzialak baztertu ditu.",
+      "account_not_found": "Hornitzaileak ez du konfiguratutako kontua aurkitu.",
+      "network_error": "Ezin izan da hornitzailearekin harremanetan jarri. Saiatu berriro geroago.",
+      "unsupported": "Hornitzaile honek ez ditu konexio-probak onartzen."
+    },
+    "unsupported": "Ez da onartzen",
+    "agentUnknown": "Agente ezezaguna",
+    "noError": "Errorerik ez",
+    "noNotices": "Bat ere ez",
+    "never": "Inoiz ez",
+    "columns": {
+      "name": "Izena",
+      "provider": "Hornitzailea",
+      "agent": "Agentea",
+      "status": "Egoera",
+      "lastEvent": "Azken mezua",
+      "lastError": "Azken errorea",
+      "notices": "Oharrak",
+      "actions": "Ekintzak"
+    },
+    "status": {
+      "enabled": "Gaituta",
+      "disabled": "Desgaituta"
+    },
+    "actions": {
+      "edit": "Editatu",
+      "test": "Probatu konexioa",
+      "enable": "Gaitu",
+      "disable": "Desgaitu",
+      "delete": "Ezabatu",
+      "menuForChannel": "{{name}} kanalaren ekintzak"
+    },
+    "empty": {
+      "title": "Ez dago sarrera-kanalik",
+      "subtitle": "Konektatu agente bat mezularitza-plataforma batekin, jendeak bertan berarekin txateatu ahal izan dezan."
+    },
+    "disabled": {
+      "title": "Sarrera-kanalak itzalita daude",
+      "message": "Operadore batek sarrera-kanalak itzali ditu zerbitzari honetan. Sarrerako mezuak baztertu egiten dira, eta ezin da kanalik sortu, gaitu edo probatu. Oraindik ikusi, desgaitu eta ezabatu ditzakezu."
+    },
+    "processingUnavailable": {
+      "title": "Atzeko planoko prozesamendua ez dago aktibo",
+      "message": "Zerbitzari honek ezin ditu une honetan sarrerako mezuak prozesatu, beraz aldi baterako baztertu egiten dira. Jarri harremanetan plataformaren administratzailearekin."
+    },
+    "publicUrlMissing": {
+      "title": "URL publikoa ez dago konfiguratuta",
+      "message": "Zerbitzari honek ez daki zein den bere helbide publikoa, eta, ondorioz, ezin da zure kanalen mezularitza-endpointa erakutsi. Eskatu plataformaren administratzaileari sarrera-kanalen URL publikoa konfiguratzeko.",
+      "short": "URL publikoa konfiguratu gabe"
+    },
+    "about": {
+      "title": "Sarrera-kanalei buruz",
+      "description": "Sarrera-kanal batek agente bat kanpoko mezularitza-plataforma batekin konektatzen du. Jendeak bertan idazten dio kanalari, agenteak elkarrizketa berean erantzuten du, eta mezu bakoitza kanalaren baimenekin exekutatzen da, ez idazten duenaren baimenekin."
+    },
+    "form": {
+      "placeholderCreate": "Kanalaren formularioa ez dago oraindik erabilgarri.",
+      "placeholderEdit": "Kanalaren editorea ez dago oraindik erabilgarri."
+    },
+    "warnings": {
+      "BILLING_FALLBACK_OWNER": "Kanal hau sortu zuen pertsonak ez du dagoeneko App-erako sarbiderik, beraz erabilera App-aren jabeari kobratzen zaio.",
+      "UNKNOWN": "Kanal honek bertsio honek erakutsi ezin duen ohar bat du."
+    },
+    "errors": {
+      "AUTH_REJECTED": "Sarrerako eskaera bat baztertu da, ezin izan delako autentifikatu.",
+      "TOKEN_EXPIRED": "Sarrerako eskaera bat baztertu da, bere tokena iraungita zegoelako.",
+      "TOKEN_NOT_YET_VALID": "Sarrerako eskaera bat baztertu da, bere tokena oraindik ez delako baliozkoa. Egiaztatu zerbitzariaren ordulariak.",
+      "ACCESS_DENIED": "Igorleak ez du kanal hau erabiltzeko baimenik.",
+      "CREDENTIALS_REJECTED": "Hornitzaileak gordetako kredentzialak baztertu ditu. Eguneratu itzazu eta probatu konexioa.",
+      "TOKEN_UNAVAILABLE": "Ezin izan da sarbide-tokenik lortu hornitzailearengandik.",
+      "REPLY_ENDPOINT_REJECTED": "Erantzuna bidaltzeko helbidea baztertu da.",
+      "CONVERSATION_NOT_FOUND": "Hornitzaileak ez du erantzun beharreko elkarrizketa aurkitu.",
+      "PROVIDER_REJECTED": "Hornitzaileak erantzuna baztertu du.",
+      "PROVIDER_THROTTLED": "Hornitzailea kanal honen erantzunak mugatzen ari da. Saiatu berriro geroago.",
+      "PROVIDER_UNAVAILABLE": "Hornitzailea ez dago erabilgarri aldi baterako.",
+      "TIMEOUT_AFTER_SEND": "Hornitzaileak ez du erantzuna garaiz berretsi. Baliteke entregatu izana edo ez.",
+      "NETWORK_ERROR": "Sareko errore batek erantzuna bidaltzea eragotzi du.",
+      "REPLY_TOO_LONG": "Erantzuna luzeegia zen hornitzailearentzat.",
+      "UNSUPPORTED": "Hornitzaileak ez du eragiketa hau onartzen.",
+      "INTERNAL_ERROR": "Barne-errore bat gertatu da mezu bat prozesatzean.",
+      "CONFIG_INVALID": "Kanalaren konfigurazioa ez da baliozkoa. Berrikusi eta gorde berriro.",
+      "AGENT_ERROR": "Agenteak huts egin du mezu bati erantzutean.",
+      "SERVICE_RETIRED": "Agenteak erabiltzen duen zerbitzu batek zerbitzu-amaiera iritsi du.",
+      "STEP_LIMIT_REACHED": "Agenteak urratsak agortu ditu mezu bat amaitu aurretik.",
+      "APPROVAL_REQUIRED": "Agenteak gizakiaren onarpena behar du, eta kanalek ezin dute eskatu.",
+      "QUOTA_EXCEEDED": "Erabilera-kuota gainditu da.",
+      "BILLING_FALLBACK_OWNER": "Erabilera App-aren jabeari kobratzen zaio, kanala sortu zuen pertsonak sarbidea galdu duelako.",
+      "CONVERSATION_BUSY": "Elkarrizketa onarpen baten zain zegoen eta ezin izan du mezu berririk onartu.",
+      "CONVERSATION_BUSY_TIMEOUT": "Elkarrizketa aurreko mezu batekin lanpetuta egon da denbora luzez, beraz mezu berria ez da prozesatu.",
+      "WORKFLOW_LOST": "Mezu bat galdu egin da prozesatzen ari zela, adibidez berrabiarazte batean, eta huts egin duela markatu da.",
+      "STUCK_EVENT": "Mezu bat denbora luzez prozesatu gabe egon da eta huts egin duela markatu da.",
+      "UNKNOWN": "Azken mezuak huts egin du bertsio honek azaldu ezin duen arrazoi batengatik."
+    },
+    "genericErrors": {
+      "validation": "Eskaera ez da baliozkoa. Egiaztatu datuak eta saiatu berriro.",
+      "notFound": "Ez da sarrera-kanala edo erlazionatutako elementu bat aurkitu.",
+      "conflict": "Aldaketak gatazka du uneko egoerarekin. Kargatu berriro eta saiatu berriro."
+    },
+    "apiErrors": {
+      "INPUT_CHANNELS_DISABLED": "Sarrera-kanalak itzalita daude zerbitzari honetan.",
+      "INPUT_CHANNEL_NOT_FOUND": "Sarrera-kanala ez da existitzen jada.",
+      "INPUT_CHANNEL_INVALID_CONFIG": "Kanalaren konfigurazioa ez da baliozkoa.",
+      "INPUT_CHANNEL_INVALID_AGENT": "Hautatutako agentea ezin da sarrera-kanal batean erabili.",
+      "INPUT_CHANNEL_CREDENTIALS_REQUIRED": "Kredentzialak behar dira aldaketa honetarako.",
+      "INPUT_CHANNEL_UNKNOWN_PROVIDER": "Hornitzailea ezezaguna da edo ez da onartzen.",
+      "INPUT_CHANNEL_NAME_CONFLICT": "Izen hori duen kanal bat badago dagoeneko App honetan.",
+      "INPUT_CHANNEL_IDENTITY_CONFLICT": "Ezin izan da kanala gorde gatazka baten ondorioz.",
+      "INPUT_CHANNEL_RATE_LIMITED": "Eskaera gehiegi. Saiatu berriro une batean.",
+      "rateLimitedRetry_one": "Eskaera gehiegi. Saiatu berriro {{count}} segundo barru.",
+      "rateLimitedRetry_other": "Eskaera gehiegi. Saiatu berriro {{count}} segundo barru.",
+      "INPUT_CHANNEL_CONNECTION_TEST_FAILED": "Konexio-probak huts egin du; kanala ez da gorde.",
+      "INPUT_CHANNEL_LIMIT_REACHED": "App honek sarrera-kanalen gehieneko kopurua lortu du.",
+      "INPUT_CHANNEL_BUSY": "Kanala lanpetuta dago. Saiatu berriro apur bat geroago.",
+      "INPUT_CHANNEL_INTERNAL_ERROR": "Ezin izan da kanala gorde. Saiatu berriro geroago.",
+      "INPUT_CHANNEL_CHANGED": "Kanala aldi berean aldatu da. Zerrenda berriro kargatu da; saiatu berriro."
+    }
   },
   "alert": {
     "dismiss": "Baztertu",

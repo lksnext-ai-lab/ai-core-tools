@@ -49,6 +49,7 @@ import AppSettingsPage from '../pages/settings/AppSettingsPage';
 import OutputDestinationsPage from '../pages/settings/OutputDestinationsPage';
 import MCPConfigsPage from '../pages/settings/MCPConfigsPage';
 import A2AConnectionsPage from '../pages/settings/A2AConnectionsPage';
+import InputChannelsPage from '../pages/settings/InputChannelsPage';
 import SkillsPage from '../pages/settings/SkillsPage';
 import SkillFormPage from '../pages/settings/SkillFormPage';
 import MiddlewaresPage from '../pages/settings/MiddlewaresPage';
@@ -472,6 +473,12 @@ export const AppRoot: React.FC<AppRootProps> = ({ config }) => {
                 <Route path="/apps/:appId/settings/a2a-connections" element={
                   <EditorLayoutRoute {...commonLayoutProps}>
                       <SettingsLayout><A2AConnectionsPage /></SettingsLayout>
+                  </EditorLayoutRoute>
+                } />
+
+                <Route path="/apps/:appId/settings/input-channels" element={
+                  <EditorLayoutRoute {...commonLayoutProps}>
+                      <SettingsLayout><InputChannelsPage /></SettingsLayout>
                   </EditorLayoutRoute>
                 } />
 

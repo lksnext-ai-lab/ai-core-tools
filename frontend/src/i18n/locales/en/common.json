@@ -101,6 +101,7 @@
       "sandboxServices": "Sandbox Services",
       "mcpConfigs": "MCP Configs",
       "remoteAgentsA2a": "Remote agents (A2A)",
+      "inputChannels": "Input Channels",
       "apiKeys": "API Keys",
       "dataStructures": "Data Structures",
       "collaboration": "Collaboration",
@@ -4299,7 +4300,9 @@
       "playground": "Playground",
       "publicApi": "Public API",
       "agentAsTool": "Agent as tool",
-      "scheduledTask": "Scheduled task"
+      "scheduledTask": "Scheduled task",
+      "inputChannel": "Input channel",
+      "internalChat": "Internal chat"
     },
     "table": {
       "runs": "Runs",
@@ -5430,6 +5433,143 @@
     "renameNamed": "Rename {{title}}",
     "deleteNamed": "Delete {{title}}",
     "renameFailed": "Failed to update the title"
+  },
+  "inputChannels": {
+    "title": "Input channels",
+    "subtitle": "Let people talk to an agent from other messaging platforms.",
+    "loading": "Loading input channels...",
+    "retry": "Retry",
+    "loadFailed": "The input channels could not be loaded.",
+    "addChannel": "Add channel",
+    "addFirstChannel": "Add your first channel",
+    "createTitle": "Add input channel",
+    "editTitle": "Edit input channel",
+    "entity": "input channel",
+    "confirmDelete": "Delete the input channel \"{{name}}\"? Its conversations and pending messages are deleted too, and the platform stops answering through it. This cannot be undone.",
+    "deleting": "Deleting input channel...",
+    "deleted": "Input channel deleted.",
+    "deleteFailed": "The input channel could not be deleted.",
+    "updateFailed": "The input channel could not be updated.",
+    "enabledToast": "Input channel enabled.",
+    "disabledToast": "Input channel disabled.",
+    "testing": "Testing connection...",
+    "testFailed": "The connection test failed.",
+    "testResult": {
+      "ok": "The connection works.",
+      "invalid_credentials": "The provider rejected the stored credentials.",
+      "account_not_found": "The provider could not find the configured account.",
+      "network_error": "The provider could not be reached. Try again later.",
+      "unsupported": "This provider does not support connection tests."
+    },
+    "unsupported": "Not supported",
+    "agentUnknown": "Unknown agent",
+    "noError": "No errors",
+    "noNotices": "None",
+    "never": "Never",
+    "columns": {
+      "name": "Name",
+      "provider": "Provider",
+      "agent": "Agent",
+      "status": "Status",
+      "lastEvent": "Last message",
+      "lastError": "Last error",
+      "notices": "Notices",
+      "actions": "Actions"
+    },
+    "status": {
+      "enabled": "Enabled",
+      "disabled": "Disabled"
+    },
+    "actions": {
+      "edit": "Edit",
+      "test": "Test connection",
+      "enable": "Enable",
+      "disable": "Disable",
+      "delete": "Delete",
+      "menuForChannel": "Actions for {{name}}"
+    },
+    "empty": {
+      "title": "No input channels",
+      "subtitle": "Connect an agent to a messaging platform to let people chat with it there."
+    },
+    "disabled": {
+      "title": "Input channels are turned off",
+      "message": "An operator turned off input channels on this server. Incoming messages are rejected, and channels cannot be created, enabled or tested. You can still view, disable and delete them."
+    },
+    "processingUnavailable": {
+      "title": "Background processing is not active",
+      "message": "This server cannot process incoming messages right now, so they are temporarily rejected. Contact the platform administrator."
+    },
+    "publicUrlMissing": {
+      "title": "The public URL is not configured",
+      "message": "This server does not know its public address, so the messaging endpoint of your channels cannot be shown. Ask the platform administrator to configure the public URL for input channels.",
+      "short": "Public URL not configured"
+    },
+    "about": {
+      "title": "About input channels",
+      "description": "An input channel connects one agent to an external messaging platform. People write to the channel there, the agent answers in the same conversation, and every message runs with the permissions of the channel, not of the person writing."
+    },
+    "form": {
+      "placeholderCreate": "The channel form is not available yet.",
+      "placeholderEdit": "The channel editor is not available yet."
+    },
+    "warnings": {
+      "BILLING_FALLBACK_OWNER": "The creator of this channel no longer has access to the App, so usage is billed to the App owner.",
+      "UNKNOWN": "This channel has a notice that this version cannot display."
+    },
+    "errors": {
+      "AUTH_REJECTED": "An incoming request was rejected because it could not be authenticated.",
+      "TOKEN_EXPIRED": "An incoming request was rejected because its token had expired.",
+      "TOKEN_NOT_YET_VALID": "An incoming request was rejected because its token is not valid yet. Check the clock of the server.",
+      "ACCESS_DENIED": "The sender is not allowed to use this channel.",
+      "CREDENTIALS_REJECTED": "The provider rejected the stored credentials. Update them and test the connection.",
+      "TOKEN_UNAVAILABLE": "An access token could not be obtained from the provider.",
+      "REPLY_ENDPOINT_REJECTED": "The address to send the reply to was rejected.",
+      "CONVERSATION_NOT_FOUND": "The provider could not find the conversation to reply to.",
+      "PROVIDER_REJECTED": "The provider rejected the reply.",
+      "PROVIDER_THROTTLED": "The provider is limiting the replies of this channel. Try again later.",
+      "PROVIDER_UNAVAILABLE": "The provider is temporarily unavailable.",
+      "TIMEOUT_AFTER_SEND": "The provider did not confirm the reply in time. It may or may not have been delivered.",
+      "NETWORK_ERROR": "A network error prevented the reply from being sent.",
+      "REPLY_TOO_LONG": "The reply was too long for the provider.",
+      "UNSUPPORTED": "The provider does not support this operation.",
+      "INTERNAL_ERROR": "An internal error occurred while processing a message.",
+      "CONFIG_INVALID": "The configuration of the channel is invalid. Review and save it again.",
+      "AGENT_ERROR": "The agent failed while answering a message.",
+      "SERVICE_RETIRED": "A service used by the agent has reached end of service.",
+      "STEP_LIMIT_REACHED": "The agent ran out of steps before finishing a message.",
+      "APPROVAL_REQUIRED": "The agent needs a human approval, which channels cannot request.",
+      "QUOTA_EXCEEDED": "The usage quota was exceeded.",
+      "BILLING_FALLBACK_OWNER": "Usage is billed to the App owner because the creator of the channel lost access.",
+      "CONVERSATION_BUSY": "The conversation was waiting for an approval and could not accept new messages.",
+      "CONVERSATION_BUSY_TIMEOUT": "The conversation stayed busy with a previous message for too long, so a new message was not processed.",
+      "WORKFLOW_LOST": "A message was lost while being processed, for example during a restart, and was marked as failed.",
+      "STUCK_EVENT": "A message stayed unprocessed for too long and was marked as failed.",
+      "UNKNOWN": "The last message failed for a reason this version cannot describe."
+    },
+    "genericErrors": {
+      "validation": "The request is not valid. Check the data and try again.",
+      "notFound": "The input channel or a related item was not found.",
+      "conflict": "The change conflicts with the current state. Reload and try again."
+    },
+    "apiErrors": {
+      "INPUT_CHANNELS_DISABLED": "Input channels are turned off on this server.",
+      "INPUT_CHANNEL_NOT_FOUND": "The input channel no longer exists.",
+      "INPUT_CHANNEL_INVALID_CONFIG": "The configuration of the channel is invalid.",
+      "INPUT_CHANNEL_INVALID_AGENT": "The selected agent cannot be used by an input channel.",
+      "INPUT_CHANNEL_CREDENTIALS_REQUIRED": "Credentials are required for this change.",
+      "INPUT_CHANNEL_UNKNOWN_PROVIDER": "The provider is unknown or not supported.",
+      "INPUT_CHANNEL_NAME_CONFLICT": "A channel with this name already exists in this App.",
+      "INPUT_CHANNEL_IDENTITY_CONFLICT": "The channel could not be saved because of a conflict.",
+      "INPUT_CHANNEL_RATE_LIMITED": "Too many requests. Try again in a moment.",
+      "rateLimitedRetry_one": "Too many requests. Try again in {{count}} second.",
+      "rateLimitedRetry_other": "Too many requests. Try again in {{count}} seconds.",
+      "INPUT_CHANNEL_CONNECTION_TEST_FAILED": "The connection test failed; the channel was not saved.",
+      "INPUT_CHANNEL_LIMIT_REACHED": "This App has reached the maximum number of input channels.",
+      "INPUT_CHANNEL_BUSY": "The channel is busy. Try again shortly.",
+      "INPUT_CHANNEL_INTERNAL_ERROR": "The channel could not be saved. Try again later.",
+      "INPUT_CHANNEL_CHANGED": "The channel was modified at the same time. The list was reloaded; try again."
+    }
   },
   "alert": {
     "dismiss": "Dismiss",
