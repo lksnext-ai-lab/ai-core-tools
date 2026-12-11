@@ -30,7 +30,13 @@ class EventEnqueuer(Protocol):
         partition_key: str | None,
         notice: bool,
     ) -> str:
-        """Queue the processing of one registered event and return its workflow id."""
+        """Queue the processing of one registered event and return its workflow id.
+
+        Contract for the real implementation (step_019): it MUST return or raise within a few seconds (the
+        webhook answers the platform inside its ~15 s window), so it bounds the DBOS system-database connect and
+        statement time itself; it never blocks indefinitely. It is called from a worker thread, is idempotent by
+        workflow id and receives ids, hashes and flags only (never message data).
+        """
         ...
 
 
@@ -38,16 +44,17 @@ _logged_unexpected = False
 
 
 def is_available() -> bool:
-    """True when DBOS is running in this process.
+    """True when DBOS is running in this process AND a real enqueuer is installed.
 
-    ``False`` when the scheduling module cannot be imported; any other failure is logged once (class name only)
-    and also reads as "not available".
+    Without an enqueuer every registered event would stay ``queued`` and the webhook would answer 503 forever, so
+    the webhook must refuse (503, nothing registered) instead. ``False`` when the scheduling module cannot be
+    imported; any other failure is logged once (class name only) and also reads as "not available".
     """
     global _logged_unexpected
     try:
         from scheduling.periodic_agent_task import dbos_running
 
-        return bool(dbos_running())
+        return bool(dbos_running()) and _enqueuer is not _unavailable_enqueuer
     except ImportError:
         return False
     except Exception as exc:  # noqa: BLE001 - an availability probe must never break a listing

@@ -67,6 +67,7 @@ _FIXED_WATCHED = (
     "scheduling/periodic_agent_task.py",
     "routers/internal/output_providers.py",
     "routers/internal/input_channels.py",
+    "routers/public/v1/input_channel_events.py",
     "repositories/scheduled_task_output_binding_repository.py",
 )
 _OPTIONAL_GLOB_WATCHED = (  # may match nothing yet (arrive with step_011 onwards)

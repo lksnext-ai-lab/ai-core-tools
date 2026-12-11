@@ -10,12 +10,12 @@ event CAS. Lock waits are bounded (``SET LOCAL lock_timeout``) and map to :class
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from connectors.core.inbound_types import ParsedInbound
-from models.input_channel import InputChannel
+from connectors.core.inbound_types import ConversationKind
 from models.input_channel_runtime import InputChannelEvent, InputChannelThread
 from repositories.input_channel_repository import InputChannelRepository
 from repositories.input_channel_runtime_repository import (
@@ -42,12 +42,23 @@ class RegisterFlags:
 
 
 @dataclass(frozen=True)
+class RegistrableMessage:
+    """What registration reads of an inbound message: ids, kind and reply data. Never text, names or tenants."""
+
+    event_id: str
+    external_conversation_id: str
+    conversation_kind: ConversationKind
+    reply_data: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class Duplicate:
     event_id: int
     terminal: bool
     notice: bool
     partition_key: str
     event_key_hash: str
+    rate_limited: bool = False  # always False: a duplicate never spends budget (lets callers read it uniformly)
 
 
 @dataclass(frozen=True)
@@ -56,11 +67,14 @@ class Registered:
     notice: bool
     partition_key: str
     event_key_hash: str
+    rate_limited: bool = False
 
 
 @dataclass(frozen=True)
 class Silent:
     """Rate limited without a notice (row recorded ``discarded``), or the channel vanished: nothing to enqueue."""
+
+    rate_limited: bool = False
 
 
 RegisterOutcome = Duplicate | Registered | Silent
@@ -114,12 +128,13 @@ def _decide(
 def register(
     db: Session,
     *,
-    channel: InputChannel,
-    message: ParsedInbound,
+    channel_id: int,
+    message: RegistrableMessage,
     agent_input: AgentInput | None,
     flags: RegisterFlags,
-    rate_limited: bool = False,
+    consume_rate_budget: Callable[[], bool] | None = None,
     notice_window_s: int = 60,
+    lock_timeout: str | None = None,
     max_waiting: int,
     now: datetime,
 ) -> RegisterOutcome:
@@ -127,13 +142,16 @@ def register(
 
     Args:
         db: Dedicated session (committed here).
-        channel: The channel (only its id is read).
-        message: A parsed ``MESSAGE`` (event id, external conversation id, kind and reply data are used).
+        channel_id: The channel's id.
+        message: The registrable fields of a parsed ``MESSAGE``.
         agent_input: Text for the agent; ``None`` for messages that only produce a notice.
         flags: See :class:`RegisterFlags`.
-        rate_limited: The rate limiters rejected this message. Whether it gets the "too many messages" notice
-            or is recorded silently is decided here, under the thread lock (one notice per window).
+        consume_rate_budget: Called at most once, under the thread lock and only AFTER the duplicate check (a
+            platform retry never spends budget); returns True when the message is rate limited. Whether a limited
+            message gets the "too many messages" notice or is recorded silently is decided here (one per window).
         notice_window_s: The window of that notice per conversation.
+        lock_timeout: Row-lock wait for this transaction (default: the repository's 5 s); the webhook passes what
+            its request deadline allows.
         max_waiting: ``INPUT_CHANNELS_MAX_QUEUED_PER_CONVERSATION``.
         now: Receive time.
 
@@ -143,15 +161,12 @@ def register(
     Raises:
         RuntimeBusyError: a lock wait timed out or a deadlock was resolved against us; nothing was written.
     """
-    channel_id = channel.id
-    external_id, activity_id = (
-        message.external_conversation_id or "",
-        message.event_id or "",
-    )
+    external_id, activity_id = message.external_conversation_id, message.event_id
     key_hash = conversation_key_hash(channel_id, external_id)
     ev_hash = event_key_hash(external_id, activity_id)
+    rate_limited = False
     try:
-        InputChannelRepository.set_local_lock_timeout(db)
+        InputChannelRepository.set_local_lock_timeout(db, lock_timeout)
         if Repo.lock_channel_share(db, channel_id) is None:
             db.rollback()
             return Silent()
@@ -162,6 +177,7 @@ def register(
             outcome: RegisterOutcome = _duplicate(existing, key_hash, ev_hash)
             db.commit()
             return outcome
+        rate_limited = bool(consume_rate_budget()) if consume_rate_budget else False
         fields = _decide(
             db,
             thread,
@@ -173,12 +189,8 @@ def register(
             now=now,
         )
         silent = fields["status"] == states.DISCARDED
-        kind = (
-            message.conversation_kind.value if message.conversation_kind else "personal"
-        )
-        reply_ref = (
-            None if silent or message.reply_data is None else dict(message.reply_data)
-        )
+        kind = message.conversation_kind.value
+        reply_ref = None if silent else dict(message.reply_data)
         event_id = Repo.insert_event_if_absent(
             db,
             input_channel_id=channel_id,
@@ -199,10 +211,10 @@ def register(
                 else _duplicate(existing, key_hash, ev_hash)
             )
         elif silent:
-            outcome = Silent()
+            outcome = Silent(rate_limited=True)
         else:
             is_notice = fields["action"] == states.ACTION_NOTICE
-            outcome = Registered(event_id, is_notice, key_hash, ev_hash)
+            outcome = Registered(event_id, is_notice, key_hash, ev_hash, rate_limited)
         db.commit()
         return outcome
     except IntegrityError as exc:
@@ -310,6 +322,7 @@ __all__ = [
     "RegisterFlags",
     "RegisterOutcome",
     "Registered",
+    "RegistrableMessage",
     "RuntimeBusyError",
     "Silent",
     "cancel_queued_for_channel",

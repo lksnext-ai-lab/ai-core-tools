@@ -409,11 +409,10 @@ def test_register_for_a_deleted_channel_is_silent(world):
     try:
         out = registry.register(
             s,
-            channel=channel,
+            channel_id=channel.id,
             message=message("gone"),
             agent_input=AgentInput(text="x", truncated=False),
             flags=RegisterFlags(),
-            rate_limited=False,
             max_waiting=5,
             now=NOW,
         )
@@ -548,3 +547,34 @@ def test_purge_and_finish_racing_never_deadlock(world, long_waits):
         assert s.query(InputChannel).filter_by(id=channel_id).count() == 0
         assert s.query(InputChannelEvent).filter_by(id=event_id).count() == 0
         s.close()
+
+
+def test_rate_budget_is_consumed_only_for_new_events_after_the_duplicate_check(world):
+    spent = []
+
+    def budget() -> bool:
+        spent.append(1)
+        return False
+
+    def register(activity_id):
+        s = SessionLocal()
+        try:
+            return registry.register(
+                s,
+                channel_id=world["a"],
+                message=message(activity_id),
+                agent_input=AgentInput(text="x", truncated=False),
+                flags=RegisterFlags(),
+                consume_rate_budget=budget,
+                max_waiting=5,
+                now=NOW,
+            )
+        finally:
+            s.close()
+
+    assert isinstance(register("budget-1"), Registered)
+    assert isinstance(register("budget-1"), Duplicate)
+    assert isinstance(register("budget-1"), Duplicate)
+    assert len(spent) == 1
+    assert isinstance(register("budget-2"), Registered)
+    assert len(spent) == 2

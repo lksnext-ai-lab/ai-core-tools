@@ -82,6 +82,15 @@ class InboundAuthError(PermissionError):
         self.code = code if isinstance(code, InboundErrorCode) else InboundErrorCode.AUTH_REJECTED
 
 
+class InboundUnavailableError(Exception):
+    """Verification could not be decided because something it depends on (e.g. signing keys that cannot be
+    downloaded right now) is temporarily unavailable. Distinct from ``InboundAuthError``: the request may be
+    genuine, so the caller should ask the platform to retry (503) instead of rejecting it. The message is fixed."""
+
+    def __init__(self) -> None:
+        super().__init__("inbound verification temporarily unavailable")
+
+
 @dataclass(frozen=True)
 class ReplyResult:
     status: ReplyStatus

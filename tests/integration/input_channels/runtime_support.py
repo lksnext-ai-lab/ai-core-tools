@@ -13,11 +13,7 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from connectors.core.inbound_types import (
-    ConversationKind,
-    InboundEventKind,
-    ParsedInbound,
-)
+from connectors.core.inbound_types import ConversationKind
 from db.database import SessionLocal
 from models.agent import Agent
 from models.app import App
@@ -39,6 +35,7 @@ from services.input_channels.conversation_guard import (
 )
 from services.input_channels.event_registry import (
     RegisterFlags,
+    RegistrableMessage,
 )
 from services.input_channels.hashing import conversation_key_hash
 from services.input_channels.identity import channel_user_context
@@ -120,19 +117,11 @@ def short_waits(monkeypatch):
     monkeypatch.setattr(repo_module, "LOCK_TIMEOUT", "300ms")
 
 
-def message(activity_id: str, ext: str = EXT) -> ParsedInbound:
-    return ParsedInbound(
-        kind=InboundEventKind.MESSAGE,
-        ignore_reason=None,
+def message(activity_id: str, ext: str = EXT) -> RegistrableMessage:
+    return RegistrableMessage(
         event_id=activity_id,
         external_conversation_id=ext,
         conversation_kind=ConversationKind.GROUP,
-        addressed_to_bot=True,
-        sender_id="sender-1",
-        sender_display_name=None,
-        external_tenant_id=None,
-        text=SECRET_TEXT,
-        attachment_count=0,
         reply_data={
             "service_url": "https://smba.trafficmanager.net/emea/",
             "conversation_id": ext,
@@ -156,16 +145,15 @@ def do_register(
     """Register in a fresh session (as a request would)."""
     s = SessionLocal()
     try:
-        ch = s.get(InputChannel, ids[channel])
         return registry.register(
             s,
-            channel=ch,
+            channel_id=ids[channel],
             message=message(activity_id, ext),
             agent_input=AgentInput(text=SECRET_TEXT, truncated=False)
             if with_input
             else None,
             flags=flags or RegisterFlags(),
-            rate_limited=rate_limited,
+            consume_rate_budget=(lambda: True) if rate_limited else None,
             notice_window_s=notice_window_s,
             max_waiting=max_waiting,
             now=now,

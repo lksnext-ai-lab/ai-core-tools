@@ -60,6 +60,7 @@ _CLEAN_IMPORT_MODULES = [
     *_channel_service_modules(), "services.scheduled_task_service", "scheduling.output_delivery",
     "routers.internal.output_providers",
     "routers.internal.input_channels",
+    "routers.public.v1.input_channel_events",
 ]
 
 

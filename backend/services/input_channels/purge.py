@@ -80,7 +80,7 @@ def _purge_rows(db: Session, *criteria, commit: bool = True) -> tuple[int, list[
     try:
         # SET LOCAL lasts until the end of this transaction (it also bounds the deletes below). It must precede
         # the FOR UPDATE, which is why the lock is the second statement.
-        previous = InputChannelRepository.set_local_lock_timeout(db, LOCK_TIMEOUT)
+        previous = InputChannelRepository.swap_local_lock_timeout(db, LOCK_TIMEOUT)
         # Lock the channels (id order) and re-check the criteria under the lock.
         locked = list(
             db.execute(
@@ -207,7 +207,7 @@ def purge_for_agent_in_transaction(db: Session, agent_id: int) -> Callable[[], N
         failure the caller rolls back and refuses the deletion (fail closed).
     """
     try:
-        previous = InputChannelRepository.set_local_lock_timeout(db, LOCK_TIMEOUT)
+        previous = InputChannelRepository.swap_local_lock_timeout(db, LOCK_TIMEOUT)
         InputChannelRepository.lock_agent_row(db, agent_id)
         channels, doomed = _purge_rows(db, InputChannel.agent_id == agent_id, commit=False)
         if not channels:

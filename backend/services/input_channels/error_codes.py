@@ -9,6 +9,7 @@ from connectors.core.inbound_types import InboundErrorCode
 
 AUTH_REJECTED = InboundErrorCode.AUTH_REJECTED.value
 ACCESS_DENIED = InboundErrorCode.ACCESS_DENIED.value
+PROVIDER_UNAVAILABLE = InboundErrorCode.PROVIDER_UNAVAILABLE.value
 CONFIG_INVALID = "CONFIG_INVALID"
 AGENT_ERROR = "AGENT_ERROR"
 SERVICE_RETIRED = "SERVICE_RETIRED"

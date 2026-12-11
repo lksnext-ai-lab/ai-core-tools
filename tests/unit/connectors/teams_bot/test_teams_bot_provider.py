@@ -17,6 +17,7 @@ from connectors.core.inbound_types import (
     InboundAuthError,
     InboundEventKind,
     InboundScope,
+    InboundUnavailableError,
     ReplyResult,
     ReplyStatus,
 )
@@ -165,9 +166,14 @@ async def test_warm_cache_verifies_without_any_socket_or_dns(rig, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cold_cache_with_failing_download_is_an_auth_error(rig):
+async def test_cold_cache_with_failing_download_is_unavailable_not_an_auth_error(rig):
+    """Keys that cannot be downloaded say nothing about the request: a retryable signal, not a rejection."""
     rig.fake.fail_keys = True
-    await rig.rejected(tb.make_token())
+    with pytest.raises(InboundUnavailableError) as exc:
+        await rig.verify(tb.make_token())
+    assert not isinstance(exc.value, InboundAuthError)
+    assert str(exc.value) == "inbound verification temporarily unavailable"
+    assert exc.value.__cause__ is None and exc.value.__suppress_context__
 
 
 # ---- AC-6: verification end to end --------------------------------------------------------------
@@ -382,8 +388,8 @@ async def test_rotating_over_more_tenants_than_the_lru_cannot_exceed_the_downloa
             try:
                 await rig.verify(token, settings)
                 accepted += 1
-            except InboundAuthError:
-                pass
+            except (InboundAuthError, InboundUnavailableError):
+                pass  # over budget: deferred (unavailable), never accepted
     downloads = [r for r in rig.downloads(tb.ENTRA_HOST) if r[1] == "GET"]
     assert len(downloads) == ENTRA_KEY_DOWNLOADS_PER_MINUTE
     assert (

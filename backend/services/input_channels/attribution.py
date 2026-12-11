@@ -198,8 +198,12 @@ def build_agent_input(
     channel_id: int,
     max_input_chars: int,
 ) -> AgentInput:
-    """Cap the text, then (group/channel only) neutralise markers and prepend ``[sender: <name>]``."""
-    text = _LONE_SURROGATE_RE.sub("", text)
+    """Cap the text, then (group/channel only) neutralise markers and prepend ``[sender: <name>]``.
+
+    Lone surrogates and NUL characters are dropped first: PostgreSQL text columns cannot store ``\\x00``, so one
+    such message would otherwise fail its insert on every retry.
+    """
+    text = _LONE_SURROGATE_RE.sub("", text).replace("\x00", "")
     truncated = len(text) > max_input_chars
     body = text[:max_input_chars] if truncated else text
     if ConversationKind(kind) is ConversationKind.PERSONAL:

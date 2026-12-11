@@ -36,6 +36,7 @@ from connectors.core.inbound_types import (
     InboundErrorCode,
     InboundEventKind,
     InboundScope,
+    InboundUnavailableError,
     ParsedInbound,
     ReplyResult,
     ReplyStatus,
@@ -230,6 +231,34 @@ async def test_to_storage_returns_a_copy() -> None:
 async def test_verify_bad_secret() -> None:
     with pytest.raises(PermissionError):
         await _Echo().verify(_raw("nope"), _settings(), SCOPE)
+
+
+class _KeysDown(_Echo):
+    async def _prepare_authentication(self, raw: RawInboundRequest, settings: InboundSettingsBase) -> object | None:
+        raise InboundUnavailableError
+
+
+@pytest.mark.asyncio
+async def test_verify_signals_temporary_unavailability_apart_from_authentication_failure() -> None:
+    with pytest.raises(InboundUnavailableError) as exc:
+        await _KeysDown().verify(_raw("nope"), _settings("echo"), SCOPE)
+    assert not isinstance(exc.value, PermissionError)  # a retryable signal, never an authentication verdict
+    assert exc.value.__cause__ is None and exc.value.__suppress_context__
+
+
+@pytest.mark.asyncio
+async def test_authenticate_runs_off_the_event_loop_thread() -> None:
+    import threading
+
+    seen: list[int] = []
+
+    class _Probe(_Echo):
+        def _authenticate(self, raw, settings, material):  # type: ignore[no-untyped-def]
+            seen.append(threading.get_ident())
+            return {"user": "u1"}
+
+    await _Probe().verify(_raw(), _settings(), SCOPE)
+    assert seen and seen[0] != threading.get_ident()
 
 
 @pytest.mark.asyncio

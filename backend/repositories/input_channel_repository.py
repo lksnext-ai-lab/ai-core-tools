@@ -7,6 +7,7 @@ attribute before ``create``/``save``.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from models.agent import Agent
@@ -14,7 +15,7 @@ from models.app import App
 from models.input_channel import InputChannel
 from models.ocr_agent import OCRAgent
 from repositories.agent_repository import AgentRepository
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 # Longest a request waits for a row lock taken by the channel code (purge, App lock of a creation, re-read before a
@@ -54,13 +55,16 @@ class InputChannelRepository:
         return db.execute(stmt).scalars().first()
 
     @staticmethod
-    def get_by_public_id(db: Session, public_id: str) -> InputChannel | None:
-        """The channel addressed by its public (webhook) id, with its agent and App eager-loaded."""
-        stmt = (
-            select(InputChannel)
-            .options(joinedload(InputChannel.agent), joinedload(InputChannel.app))
-            .where(InputChannel.public_id == public_id)
-        )
+    def get_by_public_id(
+        db: Session, public_id: str, *, with_relations: bool = True
+    ) -> InputChannel | None:
+        """The channel addressed by its public (webhook) id; its agent and App are eager-loaded unless
+        ``with_relations`` is False (the webhook re-queries the agent through the eligibility clause anyway)."""
+        stmt = select(InputChannel).where(InputChannel.public_id == public_id)
+        if with_relations:
+            stmt = stmt.options(
+                joinedload(InputChannel.agent), joinedload(InputChannel.app)
+            )
         return db.execute(stmt).scalars().first()
 
     @staticmethod
@@ -131,14 +135,45 @@ class InputChannelRepository:
         return bool(result.rowcount)
 
     @staticmethod
-    def set_local_lock_timeout(db: Session, value: str | None = None) -> str:
-        """Bound row-lock waits for the rest of the current transaction; returns the previous setting.
+    def touch_last_event_if_stale(
+        db: Session, channel_id: int, now: datetime, min_interval: timedelta
+    ) -> bool:
+        """Set ``last_event_at`` only when it is NULL or older than ``min_interval`` (one atomic conditional UPDATE).
+
+        Flush only, no commit. Bounds the writes (and row-lock traffic) the webhook causes to one per channel and
+        interval instead of one per message.
+
+        Returns:
+            True when the row was written.
+        """
+        stmt = (
+            update(InputChannel)
+            .where(
+                InputChannel.id == channel_id,
+                or_(
+                    InputChannel.last_event_at.is_(None),
+                    InputChannel.last_event_at < now - min_interval,
+                ),
+            )
+            .values(last_event_at=now)
+        )
+        return bool(db.execute(stmt).rowcount)
+
+    @staticmethod
+    def set_local_lock_timeout(db: Session, value: str | None = None) -> None:
+        """Bound row-lock waits for the rest of the current transaction (one round trip).
 
         ``set_config(..., true)`` is ``SET LOCAL`` without raw SQL: it lapses at commit/rollback. A caller that
-        keeps using the transaction afterwards puts the previous value back with :meth:`restore_lock_timeout`.
+        keeps using the transaction afterwards and needs the previous value uses :meth:`swap_local_lock_timeout`.
         """
-        previous = db.execute(select(func.current_setting("lock_timeout"))).scalar_one()
         db.execute(select(func.set_config("lock_timeout", value or LOCK_TIMEOUT, True)))
+
+    @staticmethod
+    def swap_local_lock_timeout(db: Session, value: str | None = None) -> str:
+        """Like :meth:`set_local_lock_timeout` but returns the previous setting, for
+        :meth:`restore_lock_timeout`."""
+        previous = db.execute(select(func.current_setting("lock_timeout"))).scalar_one()
+        InputChannelRepository.set_local_lock_timeout(db, value)
         return str(previous)
 
     @staticmethod

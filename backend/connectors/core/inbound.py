@@ -6,6 +6,7 @@ proves provider-validated reply data bound to one provider and scope (not that a
 must re-validate the reply target on every send.
 """
 
+import asyncio
 import inspect
 from abc import ABCMeta, abstractmethod
 from collections.abc import Awaitable, Mapping
@@ -25,6 +26,7 @@ from connectors.core.inbound_types import (
     InboundErrorCode,
     InboundEventKind,
     InboundScope,
+    InboundUnavailableError,
     ParsedInbound,
     ReplyResult,
     ReplyStatus,
@@ -212,7 +214,11 @@ class BaseInboundProvider(metaclass=_InboundMeta):
 
     # ---- provider hooks -------------------------------------------------------------------------
     async def _prepare_authentication(self, raw: RawInboundRequest, settings: InboundSettingsBase) -> object | None:
-        """Fetch whatever ``_authenticate`` needs (e.g. signing keys); the only place verification may do I/O."""
+        """Fetch whatever ``_authenticate`` needs (e.g. signing keys); the only place verification may do I/O.
+
+        Raise ``InboundUnavailableError`` only when those keys cannot be fetched right now (never for bad
+        credentials, nor before the cheap checks reject anonymous or garbage requests): the webhook answers 503.
+        """
         return None
 
     @abstractmethod
@@ -281,24 +287,28 @@ class BaseInboundProvider(metaclass=_InboundMeta):
         self._check_settings(settings)
         if type(scope) is not InboundScope:
             raise TypeError("verify requires an InboundScope")
-        # Fail closed. The error is raised outside the handlers so the original exception is neither chained nor
-        # kept as context (its text may carry request data); only the class name of unexpected errors is logged.
-        code = InboundErrorCode.AUTH_REJECTED
+        # Fail closed. Errors are raised outside the handlers so the original is neither chained nor kept as
+        # context (its text may carry request data); only the class name of unexpected errors is logged.
+        code, unavailable = InboundErrorCode.AUTH_REJECTED, False  # unavailable: keys down, not a verdict
         try:
             material = await self._prepare_authentication(raw, settings)
-            claims = self._authenticate(raw, settings, material)
+            claims = await asyncio.to_thread(self._authenticate, raw, settings, material)  # sync CPU: off-loop
             if isinstance(claims, Mapping) and claims:
                 return VerifiedRequest(
                     _token=_VERIFY_TOKEN, provider_key=self.descriptor.key, request=raw, claims=claims, scope=scope,
                 )
+        except InboundUnavailableError:
+            unavailable = True
         except InboundAuthError as exc:
-            # Defensive read: a subclass could make ``code`` raise or return junk.
+            # Defensive read: ``code`` could raise or return junk.
             stored = exc.__dict__.get("code")
             code = stored if isinstance(stored, InboundErrorCode) else InboundErrorCode.AUTH_REJECTED
         except PermissionError:
             pass  # a plain authentication failure
         except Exception as exc:  # noqa: BLE001 - never leak provider error details
             logger.warning("Inbound verification failed: %s", type(exc).__name__)
+        if unavailable:
+            raise InboundUnavailableError from None  # fixed message, no chaining
         raise InboundAuthError(code) from None
 
     @final

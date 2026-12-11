@@ -30,6 +30,7 @@ from connectors.core.inbound_types import (
     InboundConfigDescription,
     InboundErrorCode,
     InboundScope,
+    InboundUnavailableError,
     ParsedInbound,
     ReplyFormat,
     ReplyResult,
@@ -241,7 +242,9 @@ class TeamsBotProvider(BaseInboundProvider):
                 peek.kid
             )
         except KeysUnavailableError:
-            raise _reject() from None
+            # The keys could not be downloaded (or are in backoff): the request may be genuine, so this is not a
+            # rejection; the caller answers a retryable 503.
+            raise InboundUnavailableError from None
         return _AuthMaterial(issuer=issuer, keys={source: snapshot})
 
     def _authenticate(

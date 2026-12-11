@@ -124,6 +124,8 @@ class InboundProvider(Protocol):
 
 No inbound provider is registered in this phase; only the contract and its conformance checks exist. `VerifiedRequest` (`connectors/core/inbound.py`) is a `@final`, immutable, non-copyable, non-picklable proof of verification. It can be built only with a module-private sentinel passed by `BaseInboundProvider.verify`, so `parse` knows authentication ran. `verify` is fail-closed (raises `PermissionError`); `BaseInboundProvider` makes `verify`/`parse` final and providers implement `_authenticate`/`_parse_verified`. The sentinel guards against accidental construction, not deliberate in-process forgery (R6 plus `test_inbound_contract.py` cover this).
 
+`verify` raises `InboundAuthError` for every authentication verdict (and for any unexpected failure: fail closed). A provider may raise `InboundUnavailableError` (`connectors/core/inbound_types.py`) from `_prepare_authentication` **only** when the keys or metadata it needs cannot be fetched right now (download failure, backoff, budget) and never for bad credentials. The webhook maps it, and a verify deadline, to HTTP 503 with `Retry-After` (the platform retries) instead of a 401 (which would lose the message), records it on the channel as `PROVIDER_UNAVAILABLE` (rate limited) and registers nothing. It must never be raised before the cheap checks have rejected anonymous or garbage requests (missing or malformed credentials, wrong issuer, unknown algorithm): otherwise anyone could trigger 503s and key downloads. The conformance check `check_verify_fails_closed` enforces this.
+
 ## Typed settings
 
 Each provider owns Pydantic models for its public config and credentials (see `providers/webhook/config.py`):

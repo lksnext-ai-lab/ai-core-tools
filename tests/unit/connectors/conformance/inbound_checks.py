@@ -28,6 +28,7 @@ from connectors.core.inbound_types import (
     InboundErrorCode,
     InboundEventKind,
     InboundScope,
+    InboundUnavailableError,
     ReplyFormat,
     ReplyResult,
     ReplyStatus,
@@ -153,6 +154,10 @@ async def _auth_failure(call: Callable[[], Awaitable[Any]], what: str) -> None:
         )
         assert isinstance(exc.code, InboundErrorCode), f"{what}: error has no InboundErrorCode"
         return
+    except InboundUnavailableError as exc:
+        # Reserved for "keys/metadata cannot be fetched": anonymous, garbage or wrongly signed requests are rejected
+        # by the cheap checks first, before any key is needed (otherwise anyone could trigger 503s and downloads).
+        raise AssertionError(f"{what}: must raise InboundAuthError, not InboundUnavailableError") from exc
     except Exception as exc:
         raise AssertionError(f"{what}: expected PermissionError, got {type(exc).__name__}") from exc
     raise AssertionError(f"{what}: expected PermissionError, nothing was raised")

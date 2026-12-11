@@ -24,6 +24,7 @@ from connectors.core.inbound_types import (
     InboundErrorCode,
     InboundEventKind,
     InboundScope,
+    InboundUnavailableError,
     ParsedInbound,
     ReplyResult,
     ReplyStatus,
@@ -506,6 +507,10 @@ async def token_rejection_as_provider_rejected(self, settings, scope, data, text
 async def post_logging_issued_token(self, token, data, text):
     LOG.info("replying with %s", token)
     return await DummyEchoProvider._post_reply(self, token, data, text)
+
+
+async def prepare_unavailable(self, raw, settings):
+    raise InboundUnavailableError  # even for an anonymous request: must be rejected before keys are needed
 
 
 # ---- verify: network, DNS, logs, channels ----------------------------------------------------------

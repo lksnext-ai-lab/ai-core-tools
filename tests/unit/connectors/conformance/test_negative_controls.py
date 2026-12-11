@@ -435,6 +435,7 @@ INBOUND_CONTROLS += [
     Control(checks.check_verify_fails_closed, d.broken(_prepare_authentication=d.prepare_with_http), "verify made network requests before authenticating"),
     Control(checks.check_verify_fails_closed, d.broken(_prepare_authentication=d.prepare_with_dns), "real DNS lookup attempted during the check"),
     Control(checks.check_verify_fails_closed, d.broken(_prepare_authentication=d.prepare_resolving_a_host), "verify resolved a host before authenticating", kit=d.ResolvingKit),
+    Control(checks.check_verify_fails_closed, d.broken(_prepare_authentication=d.prepare_unavailable), "not InboundUnavailableError"),
     # verify / parse of a valid request
     Control(checks.check_verify_accepts_kit_request, d.broken(_authenticate=d.authenticate_nothing), "verify rejected the kit's valid request"),
     _unregistered(checks.check_verify_accepts_kit_request, d.wrapped(verify=d.verify_wrong_scope), "carries a different scope than requested"),
