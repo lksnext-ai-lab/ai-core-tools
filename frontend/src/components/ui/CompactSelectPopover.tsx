@@ -374,7 +374,7 @@ export function CompactSelectPopover(props: Readonly<CompactSelectPopoverProps>)
         aria-controls={isOpen ? listboxId : undefined}
         onClick={() => (isOpen ? close(false) : open())}
         onKeyDown={handleTriggerKeyDown}
-        className={`inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs text-fg transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none sm:min-h-8 dark:border-line-dark dark:bg-surface-dark dark:text-fg-dark dark:hover:bg-surface-hover-dark dark:focus-visible:ring-focus-dark ${className}`}
+        className={`inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs text-fg transition-colors hover:bg-surface-hover focus:outline-none focus-visible:border-accent disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none sm:min-h-8 dark:border-line-dark dark:bg-surface-dark dark:text-fg-dark dark:hover:bg-surface-hover-dark dark:focus-visible:border-accent-dark ${className}`}
       >
         {icon && (
           <span aria-hidden="true" className="inline-flex shrink-0 text-fg-tertiary dark:text-fg-tertiary-dark">
@@ -431,7 +431,7 @@ export function CompactSelectPopover(props: Readonly<CompactSelectPopoverProps>)
                 onKeyDown={handlePopoverKeyDown}
                 placeholder={searchPlaceholder}
                 autoComplete="off"
-                className="w-full shrink-0 border-b border-line bg-transparent px-3 py-2 text-sm text-fg placeholder:text-fg-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus dark:border-line-dark dark:text-fg-dark dark:placeholder:text-fg-secondary-dark dark:focus-visible:ring-focus-dark"
+                className="w-full shrink-0 border-b border-line bg-transparent px-3 py-2 text-sm text-fg placeholder:text-fg-secondary focus:outline-none focus-visible:border-accent dark:border-line-dark dark:text-fg-dark dark:placeholder:text-fg-secondary-dark dark:focus-visible:border-accent-dark"
               />
             )}
             <div
@@ -443,7 +443,7 @@ export function CompactSelectPopover(props: Readonly<CompactSelectPopoverProps>)
               aria-activedescendant={searchable ? undefined : activeDescendant}
               tabIndex={searchable ? undefined : 0}
               onKeyDown={searchable ? undefined : handlePopoverKeyDown}
-              className="min-h-0 flex-1 overflow-y-auto py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus dark:focus-visible:ring-focus-dark"
+              className="min-h-0 flex-1 overflow-y-auto border border-transparent py-1 focus:outline-none focus-visible:border-accent dark:focus-visible:border-accent-dark"
             >
               {groups.map((group) => {
                 const headerId = `${baseId}-grp-${group.index}`;
@@ -493,11 +493,11 @@ export function CompactSelectPopover(props: Readonly<CompactSelectPopoverProps>)
                             }
                           }}
                           onMouseEnter={() => setActiveIndex(index)}
-                          className={`flex items-start gap-2 px-3 py-1.5 text-sm ${
+                          className={`flex items-start gap-2 border px-3 py-1.5 text-sm ${
                             option.disabled
                               ? 'cursor-not-allowed text-fg-secondary dark:text-fg-secondary-dark'
                               : 'cursor-pointer text-fg dark:text-fg-dark'
-                          } ${active ? 'bg-surface-hover ring-2 ring-inset ring-focus dark:bg-surface-hover-dark dark:ring-focus-dark' : ''}`}
+                          } ${active ? 'border-accent bg-surface-hover dark:border-accent-dark dark:bg-surface-hover-dark' : 'border-transparent'}`}
                         >
                           <span aria-hidden="true" className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center">
                             {selected && <Check className="h-4 w-4 text-accent dark:text-accent-dark" />}

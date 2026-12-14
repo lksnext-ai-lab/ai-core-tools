@@ -4990,6 +4990,9 @@
     },
     "newConversation": "Nueva conversación",
     "conversationHistory": "Historial de conversaciones",
+    "expandView": "Ampliar la vista",
+    "closeAgentDetails": "Cerrar detalles del agente",
+    "collapseView": "Reducir la vista",
     "quotaUsage": "Uso del marketplace: {{used}}/{{quota}}",
     "startChatting": "Empieza a conversar con {{agent}}",
     "starterPromptDescription": "Haz una pregunta o elige una sugerencia para empezar",
@@ -5120,6 +5123,10 @@
   "alert": {
     "dismiss": "Descartar",
     "dismissNamed": "Descartar: {{name}}"
+  },
+  "chatWideView": {
+    "expand": "Ampliar la vista",
+    "collapse": "Reducir la vista"
   },
   "appChat": {
     "page": {

@@ -63,7 +63,7 @@ export function MarketplaceAgentCard({ agent, onClick }: MarketplaceAgentCardPro
     setStarting(false);
     if (!conv) return;
     navigate(`/marketplace/chat/${conv.conversation_id ?? conv.id}`);
-  };
+  }; 
 
   return (
     <ButtonCard
@@ -71,7 +71,7 @@ export function MarketplaceAgentCard({ agent, onClick }: MarketplaceAgentCardPro
       ariaLabel={t('marketplacePage.openAgent', { agent: agent.display_name })}
     >
       <div className="mb-3 flex min-w-0 items-center gap-3">
-        <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center overflow-hidden rounded-md border-[0.8px] border-[#FF682C] text-sm font-medium">
+        <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center overflow-hidden rounded-md border-[0.8px] border-accent text-sm font-medium">
           <Bot className="w-5 h-5 text-fg dark:text-fg-dark" aria-hidden="true" />
         </div>
         <div className="min-w-0 text-[18px] leading-tight">
@@ -102,7 +102,7 @@ export function MarketplaceAgentCard({ agent, onClick }: MarketplaceAgentCardPro
           <Badge key={`tag-${tag}`} label={tag} variant="default" />
         ))}
       </div>
-      <div className="pointer-events-none relative z-0 mt-auto border-t border-[#e0ddd6] dark:border-line-dark">
+      <div className="pointer-events-none relative z-0 mt-auto border-t border-line dark:border-line-dark">
         <div className="flex items-center gap-3 pt-3 text-xs text-fg-tertiary dark:text-fg-tertiary-dark">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
             <div className="flex items-center gap-1">

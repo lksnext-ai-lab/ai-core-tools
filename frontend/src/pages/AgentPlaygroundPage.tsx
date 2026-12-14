@@ -17,6 +17,8 @@ import ServiceLifecycleAlert from '../components/services/ServiceLifecycleAlert'
 import type { ServiceLifecycleWarning } from '../types/services';
 import { Title } from '../components/ui/Title';
 import CardApp from '../components/ui/CardApp';
+import { useChatWideApplicable, useChatWideView } from '../hooks/useChatWideView';
+import { ChatWideToggleButton } from '../components/chat/ChatWideToggleButton';
 
 interface Agent {
   agent_id: number;
@@ -71,6 +73,10 @@ function AgentPlaygroundPage() {
   });
   const [conversationKey, setConversationKey] = useState(0); // Key to force ChatInterface remount
   const [conversationReloadTrigger, setConversationReloadTrigger] = useState(0); // Trigger to reload conversation list
+  const [isWide, toggleWide] = useChatWideView();
+  // Wide view only applies to the chat tab of non-OCR agents; elsewhere the full menu comes back.
+  const supportsWide = agent !== null && agent.type !== 'ocr_agent' && activeTab === 'playground';
+  useChatWideApplicable(supportsWide);
 
   useEffect(() => {
     const value = searchParams.get('conversation_id');
@@ -205,7 +211,10 @@ function AgentPlaygroundPage() {
   return (
     <div className="flex flex-col gap-3 animate-fade-in mx-auto max-w-[1680px]">
       {/* Header */}
-      <div className="flex items-center justify-between flex-shrink-0">
+      <div className={`flex items-center flex-shrink-0 ${isWide ? 'justify-end' : 'justify-between'}`}>
+        {isWide ? (
+          <h1 className="sr-only">{t('agentPlayground.title')}: {agent.name}</h1>
+        ) : (
         <Title
           variant="titSecundario"
           titulo={t('agentPlayground.title')}
@@ -222,6 +231,7 @@ function AgentPlaygroundPage() {
           )}
           subtitleMarginBottom={0}
         />
+        )}
         <div className="flex flex-wrap items-center justify-end gap-3">
           {showChatActions && (
             <>
@@ -243,6 +253,7 @@ function AgentPlaygroundPage() {
               )}
             </>
           )}
+          {showChatActions && <ChatWideToggleButton wide={isWide} onToggle={toggleWide} />}
           <ButtonApp
             label={t('agentPlayground.editPrompts')}
             variant="primary"

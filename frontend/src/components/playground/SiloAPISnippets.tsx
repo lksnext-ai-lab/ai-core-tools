@@ -159,15 +159,15 @@ function SiloAPISnippets({
       </div>
 
       {/* Code block (dark in both themes) */}
-      <div className="overflow-hidden rounded-lg border border-[#33302a] bg-[#1c1b18] text-[#f2efe9]">
-        <div className="flex items-center justify-between gap-2.5 border-b border-[#33302a] py-2 pl-3.5 pr-2.5 text-[11.5px] text-[#b9b3a4]">
+      <div className="overflow-hidden rounded-lg border border-line dark:border-line-dark bg-code-bg text-code-text">
+        <div className="flex items-center justify-between gap-2.5 border-b border-line dark:border-line-dark py-2 pl-3.5 pr-2.5 text-[11.5px] text-code-text">
           <span className="min-w-0 truncate font-mono" title={siloName ? `${siloName} — ${t('siloApiSnippets.publicApi')}` : undefined}>
             POST {endpoint}
           </span>
           <button
             type="button"
             onClick={() => handleCopy(selectedTab)}
-            className="flex shrink-0 items-center gap-1 rounded-md border border-[#5a564b] px-[11px] py-[5px] text-xs text-[#f2efe9] hover:bg-[#2c2a24]"
+            className="flex shrink-0 items-center gap-1 rounded-md border border-line dark:border-line-dark px-[11px] py-[5px] text-xs text-code-text hover:bg-transparent"
           >
             {copied === selectedTab ? (
               <>

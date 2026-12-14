@@ -22,7 +22,7 @@ export function MarketplaceScheduledTaskCard({ task, onClick }: Props) {
 
 
       <div className="mb-3 flex min-w-0 items-center gap-3">
-        <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center overflow-hidden rounded-md border-[0.8px] border-[#FF682C] text-sm font-medium">
+        <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center overflow-hidden rounded-md border-[0.8px] border-accent text-sm font-medium">
           <CalendarClock className="w-5 h-5 text-fg dark:text-fg-dark" aria-hidden="true" />
         </div>
         <div className="min-w-0 text-[18px] leading-tight">

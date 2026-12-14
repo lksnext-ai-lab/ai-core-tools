@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Clock, MessageCircle, Paperclip, Square, Timer, Bot } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Clock, MessageCircle, Paperclip, Square, Timer, Bot, Maximize2, Minimize2, Info } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiService, ApiError } from '../services/api';
 import MessageContent from '../components/playground/MessageContent';
@@ -23,6 +23,7 @@ import { useOptionalUser } from '../contexts/UserContext';
 import { SidePanel } from '../components/ui/SidePanel';
 import { StreamingChatError, useStreamingChat, type StreamFnOptions } from '../hooks/useStreamingChat';
 import { useApprovalExpiryWatch } from '../hooks/useApprovalExpiryWatch';
+import { useChatWideApplicable, useChatWideView } from '../hooks/useChatWideView';
 import HitlApprovalCard from '../components/playground/HitlApprovalCard';
 import type { HitlDecision } from '../types/streaming';
 import { formatDuration } from '../utils/duration';
@@ -59,6 +60,42 @@ interface QuotaInfo {
 interface HistoryGroup {
   readonly label: 'today' | 'yesterday' | 'previous7Days' | 'older';
   readonly items: MarketplaceConversation[];
+}
+
+interface AgentSideColumnProps {
+  readonly wide: boolean;
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly title: string;
+  readonly closeLabel: string;
+  readonly children: React.ReactNode;
+}
+
+/** Docked column in the normal view; on-demand side panel in the wide view. */
+function AgentSideColumn({ wide, open, onClose, title, closeLabel, children }: AgentSideColumnProps) {
+  if (wide) {
+    return (
+      <SidePanel
+        open={open}
+        onClose={onClose}
+        side="right"
+        title={title}
+        closeLabel={closeLabel}
+        widthClassName="w-[480px] max-w-full"
+      >
+        <div className="flex flex-col gap-3.5 p-2.5">{children}</div>
+      </SidePanel>
+    );
+  }
+  return (
+    <div
+      className="w-80 flex-none h-full min-h-0 overflow-y-auto overscroll-contain p-5
+                 bg-canvas-alt dark:bg-canvas-alt-dark border-l border-line dark:border-line-dark
+                 flex flex-col gap-3.5"
+    >
+      {children}
+    </div>
+  );
 }
 
 /** Buckets conversations (newest first) into Today / Yesterday / Previous 7 days / Older. */
@@ -107,6 +144,9 @@ export default function MarketplaceChatPage() {
   const user = userContext?.user;
   const avatarUrl = userContext?.avatarUrl ?? null;
   const numericId = Number(conversationId);
+  const [isWide, toggleWide] = useChatWideView();
+  const [agentInfoOpen, setAgentInfoOpen] = useState(false);
+  const wideLabel = isWide ? t('marketplaceChat.collapseView') : t('marketplaceChat.expandView');
 
   const [agentId, setAgentId] = useState<number | null>(null);
   const [agentName, setAgentName] = useState('');
@@ -127,6 +167,7 @@ export default function MarketplaceChatPage() {
   const [historyConversations, setHistoryConversations] = useState<MarketplaceConversation[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const displayAgentName = agentName || t('marketplaceChat.agentFallback');
+  useChatWideApplicable(!loadingHistory && !(historyError && messages.length === 0));
   const [chatFilters, setChatFilters] = useState<ChatFilterField[]>([]);
   const [exposedFilterValues, setExposedFilterValues] = useState<ChatFilterSelection>({});
 
@@ -788,18 +829,26 @@ export default function MarketplaceChatPage() {
 
       <div className="flex-1 min-w-0 bg-canvas dark:bg-canvas-dark flex flex-col h-full min-h-0">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-8 py-[18px] border-b border-line dark:border-line-dark flex-shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <BackgroundImage icon={Bot} size={32} iconSize={17} variant="marron" />
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-normal tracking-tight text-fg dark:text-fg-dark truncate">
-                {conversationTitle || t('marketplaceChat.newConversation')}
-              </h2>
-              <p className="text-xs text-fg-secondary dark:text-fg-secondary-dark truncate">
-                {agentName}
-              </p>
+        <div className={`flex items-center justify-between gap-3 border-b border-line dark:border-line-dark flex-shrink-0 ${isWide ? 'px-6 py-[5px]' : 'px-8 py-[18px]'}`}>
+          {isWide ? (
+            <h2 className="min-w-0 truncate text-[13px] text-fg-secondary dark:text-fg-secondary-dark">
+              <span className="font-medium text-fg dark:text-fg-dark">{displayAgentName}</span>
+              {' · '}
+              {conversationTitle || t('marketplaceChat.newConversation')}
+            </h2>
+          ) : (
+            <div className="flex items-center gap-3 min-w-0">
+              <BackgroundImage icon={Bot} size={32} iconSize={17} variant="marron" />
+              <div className="min-w-0">
+                <h2 className="font-display text-lg font-normal tracking-tight text-fg dark:text-fg-dark truncate">
+                  {conversationTitle || t('marketplaceChat.newConversation')}
+                </h2>
+                <p className="text-xs text-fg-secondary dark:text-fg-secondary-dark truncate">
+                  {agentName}
+                </p>
+              </div>
             </div>
-          </div>
+          )}
           <div className="flex items-center gap-2 flex-shrink-0">
             {agentId && (
               <button
@@ -828,6 +877,40 @@ export default function MarketplaceChatPage() {
                 {t('marketplaceChat.quotaUsage', { used: quotaInfo.call_count, quota: quotaInfo.quota })}
               </span>
             )}
+            {isWide && (
+              <button
+                type="button"
+                onClick={() => setAgentInfoOpen(true)}
+                title={t('marketplaceChat.agentDetails')}
+                aria-label={t('marketplaceChat.agentDetails')}
+                aria-expanded={agentInfoOpen}
+                className="w-[34px] h-[34px] flex-none flex items-center justify-center rounded-lg
+                           border border-line dark:border-line-dark
+                           text-fg-secondary dark:text-fg-secondary-dark
+                           hover:bg-surface-hover dark:hover:bg-surface-hover-dark hover:text-fg dark:hover:text-fg-dark
+                           transition-colors duration-150"
+              >
+                <Info className="w-[17px] h-[17px]" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                closeHistory();
+                setAgentInfoOpen(false);
+                toggleWide();
+              }}
+              title={wideLabel}
+              aria-label={wideLabel}
+              aria-pressed={isWide}
+              className="w-[34px] h-[34px] flex-none flex items-center justify-center rounded-lg
+                         border border-line dark:border-line-dark
+                         text-fg-secondary dark:text-fg-secondary-dark
+                         hover:bg-surface-hover dark:hover:bg-surface-hover-dark hover:text-fg dark:hover:text-fg-dark
+                         transition-colors duration-150"
+            >
+              {isWide ? <Minimize2 className="w-[17px] h-[17px]" aria-hidden="true" /> : <Maximize2 className="w-[17px] h-[17px]" aria-hidden="true" />}
+            </button>
             {/*{agentId && (
               <button
                 type="button"
@@ -1132,16 +1215,20 @@ export default function MarketplaceChatPage() {
         </div>
       </div>
 
-      <div
-        className="w-80 flex-none h-full min-h-0 overflow-y-auto overscroll-contain p-5
-                   bg-canvas-alt dark:bg-canvas-alt-dark border-l border-line dark:border-line-dark
-                   flex flex-col gap-3.5"
+      <AgentSideColumn
+        wide={isWide}
+        open={agentInfoOpen}
+        onClose={() => setAgentInfoOpen(false)}
+        title={t('marketplaceChat.agentDetails')}
+        closeLabel={t('marketplaceChat.closeAgentDetails')}
       >
         {agentDetail && (
           <aside aria-label={t('marketplaceChat.agentDetails')} className="flex flex-col gap-3.5">
-          <h2 className="font-display text-[17px] font-normal tracking-tight text-fg dark:text-fg-dark ">
-            {t('marketplaceChat.agentDetails')}
-          </h2>
+          {!isWide && (
+            <h2 className="font-display text-[17px] font-normal tracking-tight text-fg dark:text-fg-dark ">
+              {t('marketplaceChat.agentDetails')}
+            </h2>
+          )}
 
           <div className="flex flex-col gap-3.5">
             {/* Capabilities */}
@@ -1256,7 +1343,7 @@ export default function MarketplaceChatPage() {
           onRemoveFile={handleRemoveFile}
           onDownloadFile={handleDownloadFile}
         />
-      </div>
+      </AgentSideColumn>
     </div>
   );
 }

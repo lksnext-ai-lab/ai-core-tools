@@ -73,13 +73,13 @@ function CodeBlock({
       </span>
       <pre
         ref={scrollRef}
-        className="m-0 max-h-56 overflow-y-auto rounded-lg border border-[#33302a] bg-[#1c1b18]
-                   px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-[#f2efe9]
+        className="m-0 max-h-56 overflow-y-auto rounded-lg border border-line dark:border-line-dark bg-code-bg
+                   px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-code-text
                    whitespace-pre-wrap break-all"
       >
         {text}{' '}
         {showCursor && (
-          <span className="ml-0.5 inline-block h-3 w-0.5 animate-pulse bg-[#b9b3a4] align-middle" />
+          <span className="ml-0.5 inline-block h-3 w-0.5 animate-pulse bg-bronze-bg-soft align-middle" />
         )}
       </pre>
     </div>

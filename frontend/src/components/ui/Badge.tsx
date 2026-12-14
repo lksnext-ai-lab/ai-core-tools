@@ -59,7 +59,7 @@ export function ProviderBadge({ provider, label, className = '' }: ProviderBadge
     'ollama': 'bg-bronze-bg-soft text-bronze-strong dark:bg-bronze-bg-soft-dark dark:text-bronze-strong-dark',
     'Ollama': 'bg-bronze-bg-soft text-bronze-strong dark:bg-bronze-bg-soft-dark dark:text-bronze-strong-dark',
     'custom': 'bg-surface-hover text-fg-secondary dark:bg-surface-hover-dark dark:text-fg-secondary-dark',
-    'Custom': 'bg-[#D4D4D4] text-fg-secondary dark:bg-surface-hover-dark dark:text-fg-secondary-dark',
+    'Custom': 'bg-surface-hover text-fg-secondary dark:bg-surface-hover-dark dark:text-fg-secondary-dark',
     'anthropic': 'bg-bronze-bg text-bronze dark:bg-bronze-bg-dark dark:text-bronze-dark',
     'Anthropic': 'bg-bronze-bg text-bronze dark:bg-bronze-bg-dark dark:text-bronze-dark',
     'google': 'bg-info-bg text-info-strong dark:bg-info-bg-dark dark:text-info-strong-dark',

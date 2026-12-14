@@ -4990,6 +4990,9 @@
     },
     "newConversation": "New conversation",
     "conversationHistory": "Conversation history",
+    "expandView": "Expand view",
+    "closeAgentDetails": "Close agent details",
+    "collapseView": "Collapse view",
     "quotaUsage": "Marketplace usage: {{used}}/{{quota}}",
     "startChatting": "Start chatting with {{agent}}",
     "starterPromptDescription": "Ask a question or choose a suggestion below to get started",
@@ -5120,6 +5123,10 @@
   "alert": {
     "dismiss": "Dismiss",
     "dismissNamed": "Dismiss: {{name}}"
+  },
+  "chatWideView": {
+    "expand": "Expand view",
+    "collapse": "Collapse view"
   },
   "appChat": {
     "page": {

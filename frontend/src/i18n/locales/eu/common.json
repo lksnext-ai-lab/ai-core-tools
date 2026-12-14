@@ -5019,6 +5019,9 @@
     },
     "newConversation": "Elkarrizketa berria",
     "conversationHistory": "Elkarrizketen historia",
+    "expandView": "Handitu ikuspegia",
+    "closeAgentDetails": "Itxi agentearen xehetasunak",
+    "collapseView": "Txikitu ikuspegia",
     "quotaUsage": "Marketplace-ko erabilera: {{used}}/{{quota}}",
     "startChatting": "Hasi {{agent}} agentearekin txateatzen",
     "starterPromptDescription": "Egin galdera bat edo aukeratu iradokizun bat behean hasteko",
@@ -5149,6 +5152,10 @@
   "alert": {
     "dismiss": "Baztertu",
     "dismissNamed": "Baztertu: {{name}}"
+  },
+  "chatWideView": {
+    "expand": "Handitu ikuspegia",
+    "collapse": "Txikitu ikuspegia"
   },
   "appChat": {
     "page": {

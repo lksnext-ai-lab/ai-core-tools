@@ -9,39 +9,67 @@ export default {
     extend: {
       // Mattin AI v3 design tokens (Claude Design "Mattin AI.dc.html").
       // DEFAULT = light theme; `dark` = value to pair with the `dark:` variant.
-      colors: {
-        canvas: { DEFAULT: '#ffffff', alt: '#fbfaf8', dark: '#15130f', 'alt-dark': '#1b1911'},
-        surface: {
-          DEFAULT: '#ffffff', tint: '#faf9f7', hover: '#f5f5f5', ash: '#efefef',
-          dark: '#1f1d17', 'tint-dark': '#252217', 'hover-dark': '#2a271c',
+		colors: {
+		  canvas: {
+			DEFAULT: '#ffffff', alt: '#f5f8f5',
+			dark: '#111a14', 'alt-dark': '#162019'
+		  },
+		  surface: {
+			DEFAULT: '#ffffff', tint: '#f2f7f3', hover: '#e7f1e9', ash: '#e1ebe3',
+			dark: '#1c2920', 'tint-dark': '#203126', 'hover-dark': '#293e30',
+		  },
+		  line: {
+			DEFAULT: '#dce7de', strong: '#b9ccbe',
+			dark: '#364d3d', 'strong-dark': '#506c57'
+		  },
+		  ink: {
+			DEFAULT: '#007a2c', on: '#ffffff',
+			dark: '#69db89', 'on-dark': '#111a14',
+			hover: '#005e22', 'hover-dark': '#8ee6a5'
+		  },
+		  fg: {
+			DEFAULT: '#202923', secondary: '#435348', tertiary: '#596d60',
+			faint: '#687c6e', faint2: '#aabdaf',
+			dark: '#e9f4ec', 'secondary-dark': '#bed2c3', 'tertiary-dark': '#a4bbab',
+			'faint-dark': '#90a898', 'faint2-dark': '#536c5a',
+		  },
+		  accent: {
+			DEFAULT: '#00a532', dark: '#69db89'
+		  },
+		  bronze: {
+			DEFAULT: '#087b34', strong: '#006426', bg: '#e4f5e8',
+			'bg-soft': '#d8eedf', border: '#bce0c6',
+			dark: '#83dfa0', 'strong-dark': '#a9edbc', 'bg-dark': '#233c2b',
+			'bg-soft-dark': '#1c3023', 'border-dark': '#3d6748',
+		  },
+		  success: {
+			DEFAULT: '#1f7a4d', strong: '#1f6a45', bg: '#eaf5ef', border: '#cfe6da',
+			dark: '#5fd99b', 'strong-dark': '#8be6b8', 'bg-dark': '#132a1e', 'border-dark': '#25493a',
+		  },
+		  error: {
+			DEFAULT: '#b23b2e', strong: '#7a2d23', bg: '#fbf1ef', border: '#e8c4bd',
+			dark: '#ff9686', 'strong-dark': '#ffb3a6', 'bg-dark': '#2c1815', 'border-dark': '#5c2e28',
+		  },
+		  info: {
+			DEFAULT: '#3a5573', strong: '#3a6ea5', bg: '#eef4fb', border: '#d7e4f2',
+			dark: '#8fb8dd', 'strong-dark': '#b7d4ee', 'bg-dark': '#16232f', 'border-dark': '#33475c',
+		  },
+		  focus: {
+			DEFAULT: '#007a2c', dark: '#69db89'
+		  },
+		  btCard: {
+			DEFAULT: '#dce9df', bg: '#ffffff', border: '#dce7de', hover: '#007a2c',
+			dark: '#293e30', 'bg-dark': '#293e30', 'border-dark': '#364d3d'
+		  },
+		  tableCab: {
+			DEFAULT: '#e9f3eb', bg: '#e9f3eb', dark: '#293e30'
+		  },
+		  textImg: {
+			DEFAULT: '#b6cebd', dark: '#536c5a'
+		  },
+		  code: {
+          bg: '#1c1b18', text: '#f2efe9'
         },
-        line: { DEFAULT: '#e8e8e8', strong: '#d0d0d0', dark: '#3a362a', 'strong-dark': '#4a4636' },
-        ink: { DEFAULT: '#202020', on: '#ffffff', dark: '#f2efe9', 'on-dark': '#15130f', hover:'#383838', 'hover-dark':'#d8d3c8'  },
-        fg: {
-          DEFAULT: '#202020', secondary: '#4d4d4d', tertiary: '#828282', faint: '#a0a0a0', faint2: '#c8c8c8',
-          dark: '#f2efe9', 'secondary-dark': '#c9c4b6', 'tertiary-dark': '#9d978a', 'faint-dark': '#8f8977', 'faint2-dark': '#5c5748',
-        },
-        accent: { DEFAULT: '#ff682c', dark: '#ff8452' },
-        bronze: {
-          DEFAULT: '#816729', strong: '#6b571f', bg: '#f3ece0', 'bg-soft': '#ebe6dd', border: '#e6ddcb',
-          dark: '#c9a45c', 'strong-dark': '#e0bd7c', 'bg-dark': '#2a271c', 'bg-soft-dark': '#241f10', 'border-dark': '#4a3d1f',
-        },
-        success: {
-          DEFAULT: '#1f7a4d', strong: '#1f6a45', bg: '#eaf5ef', border: '#cfe6da',
-          dark: '#5fd99b', 'strong-dark': '#8be6b8', 'bg-dark': '#132a1e', 'border-dark': '#25493a',
-        },
-        error: {
-          DEFAULT: '#b23b2e', strong: '#7a2d23', bg: '#fbf1ef', border: '#e8c4bd',
-          dark: '#ff9686', 'strong-dark': '#ffb3a6', 'bg-dark': '#2c1815', 'border-dark': '#5c2e28',
-        },
-        info: {
-          DEFAULT: '#3a5573', strong: '#3a6ea5', bg: '#eef4fb', border: '#d7e4f2',
-          dark: '#8fb8dd', 'strong-dark': '#b7d4ee', 'bg-dark': '#16232f', 'border-dark': '#33475c',
-        },
-        focus: { DEFAULT: '#1a5fd6', dark: '#7fb3ff' },
-        btCard: { DEFAULT: '#E8E8E8', bg: '#ffffff', border: '#e8e8e8', hover: '#212121', dark: '#2a271c', 'bg-dark': '#2a271c','border-dark': '#3a362a' },
-        tableCab: { DEFAULT: '#f5f5f5', bg: '#f5f5f5', dark: '#2a271c',  },
-        textImg:{DEFAULT: '#CDCDCD', dark: '#5C5748'}
 
       },
       fontFamily: {

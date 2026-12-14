@@ -4,6 +4,7 @@ import ProtectedRoute from './ProtectedRoute';
 import AdminRoute from './AdminRoute';
 import EditorRoute from './EditorRoute';
 import type { NavigationConfig } from '../core/types';
+import { useChatWideView } from '../hooks/useChatWideView';
 
 interface LayoutRouteProps {
   children: React.ReactNode;
@@ -43,6 +44,9 @@ export const LayoutRoute: React.FC<LayoutRouteProps> = ({
   routeType = 'protected',
 }) => {
   const RouteWrapper = routeType === 'admin' ? AdminRoute : routeType === 'editor' ? EditorRoute : ProtectedRoute;
+  // Chat screens can ask for the wide view, which hides the sidebar. Layout keeps rendering the page in the
+  // same position, so toggling it does not remount the chat.
+  const [isChatWide] = useChatWideView();
 
   return (
     <RouteWrapper>
@@ -53,7 +57,7 @@ export const LayoutRoute: React.FC<LayoutRouteProps> = ({
         layoutProps={layoutProps}
         navigationProps={navigationProps}
         mainProps={mainProps}
-        showSidebar={showSidebar}
+        showSidebar={showSidebar && !isChatWide}
         showHeader={showHeader}
         showFooter={showFooter}
       >

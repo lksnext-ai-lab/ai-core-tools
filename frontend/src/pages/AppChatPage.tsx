@@ -31,6 +31,8 @@ import { ButtonLink } from '../components/ui/ButtonLink';
 import { LoadingState } from '../components/ui/LoadingState';
 import { Title } from '../components/ui/Title';
 import { useAppRole } from '../hooks/useAppRole';
+import { useChatWideApplicable, useChatWideView } from '../hooks/useChatWideView';
+import { ChatWideToggleButton } from '../components/chat/ChatWideToggleButton';
 import { AppRole } from '../types/roles';
 
 const NO_WARNINGS: readonly ChatSelectionWarning[] = [];
@@ -48,6 +50,8 @@ function AppChatView({ appId }: Readonly<AppChatViewProps>) {
 
   const [options, setOptions] = useState<ChatOptions | null>(null);
   const [optionsFailed, setOptionsFailed] = useState(false);
+  const [isWide, toggleWide] = useChatWideView();
+  useChatWideApplicable(options !== null);
   const [selection, dispatchSelection] = useReducer(selectionReducer, null as ChatSelection | null);
   // Route the current `selection` was resolved for; while it differs from the route, sending is blocked.
   const [resolvedRoute, setResolvedRoute] = useState<number | null | undefined>(undefined);
@@ -382,18 +386,29 @@ function AppChatView({ appId }: Readonly<AppChatViewProps>) {
 
   return (
     <div className="mx-auto flex max-w-[1680px] animate-fade-in flex-col gap-3">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        {/* Once a conversation exists the subtitle only takes room from the chat. */}
-        <Title
-          variant="titSecundario"
-          titulo={t('appChat.page.title')}
-          subtitulo={routeConversationId === null ? t('appChat.page.subtitle') : undefined}
-          subtitleMarginBottom={routeConversationId === null ? 20 : 0}
-        />
+      <div className={`flex flex-wrap items-start gap-x-4 gap-y-2 ${isWide ? 'justify-end' : 'justify-between'}`}>
+        {isWide ? (
+          <h1 className="sr-only">{t('appChat.page.title')}</h1>
+        ) : (
+          /* Once a conversation exists the subtitle only takes room from the chat. */
+          <Title
+            variant="titSecundario"
+            titulo={t('appChat.page.title')}
+            subtitulo={routeConversationId === null ? t('appChat.page.subtitle') : undefined}
+            subtitleMarginBottom={routeConversationId === null ? 20 : 0}
+          />
+        )}
         <div className="flex items-center gap-2">
           {/* "Reset" belongs to the chat; it is drawn here through a portal (`display: contents` keeps the row flat). */}
           <div ref={setHeaderActions} className="contents" />
           {conversationsButton}
+          <ChatWideToggleButton
+            wide={isWide}
+            onToggle={() => {
+              setPanelOpen(false);
+              toggleWide();
+            }}
+          />
         </div>
       </div>
 
@@ -419,7 +434,8 @@ function AppChatView({ appId }: Readonly<AppChatViewProps>) {
           }
         />
       )}
-      {indexingNotice && (
+      {/* The informational notices (not the warnings or errors) give way to the chat in the wide view. */}
+      {indexingNotice && !isWide && (
         <Alert
           type="info"
           title={t('appChat.attachmentIndexing.title')}
@@ -444,7 +460,7 @@ function AppChatView({ appId }: Readonly<AppChatViewProps>) {
           dismissAriaLabel={t('alert.dismissNamed', { name: t('appChat.attachmentIndexing.title') })}
         />
       )}
-      {codeNotice && (
+      {codeNotice && !isWide && (
         <Alert
           type="info"
           title={t('appChat.codeInterpreter.title')}
@@ -526,7 +542,9 @@ function AppChatView({ appId }: Readonly<AppChatViewProps>) {
             toolbarStart={toolbarStart}
             resetButtonTarget={headerActions}
             wide
-            cardHeightClassName={routeConversationId === null ? 'sm:h-[calc(100vh-15rem)]' : 'sm:h-[calc(100vh-12rem)]'}
+            cardHeightClassName={
+              isWide || routeConversationId !== null ? 'sm:h-[calc(100vh-12rem)]' : 'sm:h-[calc(100vh-15rem)]'
+            }
             renderMessageMeta={renderMessageMeta}
             sendBlockedReason={sendBlockedReason}
             focusComposerSignal={view.focus}

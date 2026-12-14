@@ -199,6 +199,7 @@ export default function ResultCard({
               aria-label={t('resultCard.selectDocument')}
             />
           )}
+          
           <span className="text-[13px] font-semibold text-fg dark:text-fg-dark">{t('resultCard.resultNumber', { number: index + 1 })}</span>
           {result.id && (
             <span className="font-mono text-[11.5px] text-fg-tertiary dark:text-fg-tertiary-dark" title={t('resultCard.documentId', { id: result.id })}>
@@ -359,7 +360,7 @@ export default function ResultCard({
           </summary>
           <div className="mt-2.5">
             {metaView === 'raw' ? (
-              <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-[#33302a] bg-[#1c1b18] px-3.5 py-3 font-mono text-xs leading-relaxed text-[#f2efe9]">
+              <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-line dark:border-line-dark bg-code-bg px-3.5 py-3 font-mono text-xs leading-relaxed text-code-text">
                 {JSON.stringify(metadata, null, 2)}
               </pre>
             ) : (
