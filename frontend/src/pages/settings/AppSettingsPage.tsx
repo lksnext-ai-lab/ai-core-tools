@@ -288,8 +288,7 @@ function AppSettingsPage() {
 
   return (
     
-      <div className="p-6">
-        <div className="max-w-2xl">
+        <div className="mx-auto max-w-4xl space-y-6">
           <Title
             variant="titSecundario"
             titulo={t('appSettingsPage.generalSettings')}
@@ -673,7 +672,7 @@ function AppSettingsPage() {
             />
           </div>
         </div>
-      </div>
+
     
   );
 }
