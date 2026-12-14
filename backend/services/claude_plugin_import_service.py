@@ -55,6 +55,7 @@ from schemas.skill_schemas import ClaudePluginSkillStatus
 from services.skill_errors import SkillImportError, SkillServiceError
 from services.skill_package_service import SkillPackageService
 from services.tier_enforcement_service import TierEnforcementService
+from utils.db_errors import is_lock_timeout
 from utils.logger import get_logger
 from utils.safe_zip import SafeZipError, find_plugin_root, iter_safe_zip
 from utils.skill_frontmatter import SkillFrontmatterError, parse_skill_md
@@ -70,12 +71,6 @@ REASON_DUPLICATE_NAME = "duplicate name"
 REASON_UNEXPECTED_ERROR = "unexpected error"
 REASON_LOCK_BUSY = "busy, try again"
 
-# PostgreSQL SQLSTATE for "lock_not_available" (a lock_timeout expiry), used to detect a contended
-# per-app advisory lock. ``SkillRepository.lock_app_skills(..., timeout_seconds=...)`` bounds how long
-# one candidate's duplicate-name/quota check waits for it before giving up — see the module-level
-# docstring and ``import_plugin`` for why a SINGLE timeout is enforced across the whole archive rather
-# than being re-armed per candidate.
-_LOCK_TIMEOUT_SQLSTATE = "55P03"
 
 
 @dataclass(frozen=True)
@@ -186,16 +181,8 @@ def _rescope_files(files: Dict[str, bytes]) -> Dict[str, bytes]:
 
 
 def _is_lock_timeout(exc: DBAPIError) -> bool:
-    """True if ``exc`` wraps a PG lock_timeout expiry (SQLSTATE 55P03).
-
-    Checks both ``pgcode`` (psycopg2, the sync driver currently used here) and ``sqlstate`` (psycopg3,
-    already used elsewhere in this repo for the async engine) so this keeps working unchanged if the
-    sync driver is ever swapped — instead of silently degrading every such failure from a clear
-    ``busy, try again`` to an opaque ``unexpected error``.
-    """
-    orig = getattr(exc, "orig", None)
-    code = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
-    return code == _LOCK_TIMEOUT_SQLSTATE
+    """True if ``exc`` wraps a PG lock_timeout expiry (SQLSTATE 55P03; psycopg2 and psycopg3 both handled)."""
+    return is_lock_timeout(exc)
 
 
 def _safe_rollback(db: Session, *, skill_dir: str, app_id: int) -> None:

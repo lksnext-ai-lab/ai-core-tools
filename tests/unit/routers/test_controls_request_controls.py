@@ -204,7 +204,7 @@ class TestCheckAndConsumeKeyBoundedMemory:
 
 class TestEnforceIpRateLimit:
     def test_allows_under_limit(self, monkeypatch):
-        from routers.controls import ip_rate_limit as mod
+        from routers.controls import rate_limit as mod
         fresh = fresh_service()
         monkeypatch.setattr(mod, "rate_limit_service", fresh)
 
@@ -212,7 +212,7 @@ class TestEnforceIpRateLimit:
         assert not state.exceeded
 
     def test_raises_429_with_headers_when_exceeded(self, monkeypatch):
-        from routers.controls import ip_rate_limit as mod
+        from routers.controls import rate_limit as mod
         fresh = fresh_service()
         monkeypatch.setattr(mod, "rate_limit_service", fresh)
 
@@ -228,7 +228,7 @@ class TestEnforceIpRateLimit:
         assert exc.headers["X-RateLimit-Remaining"] == "0"
 
     def test_namespace_isolation_between_callers(self, monkeypatch):
-        from routers.controls import ip_rate_limit as mod
+        from routers.controls import rate_limit as mod
         fresh = fresh_service()
         monkeypatch.setattr(mod, "rate_limit_service", fresh)
 

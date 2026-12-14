@@ -26,9 +26,10 @@ from schemas.import_schemas import (
     AppImportPreviewSchema,
 )
 from .auth_utils import get_current_user_oauth
-from routers.controls.role_authorization import require_min_role, AppRole
+from routers.controls.role_authorization import require_min_role, AppRole, has_min_role
 from utils.secret_utils import mask_api_key, is_masked_key, normalize_credential_map
 
+from .a2a_connections import a2a_connections_router
 from .agents import agents_router
 from .app_images import app_images_router
 from .silos import silos_router
@@ -495,6 +496,7 @@ apps_router.include_router(api_keys_router, prefix="/{app_id}/api-keys", tags=["
 apps_router.include_router(domains_router, prefix="/{app_id}/domains", tags=["Domains"])
 apps_router.include_router(embedding_services_router, prefix="/{app_id}/embedding-services", tags=["Embedding Services"])
 apps_router.include_router(sandbox_services_router, prefix="/{app_id}/sandbox-services", tags=["Sandbox Services"])
+apps_router.include_router(a2a_connections_router, prefix="/{app_id}/a2a-connections", tags=["A2A Connections"])
 apps_router.include_router(mcp_configs_router, prefix="/{app_id}/mcp-configs", tags=["MCP Configs"])
 apps_router.include_router(ocr_router, prefix="/{app_id}/ocr", tags=["OCR"])
 apps_router.include_router(output_parsers_router, prefix="/{app_id}/output-parsers", tags=["Output Parsers"])
@@ -1069,7 +1071,12 @@ async def export_full_app(
 
     try:
         service = FullAppExportService(db)
-        export_data = service.export_full_app(app_id=app_id, user_id=user_id)
+        export_data = service.export_full_app(
+            app_id=app_id,
+            user_id=user_id,
+            # Connections with credentials are exported by administrators only (VIEWERs get the no-auth ones).
+            include_authenticated_a2a=has_min_role(role, AppRole.ADMINISTRATOR),
+        )
 
         logger.info(f"User {user_id} exported app {app_id}")
         return export_data
