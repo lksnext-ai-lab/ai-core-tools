@@ -149,6 +149,11 @@ def _normalize_whitespace(raw: str) -> str:
 
 
 def _html_to_text(raw: str, bot_names: Counter[str]) -> str:
+    # An unterminated tag at the end (a "<" after the last ">") makes HTMLParser rescan the tail on every "<",
+    # which is quadratic. Such a tail is plain text anyway, so escape its "<" before parsing.
+    tail_start = raw.rfind(">") + 1
+    if "<" in raw[tail_start:]:
+        raw = raw[:tail_start] + raw[tail_start:].replace("<", "&lt;")
     extractor = _TextExtractor(bot_names)
     extractor.feed(raw)
     extractor.finish()  # the parser already decoded character references: do not unescape again

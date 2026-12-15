@@ -252,7 +252,13 @@ def test_entities_beyond_cap_ignored():
     assert parse_activity(_activity("group", entities=entities)).addressed_to_bot is False
 
 
-@pytest.mark.parametrize("payload", ["<b>" * 13_000, "<" * 39_000, "<!--" * 9_500, "&amp" * 9_500, "<a " * 13_000, "<at>" * 9_500])
+# Short ids: the payloads are ~40k chars and would make pytest's node id exceed the
+# Windows 32767-char environment limit (PYTEST_CURRENT_TEST).
+@pytest.mark.parametrize(
+    "payload",
+    ["<b>" * 13_000, "<" * 39_000, "<!--" * 9_500, "&amp" * 9_500, "<a " * 13_000, "<at>" * 9_500],
+    ids=["bold-tags", "lt-chars", "comments", "entities", "anchors", "at-tags"],
+)
 def test_pathological_html_is_fast(payload):
     start = time.monotonic()
     p = parse_activity(_activity(text=payload))

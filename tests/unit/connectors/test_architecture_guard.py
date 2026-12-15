@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import os
 import re
 import textwrap
 from collections.abc import Iterable
@@ -122,9 +123,25 @@ _STRING_LAYER_ONLY = frozenset({"services", "routers", "scheduling", "repositori
 
 
 # ---------------------------------------------------------------- helpers
+def _is_env_dir(name: str) -> bool:
+    # Mirrors .gitignore (`*venv/`, __pycache__): local virtualenvs and caches are not source.
+    return name == "__pycache__" or name == "node_modules" or name.endswith("venv")
+
+
+def _walk_py(root: Path) -> list[Path]:
+    """All ``*.py`` files under ``root``, pruning virtualenvs/caches (``rglob`` would descend into them)."""
+    if not root.is_dir():
+        return []
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not _is_env_dir(d)]
+        found.extend(Path(dirpath, f) for f in filenames if f.endswith(".py"))
+    return found
+
+
 @functools.cache
 def _first_party_cached(backend: Path) -> frozenset[str]:
-    names = {p.name for p in backend.iterdir() if p.is_dir() and any(p.rglob("*.py")) and p.name != "__pycache__"}
+    names = {p.name for p in backend.iterdir() if p.is_dir() and not _is_env_dir(p.name) and _walk_py(p)}
     names |= {p.stem for p in backend.glob("*.py")}
     return frozenset(names)
 
@@ -437,13 +454,13 @@ def watched_files(
 
 
 def _py_files(root: Path) -> list[Path]:
-    return [p for p in root.rglob("*.py") if "__pycache__" not in p.parts]
+    return _walk_py(root)
 
 
 def _capped_files(backend: Path) -> list[Path]:
     """Files under the 400-line cap; ``services/input_channels`` may not exist yet."""
     roots = [backend / "services" / "output_channels", backend / "connectors", backend / "services" / "input_channels"]
-    return [p for root in roots if root.is_dir() for p in root.rglob("*.py")]
+    return [p for root in roots for p in _walk_py(root)]
 
 
 def _oversized(files: Iterable[Path]) -> dict[str, int]:
@@ -468,9 +485,43 @@ def _check(path: Path, keys: frozenset[str] = _SAMPLE_KEYS) -> list[str]:
 
 
 # ---------------------------------------------------------------- real tree
+# Whole-tree scans are expensive (repeated rglob + AST walks), so each runs once per session.
+@functools.cache
+def _real_watched() -> tuple[Path, ...]:
+    return tuple(watched_files())
+
+
+@functools.cache
+def _real_backend_py() -> tuple[Path, ...]:
+    return tuple(_py_files(_BACKEND))
+
+
+@functools.cache
+def _real_backend_and_tests_py() -> tuple[Path, ...]:
+    return (*_real_backend_py(), *_py_files(_TESTS))
+
+
+@functools.cache
+def _real_violations() -> tuple[str, ...]:
+    return tuple(find_violations(_real_watched(), registered_keys()))
+
+
+@functools.cache
+def _real_boundary_violations() -> tuple[str, ...]:
+    return tuple(find_import_boundary_violations(_real_backend_py()))
+
+
+@functools.cache
+def _real_forgeries() -> tuple[str, ...]:
+    inbound = (_BACKEND / "connectors" / "core" / "inbound.py").resolve()
+    # No allowlist beyond the defining module: test_inbound_contract only passes `_token=object()`.
+    files = [p for p in _real_backend_and_tests_py() if p.resolve() not in (inbound, _SELF)]
+    return tuple(find_verified_request_forgeries(files))
+
+
 class TestRealTree:
     def test_watched_set_covers_expected_modules(self):
-        names = {_display(p) for p in watched_files()}
+        names = {_display(p) for p in _real_watched()}
         for expected in (
             "backend/services/output_channels/destinations.py",
             "backend/services/output_channels/delivery_processor.py",
@@ -500,10 +551,10 @@ class TestRealTree:
             assert _display(path) in names
 
     def test_real_files_have_no_violations(self):
-        assert find_violations(watched_files(), registered_keys()) == []
+        assert list(_real_violations()) == []
 
     def test_import_boundary_holds_across_all_of_backend(self):
-        assert find_import_boundary_violations(_py_files(_BACKEND)) == []
+        assert list(_real_boundary_violations()) == []
 
     def test_first_party_set_is_derived_from_backend(self):
         fp = first_party_packages()
@@ -512,7 +563,7 @@ class TestRealTree:
     def test_get_webhook_provider_is_gone(self):
         needle = "get_webhook_" + "provider"
         offenders = [
-            _display(p) for p in [*_py_files(_BACKEND), *_py_files(_TESTS)]
+            _display(p) for p in _real_backend_and_tests_py()
             if p.resolve() != _SELF and needle in p.read_text(encoding="utf-8-sig")
         ]
         assert offenders == []
@@ -522,7 +573,7 @@ class TestRealTree:
         import_re = re.compile(r"^\s*(from|import)\s+output(\.|\s|$)", re.MULTILINE)
         string_re = re.compile(r"""["']output\.(service|registry|teams_workflow|webhook|contracts)""")
         offenders = []
-        for p in [*_py_files(_BACKEND), *_py_files(_TESTS)]:
+        for p in _real_backend_and_tests_py():
             if p.resolve() == _SELF:
                 continue
             text = p.read_text(encoding="utf-8-sig")
@@ -532,9 +583,7 @@ class TestRealTree:
 
     def test_verified_request_cannot_be_forged_anywhere(self):
         inbound = (_BACKEND / "connectors" / "core" / "inbound.py").resolve()
-        # No allowlist beyond the defining module: test_inbound_contract only passes `_token=object()`.
-        files = [p for p in [*_py_files(_BACKEND), *_py_files(_TESTS)] if p.resolve() not in (inbound, _SELF)]
-        assert find_verified_request_forgeries(files) == []
+        assert list(_real_forgeries()) == []
         assert "_VERIFY_TOKEN" in inbound.read_text(encoding="utf-8")
 
     def test_output_channel_and_connector_modules_stay_under_400_lines(self):

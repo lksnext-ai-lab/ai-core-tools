@@ -157,11 +157,14 @@ async def test_warm_cache_verifies_without_any_socket_or_dns(rig, monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("synchronous network I/O attempted")
 
-    monkeypatch.setattr(socket, "getaddrinfo", forbidden)
-    monkeypatch.setattr(socket, "create_connection", forbidden)
-    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    # Scope the patches so they are undone before fixture teardown: on Windows,
+    # asyncio's socketpair() connects to 127.0.0.1 during loop shutdown.
     count = len(rig.seen)
-    assert await rig.verify(tb.make_token()) is not None
+    with monkeypatch.context() as patched:
+        patched.setattr(socket, "getaddrinfo", forbidden)
+        patched.setattr(socket, "create_connection", forbidden)
+        patched.setattr(socket.socket, "connect", forbidden)
+        assert await rig.verify(tb.make_token()) is not None
     assert len(rig.seen) == count
 
 

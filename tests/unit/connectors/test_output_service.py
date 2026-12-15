@@ -313,7 +313,10 @@ class TestSpool:
             spool.safe_spool_file(key)
 
     def test_rejects_symlinked_parents(self, outbox, tmp_path):
-        (outbox.spool / "link").symlink_to(tmp_path)
+        try:
+            (outbox.spool / "link").symlink_to(tmp_path)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks not supported in this environment")
         with pytest.raises(ValueError, match="Invalid output spool reference"):
             spool.safe_spool_file("link/file.bin")
 
@@ -329,7 +332,10 @@ class TestSpool:
         for path in (referenced_artifact, referenced_body, orphan):
             os.utime(path, (old, old))
         (outbox.spool / "artifacts/2").mkdir(parents=True)
-        (outbox.spool / "outside-link").symlink_to(tmp_path)
+        try:
+            (outbox.spool / "outside-link").symlink_to(tmp_path)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks not supported in this environment")
         with outbox() as db:
             db.add(OutputArtifact(run_id=1, file_id="kept", filename="kept", content_type="text/plain",
                                   size_bytes=4, sha256="0" * 64, object_key="artifacts/1/kept.bin"))
@@ -473,7 +479,10 @@ class TestCaptureRunFiles:
 
     def test_rejects_symlinked_source(self, outbox, capture_env, tmp_path):
         (tmp_path / "secret").write_bytes(b"secret")
-        (capture_env.root / "uploads/link.csv").symlink_to(tmp_path / "secret")
+        try:
+            (capture_env.root / "uploads/link.csv").symlink_to(tmp_path / "secret")
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks not supported in this environment")
         capture_env.refs.append({"file_id": "f-1", "file_path": "uploads/link.csv"})
         with pytest.raises(ValueError, match="not safe"):
             attachments.capture_run_files_sync(make_task(), self._run([{"file_id": "f-1"}]))

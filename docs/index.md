@@ -59,6 +59,7 @@
 - [Skills](guides/skills.md) — Skill packages (SKILL.md frontmatter contract), zip import/export, system skills, sandbox activation, the opt-in skill router, and Claude Code plugin import
 - [Chat in an App](guides/chat-bot/app-chat.md) — User guide to the App Chat: picking model, source, skills and MCP per message, files, privacy, warnings, hiding the menu entry
 - [Teams Bot Channel](guides/teams-bot-channel.md) — Set up an Azure Bot and a Teams app so people can chat with an agent from Teams: channel form, endpoint, manifest, privacy, troubleshooting
+- [Teams Bot Setup (stakeholder guide)](guides/teams-bot-setup.md) — Short step-by-step overview of who does what (infrastructure, Azure, Mattin, Teams admin, users) to enable the Teams bot
 - [Git Workflow & Release Process](guides/git-workflow.md) — GitFlow branching model, release workflow, hotfix process, versioning convention, and commit rules
 - [SharePoint Sync](guides/sharepoint-sync.md) — Index SharePoint and OneDrive drives into silos via Microsoft Graph delta queries; Azure setup and sync behaviour
 - [Agent Metrics](guides/agent-metrics.md) — Platform, app and agent dashboards: executions, errors, latency, time to first token, tokens, tools and channels; how runs are captured and counted
