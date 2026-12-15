@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CalendarClock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { apiService, type MarketplaceScheduledTask, type ScheduledTaskRun } from '../services/api';
 import { ScheduledTaskResults } from '../components/scheduled-tasks/ScheduledTaskResults';
+import { RunsBrowser } from '../components/scheduled-tasks/RunsBrowser';
 import { describeSchedule, formatDateTime } from '../components/scheduled-tasks/format';
 import { LoadingState } from '../components/ui/LoadingState';
 import { ErrorState } from '../components/ui/ErrorState';
@@ -29,12 +30,14 @@ export default function MarketplaceScheduledTaskPage({
   const [task, setTask] = useState<MarketplaceScheduledTask | null>(null);
   const [runs, setRuns] = useState<ScheduledTaskRun[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedRunId = Number.parseInt(searchParams.get('run') ?? '', 10) || null;
 
   useEffect(() => {
     apiService.getMarketplaceScheduledTask(numericTaskId)
       .then((found) => {
         setTask(found);
-        apiService.getMarketplaceScheduledTaskRuns(numericTaskId).then((r) => setRuns(r.items)).catch(() => setRuns([]));
+        apiService.getMarketplaceScheduledTaskRuns(numericTaskId, 1, 100).then((r) => setRuns(r.items)).catch(() => setRuns([]));
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : t('scheduledTaskDetailPage.notFound')));
   }, [numericTaskId, t]);
@@ -54,14 +57,14 @@ export default function MarketplaceScheduledTaskPage({
   if (!task) return <div className="rounded-xl border border-line bg-surface p-8 text-center text-fg-secondary dark:border-line-dark dark:bg-surface-dark dark:text-fg-secondary-dark">{t('scheduledTaskDetailPage.loading')}</div>;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div className="min-w-0">
+    <div className="space-y-6">
+      <div className="min-w-0 max-w-4xl">
         {back}
         <h1 className="break-words font-display text-[28px] leading-tight text-fg dark:text-fg-dark">{task.name}</h1>
         <p className="text-sm text-fg-tertiary dark:text-fg-tertiary-dark">{task.app_name}</p>
         {task.description && <p className="mt-2 whitespace-pre-wrap text-fg-secondary dark:text-fg-secondary-dark">{task.description}</p>}
       </div>
-      <dl className="grid gap-4 rounded-xl border border-line bg-surface p-6 text-sm sm:grid-cols-3 dark:border-line-dark dark:bg-surface-dark">
+      <dl className="grid max-w-4xl gap-4 rounded-xl border border-line bg-surface p-6 text-sm sm:grid-cols-3 dark:border-line-dark dark:bg-surface-dark">
         <div>
           <dt className="text-[11px] uppercase tracking-[0.06em] text-fg-tertiary dark:text-fg-tertiary-dark">{t('scheduledTaskDetailPage.fields.schedule')}</dt>
           <dd className="mt-1 inline-flex items-center gap-2 text-fg dark:text-fg-dark"><CalendarClock className="h-4 w-4 text-accent dark:text-accent-dark" aria-hidden="true" />{describeSchedule(task.cron_expression, (key, options) => t(key, options))}</dd>
@@ -77,11 +80,23 @@ export default function MarketplaceScheduledTaskPage({
             : t('scheduledTaskDetailPage.conversationModes.newPerRun')}</dd>
         </div>
       </dl>
-      <ScheduledTaskResults
-        conversationMode={task.conversation_mode}
-        runs={runs}
-        resolveFileUrl={(runId, fileId) => apiService.getMarketplaceScheduledTaskRunFileUrl(task.id, runId, fileId)}
-      />
+      {runs === null && <LoadingState message={t('scheduledTaskDetailPage.results.loading')} />}
+      {runs !== null && runs.length === 0 && (
+        <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{t('scheduledTaskDetailPage.results.empty')}</p>
+      )}
+      {runs !== null && runs.length > 0 && (
+        <RunsBrowser
+          title={task.name}
+          runs={runs}
+          selectedRunId={selectedRunId}
+          onSelect={(runId) => setSearchParams((current) => {
+            const next = new URLSearchParams(current);
+            next.set('run', String(runId));
+            return next;
+          }, { replace: true })}
+          resolveFileUrl={(runId, fileId) => apiService.getMarketplaceScheduledTaskRunFileUrl(task.id, runId, fileId)}
+        />
+      )}
     </div>
   );
 }
@@ -150,7 +165,7 @@ function MarketplaceScheduledTaskPanelView({ task, runs }: MarketplaceScheduledT
       <ScheduledTaskResults
         conversationMode={task.conversation_mode}
         runs={runs}
-        resolveFileUrl={(runId, fileId) => apiService.getMarketplaceScheduledTaskRunFileUrl(task.id, runId, fileId)}
+        resultsHref={`/marketplace/scheduled-tasks/${task.id}`}
       />
     </div>
   );

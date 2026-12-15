@@ -8,6 +8,7 @@ import ActionDropdown from '../ui/ActionDropdown';
 import { SegmentedTabs } from '../ui/SegmentedTabs';
 import { SidePanel } from '../ui/SidePanel';
 import { useConfirm } from '../../contexts/ConfirmContext';
+import { formatDateTime as formatYmdHm } from '../../utils/dateFormat';
 
 interface OCRInterfaceProps {
   appId: number;
@@ -141,7 +142,7 @@ export const OCRInterface: React.FC<OCRInterfaceProps> = ({
   };
 
   const openFilePicker = () => fileInputRef.current?.click();
-  const formatDate = (date: Date) => date.toLocaleString(i18n.resolvedLanguage ?? i18n.language);
+  const formatDate = (date: Date) => formatYmdHm(date);
 
   const hasResults = results.length > 0;
   const isEmpty = !hasResults && !selectedFile;

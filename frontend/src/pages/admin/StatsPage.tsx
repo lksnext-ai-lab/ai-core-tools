@@ -10,9 +10,10 @@ import { Title } from '../../components/ui/Title';
 import Table from '../../components/ui/Table';
 import CardApp from '../../components/ui/CardApp';
 import { BackgroundImage } from '../../components/ui/BackgroundImage';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 function StatsPage() {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const [stats, setStats] = useState<SystemStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -242,7 +243,7 @@ function StatsPage() {
             },
             {
               header: t('systemStatsPage.joined'),
-              render: (user) => new Date(user.created_at).toLocaleDateString(i18n.language),
+              render: (user) => formatYmd(user.created_at),
               className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark',
             },
           ]}

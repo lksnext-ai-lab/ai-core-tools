@@ -24,6 +24,7 @@ import BackgroundImage from '../components/ui/BackgroundImage';
 import Modal from '../components/ui/Modal';
 import { FormCheckbox } from '../components/ui/FormField';
 import { useTranslation } from 'react-i18next';
+import { formatDate as formatYmd } from '../utils/dateFormat';
 
 
 // Define the Agent type
@@ -239,7 +240,7 @@ function AgentsPage() {
   };
 
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString(i18n.resolvedLanguage);
+    return formatYmd(dateString);
   };
 
   const getAgentTypeIcon = (type: string): LucideIcon => {

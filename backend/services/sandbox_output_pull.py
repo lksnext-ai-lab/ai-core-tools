@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import itertools
 import os
-import re
 import threading
 import time
 import uuid
@@ -28,12 +27,11 @@ from typing import Any, Callable, Optional
 
 import config as settings
 from tools.sandbox.chat_guard import pull_guard, redacted_logs
+from utils.workspace_files import safe_local_name, unique_name  # noqa: F401  (re-exported)
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-_MAX_NAME_BYTES = 200
 _MAX_STAT_PATHS = 200
 _MAX_LIST_RESULTS = 5000  # entries of ``list_files`` ever looked at (a sandbox can create millions)
 
@@ -83,30 +81,6 @@ class PullOutcome:
     def undelivered(self) -> int:
         """What to tell the user: skipped files, or 1 when the pull itself failed / ran out of time."""
         return self.skipped if self.skipped else (1 if self.incomplete else 0)
-
-
-def safe_local_name(remote_rel: str) -> Optional[str]:
-    """Base name usable inside the local output dir, or None. Never a path, hidden file or control characters."""
-    name = os.path.basename(str(remote_rel or "").replace("\\", "/"))
-    if not name or name in (".", "..") or name.startswith("."):
-        return None
-    if _CONTROL.search(name) or len(name.encode("utf-8", "ignore")) > _MAX_NAME_BYTES:
-        return None
-    return name
-
-
-def unique_name(name: str, used: set) -> str:
-    """``name``, or ``stem-2.ext``, ``stem-3.ext``... when already taken in this pull."""
-    if name not in used:
-        used.add(name)
-        return name
-    stem, ext = os.path.splitext(name)
-    n = 2
-    while f"{stem}-{n}{ext}" in used:
-        n += 1
-    chosen = f"{stem}-{n}{ext}"
-    used.add(chosen)
-    return chosen
 
 
 def _write_into(output_dir: str, name: str, data: bytes, cancel: threading.Event) -> bool:

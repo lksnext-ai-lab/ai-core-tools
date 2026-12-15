@@ -72,31 +72,15 @@ logger = get_logger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan: startup and shutdown."""
-    try:
-        await _initialize_startup(app)
-    except Exception as e:
-        logger.error(f"❌ Error during startup: {e}", exc_info=True)
-        print(f"❌ Error during startup: {e}")
-        raise
-
-    try:
-        yield
-    finally:
-        await _shutdown_application(app)
-
-
-async def _initialize_startup(app: FastAPI) -> None:
     validate_secret_key()
-    await _initialize_database_and_defaults(app)
-    await _initialize_authentication(app)
-    await _initialize_runtime()
-    await _start_background_workers(app)
-    print("✅ Application startup complete")
 
+    # A malformed A2A_CLIENT_ALLOWED_PRIVATE_HOSTS entry raises here and fails startup (AC-55),
+    # before any side effect (DBOS, seeding).
+    from utils.a2a_client_config import get_a2a_client_config, log_effective_a2a_client_config
+    from tools.stream_guard import AGENT_RUN_TIMEOUT_SECONDS
+    log_effective_a2a_client_config(get_a2a_client_config(), AGENT_RUN_TIMEOUT_SECONDS)
 
-async def _initialize_database_and_defaults(app: FastAPI) -> None:
     from scheduling.periodic_agent_task import initialize_dbos
-
     app.state.dbos_enabled = await initialize_dbos()
 
     if is_saas_mode():

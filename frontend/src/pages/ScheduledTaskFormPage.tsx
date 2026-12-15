@@ -20,6 +20,7 @@ import {
 import CardApp from "../components/ui/CardApp";
 import { SidePanel } from "../components/ui/SidePanel";
 import ScheduledTaskDetailPage from "./ScheduledTaskDetailPage";
+import Badge from "../components/ui/Badge";
 
 interface AgentOption {
   agent_id: number;
@@ -566,11 +567,7 @@ export default function ScheduledTaskFormPage() {
             side="right"
             onClose={handleClosePanel}
             title={t("scheduledTasksPage.title")}
-            headerActions={(
-              <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] normal-case tracking-normal text-fg-secondary dark:bg-surface-hover-dark dark:text-fg-secondary-dark">
-                {t("scheduledTasksPage.detailView")}
-              </span>
-            )}
+            headerActions={<Badge label={t("scheduledTasksPage.detailView")} className="normal-case tracking-normal" />}
             widthClassName="w-[640px] max-w-full"
           >
             <ScheduledTaskDetailPage

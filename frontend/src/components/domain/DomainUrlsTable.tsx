@@ -13,6 +13,7 @@ import { ButtonApp } from '../ui/ButtonApp';
 import Table, { type TableColumn } from '../ui/Table';
 import TablePagination from '../ui/TablePagination';
 import BackgroundImage from '../ui/BackgroundImage';
+import { formatDateTime as formatYmdHm } from '../../utils/dateFormat';
 
 interface DomainUrlsTableProps {
   appId: number;
@@ -42,9 +43,8 @@ function getStatusBadge(status: DomainUrlStatus): { variant: BadgeVariant; class
   }
 }
 
-function formatDate(iso: string | null, language?: string): string {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleString(language);
+function formatDate(iso: string | null): string {
+  return iso ? formatYmdHm(iso) : '—';
 }
 
 const PER_PAGE = 20;
@@ -55,7 +55,7 @@ export default function DomainUrlsTable({
   canEdit,
   onViewUrl,
 }: Readonly<DomainUrlsTableProps>) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const [urls, setUrls] = useState<DomainUrl[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -193,14 +193,14 @@ export default function DomainUrlsTable({
     {
       header: t('domainDetailPage.urls.columns.lastCrawled'),
       className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark',
-      render: url => formatDate(url.last_crawled_at, i18n.resolvedLanguage),
+      render: url => formatDate(url.last_crawled_at),
     },
     {
       header: t('domainDetailPage.urls.columns.nextCrawl'),
       className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark',
       render: url => (
         <span title={url.consecutive_skips > 1 ? t('domainDetailPage.urls.backoffTooltip', { count: url.consecutive_skips }) : undefined}>
-          {formatDate(url.next_crawl_at, i18n.resolvedLanguage)}
+          {formatDate(url.next_crawl_at)}
           {url.consecutive_skips > 1 && (
             <span className="ml-1 text-orange-500">
               {t('domainDetailPage.urls.backoffShort', { count: url.consecutive_skips })}

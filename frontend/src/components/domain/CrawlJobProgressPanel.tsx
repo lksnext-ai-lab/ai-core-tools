@@ -9,6 +9,7 @@ import { Badge, type BadgeVariant } from '../ui/Badge';
 import { ButtonApp } from '../ui/ButtonApp';
 import CardApp from '../ui/CardApp';
 import Alert from '../ui/Alert';
+import { formatDateTime as formatYmdHm } from '../../utils/dateFormat';
 
 interface CrawlJobProgressPanelProps {
   appId: number;
@@ -62,7 +63,7 @@ export default function CrawlJobProgressPanel({
   canEdit,
   onJobUpdate,
 }: Readonly<CrawlJobProgressPanelProps>) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const [currentJob, setCurrentJob] = useState<CrawlJob | null>(initialJob ?? null);
   const [cancelling, setCancelling] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -179,7 +180,7 @@ export default function CrawlJobProgressPanel({
       <div className="text-xs text-fg-secondary dark:text-fg-secondary-dark flex gap-4">
         <span>{t('domainDetailPage.crawlProgress.duration')}: {formatDuration(currentJob.started_at, currentJob.finished_at, t)}</span>
         {currentJob.started_at && (
-          <span>{t('domainDetailPage.crawlProgress.started')}: {new Date(currentJob.started_at).toLocaleString(i18n.resolvedLanguage)}</span>
+          <span>{t('domainDetailPage.crawlProgress.started')}: {formatYmdHm(currentJob.started_at)}</span>
         )}
       </div>
         

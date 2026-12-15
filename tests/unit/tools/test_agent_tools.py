@@ -1080,3 +1080,126 @@ async def test_iact_ocr_tool_processes_multiple_pdfs():
         await tool._arun(query="extract")
 
     assert mock_exec.await_count == 2
+
+
+# === Agent-as-tool usage counters (issue #309) ===
+
+
+def _usage_tool(agent_id=42):
+    agent = _make_agent()
+    agent.agent_id = agent_id
+    with patch("tools.agentTools.get_llm", return_value=object()):
+        tool = agentTools.IACTTool(agent)
+    tool.react_agent = MagicMock()
+    tool.react_agent.ainvoke = AsyncMock(return_value={"messages": [AIMessage(content="ok")]})
+    tool.react_agent.invoke.return_value = {"messages": [AIMessage(content="ok")]}
+    return tool
+
+
+async def _drain_usage_writes():
+    """Usage writes are fire-and-forget: wait for the scheduled ones before asserting."""
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    # Earlier tests' writes may be bound to (already closed) loops of their own: ignore those.
+    await asyncio.gather(*[f for f in list(agentTools._pending_tool_usage_writes) if f.get_loop() is loop])
+
+
+@pytest.fixture
+def usage_update():
+    """Patch the DB side of the usage update: no real session, record the repository call."""
+    with (
+        patch("tools.agentTools.SessionLocal") as session_local,
+        patch(
+            "repositories.agent_execution_repository.AgentExecutionRepository.update_agent_request_count",
+            return_value=True,
+        ) as update,
+    ):
+        yield update, session_local
+
+
+@pytest.mark.asyncio
+async def test_iact_tool_arun_success_updates_sub_agent_usage(usage_update):
+    """#309: a sub-agent run as a tool bumps its own request_count / last_used_date."""
+    update, session_local = usage_update
+    tool = _usage_tool(agent_id=42)
+
+    with patch("langgraph.config.get_stream_writer", side_effect=RuntimeError):
+        assert await tool._arun("q") == "ok"
+    await _drain_usage_writes()
+
+    update.assert_called_once()
+    assert update.call_args.args[1] == 42
+    session_local.return_value.__enter__.assert_called_once()
+
+
+def test_iact_tool_run_success_updates_sub_agent_usage(usage_update):
+    update, _ = usage_update
+    tool = _usage_tool(agent_id=7)
+
+    assert tool._run("q") == "ok"
+
+    update.assert_called_once()
+    assert update.call_args.args[1] == 7
+
+
+@pytest.mark.asyncio
+async def test_iact_tool_arun_failure_does_not_update_sub_agent_usage(usage_update):
+    """Like the main agent path, only successful runs count as usage."""
+    update, _ = usage_update
+    tool = _usage_tool()
+    tool.react_agent.ainvoke = AsyncMock(side_effect=RuntimeError("boom"))
+
+    with patch("langgraph.config.get_stream_writer", side_effect=RuntimeError):
+        result = await tool._arun("q")
+    await _drain_usage_writes()
+
+    assert result.startswith("Error executing agent tool")
+    update.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_iact_tool_usage_update_failure_does_not_break_the_tool(usage_update):
+    update, _ = usage_update
+    update.side_effect = RuntimeError("db down")
+    tool = _usage_tool()
+
+    with patch("langgraph.config.get_stream_writer", side_effect=RuntimeError):
+        assert await tool._arun("q") == "ok"
+    await _drain_usage_writes()
+    update.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_iact_tool_result_does_not_wait_for_usage_write(usage_update):
+    """A slow/blocked counter write (pool exhausted, row locked) never holds back the answer."""
+    import threading
+
+    update, _ = usage_update
+    release = threading.Event()
+    update.side_effect = lambda *_a, **_k: release.wait(5)
+    tool = _usage_tool()
+
+    with patch("langgraph.config.get_stream_writer", side_effect=RuntimeError):
+        assert await tool._arun("q") == "ok"
+    assert any(not f.done() for f in agentTools._pending_tool_usage_writes)  # still in flight
+
+    release.set()
+    await _drain_usage_writes()
+    update.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_iact_tool_arun_cancelled_does_not_update_sub_agent_usage(usage_update):
+    import asyncio
+
+    update, _ = usage_update
+    tool = _usage_tool()
+    tool.react_agent.ainvoke = AsyncMock(side_effect=asyncio.CancelledError())
+
+    with patch("langgraph.config.get_stream_writer", side_effect=RuntimeError):
+        with pytest.raises(asyncio.CancelledError):
+            await tool._arun("q")
+    await _drain_usage_writes()
+
+    update.assert_not_called()

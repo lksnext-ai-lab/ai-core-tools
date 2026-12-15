@@ -18,6 +18,7 @@ import { LoadingState } from '../components/ui/LoadingState';
 import { Spinner } from '../components/ui/Spinner';
 import type { ServiceLifecycleWarning } from '../types/services';
 import ServiceLifecycleAlert from '../components/services/ServiceLifecycleAlert';
+import { formatDate as formatYmd } from '../utils/dateFormat';
 
 interface Resource {
   resource_id: number;
@@ -141,7 +142,7 @@ function getAllFolderPaths(
 
 const RepositoryDetailPage: React.FC = () => {
   const { appId, repositoryId } = useParams<{ appId: string; repositoryId: string }>();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const { hasMinRole, userRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.EDITOR);
   
@@ -627,7 +628,7 @@ const RepositoryDetailPage: React.FC = () => {
   };
 
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString(i18n.resolvedLanguage);
+    return formatYmd(dateString);
   };
 
   if (loading) {

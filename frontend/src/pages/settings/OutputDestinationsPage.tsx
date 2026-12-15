@@ -19,9 +19,10 @@ import { LoadingState } from "../../components/ui/LoadingState";
 import Title from "../../components/ui/Title";
 import { ButtonApp } from "../../components/ui/ButtonApp";
 import BackgroundImage from "../../components/ui/BackgroundImage";
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 export default function OutputDestinationsPage() {
-  const { t, i18n } = useTranslation("common");
+  const { t } = useTranslation("common");
   const { appId } = useParams();
   const appIdNumber = Number.parseInt(appId ?? "0", 10);
   const { hasMinRole, userRole } = useAppRole(appId);
@@ -275,7 +276,7 @@ export default function OutputDestinationsPage() {
               header: t("outputDestinationsPage.columns.created"),
               render: (destination) => (
                 <span className="text-xs text-fg-secondary dark:text-fg-secondary-dark">
-                  {new Date(destination.created_at).toLocaleDateString(i18n.resolvedLanguage)}
+                  {formatYmd(destination.created_at)}
                 </span>
               ),
             },

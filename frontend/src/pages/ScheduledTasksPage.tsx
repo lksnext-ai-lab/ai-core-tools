@@ -1,25 +1,34 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowUpRight, CalendarClock, LoaderCircle, Pause, Pencil, Play, PlayCircle, Trash2 } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { toast } from 'sonner';
-import { apiService, type ScheduledTask } from '../services/api';
-import ServiceLifecycleAlert from '../components/services/ServiceLifecycleAlert';
-import { useAppRole } from '../hooks/useAppRole';
-import { AppRole } from '../types/roles';
-import { useTranslation } from 'react-i18next';
-import Title from '../components/ui/Title';
-import LoadingState from '../components/ui/LoadingState';
-import Table, { type TableColumn } from '../components/ui/Table';
-import Badge from '../components/ui/Badge';
-import ButtonLink from '../components/ui/ButtonLink';
-import ActionDropdown from '../components/ui/ActionDropdown';
-import { SidePanel } from '../components/ui/SidePanel';
-import ScheduledTaskDetailPage from './ScheduledTaskDetailPage';
-import BackgroundImage from '../components/ui/BackgroundImage';
-import { useConfirm } from '../contexts/ConfirmContext';
+import { useCallback, useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  CalendarClock,
+  FileText,
+  LoaderCircle,
+  Pause,
+  Pencil,
+  Play,
+  PlayCircle,
+  Trash2,
+} from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+import { apiService, type ScheduledTask } from "../services/api";
+import Title from "../components/ui/Title";
+import LoadingState from "../components/ui/LoadingState";
+import Table, { type TableColumn } from "../components/ui/Table";
+import Badge from "../components/ui/Badge";
+import ButtonLink from "../components/ui/ButtonLink";
+import ActionDropdown from "../components/ui/ActionDropdown";
+import ServiceLifecycleAlert from "../components/services/ServiceLifecycleAlert";
+import { SidePanel } from "../components/ui/SidePanel";
+import ScheduledTaskDetailPage from "./ScheduledTaskDetailPage";
+import BackgroundImage from "../components/ui/BackgroundImage";
+import { useConfirm } from "../contexts/ConfirmContext";
+import { formatDateTime as formatYmdHm } from '../utils/dateFormat';
 
 export default function ScheduledTasksPage() {
-  const { t, i18n } = useTranslation("common");
+  const { t } = useTranslation("common");
   const { appId } = useParams();
   const { hasMinRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.EDITOR);
@@ -209,7 +218,7 @@ export default function ScheduledTasksPage() {
         <span className="inline-flex items-center gap-2">
           <CalendarClock className="h-4 w-4 text-fg-tertiary dark:text-fg-tertiary-dark" />
           {task.next_run_at
-            ? new Date(task.next_run_at).toLocaleString(i18n.resolvedLanguage ?? i18n.language)
+            ? formatYmdHm(task.next_run_at)
             : t("scheduledTasksPage.noNextRun")}
         </span>
       ),
@@ -224,7 +233,54 @@ export default function ScheduledTasksPage() {
         />
       ),
     },
-    ...(canEdit ? [actionsColumn] : []),
+    {
+      header: t("scheduledTasksPage.columns.actions"),
+      sticky: 'right',
+      headerClassName: "text-right",
+      className: "px-5 py-4 text-right ",
+      render: (task) => (
+        <ActionDropdown
+          triggerText={t("scheduledTasksPage.actions.trigger")}
+          triggerAriaLabel={t("scheduledTasksPage.actions.forTask", { name: task.name })}
+          size="sm"
+          actions={[
+            {
+              label: t("scheduledTasksPage.actions.viewResults"),
+              onClick: () => navigate(`/apps/${appId}/scheduled-tasks/${task.id}`),
+              icon: <FileText className="h-4 w-4" />,
+            },
+            {
+              label: t("scheduledTasksPage.actions.edit"),
+              onClick: () => navigate(`/apps/${appId}/scheduled-tasks/${task.id}/edit`),
+              icon: <Pencil className="h-4 w-4" />,
+            },
+            ...(task.status === "active"
+              ? [{
+                  label: t("scheduledTasksPage.actions.runNow"),
+                  onClick: () => { void runNow(task); },
+                  icon: runningTaskId === task.id
+                    ? <LoaderCircle className="h-4 w-4 animate-spin" />
+                    : <PlayCircle className="h-4 w-4" />,
+                  disabled: runningTaskId === task.id,
+                }]
+              : []),
+            {
+              label: task.status === "active" ? t("scheduledTasksPage.actions.pause") : t("scheduledTasksPage.actions.resume"),
+              onClick: () => { void toggle(task); },
+              icon: task.status === "active"
+                ? <Pause className="h-4 w-4" />
+                : <Play className="h-4 w-4" />,
+            },
+            {
+              label: t("scheduledTasksPage.actions.delete"),
+              onClick: () => { void remove(task); },
+              icon: <Trash2 className="h-4 w-4" />,
+              variant: "danger",
+            },
+          ]}
+        />
+      ),
+    },
   ];
 
   return (
@@ -272,11 +328,7 @@ export default function ScheduledTasksPage() {
             side="right"
             onClose={handleClosePanel}
             title={t("scheduledTasksPage.title")}
-            headerActions={(
-              <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] normal-case tracking-normal text-fg-secondary dark:bg-surface-hover-dark dark:text-fg-secondary-dark">
-                {t("scheduledTasksPage.detailView")}
-              </span>
-            )}
+            headerActions={<Badge label={t("scheduledTasksPage.detailView")} className="normal-case tracking-normal" />}
             widthClassName="w-[640px] max-w-full"
           >
             <ScheduledTaskDetailPage

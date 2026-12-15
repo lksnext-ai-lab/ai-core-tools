@@ -208,6 +208,7 @@ class AgentService:
             temperature=agent.temperature if agent.temperature is not None else DEFAULT_AGENT_TEMPERATURE,
             tool_ids=associations['tool_ids'],
             mcp_config_ids=associations['mcp_ids'],
+            a2a_connection_ids=associations['a2a_connection_ids'],
             skill_ids=associations['skill_ids'],
             middleware_ids=associations['middleware_ids'],
             created_at=agent.create_date,
@@ -1035,6 +1036,63 @@ class AgentService:
                 AgentRepository.create_agent_mcp_association(db, agent_id, mcp_id, description)
         
         db.commit()
+
+    @staticmethod
+    def validate_a2a_connection_ids(db: Session, app_id: int, ids: list) -> list[int]:
+        """Validate that every id is an A2A connection of ``app_id`` (call before saving the agent).
+
+        Delegates to ``A2AConnectionService.validate_ids``, the single owner of the cross-App rule.
+
+        Raises:
+            A2AClientAppError: ``A2A_CONNECTION_NOT_FOUND`` (HTTP 400) for an unknown or foreign id.
+        """
+        from services.a2a_client.factory import build_offline_a2a_connection_service
+
+        return build_offline_a2a_connection_service(db).validate_ids(app_id, [int(i) for i in ids])
+
+    def update_agent_a2a_connections(self, db: Session, agent_id: int, ids: list) -> list[int]:
+        """Replace the agent's A2A connection links (commits). The internal chat agent is never linkable.
+
+        Raises:
+            ValueError: the agent does not exist or is the hidden internal chat agent.
+            A2AClientAppError: ``A2A_CONNECTION_NOT_FOUND`` for an unknown or foreign id (nothing written).
+            ConflictError: ``A2A_LINK_CONFLICT`` when the links were changed concurrently.
+        """
+        from services.a2a_client.factory import build_offline_a2a_connection_service
+
+        agent = AgentRepository.get_by_id(db, agent_id)
+        if agent is None:
+            raise ValueError("Agent not found")
+        self._ensure_not_internal(agent)
+        return build_offline_a2a_connection_service(db).link_to_agent(agent_id, [int(i) for i in ids])
+
+    def save_agent(
+        self,
+        db: Session,
+        app_id: int,
+        agent_data: dict,
+        agent_type: str,
+        *,
+        a2a_connection_ids: list[int] | None = None,
+    ) -> int:
+        """Create or update an agent and its A2A connection links; the single entry point for both routers.
+
+        Unknown or foreign connection ids are rejected before anything is written. ``None`` leaves the links
+        unchanged; a list replaces them. Linking commits after the agent save, so it is not atomic with it
+        (like the MCP / tool / skill association updates).
+
+        Raises:
+            A2AClientAppError: ``A2A_CONNECTION_NOT_FOUND`` (400); nothing is saved.
+            ConflictError: ``A2A_LINK_CONFLICT`` (409); the agent itself is already saved.
+            ValueError: invalid agent data, or the hidden internal chat agent.
+        """
+        ids = None
+        if a2a_connection_ids is not None:
+            ids = self.validate_a2a_connection_ids(db, app_id, a2a_connection_ids)
+        agent_id = self.create_or_update_agent(db, agent_data, agent_type)
+        if ids is not None:
+            self.update_agent_a2a_connections(db, agent_id, ids)
+        return agent_id
 
     def update_agent_skills(self, db: Session, agent_id: int, skill_ids: list, form_data: dict = None):
         """Update agent skill associations.

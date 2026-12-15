@@ -30,6 +30,7 @@ import { errorMessage } from '../constants/messages';
 import type { MarketplaceAgentDetail, MarketplaceConversation } from '../types/marketplace';
 import CardApp from '../components/ui/CardApp';
 import { useTranslation } from 'react-i18next';
+import { formatDate as formatYmd, formatDateTime as formatYmdHm, formatTime as formatHm } from '../utils/dateFormat';
 
 interface ChatMessage {
   readonly id: string;
@@ -85,11 +86,11 @@ function groupConversationsByDate(conversations: MarketplaceConversation[]): His
   return groups.filter((g) => g.items.length > 0);
 }
 
-function formatHistoryTime(iso: string, isToday: boolean, locale: string): string {
+function formatHistoryTime(iso: string, isToday: boolean): string {
   const date = new Date(iso);
   return isToday
-    ? date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    ? formatHm(date)
+    : formatYmdHm(date);
 }
 
 /**
@@ -101,11 +102,10 @@ function formatHistoryTime(iso: string, isToday: boolean, locale: string): strin
 export default function MarketplaceChatPage() {
   const { conversationId } = useParams<{ conversationId: string }>();
   const navigate = useNavigate();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const userContext = useOptionalUser();
   const user = userContext?.user;
   const avatarUrl = userContext?.avatarUrl ?? null;
-  const locale = i18n.resolvedLanguage ?? i18n.language;
   const numericId = Number(conversationId);
 
   const [agentId, setAgentId] = useState<number | null>(null);
@@ -771,7 +771,7 @@ export default function MarketplaceChatPage() {
                       {conv.title || t('marketplaceChat.newConversation')}
                     </span>
                     <span className="flex-none text-[11.5px] text-fg-tertiary dark:text-fg-tertiary-dark">
-                      {formatHistoryTime(conv.updated_at, group.label === 'today', locale)}
+                      {formatHistoryTime(conv.updated_at, group.label === 'today')}
                     </span>
                   </span>
                   {conv.last_message && (
@@ -911,19 +911,16 @@ export default function MarketplaceChatPage() {
           {messages.map((message) => {
             if (message.type === 'user') {
               return (
-                <div key={message.id} className="flex justify-end max-w-[760px] mx-auto animate-slide-in-right gap-4">
+                <div key={message.id} className="flex justify-end w-full animate-slide-in-right gap-4">
                   <UserAvatar name={user?.name} email={user?.email} src={avatarUrl} size={38} className="mt-0.5" />
                   
-                  <div className="max-w-[82%]">
+                  <div className="max-w-[94%] min-w-0">
                     <div className="bg-bronze-bg dark:bg-bronze-bg-dark border border-bronze-border dark:border-bronze-border-dark rounded-md px-4 py-[13px] text-sm leading-relaxed text-fg dark:text-fg-dark">
                       <MessageContent content={message.content} resolveFileUrl={resolveFileUrl} />
                     </div>
                     <div className="text-right mt-1">
                       <span className="text-[11.5px] text-fg-faint dark:text-fg-faint-dark">
-                        {message.timestamp.toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatHm(message.timestamp)}
                       </span>
                     </div>
                   </div>
@@ -933,8 +930,8 @@ export default function MarketplaceChatPage() {
 
             if (message.type === 'error') {
               return (
-                <div key={message.id} className="flex justify-start max-w-[760px] mx-auto animate-slide-in-left">
-                  <div className="max-w-[82%]">
+                <div key={message.id} className="flex justify-start w-full animate-slide-in-left">
+                  <div className="max-w-[94%] min-w-0">
                     <div className="bg-error-bg dark:bg-error-bg-dark border border-error-border dark:border-error-border-dark text-error dark:text-error-dark rounded-md px-4 py-[13px]">
                       <div className="flex items-center gap-2 mb-1">
                         <span className="text-xs font-semibold uppercase tracking-wide">{t('marketplaceChat.errorLabel')}</span>
@@ -955,9 +952,9 @@ export default function MarketplaceChatPage() {
             return (
               <div
                 key={message.id}
-                className={`flex justify-start max-w-[760px] mx-auto ${wasStreamed ? '' : 'animate-slide-in-left'}`}
+                className={`flex justify-start w-full ${wasStreamed ? '' : 'animate-slide-in-left'}`}
               >
-                <div className="flex items-start gap-4 max-w-[82%]">
+                <div className="flex items-start gap-4 max-w-[94%] min-w-0">
                   <BackgroundImage icon={Bot} size={38} iconSize={18} variant="vacio" className="mt-0.5 border border-accent dark:border-accent-dark" />
                   <div className="min-w-0 flex-1">
                     <div className="bg-surface dark:bg-surface-dark border border-line dark:border-line-dark rounded-md px-4 py-[13px] text-sm leading-relaxed text-fg dark:text-fg-dark">
@@ -965,10 +962,7 @@ export default function MarketplaceChatPage() {
                     </div>
                     <div className="mt-1">
                       <span className="text-[11.5px] text-fg-faint dark:text-fg-faint-dark">
-                        {message.timestamp.toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatHm(message.timestamp)}
                       </span>
                       {message.elapsedMs !== undefined && (
                         <span className="ml-2 inline-flex items-center gap-1 text-[11.5px] tabular-nums text-fg-faint dark:text-fg-faint-dark">
@@ -984,13 +978,16 @@ export default function MarketplaceChatPage() {
           })}
 
           {showStreaming && (
-            <StreamingMessage
-              content={streamingContent}
-              isStreaming={isStreaming}
-              elapsedMs={responseElapsedMs}
-              activeTools={activeTools}
-              thinkingMessage={thinkingMessage}
-            />
+            // Indented by the agent avatar (38px) + gap (16px) so the streaming text lines up with the committed bubbles.
+            <div className="pl-[54px]">
+              <StreamingMessage
+                content={streamingContent}
+                isStreaming={isStreaming}
+                elapsedMs={responseElapsedMs}
+                activeTools={activeTools}
+                thinkingMessage={thinkingMessage}
+              />
+            </div>
           )}
 
           {pendingApproval && !isStreaming && (
@@ -1036,7 +1033,7 @@ export default function MarketplaceChatPage() {
         )}
 
         {/* Input */}
-        <div className="w-full max-w-[808px] mx-auto px-6 pb-[22px] pt-3 flex-shrink-0">
+        <div className="w-full px-6 pb-[22px] pt-3 flex-shrink-0">
           {isQuotaExceeded && quotaInfo && (
             <div className="bg-error-bg dark:bg-error-bg-dark border border-error-border dark:border-error-border-dark rounded-lg p-3 mb-3 flex items-start gap-2">
               <span className="text-error dark:text-error-dark flex-shrink-0" aria-hidden="true">⚠️</span>
@@ -1215,7 +1212,7 @@ export default function MarketplaceChatPage() {
                   <div className="flex items-center justify-between gap-3">
                     <dt className="text-fg-tertiary dark:text-fg-tertiary-dark">{t('marketplaceChat.published')}</dt>
                     <dd className="font-medium text-fg dark:text-fg-dark">
-                      {new Date(agentDetail.published_at).toLocaleDateString()}
+                      {formatYmd(agentDetail.published_at)}
                     </dd>
                   </div>
                 )}

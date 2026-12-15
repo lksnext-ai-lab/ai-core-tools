@@ -25,6 +25,7 @@ import ButtonApp from '../../components/ui/ButtonApp';
 import BackgroundImage from '../../components/ui/BackgroundImage';
 import SidePanel from '../../components/ui/SidePanel';
 import { ProviderBadge } from '../../components/ui/Badge';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 interface SandboxService extends Partial<ServiceLifecycleFields> {
   service_id: number;
@@ -37,7 +38,7 @@ interface SandboxService extends Partial<ServiceLifecycleFields> {
 
 function SandboxServicesPage() {
   const { appId } = useParams();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const settingsCache = useSettingsCache();
   const { hasMinRole, userRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.ADMINISTRATOR);
@@ -153,7 +154,7 @@ function SandboxServicesPage() {
           { header: t('sandboxServicesPage.columns.status'), render: (service: SandboxService) => (
             <ServiceStatusBadge needsApiKey={service.needs_api_key} lifecycleStatus={service.lifecycle_status} endOfServiceAt={service.end_of_service_at} deprecationNotice={service.deprecation_notice} />
           )},
-          { header: t('sandboxServicesPage.columns.created'), className:'text-xs text-fg-secondary dark:text-fg-secondary-dark align-center px-6 py-3', render: (service: any) => (service.created_at ? new Date(service.created_at).toLocaleDateString(i18n.resolvedLanguage) : t('sandboxServicesPage.notAvailable')) },
+          { header: t('sandboxServicesPage.columns.created'), className:'text-xs text-fg-secondary dark:text-fg-secondary-dark align-center px-6 py-3', render: (service: any) => (service.created_at ? formatYmd(service.created_at) : t('sandboxServicesPage.notAvailable')) },
           { header: t('sandboxServicesPage.columns.actions'), sticky: 'right', className: 'relative', render: (service: SandboxService) => {
             if (service.is_system) {
               return (

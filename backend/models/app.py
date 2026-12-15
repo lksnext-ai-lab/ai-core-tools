@@ -32,6 +32,9 @@ class App(Base):
     
     api_keys = relationship('APIKey', back_populates='app', lazy=True)
     mcp_configs = relationship('MCPConfig', back_populates='app', lazy=True)
+    # A2AConnection.app_id is ON DELETE CASCADE: let the database remove them with the app.
+    a2a_connections = relationship('A2AConnection', back_populates='app', lazy=True,
+                                   cascade='all, delete-orphan', passive_deletes=True)
     # passive_deletes='all': never let the ORM UPDATE Skill.app_id=NULL on app deletion. Skill.app_id
     # IS NULL means "system/platform skill" (see models/skill.py), so an ORM-driven nullify on a
     # leftover row would silently promote a tenant's skill into a platform-wide one visible to every

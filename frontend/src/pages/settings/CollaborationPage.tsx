@@ -20,6 +20,7 @@ import { errorMessage } from '../../constants/messages';
 import { LoadingState } from '../../components/ui/LoadingState';
 import { Title } from '../../components/ui/Title';
 import { CardApp } from '../../components/ui/CardApp';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 interface Collaborator {
   id: number;
@@ -42,7 +43,7 @@ interface AppOwner {
 
 function CollaborationPage() {
   const { appId } = useParams();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const { user } = useUser();
   const settingsCache = useSettingsCache();
   const confirm = useConfirm();
@@ -451,7 +452,7 @@ function CollaborationPage() {
                     </div>
                   ) : (
                     <div className="text-xs text-fg-secondary dark:text-fg-secondary-dark">
-                      {new Date(member.invited_at).toLocaleDateString(i18n.resolvedLanguage)}<br />
+                      {formatYmd(member.invited_at)}<br />
                       {t('collaborationPage.invitedBy', { name: member.invited_by_name || t('collaborationPage.unknown') })}
                     </div>
                   )
