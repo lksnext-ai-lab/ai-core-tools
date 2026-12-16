@@ -706,6 +706,15 @@ export interface SystemEmbeddingServiceImpact {
   affected_silos: Array<{ silo_id: number; silo_name: string; app_id: number; app_name: string }>;
 }
 
+export interface DataStructureUsageRef { id: number; name: string; }
+
+export interface DataStructureListItem extends DataStructure {
+  field_count: number;
+  used_by_agents: DataStructureUsageRef[];
+  referenced_by_parsers: DataStructureUsageRef[];
+  references_parsers: DataStructureUsageRef[];
+}
+
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 // DeploymentModeContext cannot be read here (not a hook), so it writes the
@@ -2051,7 +2060,7 @@ class ApiService {
     });
   }
 
-  async getOutputParsers(appId: number): Promise<(DataStructure & { field_count: number })[]> {
+  async getOutputParsers(appId: number): Promise<DataStructureListItem[]> {
     return this.request(`/internal/apps/${appId}/output-parsers/`);
   }
 
