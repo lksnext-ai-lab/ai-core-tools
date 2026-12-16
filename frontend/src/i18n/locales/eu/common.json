@@ -2605,12 +2605,34 @@
       "name": "Izena",
       "description": "Deskribapena",
       "fields": "Eremuak",
+      "usage": "Erabilera",
       "created": "Sortze-data",
       "actions": "Ekintzak"
     },
     "fieldCount_one": "{{count}} eremu",
     "fieldCount_other": "{{count}} eremu",
+    "usage": {
+      "notUsed": "Erabiltzen ez da",
+      "agentsLabel": "Agenteak",
+      "usedInLabel": "Hauetan erabilia",
+      "usesLabel": "Erabiltzen ditu",
+      "moreCount": "+{{count}} gehiago",
+      "viewDetails": "Erabilera ikusi",
+      "panelBadge": "Erabilera",
+      "panelSubtitle": "{{name}} egiturarekin lotutako agenteak eta datu-egiturak.",
+      "usedByAgents_one": "{{count}} agente",
+      "usedByAgents_other": "{{count}} agente",
+      "usedByStructures_one": "{{count}} egituratan erabilia",
+      "usedByStructures_other": "{{count}} egituratan erabilia",
+      "usesStructures_one": "{{count}} egitura erabiltzen du",
+      "usesStructures_other": "{{count}} egitura erabiltzen ditu"
+    },
+    "tree": {
+      "sharedBadge": "Partekatua · ×{{count}}",
+      "sharedTooltip": "Egitura bera {{count}} tokitan berrerabiltzen da. Editatzeak edo ezabatzeak guztietan du eragina."
+    },
     "actions": {
+      "usedBy": "Nork erabilia",
       "edit": "Editatu",
       "delete": "Ezabatu",
       "menuForStructure": "{{name}} egituraren ekintzak"

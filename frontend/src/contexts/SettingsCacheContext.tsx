@@ -45,6 +45,9 @@ interface DataStructure {
   description: string;
   field_count: number;
   created_at: string;
+  used_by_agents: { id: number; name: string }[];
+  referenced_by_parsers: { id: number; name: string }[];
+  references_parsers: { id: number; name: string }[];
 }
 
 interface Collaborator {
