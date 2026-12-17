@@ -34,22 +34,12 @@ from models.sharepoint_source import SharePointSource
 from models.silo import Silo
 from models.skill import Skill
 from repositories.skill_repository import SkillRepository
+from utils.db_timeouts import set_local_timeouts  # noqa: F401 - re-exported for existing callers
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 INTERNAL_CHAT_AGENT_NAME = "__internal_chat__"
-
-
-def set_local_timeouts(db: Session, lock_timeout_ms: int, statement_timeout_ms: int) -> None:
-    """Bound lock waits and statement time of the CURRENT TRANSACTION (``SET LOCAL`` semantics).
-
-    ``set_config(name, value, true)`` is the parameterized form of ``SET LOCAL``: the values last until the
-    transaction ends (commit or rollback; inside a SAVEPOINT they survive its release but are undone if it
-    is rolled back), so they never leak to later transactions of the same session.
-    """
-    db.execute(select(func.set_config("lock_timeout", str(int(lock_timeout_ms)), True)))
-    db.execute(select(func.set_config("statement_timeout", str(int(statement_timeout_ms)), True)))
 
 
 class InternalChatAgentRepository:

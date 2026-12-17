@@ -2,6 +2,10 @@ from pydantic import BaseModel, ConfigDict
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
+class OutputParserUsageRefSchema(BaseModel):
+    id: int
+    name: str
+
 
 class OutputParserListItemSchema(BaseModel):
     """Schema for output parser list items"""
@@ -10,6 +14,9 @@ class OutputParserListItemSchema(BaseModel):
     description: Optional[str] = None
     field_count: int  # Number of fields in the parser
     created_at: Optional[datetime] = None
+    used_by_agents: List[OutputParserUsageRefSchema] = []
+    referenced_by_parsers: List[OutputParserUsageRefSchema] = []
+    references_parsers: List[OutputParserUsageRefSchema] = []
     
     model_config = ConfigDict(from_attributes=True)
 
@@ -42,3 +49,5 @@ class CreateUpdateOutputParserSchema(BaseModel):
     name: str
     description: Optional[str] = ""
     fields: List[OutputParserFieldSchema]
+
+
