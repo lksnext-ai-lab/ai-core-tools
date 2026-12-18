@@ -33,6 +33,13 @@ COPY pyproject.toml poetry.lock ./
 RUN poetry config virtualenvs.create false && \
     POETRY_INSTALLER_ONLY_BINARY=:all: poetry install --with test --no-interaction --no-ansi --no-cache
 
+# rfc3987 (GPLv3+) is locked because tenuo requires jsonschema[format]; it must
+# not ship (project is AGPL/Commercial dual-licensed). The jsonschema
+# `format-nongpl` extra (rfc3986-validator, rfc3987-syntax) provides the same
+# uri/iri checks, so remove it and assert that it is gone. See LICENSING.md.
+RUN pip uninstall -y rfc3987 && \
+    python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('rfc3987') is not None)"
+
 # Copy source code and tests
 COPY backend/ /app/backend/
 COPY tests/ /app/tests/

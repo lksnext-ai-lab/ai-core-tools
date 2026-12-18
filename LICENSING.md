@@ -95,6 +95,12 @@ IA-Core-Tools (AICT) is available under a dual licensing model, offering both op
 - **Open Source**: Community support via GitHub issues
 - **Commercial**: Professional support and SLA guarantees
 
+## Third-party license exceptions
+
+- **rfc3987 (GPLv3+)**: `poetry.lock` includes it transitively (`tenuo` -> `jsonschema[format]`), but it is **removed at image build** (`pip uninstall` plus an assertion in `backend/Dockerfile` and `backend/Dockerfile.test`), so it is not distributed. `jsonschema` uses the non-GPL `format-nongpl` extra (`rfc3987-syntax`, MIT) for URI/IRI format checks instead. Do not install from the lock outside the Docker build for distribution purposes without removing it.
+- **tenuo (Apache-2.0)**: tool authorization via signed warrants; compatible with both licenses.
+- **fqdn (MPL-2.0)**: used unmodified (pulled by `jsonschema[format]`); file-level copyleft does not affect this project's code.
+
 ---
 
 *For licensing inquiries, contact LKS Next at [contact information]*
