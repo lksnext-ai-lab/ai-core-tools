@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from db.database import get_db
+from routers.controls.app_error_route import app_error_route
 from routers.controls.role_authorization import require_min_role, AppRole
 from schemas.middleware_schemas import (
     CreateUpdateMiddlewareSchema,
@@ -27,7 +28,8 @@ logger = get_logger(__name__)
 
 MIDDLEWARE_NOT_FOUND_ERROR = "Middleware not found"
 
-middlewares_router = APIRouter()
+# Scrub 422 bodies so a rejected policy/config is not echoed back.
+middlewares_router = APIRouter(route_class=app_error_route(scrub_validation_errors=True))
 
 
 @middlewares_router.get("/",

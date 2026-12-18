@@ -1,7 +1,22 @@
 from datetime import datetime
-from typing import Any, Dict, List, Literal, Optional
+import json
+import re
+import unicodedata
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    PrivateAttr,
+    StrictBool,
+    StrictInt,
+    Tag,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from models.middleware import MiddlewareType
 from utils.config import Config
@@ -118,6 +133,229 @@ class GuardrailsConfig(_StrictConfig):
     custom_prompt: str = Field("", max_length=4000)
 
 
+# ---- tool_authorization ----
+# Structural validation only; compilation into engine constraints is done by tools/middleware/tool_policy.py.
+# Error paths reported to clients have the form ``tools.<tool>.args.<arg>[.<field>]`` (see
+# ``tool_policy_error_loc``); the frontend relies on this format.
+
+
+def _scalar_tag(v: Any) -> Optional[str]:
+    if isinstance(v, bool):
+        return "bool"
+    if isinstance(v, int):
+        return "int"
+    if isinstance(v, float):
+        return "float"
+    if isinstance(v, str):
+        return "str"
+    return None
+
+
+def _number_tag(v: Any) -> Optional[str]:
+    tag = _scalar_tag(v)
+    return tag if tag in ("int", "float") else None
+
+
+_FiniteFloat = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+
+JsonScalar = Annotated[
+    Union[
+        Annotated[StrictBool, Tag("bool")],
+        Annotated[StrictInt, Tag("int")],
+        Annotated[_FiniteFloat, Tag("float")],
+        Annotated[str, Field(strict=True, max_length=1000), Tag("str")],
+    ],
+    Discriminator(_scalar_tag, custom_error_type="json_scalar",
+                  custom_error_message="must be a string (max 1000 characters), number or boolean"),
+]
+JsonNumber = Annotated[
+    Union[Annotated[StrictInt, Tag("int")], Annotated[_FiniteFloat, Tag("float")]],
+    Discriminator(_number_tag, custom_error_type="json_number", custom_error_message="must be a finite number"),
+]
+
+ARG_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_\-]*")
+SERVER_TOOL_KEY_PATTERN = re.compile(r"server:[a-z0-9_]+")
+MAX_TOOL_RULES = 500
+MAX_ARGS_PER_TOOL = 50
+MAX_POLICY_BYTES = 256 * 1024
+MAX_TOTAL_ARG_RULES = 2000
+MAX_TOTAL_LIST_VALUES = 10_000
+_RULE_TAGS = frozenset({
+    "any", "exact", "one_of", "not_one_of", "pattern", "regex", "range", "subpath", "url_safe", "url_pattern",
+    "cidr", "shlex",
+})
+_UNION_TAGS = frozenset({"bool", "int", "float", "str"})
+
+
+def tool_policy_error_loc(loc: tuple) -> str:
+    """Render a pydantic error ``loc`` as ``tools.<tool>.args.<arg>[.<field>]``.
+
+    Drops the discriminator segments (rule type tag and scalar union tags) that pydantic inserts.
+    """
+    parts = list(loc)
+    head, rest = parts[:4], parts[4:]
+    if len(head) == 4 and head[0] == "tools" and head[2] == "args":
+        if rest and rest[0] in _RULE_TAGS:
+            rest = rest[1:]
+        while rest and rest[-1] in _UNION_TAGS:
+            rest = rest[:-1]
+        parts = head + rest
+    return ".".join(str(p) for p in parts)
+
+
+class ArgRuleAny(_StrictConfig):
+    type: Literal["any"]
+
+
+class ArgRuleExact(_StrictConfig):
+    type: Literal["exact"]
+    value: JsonScalar
+
+
+class _ScalarListRule(_StrictConfig):
+    values: List[JsonScalar] = Field(..., min_length=1, max_length=200)
+
+
+class ArgRuleOneOf(_ScalarListRule):
+    type: Literal["one_of"]
+
+
+class ArgRuleNotOneOf(_ScalarListRule):
+    type: Literal["not_one_of"]
+
+
+class ArgRulePattern(_StrictConfig):
+    type: Literal["pattern"]
+    pattern: str = Field(..., min_length=1, max_length=500)
+
+
+class ArgRuleRegex(_StrictConfig):
+    type: Literal["regex"]
+    pattern: str = Field(..., min_length=1, max_length=500)
+
+
+class ArgRuleRange(_StrictConfig):
+    type: Literal["range"]
+    min: Optional[JsonNumber] = None
+    max: Optional[JsonNumber] = None
+
+    @model_validator(mode="after")
+    def _check(self) -> "ArgRuleRange":
+        if self.min is None and self.max is None:
+            raise ValueError("range needs at least one of min or max")
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError("min must be <= max")
+        return self
+
+
+class ArgRuleSubpath(_StrictConfig):
+    type: Literal["subpath"]
+    root: str = Field(..., min_length=1, max_length=1000)
+
+
+class ArgRuleUrlSafe(_StrictConfig):
+    type: Literal["url_safe"]
+    allow_domains: List[Annotated[str, Field(min_length=1, max_length=253)]] = Field(
+        ..., min_length=1, max_length=100)
+
+
+class ArgRuleUrlPattern(_StrictConfig):
+    type: Literal["url_pattern"]
+    pattern: str = Field(..., min_length=1, max_length=1000)
+
+
+class ArgRuleCidr(_StrictConfig):
+    type: Literal["cidr"]
+    cidr: str = Field(..., min_length=1, max_length=64)
+
+
+class ArgRuleShlex(_StrictConfig):
+    type: Literal["shlex"]
+    allow: List[Annotated[str, Field(min_length=1, max_length=200)]] = Field(..., min_length=1, max_length=100)
+
+
+ArgRule = Annotated[
+    Union[
+        ArgRuleAny, ArgRuleExact, ArgRuleOneOf, ArgRuleNotOneOf, ArgRulePattern, ArgRuleRegex,
+        ArgRuleRange, ArgRuleSubpath, ArgRuleUrlSafe, ArgRuleUrlPattern, ArgRuleCidr, ArgRuleShlex,
+    ],
+    Field(discriminator="type"),
+]
+
+
+def _check_key(name: str, what: str) -> None:
+    if not 1 <= len(name) <= 128:
+        raise ValueError(f"{what} must be 1-128 characters")
+    if name != name.strip():
+        raise ValueError(f"{what} must not start or end with whitespace")
+    if any(unicodedata.category(c) in ("Cc", "Cf") for c in name):
+        raise ValueError(f"{what} must not contain control or format characters")
+
+
+class ToolRule(_StrictConfig):
+    args: Dict[str, ArgRule] = Field(default_factory=dict, max_length=MAX_ARGS_PER_TOOL)
+    allow_unknown_args: bool = False
+
+    @field_validator("args")
+    @classmethod
+    def _arg_names(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        for name in v:
+            if not 1 <= len(name) <= 128 or not ARG_NAME_PATTERN.fullmatch(name):
+                raise ValueError("argument names must be 1-128 characters: letters, digits, '_' or '-'")
+        return v
+
+
+class ToolAuthorizationConfig(_StrictConfig):
+    default: Literal["deny", "allow"] = "deny"
+    mode: Literal["enforce", "observe"] = "observe"
+    tools: Dict[str, ToolRule] = Field(default_factory=dict, max_length=MAX_TOOL_RULES)
+
+    # Filled by the policy translator (step_004); typed as CompiledPolicy there.
+    _compiled: Any = PrivateAttr(default=None)
+
+    @property
+    def compiled(self) -> Any:
+        """Compiled policy, or None until the translator (step_004) populates it."""
+        return self._compiled
+
+    @model_validator(mode="before")
+    @classmethod
+    def _bounded_size(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            try:
+                size = len(json.dumps(data))
+            except (TypeError, ValueError):
+                return data
+            if size > MAX_POLICY_BYTES:
+                raise ValueError("tool policy is too large (max 256 KiB)")
+        return data
+
+    @field_validator("tools")
+    @classmethod
+    def _tool_keys(cls, v: Dict[str, ToolRule]) -> Dict[str, ToolRule]:
+        for name, rule in v.items():
+            _check_key(name, "tool names")
+            if name.lower().startswith("server:"):
+                if not SERVER_TOOL_KEY_PATTERN.fullmatch(name):
+                    raise ValueError("server tool names must match server:[a-z0-9_]+")
+                if rule.args:
+                    raise ValueError("server tools only accept allow/deny (no argument rules)")
+        return v
+
+    @model_validator(mode="after")
+    def _check(self) -> "ToolAuthorizationConfig":
+        if self.default == "deny" and self.mode == "enforce" and not self.tools:
+            raise ValueError(
+                "default=deny with no tools would block every tool call; add tools or use mode=observe"
+            )
+        rules = [r for t in self.tools.values() for r in t.args.values()]
+        if len(rules) > MAX_TOTAL_ARG_RULES:
+            raise ValueError(f"tool policy has too many argument rules (max {MAX_TOTAL_ARG_RULES})")
+        if sum(len(r.values) for r in rules if isinstance(r, _ScalarListRule)) > MAX_TOTAL_LIST_VALUES:
+            raise ValueError(f"tool policy has too many one_of/not_one_of values (max {MAX_TOTAL_LIST_VALUES})")
+        return self
+
+
 CONFIG_MODELS: Dict[MiddlewareType, type[BaseModel]] = {
     MiddlewareType.SUMMARIZATION: SummarizationConfig,
     MiddlewareType.MODEL_CALL_LIMIT: CallLimitConfig,
@@ -125,6 +363,7 @@ CONFIG_MODELS: Dict[MiddlewareType, type[BaseModel]] = {
     MiddlewareType.PII: PIIConfig,
     MiddlewareType.HUMAN_IN_THE_LOOP: HITLConfig,
     MiddlewareType.GUARDRAILS: GuardrailsConfig,
+    MiddlewareType.TOOL_AUTHORIZATION: ToolAuthorizationConfig,
 }
 
 
@@ -194,7 +433,10 @@ class CreateUpdateMiddlewareSchema(BaseModel):
             parsed = parse_middleware_config(self.middleware_type, self.config)
         except ValidationError as exc:
             first = exc.errors()[0]
-            loc = ".".join(str(p) for p in first["loc"]) or "config"
+            if self.middleware_type == MiddlewareType.TOOL_AUTHORIZATION:
+                loc = tool_policy_error_loc(first["loc"]) or "config"
+            else:
+                loc = ".".join(str(p) for p in first["loc"]) or "config"
             raise ValueError(f"invalid config for {self.middleware_type.value} ({loc}): {first['msg']}") from None
         self.config = parsed.model_dump()
         return self

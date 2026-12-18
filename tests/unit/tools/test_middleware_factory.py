@@ -4,7 +4,10 @@ from types import SimpleNamespace
 from langchain.agents.middleware import HumanInTheLoopMiddleware, SummarizationMiddleware
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
+import pytest
+
 from models.middleware import MiddlewareType
+from utils.tool_policy_errors import ToolPolicyError
 from tools.middleware.factory import (
     SUMMARY_PROMPT_OVERHEAD_TOKENS,
     build_agent_middlewares,
@@ -93,3 +96,34 @@ class TestAgentUsedAsTool:
     def test_tools_needing_approval(self):
         assert tools_needing_approval(_agent(approval_config=self.APPROVAL)) == {"delete_file"}
         assert tools_needing_approval(_agent()) == set()
+
+
+class TestToolAuthorizationPlaceholder:
+    """Pins the TEMPORARY pre-step_006 behaviour; step_006 must replace these tests with real builder tests."""
+
+    @staticmethod
+    def _agent_with(config):
+        mw = SimpleNamespace(middleware_id=9, middleware_type=MiddlewareType.TOOL_AUTHORIZATION, config=config)
+        return SimpleNamespace(agent_id=1, has_memory=False, middleware_associations=[SimpleNamespace(middleware=mw)],
+                               app=None)
+
+    def test_enforce_fails_closed(self):
+        config = {"default": "allow", "mode": "enforce"}
+        with pytest.raises(ToolPolicyError) as exc:
+            build_agent_middlewares(self._agent_with(config), _llm())
+        assert exc.value.reason == "engine_unavailable"
+        assert exc.value.status_code == 409
+
+    def test_unparseable_fails_closed(self):
+        with pytest.raises(ToolPolicyError) as exc:
+            build_agent_middlewares(self._agent_with({"mode": "bogus"}), _llm())
+        assert exc.value.reason == "invalid_config"
+
+    def test_observe_is_skipped_with_a_warning(self, monkeypatch):
+        from tools.middleware import factory
+
+        warnings = []
+        monkeypatch.setattr(factory.logger, "warning", lambda msg, *args: warnings.append(msg % args))
+        chain = build_agent_middlewares(self._agent_with({"default": "allow", "mode": "observe"}), _llm())
+        assert chain == []
+        assert any("tool_policy.not_enforced agent_id=1 middleware_id=9" in w for w in warnings)

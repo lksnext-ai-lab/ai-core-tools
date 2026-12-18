@@ -24,6 +24,7 @@ from tools.middleware.guardrails import GuardrailsMiddleware
 from tools.middleware.history_normalizer import HistoryNormalizerMiddleware
 from tools.middleware.llm_pii import LLMPIIMiddleware
 from utils.logger import get_logger
+from utils.tool_policy_errors import ToolPolicyError
 
 logger = get_logger(__name__)
 
@@ -280,6 +281,18 @@ _BUILDERS: dict[MiddlewareType, Callable[[Any, Any, Any], List[Any]]] = {
 }
 
 
+def _skip_unimplemented_tool_authorization(agent, mw) -> None:
+    """Temporary guard (step_006 replaces it): raise for enforce/unparseable policies, warn and skip for observe."""
+    try:
+        cfg = parse_middleware_config(mw.middleware_type, mw.config)
+    except ValidationError:
+        raise ToolPolicyError(agent_id=agent.agent_id, reason="invalid_config") from None
+    if cfg.mode == "enforce":
+        raise ToolPolicyError(agent_id=agent.agent_id, reason="engine_unavailable")
+    logger.warning("tool_policy.not_enforced agent_id=%s middleware_id=%s (enforcement lands in step_006)",
+                   agent.agent_id, mw.middleware_id)
+
+
 def build_agent_middlewares(
     agent, llm, include_human_approval: bool = True, ignore_agent_middlewares: bool = False,
     chat_turn: bool = False,
@@ -310,6 +323,11 @@ def build_agent_middlewares(
     for assoc in ([] if ignore_agent_middlewares else getattr(agent, "middleware_associations", None) or []):
         mw = assoc.middleware
         if mw is None or mw.middleware_type in seen:
+            continue
+        if mw.middleware_type == MiddlewareType.TOOL_AUTHORIZATION:
+            # TODO(step_006): TEMPORARY. Enforcement is not implemented yet: replace this block with the builder.
+            # Until then an "enforce" policy fails closed (the agent cannot be built) and "observe" is skipped.
+            _skip_unimplemented_tool_authorization(agent, mw)
             continue
         try:
             cfg = parse_middleware_config(mw.middleware_type, mw.config)
