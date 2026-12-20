@@ -248,7 +248,8 @@ class AppCollaborationService:
     def leave_app_collaboration(self, app_id: int, user_id: int) -> bool:
         """Allow a collaborator to leave an app collaboration themselves."""
         try:
-            collaboration = self.repo.get_collaboration_by_app_and_user(app_id, user_id)
+            # The membership row, never a pending ownership offer the same user may also hold.
+            collaboration = self.repo.get_membership_by_app_and_user(app_id, user_id)
             if not collaboration:
                 raise ValueError("Collaboration not found")
 
