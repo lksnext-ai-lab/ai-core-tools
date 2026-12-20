@@ -514,15 +514,8 @@ async def delete_user(
         effective_mode = mode
         effective_transfer_to = transfer_to_user_id
     actor_user_id: int = int(auth_context.identity.id)
-
-    from services.admin_user_detail_service import AdminUserDetailService
-
-    flags = await run_in_threadpool(AdminUserDetailService.get_user_flags, db, user_id, actor_user_id)
-    if flags is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     # Self-deletion keeps its 400 (SelfDeletionError) from the service.
-    if actor_user_id != user_id and not flags.can_delete_user:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to delete this user")
+    await _ensure_can_act_on_user(db, user_id, actor_user_id, "delete")
 
     try:
         UserService.delete_user(
@@ -663,10 +656,27 @@ async def transfer_app_ownership(
     )
 
 
+async def _ensure_can_act_on_user(db: Session, user_id: int, actor_user_id: int, action: str) -> None:
+    """Apply the user policy (block / delete user) to another user: 404 if missing, 403 if not allowed.
+
+    One rule for delete, deactivate and activate: an admin acts on another admin only within the
+    24 h window, and nobody acts on an omniadmin. Acting on yourself is left to the service.
+    """
+    from services.admin_user_detail_service import AdminUserDetailService
+
+    flags = await run_in_threadpool(AdminUserDetailService.get_user_flags, db, user_id, actor_user_id)
+    if flags is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if actor_user_id != user_id and not flags.can_delete_user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Not allowed to {action} this user")
+
+
 @router.post(
     "/users/{user_id}/activate",
     responses={
         400: {"description": "Bad request"},
+        403: {"description": "The user policy does not allow this action on the target"},
+        404: {"description": "User not found"},
         500: {"description": "Internal server error"},
     },
 )
@@ -676,6 +686,7 @@ async def activate_user(
     db: Annotated[Session, Depends(get_db)],
 ):
     """Activate a user account"""
+    await _ensure_can_act_on_user(db, user_id, int(auth_context.identity.id), "activate")
     try:
         user = UserService.activate_user(db, user_id, auth_context.identity.email)
         logger.info(f"User {user.email} activated by admin {auth_context.identity.email}")
@@ -695,6 +706,8 @@ async def activate_user(
     "/users/{user_id}/deactivate",
     responses={
         400: {"description": "Bad request"},
+        403: {"description": "The user policy does not allow this action on the target"},
+        404: {"description": "User not found"},
         500: {"description": "Internal server error"},
     },
 )
@@ -704,6 +717,8 @@ async def deactivate_user(
     db: Annotated[Session, Depends(get_db)],
 ):
     """Deactivate a user account"""
+    # Self-deactivation keeps its 400 from the service.
+    await _ensure_can_act_on_user(db, user_id, int(auth_context.identity.id), "deactivate")
     try:
         user = UserService.deactivate_user(db, user_id, auth_context.identity.email)
         logger.info(f"User {user.email} deactivated by admin {auth_context.identity.email}")

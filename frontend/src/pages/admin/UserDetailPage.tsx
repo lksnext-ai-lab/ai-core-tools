@@ -875,7 +875,10 @@ function EditAccountSection({
         )}
         {!isProtected && (
           <>
-            <SignInAccessControl identity={identity} pendingAction={pendingAction} onDeactivate={onDeactivate} onActivate={onActivate} />
+            {/* Same server-side rule as deleting the user (24 h window between admins). */}
+            {identity.permissions.can_delete_user && (
+              <SignInAccessControl identity={identity} pendingAction={pendingAction} onDeactivate={onDeactivate} onActivate={onActivate} />
+            )}
             {isLocalMode && identity.auth_method === 'local' && (
               <PasswordAssistanceControl pendingAction={pendingAction} onResetLink={onResetLink} />
             )}
