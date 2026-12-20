@@ -5592,5 +5592,182 @@
       "stepLimitReached": "El asistente se quedó sin pasos antes de terminar. Tu conversación y los archivos creados hasta ahora se han conservado: escribe «continúa» para que siga.",
       "tooManyFiles": "Demasiados archivos en un mensaje. Envía menos archivos cada vez."
     }
+  },
+  "userDetailPage": {
+    "defaultDisplayName": "Usuario",
+    "unavailable": "No disponible",
+    "appFallback": "app {{id}}",
+    "appOptionFallback": "App {{id}}",
+    "appWithId": "{{name}} (ID {{id}})",
+    "backToUsers": "Volver a usuarios",
+    "loading": "Cargando detalles del usuario…",
+    "notFoundTitle": "Usuario no encontrado",
+    "notFoundMessage": "Puede que este usuario se haya eliminado o que la dirección no sea válida.",
+    "loadErrorTitle": "No se pudieron cargar los detalles del usuario",
+    "loadErrorFallback": "No se pudo cargar este usuario.",
+    "loadAppsFailed": "No se pudieron cargar las apps.",
+    "tryAgain": "Reintentar",
+    "availability": {
+      "available": "Disponible",
+      "pausedByPlan": "En pausa por límite del plan",
+      "pausedByAppPlan": "En pausa por límite del plan de la app"
+    },
+    "metricsModal": {
+      "title": "Métricas · {{app}}",
+      "dashboardTitle": "Métricas de la app {{id}}",
+      "description": "Métricas de uso, rendimiento y fiabilidad de esta app, solo de lectura."
+    },
+    "header": {
+      "platformUser": "Usuario de la plataforma",
+      "userId": "ID de usuario {{id}}",
+      "accountActive": "Cuenta activa",
+      "accountInactive": "Cuenta inactiva"
+    },
+    "summary": {
+      "ownedApps": "Apps propias",
+      "ownedAppsDetail": "Apps de las que es propietario",
+      "memberships": "Membresías de apps",
+      "membershipsDetail": "Invitaciones y membresías",
+      "apiKeys": "Claves API",
+      "apiKeysDetail": "Claves de este usuario",
+      "llmCalls": "Llamadas LLM del sistema",
+      "since": "Desde {{date}}"
+    },
+    "identity": {
+      "title": "Identidad y cuenta",
+      "description": "Identidad de la cuenta e información de inicio de sesión. Los valores que faltan se muestran como no disponibles en lugar de deducirse.",
+      "userId": "ID de usuario",
+      "name": "Nombre",
+      "email": "Correo electrónico",
+      "created": "Creado",
+      "authMethod": "Método de autenticación",
+      "emailVerification": "Verificación del correo",
+      "verified": "Verificado",
+      "notVerified": "No verificado"
+    },
+    "pausedAlert": {
+      "title": "Parte del acceso está en pausa por límites del plan",
+      "message": "Una app propia puede quedar en pausa cuando el plan del propietario permite menos apps de las que tiene. Una colaboración puede quedar en pausa cuando su app supera el límite de colaboradores del plan. Revisa los límites del plan correspondiente; eliminar recursos o cambiar de plan puede restaurar el acceso."
+    },
+    "ownedApps": {
+      "title": "Apps propias ({{count}})",
+      "description": "Apps de las que este usuario es propietario. Una app en pausa puede no estar disponible porque se superó el límite del plan del propietario.",
+      "empty": "Este usuario no es propietario de ninguna app.",
+      "appId": "ID de la app",
+      "availability": "Disponibilidad de la app",
+      "frozenNotice": "Esta app está en pausa porque el plan del propietario permite menos apps de las que tiene.",
+      "viewMetrics": "Ver métricas de {{app}}"
+    },
+    "memberships": {
+      "title": "Membresías de apps ({{count}})",
+      "description": "Estos roles solo se aplican a la app indicada; no cambian el acceso a la plataforma.",
+      "viewerAlertTitle": "Rol de plataforma Lector",
+      "viewerAlertMessage": "Este usuario tiene el rol de plataforma Lector, por lo que solo se le puede dar acceso de Lector a las apps. Cambia primero su rol de plataforma a Editor o Admin para asignarle acceso de Editor o Administrador.",
+      "appField": "App",
+      "roleField": "Rol",
+      "selectApp": "Selecciona una app",
+      "grantAccess": "Dar acceso",
+      "noApps": "No hay apps disponibles.",
+      "allAppsAssigned": "Este usuario ya es propietario o tiene acceso a todas las apps.",
+      "empty": "Este usuario no colabora en ninguna app.",
+      "appId": "ID de la app",
+      "collaborationRole": "Rol de colaboración",
+      "status": "Estado",
+      "memberAccess": "Acceso del miembro",
+      "invited": "Invitado",
+      "accepted": "Aceptado",
+      "frozenNotice": "El acceso de este miembro está en pausa porque la app ha superado el límite de colaboradores de su plan.",
+      "setRole": "Cambiar rol",
+      "roleFor": "Rol en {{app}}",
+      "legacyRole": "{{role}} (antiguo)",
+      "removeAccess": "Quitar acceso"
+    },
+    "apiKeys": {
+      "title": "Claves API ({{count}})",
+      "description": "Las claves se muestran solo como metadatos. El valor secreto nunca se devuelve ni se muestra aquí.",
+      "empty": "Este usuario no tiene claves API.",
+      "columns": {
+        "name": "Nombre",
+        "keyId": "ID de la clave",
+        "app": "App",
+        "status": "Estado",
+        "created": "Creada",
+        "lastUsed": "Último uso",
+        "actions": "Acciones"
+      },
+      "neverUsed": "Nunca usada",
+      "deactivate": "Desactivar",
+      "reactivate": "Reactivar",
+      "deactivateAria": "Desactivar la clave API {{name}}",
+      "reactivateAria": "Reactivar la clave API {{name}}"
+    },
+    "account": {
+      "title": "Editar cuenta",
+      "description": "Las acciones administrativas se realizan aquí para poder revisar la cuenta y sus relaciones antes de hacer cambios.",
+      "platformRole": {
+        "title": "Rol de plataforma",
+        "current": "Rol actual:",
+        "help": "Lector: acceso de solo lectura. Editor: puede crear y editar recursos. Admin: puede gestionar los usuarios y la configuración de la plataforma. Estos ajustes no cambian los roles en las apps.",
+        "setRole": "Hacer {{role}}",
+        "updating": "Actualizando…"
+      },
+      "signIn": {
+        "title": "Acceso de inicio de sesión",
+        "description": "Al desactivar la cuenta se impide que inicie sesión. Reactívala para restaurar el acceso."
+      },
+      "password": {
+        "title": "Ayuda con la contraseña",
+        "description": "Genera un enlace de un solo uso para que esta cuenta local establezca una nueva contraseña. El enlace se muestra una sola vez.",
+        "generate": "Generar enlace de restablecimiento",
+        "generating": "Generando enlace…"
+      },
+      "quota": {
+        "title": "Cuota del marketplace",
+        "description": "Restablece solo la cuota de invocaciones del marketplace del usuario. No cambia el número de llamadas LLM del sistema mostrado arriba.",
+        "reset": "Restablecer cuota del marketplace",
+        "resetting": "Restableciendo cuota…"
+      },
+      "delete": {
+        "title": "Eliminar cuenta",
+        "description": "Elimina esta cuenta de forma permanente. Si el usuario es propietario de apps, se te pedirá que las transfieras o que confirmes también su eliminación.",
+        "button": "Eliminar usuario",
+        "deleting": "Eliminando…",
+        "ownsApps_one": "Este usuario es propietario de {{count}} app.",
+        "ownsApps_other": "Este usuario es propietario de {{count}} apps."
+      }
+    },
+    "actions": {
+      "updatingRole": "Actualizando rol",
+      "grantingAccess": "Dando acceso a la app",
+      "updatingAppRole": "Actualizando rol en la app",
+      "removingAccess": "Quitando acceso a la app",
+      "reactivatingKey": "Reactivando clave API",
+      "deactivatingKey": "Desactivando clave API",
+      "generatingResetLink": "Generando enlace de restablecimiento",
+      "inProgress": "{{action}} en curso",
+      "failed": "No se pudo completar: {{action}}.",
+      "failedTitle": "La acción ha fallado",
+      "completedTitle": "Acción completada",
+      "refreshFailed": "La acción se completó, pero no se pudieron cargar los últimos detalles del usuario: {{error}}"
+    },
+    "success": {
+      "roleUpdated": "Rol de plataforma actualizado.",
+      "accessGranted": "Acceso a la app concedido.",
+      "appRoleUpdated": "Rol en la app actualizado.",
+      "accessRemoved": "Acceso a la app retirado.",
+      "keyReactivated": "Clave API reactivada.",
+      "keyDeactivated": "Clave API desactivada.",
+      "quotaReset": "Cuota del marketplace restablecida.",
+      "resetLinkGenerated": "Enlace de restablecimiento de contraseña generado."
+    },
+    "confirm": {
+      "grantAdminTitle": "¿Dar acceso de administrador?",
+      "makeAppAdminTitle": "¿Hacer administrador de la app?",
+      "removeAccessTitle": "¿Quitar acceso a la app?",
+      "removeAccessMessage": "¿Quitar a {{name}} el acceso a {{app}}?",
+      "deactivateKeyTitle": "¿Desactivar clave API?",
+      "deactivateKeyMessage": "¿Desactivar \"{{name}}\"? Las aplicaciones que la usan ya no podrán autenticarse.",
+      "deactivateKey": "Desactivar clave"
+    }
   }
 }

@@ -5621,5 +5621,182 @@
       "stepLimitReached": "Laguntzaileak urratsak agortu ditu amaitu aurretik. Zure elkarrizketa eta orain arte sortutako fitxategiak gorde dira: idatzi \"jarraitu\" jarrai dezan.",
       "tooManyFiles": "Fitxategi gehiegi mezu bakarrean. Bidali fitxategi gutxiago aldi bakoitzean."
     }
+  },
+  "userDetailPage": {
+    "defaultDisplayName": "Erabiltzailea",
+    "unavailable": "Ez dago erabilgarri",
+    "appFallback": "{{id}} app",
+    "appOptionFallback": "{{id}} app",
+    "appWithId": "{{name}} (ID {{id}})",
+    "backToUsers": "Itzuli erabiltzaileetara",
+    "loading": "Erabiltzailearen xehetasunak kargatzen…",
+    "notFoundTitle": "Ez da erabiltzailea aurkitu",
+    "notFoundMessage": "Baliteke erabiltzaile hau ezabatu izana edo helbidea baliogabea izatea.",
+    "loadErrorTitle": "Ezin izan dira erabiltzailearen xehetasunak kargatu",
+    "loadErrorFallback": "Ezin izan da erabiltzaile hau kargatu.",
+    "loadAppsFailed": "Ezin izan dira appak kargatu.",
+    "tryAgain": "Saiatu berriro",
+    "availability": {
+      "available": "Erabilgarri",
+      "pausedByPlan": "Pausatuta planaren mugagatik",
+      "pausedByAppPlan": "Pausatuta apparen planaren mugagatik"
+    },
+    "metricsModal": {
+      "title": "Metrikak · {{app}}",
+      "dashboardTitle": "{{id}} apparen metrikak",
+      "description": "App honen erabilera-, errendimendu- eta fidagarritasun-metrikak, irakurtzeko soilik."
+    },
+    "header": {
+      "platformUser": "Plataformako erabiltzailea",
+      "userId": "Erabiltzaile IDa: {{id}}",
+      "accountActive": "Kontua aktibo",
+      "accountInactive": "Kontua inaktibo"
+    },
+    "summary": {
+      "ownedApps": "Bere appak",
+      "ownedAppsDetail": "Erabiltzaile honen jabetzako appak",
+      "memberships": "Appetako kidetzak",
+      "membershipsDetail": "Gonbidapenak eta kidetzak",
+      "apiKeys": "API gakoak",
+      "apiKeysDetail": "Erabiltzaile honen gakoak",
+      "llmCalls": "Sistemako LLM deiak",
+      "since": "{{date}} geroztik"
+    },
+    "identity": {
+      "title": "Identitatea eta kontua",
+      "description": "Kontuaren identitatea eta saio-hasierari buruzko informazioa. Falta diren balioak erabilgarri ez bezala erakusten dira, ez dira asmatzen.",
+      "userId": "Erabiltzaile IDa",
+      "name": "Izena",
+      "email": "Posta elektronikoa",
+      "created": "Sortze-data",
+      "authMethod": "Autentifikazio-metodoa",
+      "emailVerification": "Posta elektronikoaren egiaztapena",
+      "verified": "Egiaztatuta",
+      "notVerified": "Egiaztatu gabe"
+    },
+    "pausedAlert": {
+      "title": "Sarbideren bat pausatuta dago planaren mugengatik",
+      "message": "Jabetzako app bat pausa daiteke jabearen planak dituen baino app gutxiago onartzen dituenean. Lankidetza bat pausa daiteke bere appak planaren lankide-muga gainditzen duenean. Berrikusi dagokion planaren mugak; baliabideak kentzeak edo plana aldatzeak sarbidea berrezar dezake."
+    },
+    "ownedApps": {
+      "title": "Bere appak ({{count}})",
+      "description": "Erabiltzaile honen jabetzako appak. Pausatutako app bat erabilgarri ez egotea gerta daiteke, jabearen planaren muga gainditu delako.",
+      "empty": "Erabiltzaile hau ez da inongo apparen jabea.",
+      "appId": "Apparen IDa",
+      "availability": "Apparen erabilgarritasuna",
+      "frozenNotice": "App hau pausatuta dago, jabearen planak dituen baino app gutxiago onartzen dituelako.",
+      "viewMetrics": "Ikusi {{app}} apparen metrikak"
+    },
+    "memberships": {
+      "title": "Appetako kidetzak ({{count}})",
+      "description": "Hemengo rolak adierazitako appari soilik aplikatzen zaizkio; ez dute plataformarako sarbidea aldatzen.",
+      "viewerAlertTitle": "Plataformako Ikuslea rola",
+      "viewerAlertMessage": "Erabiltzaile honek plataformako Ikuslea rola du, beraz, appetan Ikuslea sarbidea soilik eman dakioke. Aldatu lehenik bere plataformako rola Editorea edo Admin izatera, appetan Editorea edo Administratzailea sarbidea esleitzeko.",
+      "appField": "Appa",
+      "roleField": "Rola",
+      "selectApp": "Hautatu app bat",
+      "grantAccess": "Eman sarbidea",
+      "noApps": "Ez dago apprik erabilgarri.",
+      "allAppsAssigned": "Erabiltzaile hau dagoeneko app guztien jabea da edo guztietarako sarbidea du.",
+      "empty": "Erabiltzaile honek ez du lankidetzarik inongo appetan.",
+      "appId": "Apparen IDa",
+      "collaborationRole": "Lankidetza-rola",
+      "status": "Egoera",
+      "memberAccess": "Kidearen sarbidea",
+      "invited": "Gonbidatua",
+      "accepted": "Onartua",
+      "frozenNotice": "Kide honen sarbidea pausatuta dago, appak bere planaren lankide-muga gainditu duelako.",
+      "setRole": "Ezarri rola",
+      "roleFor": "{{app}} apparen rola",
+      "legacyRole": "{{role}} (zaharra)",
+      "removeAccess": "Kendu sarbidea"
+    },
+    "apiKeys": {
+      "title": "API gakoak ({{count}})",
+      "description": "Gakoak metadatu gisa soilik erakusten dira. Balio sekretua ez da inoiz itzultzen edo hemen erakusten.",
+      "empty": "Erabiltzaile honek ez du API gakorik.",
+      "columns": {
+        "name": "Izena",
+        "keyId": "Gakoaren IDa",
+        "app": "Appa",
+        "status": "Egoera",
+        "created": "Sortze-data",
+        "lastUsed": "Azken erabilera",
+        "actions": "Ekintzak"
+      },
+      "neverUsed": "Inoiz erabili gabea",
+      "deactivate": "Desaktibatu",
+      "reactivate": "Berraktibatu",
+      "deactivateAria": "Desaktibatu {{name}} API gakoa",
+      "reactivateAria": "Berraktibatu {{name}} API gakoa"
+    },
+    "account": {
+      "title": "Editatu kontua",
+      "description": "Ekintza administratiboak hemen egiten dira, aldaketak egin aurretik kontua eta bere harremanak berrikusi ahal izateko.",
+      "platformRole": {
+        "title": "Plataformako rola",
+        "current": "Uneko rola:",
+        "help": "Ikuslea: irakurtzeko sarbidea soilik. Editorea: baliabideak sortu eta editatu ditzake. Admin: plataformako erabiltzaileak eta ezarpenak kudea ditzake. Ezarpen hauek ez dituzte appetako rolak aldatzen.",
+        "setRole": "Ezarri {{role}}",
+        "updating": "Eguneratzen…"
+      },
+      "signIn": {
+        "title": "Saio-hasierarako sarbidea",
+        "description": "Desaktibatzeak kontuari saioa hastea eragozten dio. Berraktibatu sarbidea berrezartzeko."
+      },
+      "password": {
+        "title": "Pasahitzarekin laguntza",
+        "description": "Sortu behin erabiltzeko esteka bat tokiko kontu honek pasahitz berri bat ezar dezan. Esteka behin bakarrik erakusten da.",
+        "generate": "Sortu berrezartzeko esteka",
+        "generating": "Esteka sortzen…"
+      },
+      "quota": {
+        "title": "Marketplace kuota",
+        "description": "Erabiltzailearen marketplace deien kuota soilik berrezartzen du. Ez du goian erakutsitako sistemako LLM deien kopurua aldatzen.",
+        "reset": "Berrezarri marketplace kuota",
+        "resetting": "Kuota berrezartzen…"
+      },
+      "delete": {
+        "title": "Ezabatu kontua",
+        "description": "Ezabatu kontu hau betiko. Erabiltzailea appen jabea bada, appak transferitzeko edo haiek ere ezabatzea berresteko eskatuko zaizu.",
+        "button": "Ezabatu erabiltzailea",
+        "deleting": "Ezabatzen…",
+        "ownsApps_one": "Erabiltzaile hau {{count}} apparen jabea da une honetan.",
+        "ownsApps_other": "Erabiltzaile hau {{count}} apparen jabea da une honetan."
+      }
+    },
+    "actions": {
+      "updatingRole": "Rola eguneratzen",
+      "grantingAccess": "Apprako sarbidea ematen",
+      "updatingAppRole": "Apparen rola eguneratzen",
+      "removingAccess": "Apprako sarbidea kentzen",
+      "reactivatingKey": "API gakoa berraktibatzen",
+      "deactivatingKey": "API gakoa desaktibatzen",
+      "generatingResetLink": "Berrezartzeko esteka sortzen",
+      "inProgress": "{{action}} martxan",
+      "failed": "Ezin izan da osatu: {{action}}.",
+      "failedTitle": "Ekintzak huts egin du",
+      "completedTitle": "Ekintza osatu da",
+      "refreshFailed": "Ekintza osatu da, baina ezin izan dira erabiltzailearen azken xehetasunak kargatu: {{error}}"
+    },
+    "success": {
+      "roleUpdated": "Plataformako rola eguneratu da.",
+      "accessGranted": "Apprako sarbidea eman da.",
+      "appRoleUpdated": "Apparen rola eguneratu da.",
+      "accessRemoved": "Apprako sarbidea kendu da.",
+      "keyReactivated": "API gakoa berraktibatu da.",
+      "keyDeactivated": "API gakoa desaktibatu da.",
+      "quotaReset": "Marketplace kuota berrezarri da.",
+      "resetLinkGenerated": "Pasahitza berrezartzeko esteka sortu da."
+    },
+    "confirm": {
+      "grantAdminTitle": "Administratzaile sarbidea eman?",
+      "makeAppAdminTitle": "Apparen administratzaile egin?",
+      "removeAccessTitle": "Kendu apprako sarbidea?",
+      "removeAccessMessage": "Kendu {{name}}(r)i {{app}} apprako sarbidea?",
+      "deactivateKeyTitle": "Desaktibatu API gakoa?",
+      "deactivateKeyMessage": "Desaktibatu \"{{name}}\"? Erabiltzen duten aplikazioak ezin izango dira autentifikatu.",
+      "deactivateKey": "Desaktibatu gakoa"
+    }
   }
 }

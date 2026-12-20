@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, SubmitEvent } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -73,10 +74,38 @@ function resultMessage(data: unknown): string | undefined {
   return undefined;
 }
 
-function formatDate(value: string | null | undefined): string {
-  if (!value) return 'Unavailable';
+type CommonT = TFunction<'common'>;
+
+function formatDate(value: string | null | undefined, t: CommonT): string {
+  if (!value) return t('userDetailPage.unavailable');
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Unavailable' : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? t('userDetailPage.unavailable') : date.toLocaleString();
+}
+
+// Pending-action labels: some translations already end with an ellipsis, so normalise to exactly one.
+function stripEllipsis(label: string): string {
+  return label.replace(/(\.\.\.|…)$/, '');
+}
+
+function withEllipsis(label: string): string {
+  return `${stripEllipsis(label)}…`;
+}
+
+function appRoleLabel(role: string, t: CommonT): string {
+  return t(`collaborationPage.roles.${role.toLowerCase()}`, { defaultValue: role });
+}
+
+function collaborationStatusLabel(status: string, t: CommonT): string {
+  return t(`collaborationPage.status.${status.toLowerCase()}`, { defaultValue: status });
+}
+
+function platformRoleLabel(role: string, t: CommonT): string {
+  const keys: Record<string, string> = {
+    viewer: 'userManagement.roleViewer',
+    editor: 'userManagement.roleEditor',
+    admin: 'userManagement.roleAdmin',
+  };
+  return keys[role] ? t(keys[role]) : role;
 }
 
 const ADMIN_CHANGE_REVERSIBLE_MS = 24 * 60 * 60 * 1000;
@@ -95,12 +124,12 @@ function reversibleUntil(changedAt: string | null): string | null {
   return until > Date.now() ? new Date(until).toLocaleString() : null;
 }
 
-function unavailable(value: string | null | undefined): string {
-  return value ?? 'Unavailable';
+function unavailable(value: string | null | undefined, t: CommonT): string {
+  return value ?? t('userDetailPage.unavailable');
 }
 
-function appLabel(appName: string | null, appId: number): string {
-  return appName || `app ${appId}`;
+function appLabel(appName: string | null, appId: number, t: CommonT): string {
+  return appName || t('userDetailPage.appFallback', { id: appId });
 }
 
 interface AppAvailabilityBadgeProps {
@@ -116,7 +145,8 @@ function AppAvailabilityBadge({
   blockedLabel,
   frozenLabel,
 }: AppAvailabilityBadgeProps) {
-  let label = 'Available';
+  const { t } = useTranslation('common');
+  let label = t('userDetailPage.availability.available');
   let variant: 'warning' | 'success' = 'success';
 
   if (isBlocked) {
@@ -136,14 +166,15 @@ interface ApiKeyStatusBadgeProps {
 }
 
 function ApiKeyStatusBadge({ apiKey, blockedLabel }: ApiKeyStatusBadgeProps) {
-  let label = 'Inactive';
+  const { t } = useTranslation('common');
+  let label = t('userManagement.inactive');
   let variant: 'warning' | 'success' | 'default' = 'default';
 
   if (apiKey.app_is_admin_blocked) {
     label = blockedLabel;
     variant = 'warning';
   } else if (apiKey.is_active) {
-    label = 'Active';
+    label = t('userManagement.active');
     variant = 'success';
   }
 
@@ -163,20 +194,21 @@ function ApiKeyActionsCell({
   keysPausedLabel,
   onSetAPIKeyStatus,
 }: ApiKeyActionsCellProps) {
+  const { t } = useTranslation('common');
   if (apiKey.app_is_admin_blocked) {
     return <span className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{keysPausedLabel}</span>;
   }
   if (!apiKey.permissions.can_manage_api_keys) {
-    return <span className="text-fg-tertiary dark:text-fg-tertiary-dark">Unavailable</span>;
+    return <span className="text-fg-tertiary dark:text-fg-tertiary-dark">{t('userDetailPage.unavailable')}</span>;
   }
 
-  const actionLabel = apiKey.is_active ? 'Deactivate' : 'Reactivate';
+  const actionLabel = t(apiKey.is_active ? 'userDetailPage.apiKeys.deactivate' : 'userDetailPage.apiKeys.reactivate');
   return (
     <ButtonApp
       type="button"
       onClick={() => { void onSetAPIKeyStatus(apiKey.key_id, apiKey.name, !apiKey.is_active); }}
       disabled={pendingAction !== null}
-      ariaLabel={`${actionLabel} API key ${apiKey.name}`}
+      ariaLabel={t(apiKey.is_active ? 'userDetailPage.apiKeys.deactivateAria' : 'userDetailPage.apiKeys.reactivateAria', { name: apiKey.name })}
       label={actionLabel}
       variant={apiKey.is_active ? 'danger' : 'secondary'}
       size="small"
@@ -193,14 +225,15 @@ function AdminAppMetricsModal({
   readonly appName: string;
   readonly onClose: () => void;
 }) {
+  const { t } = useTranslation('common');
   const api = useMemo(() => metricsApi.adminApp(appId), [appId]);
   return (
-    <Modal isOpen onClose={onClose} title={`Metrics · ${appName}`} size="xlarge">
+    <Modal isOpen onClose={onClose} title={t('userDetailPage.metricsModal.title', { app: appName })} size="xlarge">
       <MetricsDashboard
         api={api}
         dimensions={appMetricsDimensions}
-        title={`App ${appId} metrics`}
-        description="Read-only usage, performance and reliability metrics for this app."
+        title={t('userDetailPage.metricsModal.dashboardTitle', { id: appId })}
+        description={t('userDetailPage.metricsModal.description')}
       />
     </Modal>
   );
@@ -227,9 +260,10 @@ type DetailIdentity = UserDetail['identity'];
 type DetailFallbackState = Exclude<DetailState, { readonly status: 'success' }>;
 
 function BackToUsersLink() {
+  const { t } = useTranslation('common');
   return (
     <ButtonLink
-      label="Return to users"
+      label={t('userDetailPage.backToUsers')}
       to="/admin/users"
       variant="muted"
       size="small"
@@ -239,11 +273,12 @@ function BackToUsersLink() {
 }
 
 function DetailFallback({ state, onRetry }: { readonly state: DetailFallbackState; readonly onRetry: () => void }) {
+  const { t } = useTranslation('common');
   if (state.status === 'loading') {
     return (
       <div className="mx-auto max-w-5xl space-y-5">
         <BackToUsersLink />
-        <LoadingState variant="page" message="Loading user details…" />
+        <LoadingState variant="page" message={t('userDetailPage.loading')} />
       </div>
     );
   }
@@ -253,9 +288,9 @@ function DetailFallback({ state, onRetry }: { readonly state: DetailFallbackStat
       <div className="mx-auto max-w-5xl space-y-5">
         <BackToUsersLink />
         <CardApp className="space-y-2">
-          <h1 className="font-display text-xl font-normal text-ink dark:text-ink-dark">User not found</h1>
+          <h1 className="font-display text-xl font-normal text-ink dark:text-ink-dark">{t('userDetailPage.notFoundTitle')}</h1>
           <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
-            This user may have been removed or the address may be invalid.
+            {t('userDetailPage.notFoundMessage')}
           </p>
         </CardApp>
       </div>
@@ -266,8 +301,8 @@ function DetailFallback({ state, onRetry }: { readonly state: DetailFallbackStat
     <div className="mx-auto max-w-5xl space-y-5">
       <BackToUsersLink />
       <CardApp>
-        <Alert type="error" title="Unable to load user details" message={state.message} />
-        <ButtonApp type="button" onClick={onRetry} label="Try again" variant="secondary" size="small" className="mt-4" />
+        <Alert type="error" title={t('userDetailPage.loadErrorTitle')} message={state.message} />
+        <ButtonApp type="button" onClick={onRetry} label={t('userDetailPage.tryAgain')} variant="secondary" size="small" className="mt-4" />
       </CardApp>
     </div>
   );
@@ -359,11 +394,11 @@ function OwnedAppsSection({
   const { t } = useTranslation('common');
   return (
     <SectionCard
-      title={`Owned apps (${apps.length})`}
-      description="Apps this user owns. A paused app may be unavailable because the owner's plan limit was exceeded."
+      title={t('userDetailPage.ownedApps.title', { count: apps.length })}
+      description={t('userDetailPage.ownedApps.description')}
     >
       {apps.length === 0 ? (
-        <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">This user does not own any apps.</p>
+        <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{t('userDetailPage.ownedApps.empty')}</p>
       ) : (
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {apps.map((app) => (
@@ -371,20 +406,20 @@ function OwnedAppsSection({
               <button
                 type="button"
                 onClick={() => onOpenMetrics(app.app_id, app.name)}
-                aria-label={`View metrics for ${appLabel(app.name, app.app_id)}`}
+                aria-label={t('userDetailPage.ownedApps.viewMetrics', { app: appLabel(app.name, app.app_id, t) })}
                 className="absolute inset-0 z-10 cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus dark:focus-visible:ring-focus-dark focus-visible:ring-inset"
               />
-              <h3 className="font-display text-base font-medium text-ink group-hover:underline dark:text-ink-dark">{unavailable(app.name)}</h3>
+              <h3 className="font-display text-base font-medium text-ink group-hover:underline dark:text-ink-dark">{unavailable(app.name, t)}</h3>
               <dl className="mt-3 grid grid-cols-2 gap-3">
-                <div><dt className={labelClass}>App ID</dt><dd className={valueClass}>{app.app_id}</dd></div>
+                <div><dt className={labelClass}>{t('userDetailPage.ownedApps.appId')}</dt><dd className={valueClass}>{app.app_id}</dd></div>
                 <div>
-                  <dt className={labelClass}>App availability</dt>
+                  <dt className={labelClass}>{t('userDetailPage.ownedApps.availability')}</dt>
                   <dd className="mt-1">
                     <AppAvailabilityBadge
                       isBlocked={app.is_admin_blocked}
                       isFrozen={app.is_frozen}
                       blockedLabel={t('adminAppManagement.blocked')}
-                      frozenLabel="Paused by plan limit"
+                      frozenLabel={t('userDetailPage.availability.pausedByPlan')}
                     />
                   </dd>
                 </div>
@@ -396,7 +431,7 @@ function OwnedAppsSection({
               )}
               {app.is_frozen && (
                 <p className="mt-3 text-xs leading-5 text-bronze-strong dark:text-bronze-strong-dark">
-                  This app is paused because the owner's plan allows fewer apps than they currently own.
+                  {t('userDetailPage.ownedApps.frozenNotice')}
                 </p>
               )}
               <AppAdminActions
@@ -461,63 +496,63 @@ function AppMembershipsSection({
   const { t } = useTranslation('common');
   return (
     <SectionCard
-      title={`App memberships (${collaborations.length})`}
-      description="Roles here apply only to the named app; they do not change platform access."
+      title={t('userDetailPage.memberships.title', { count: collaborations.length })}
+      description={t('userDetailPage.memberships.description')}
     >
       {identity.platform_role === 'viewer' && (
         <Alert
           type="warning"
-          title="Viewer platform role"
-          message="This user has the Viewer platform role, so only Viewer app access can be granted. Change their platform role to Editor or Admin first to assign Editor or Administrator app access."
+          title={t('userDetailPage.memberships.viewerAlertTitle')}
+          message={t('userDetailPage.memberships.viewerAlertMessage')}
           className="mb-4"
         />
       )}
       <form onSubmit={(event) => { void onGrantAccess(event); }} className="mb-5 flex flex-wrap items-end gap-3 rounded-md bg-canvas-alt p-4 dark:bg-canvas-alt-dark">
             <FormSelect
-              label="App"
+              label={t('userDetailPage.memberships.appField')}
               id="grant-app-access-app"
               value={selectedAppId}
               onChange={(event) => onSelectedAppIdChange(event.target.value)}
               disabled={pendingAction !== null || selectableApps.length === 0}
               className="min-w-48 flex-1"
               options={[
-                { value: '', label: 'Select an app' },
+                { value: '', label: t('userDetailPage.memberships.selectApp') },
                 ...selectableApps.map((app) => {
-                  const appName = app.name || `App ${app.app_id}`;
+                  const appName = app.name || t('userDetailPage.appOptionFallback', { id: app.app_id });
                   return {
                     value: app.app_id,
-                    label: `${appName} (ID ${app.app_id})`,
+                    label: t('userDetailPage.appWithId', { name: appName, id: app.app_id }),
                   };
                 }),
               ]}
             />
             <FormSelect
-              label="Role"
+              label={t('userDetailPage.memberships.roleField')}
               id="grant-app-access-role"
               value={selectedGrantRole}
               onChange={(event) => {
                 if (isAppAccessRole(event.target.value)) onSelectedAppRoleChange(event.target.value);
               }}
               disabled={pendingAction !== null}
-              options={allowedAppRoles.map((role) => ({ value: role, label: role }))}
+              options={allowedAppRoles.map((role) => ({ value: role, label: appRoleLabel(role, t) }))}
             />
             <ButtonApp
               type="submit"
-              label="Grant access"
+              label={t('userDetailPage.memberships.grantAccess')}
               variant="primary"
               size="small"
               disabled={pendingAction !== null || selectedAppId === ''}
             />
             {adminAppsError && <p className="w-full text-sm text-error dark:text-error-dark" role="alert">{adminAppsError}</p>}
             {!adminAppsError && adminAppsCount === 0 && (
-              <p className="w-full text-sm text-fg-secondary dark:text-fg-secondary-dark">No apps are available.</p>
+              <p className="w-full text-sm text-fg-secondary dark:text-fg-secondary-dark">{t('userDetailPage.memberships.noApps')}</p>
             )}
             {!adminAppsError && adminAppsCount > 0 && selectableApps.length === 0 && (
-              <p className="w-full text-sm text-fg-secondary dark:text-fg-secondary-dark">This user already owns or has access to every app.</p>
+              <p className="w-full text-sm text-fg-secondary dark:text-fg-secondary-dark">{t('userDetailPage.memberships.allAppsAssigned')}</p>
             )}
       </form>
       {collaborations.length === 0 ? (
-        <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">This user has no app collaborations.</p>
+        <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{t('userDetailPage.memberships.empty')}</p>
       ) : (
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {collaborations.map((membership) => (
@@ -525,31 +560,31 @@ function AppMembershipsSection({
               <button
                 type="button"
                 onClick={() => onOpenMetrics(membership.app_id, membership.app_name)}
-                aria-label={`View metrics for ${appLabel(membership.app_name, membership.app_id)}`}
+                aria-label={t('userDetailPage.ownedApps.viewMetrics', { app: appLabel(membership.app_name, membership.app_id, t) })}
                 className="absolute inset-0 z-10 cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus dark:focus-visible:ring-focus-dark focus-visible:ring-inset"
               />
-              <h3 className="font-display text-base font-medium text-ink group-hover:underline dark:text-ink-dark">{unavailable(membership.app_name)}</h3>
+              <h3 className="font-display text-base font-medium text-ink group-hover:underline dark:text-ink-dark">{unavailable(membership.app_name, t)}</h3>
               <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div><dt className={labelClass}>App ID</dt><dd className={valueClass}>{membership.app_id}</dd></div>
-                <div><dt className={labelClass}>Collaboration role</dt><dd className={valueClass}>{membership.role}</dd></div>
-                <div><dt className={labelClass}>Status</dt><dd className="mt-1"><Badge label={membership.status} variant={membership.status === 'accepted' ? 'success' : 'warning'} /></dd></div>
+                <div><dt className={labelClass}>{t('userDetailPage.memberships.appId')}</dt><dd className={valueClass}>{membership.app_id}</dd></div>
+                <div><dt className={labelClass}>{t('userDetailPage.memberships.collaborationRole')}</dt><dd className={valueClass}>{appRoleLabel(membership.role, t)}</dd></div>
+                <div><dt className={labelClass}>{t('userDetailPage.memberships.status')}</dt><dd className="mt-1"><Badge label={collaborationStatusLabel(membership.status, t)} variant={membership.status === 'accepted' ? 'success' : 'warning'} /></dd></div>
                 <div>
-                  <dt className={labelClass}>Member access</dt>
+                  <dt className={labelClass}>{t('userDetailPage.memberships.memberAccess')}</dt>
                   <dd className="mt-1">
                     <AppAvailabilityBadge
                       isBlocked={membership.app_is_admin_blocked}
                       isFrozen={membership.is_frozen}
                       blockedLabel={t('adminAppManagement.blocked')}
-                      frozenLabel="Paused by app plan limit"
+                      frozenLabel={t('userDetailPage.availability.pausedByAppPlan')}
                     />
                   </dd>
                 </div>
-                <div><dt className={labelClass}>Invited</dt><dd className={valueClass}>{formatDate(membership.invited_at)}</dd></div>
-                <div><dt className={labelClass}>Accepted</dt><dd className={valueClass}>{formatDate(membership.accepted_at)}</dd></div>
+                <div><dt className={labelClass}>{t('userDetailPage.memberships.invited')}</dt><dd className={valueClass}>{formatDate(membership.invited_at, t)}</dd></div>
+                <div><dt className={labelClass}>{t('userDetailPage.memberships.accepted')}</dt><dd className={valueClass}>{formatDate(membership.accepted_at, t)}</dd></div>
               </dl>
               {membership.is_frozen && (
                 <p className="mt-3 text-xs leading-5 text-bronze-strong dark:text-bronze-strong-dark">
-                  This member's access is paused because the app has exceeded its plan's collaborator limit.
+                  {t('userDetailPage.memberships.frozenNotice')}
                 </p>
               )}
               {membership.app_is_admin_blocked && (
@@ -577,9 +612,9 @@ function AppMembershipsSection({
                 <div className="relative z-20 mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3 dark:border-line-dark">
                   {membership.permissions.can_grant && (
                   <label className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
-                    <span className="mr-2">Set role</span>
+                    <span className="mr-2">{t('userDetailPage.memberships.setRole')}</span>
                     <select
-                      aria-label={`Role for ${appLabel(membership.app_name, membership.app_id)}`}
+                      aria-label={t('userDetailPage.memberships.roleFor', { app: appLabel(membership.app_name, membership.app_id, t) })}
                       value={membership.role}
                       onChange={(event) => {
                         if (isAppAccessRole(event.target.value) && allowedAppRoles.includes(event.target.value)) {
@@ -590,10 +625,10 @@ function AppMembershipsSection({
                       className="ml-2 rounded-md border border-line-strong bg-surface px-2 py-1 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-focus dark:border-line-strong-dark dark:bg-surface-dark dark:text-fg-dark dark:focus-visible:ring-focus-dark"
                     >
                       {(!isAppAccessRole(membership.role) || !allowedAppRoles.includes(membership.role)) && (
-                        <option value={membership.role}>{membership.role} (legacy)</option>
+                        <option value={membership.role}>{t('userDetailPage.memberships.legacyRole', { role: appRoleLabel(membership.role, t) })}</option>
                       )}
                       {allowedAppRoles.map((role) => (
-                        <option key={role} value={role}>{role}</option>
+                        <option key={role} value={role}>{appRoleLabel(role, t)}</option>
                       ))}
                     </select>
                   </label>
@@ -602,7 +637,7 @@ function AppMembershipsSection({
                   <ButtonApp
                     type="button"
                     onClick={() => { void onRemoveAppAccess(membership.app_id, membership.app_name); }}
-                    label="Remove access"
+                    label={t('userDetailPage.memberships.removeAccess')}
                     variant="danger"
                     size="small"
                     disabled={pendingAction !== null}
@@ -629,17 +664,17 @@ function ApiKeysSection({ apiKeys, pendingAction, onSetAPIKeyStatus }: ApiKeysSe
   const { t } = useTranslation('common');
   return (
     <SectionCard
-      title={`API keys (${apiKeys.length})`}
-      description="Keys are shown as metadata only. The secret value is never returned or displayed here."
+      title={t('userDetailPage.apiKeys.title', { count: apiKeys.length })}
+      description={t('userDetailPage.apiKeys.description')}
     >
       {apiKeys.length === 0 ? (
-        <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">This user has no API keys.</p>
+        <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{t('userDetailPage.apiKeys.empty')}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-gray-200 dark:divide-slate-700">
             <thead className="bg-canvas-alt dark:bg-canvas-alt-dark">
               <tr>
-                {['Name', 'Key ID', 'App', 'Status', 'Created', 'Last used', 'Actions'].map((heading) => (
+                {(['name', 'keyId', 'app', 'status', 'created', 'lastUsed', 'actions'] as const).map((column) => t(`userDetailPage.apiKeys.columns.${column}`)).map((heading) => (
                   <th key={heading} scope="col" className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-fg-tertiary dark:text-fg-tertiary-dark">{heading}</th>
                 ))}
               </tr>
@@ -649,12 +684,12 @@ function ApiKeysSection({ apiKeys, pendingAction, onSetAPIKeyStatus }: ApiKeysSe
                 <tr key={key.key_id}>
                   <td className="px-3 py-3 text-sm font-medium text-fg dark:text-fg-dark">{key.name}</td>
                   <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{key.key_id}</td>
-                  <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{unavailable(key.app_name)} (ID {key.app_id})</td>
+                  <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{t('userDetailPage.appWithId', { name: unavailable(key.app_name, t), id: key.app_id })}</td>
                   <td className="px-3 py-3 text-sm">
                     <ApiKeyStatusBadge apiKey={key} blockedLabel={t('adminAppManagement.blocked')} />
                   </td>
-                  <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{formatDate(key.created_at)}</td>
-                  <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{key.last_used_at ? formatDate(key.last_used_at) : 'Never used'}</td>
+                  <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{formatDate(key.created_at, t)}</td>
+                  <td className="px-3 py-3 text-sm text-fg-secondary dark:text-fg-secondary-dark">{key.last_used_at ? formatDate(key.last_used_at, t) : t('userDetailPage.apiKeys.neverUsed')}</td>
                   <td className="px-3 py-3 text-sm">
                     <ApiKeyActionsCell
                       apiKey={key}
@@ -693,16 +728,16 @@ function PlatformRoleControl({
   pendingAction,
   onSetPlatformRole,
 }: Pick<EditAccountSectionProps, 'identity' | 'pendingAction' | 'onSetPlatformRole'>) {
-  const { t } = useTranslation();
+  const { t } = useTranslation('common');
   const platformReversibleUntil = identity.platform_role === 'admin'
     ? reversibleUntil(identity.platform_role_changed_at)
     : null;
   return (
     <section aria-labelledby="platform-role-actions">
       <CardApp variant="canvas" className="space-y-3">
-        <h3 id="platform-role-actions" className="font-display text-base font-medium text-fg dark:text-fg-dark">Platform role</h3>
+        <h3 id="platform-role-actions" className="font-display text-base font-medium text-fg dark:text-fg-dark">{t('userDetailPage.account.platformRole.title')}</h3>
         <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
-          Current role: <span className="font-medium capitalize text-fg dark:text-fg-dark">{unavailable(identity.platform_role)}</span>
+          {t('userDetailPage.account.platformRole.current')} <span className="font-medium text-fg dark:text-fg-dark">{identity.platform_role ? platformRoleLabel(identity.platform_role, t) : t('userDetailPage.unavailable')}</span>
         </p>
         {platformReversibleUntil && (
           <p role="status" className="rounded-md border border-bronze-border bg-bronze-bg p-2 text-sm text-bronze dark:border-bronze-border-dark dark:bg-bronze-bg-dark dark:text-bronze-dark">
@@ -710,7 +745,7 @@ function PlatformRoleControl({
           </p>
         )}
         <p className="text-sm leading-5 text-fg-secondary dark:text-fg-secondary-dark">
-          Viewer: read-only access. Editor: can create and edit resources. Admin: can manage platform users and settings. These settings do not change app membership roles.
+          {t('userDetailPage.account.platformRole.help')}
         </p>
         <div className="flex flex-wrap gap-2">
           {(['viewer', 'editor', 'admin'] as const).map((role) => (
@@ -719,11 +754,12 @@ function PlatformRoleControl({
               type="button"
               onClick={() => { void onSetPlatformRole(role); }}
               disabled={pendingAction !== null || identity.platform_role === role}
-              label={pendingAction === 'Updating role' ? 'Updating…' : `Set ${role}`}
+              label={pendingAction === t('userDetailPage.actions.updatingRole')
+                ? t('userDetailPage.account.platformRole.updating')
+                : t('userDetailPage.account.platformRole.setRole', { role: platformRoleLabel(role, t) })}
               variant="secondary"
               size="small"
               icon={<Shield className="h-4 w-4" aria-hidden="true" />}
-              className="capitalize"
             />
           ))}
         </div>
@@ -738,12 +774,13 @@ function SignInAccessControl({
   onDeactivate,
   onActivate,
 }: Pick<EditAccountSectionProps, 'identity' | 'pendingAction' | 'onDeactivate' | 'onActivate'>) {
+  const { t } = useTranslation('common');
   return (
     <section aria-labelledby="account-status-actions">
       <CardApp variant="canvas" className="space-y-3">
-        <h3 id="account-status-actions" className="font-display text-base font-medium text-fg dark:text-fg-dark">Sign-in access</h3>
+        <h3 id="account-status-actions" className="font-display text-base font-medium text-fg dark:text-fg-dark">{t('userDetailPage.account.signIn.title')}</h3>
         <p className="text-sm leading-5 text-fg-secondary dark:text-fg-secondary-dark">
-          Deactivating blocks the account from signing in. Reactivate it to restore sign-in access.
+          {t('userDetailPage.account.signIn.description')}
         </p>
         <div className="flex flex-wrap gap-2">
         {identity.is_active ? (
@@ -751,7 +788,7 @@ function SignInAccessControl({
             type="button"
             onClick={() => { void onDeactivate(); }}
             disabled={pendingAction !== null}
-            label={pendingAction === 'Deactivating user' ? 'Deactivating…' : 'Deactivate'}
+            label={pendingAction === t('userManagement.deactivatingUser') ? t('userManagement.deactivating') : t('userManagement.deactivate')}
             variant="danger"
             size="small"
             icon={<Ban className="h-4 w-4" aria-hidden="true" />}
@@ -761,7 +798,7 @@ function SignInAccessControl({
             type="button"
             onClick={() => { void onActivate(); }}
             disabled={pendingAction !== null}
-            label={pendingAction === 'Activating user' ? 'Activating…' : 'Activate'}
+            label={pendingAction === t('userManagement.activatingUser') ? t('userManagement.activating') : t('userManagement.activate')}
             variant="primary"
             size="small"
             icon={<UserCheck className="h-4 w-4" aria-hidden="true" />}
@@ -777,18 +814,21 @@ function PasswordAssistanceControl({
   pendingAction,
   onResetLink,
 }: Pick<EditAccountSectionProps, 'pendingAction' | 'onResetLink'>) {
+  const { t } = useTranslation('common');
   return (
     <section aria-labelledby="password-reset-actions">
       <CardApp variant="canvas" className="space-y-3">
-        <h3 id="password-reset-actions" className="font-display text-base font-medium text-fg dark:text-fg-dark">Password assistance</h3>
+        <h3 id="password-reset-actions" className="font-display text-base font-medium text-fg dark:text-fg-dark">{t('userDetailPage.account.password.title')}</h3>
         <p className="text-sm leading-5 text-fg-secondary dark:text-fg-secondary-dark">
-          Generate a one-time link for this local account to set a new password. The link is shown once.
+          {t('userDetailPage.account.password.description')}
         </p>
         <ButtonApp
           type="button"
           onClick={() => { void onResetLink(); }}
           disabled={pendingAction !== null}
-          label={pendingAction === 'reset-link' ? 'Generating link…' : 'Generate reset link'}
+          label={pendingAction === t('userDetailPage.actions.generatingResetLink')
+            ? t('userDetailPage.account.password.generating')
+            : t('userDetailPage.account.password.generate')}
           variant="secondary"
           size="small"
           icon={<Link2 className="h-4 w-4" aria-hidden="true" />}
@@ -802,18 +842,21 @@ function MarketplaceQuotaControl({
   pendingAction,
   onResetQuota,
 }: Pick<EditAccountSectionProps, 'pendingAction' | 'onResetQuota'>) {
+  const { t } = useTranslation('common');
   return (
     <section aria-labelledby="marketplace-quota-actions">
       <CardApp variant="canvas" className="space-y-3">
-        <h3 id="marketplace-quota-actions" className="font-display text-base font-medium text-fg dark:text-fg-dark">Marketplace quota</h3>
+        <h3 id="marketplace-quota-actions" className="font-display text-base font-medium text-fg dark:text-fg-dark">{t('userDetailPage.account.quota.title')}</h3>
         <p className="text-sm leading-5 text-fg-secondary dark:text-fg-secondary-dark">
-          Reset only the user's marketplace invocation quota. This does not change the system LLM-call count shown above.
+          {t('userDetailPage.account.quota.description')}
         </p>
         <ButtonApp
           type="button"
           onClick={() => { void onResetQuota(); }}
           disabled={pendingAction !== null}
-          label={pendingAction === 'Resetting marketplace quota' ? 'Resetting quota…' : 'Reset marketplace quota'}
+          label={pendingAction === t('userManagement.resettingQuota')
+            ? t('userDetailPage.account.quota.resetting')
+            : t('userDetailPage.account.quota.reset')}
           variant="secondary"
           size="small"
           icon={<RefreshCcw className="h-4 w-4" aria-hidden="true" />}
@@ -828,23 +871,26 @@ function DeleteAccountControl({
   pendingAction,
   onDelete,
 }: Pick<EditAccountSectionProps, 'ownedAppCount' | 'pendingAction' | 'onDelete'>) {
+  const { t } = useTranslation('common');
   return (
     <section aria-labelledby="delete-user-action">
       <CardApp variant="white" className="space-y-3 border-error dark:border-error-dark">
-        <h3 id="delete-user-action" className="font-display text-base font-medium text-error dark:text-error-dark">Delete account</h3>
+        <h3 id="delete-user-action" className="font-display text-base font-medium text-error dark:text-error-dark">{t('userDetailPage.account.delete.title')}</h3>
         <p className="text-sm leading-5 text-fg-secondary dark:text-fg-secondary-dark">
-          Permanently remove this account. If the user owns apps, you will be asked to transfer them or confirm deleting them too.
+          {t('userDetailPage.account.delete.description')}
         </p>
         <ButtonApp
           type="button"
           onClick={() => { void onDelete(); }}
           disabled={pendingAction !== null}
-          label={pendingAction === 'delete' ? 'Deleting…' : 'Delete user'}
+          label={pendingAction === t('userManagement.deletingUser')
+            ? t('userDetailPage.account.delete.deleting')
+            : t('userDetailPage.account.delete.button')}
           variant="dangerSolid"
           size="small"
           icon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
         />
-        {ownedAppCount > 0 && <p className="text-sm font-medium text-error dark:text-error-dark">This user currently owns {ownedAppCount} app{ownedAppCount === 1 ? '' : 's'}.</p>}
+        {ownedAppCount > 0 && <p className="text-sm font-medium text-error dark:text-error-dark">{t('userDetailPage.account.delete.ownsApps', { count: ownedAppCount })}</p>}
       </CardApp>
     </section>
   );
@@ -864,10 +910,11 @@ function EditAccountSection({
   onResetQuota,
   onDelete,
 }: EditAccountSectionProps) {
+  const { t } = useTranslation('common');
   return (
     <SectionCard
-      title="Edit account"
-      description="Administrative actions are performed here so the account and its relationships can be reviewed before making changes."
+      title={t('userDetailPage.account.title')}
+      description={t('userDetailPage.account.description')}
     >
       <div className="space-y-6">
         {identity.permissions.can_change_platform_role && (
@@ -888,13 +935,14 @@ function EditAccountSection({
         {identity.permissions.can_delete_user && (
           <DeleteAccountControl ownedAppCount={ownedAppCount} pendingAction={pendingAction} onDelete={onDelete} />
         )}
-        {pendingAction && <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{pendingAction}…</p>}
+        {pendingAction && <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{withEllipsis(pendingAction)}</p>}
       </div>
     </SectionCard>
   );
 }
 
 function UserHeader({ identity, displayName }: { readonly identity: DetailIdentity; readonly displayName: string }) {
+  const { t } = useTranslation('common');
   return (
     <header>
       <CardApp variant="canvas" className="overflow-hidden p-6">
@@ -904,20 +952,20 @@ function UserHeader({ identity, displayName }: { readonly identity: DetailIdenti
               {(identity.name?.trim().charAt(0) || identity.email?.trim().charAt(0) || '?').toUpperCase()}
             </div>
             <div className="min-w-0">
-              <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-tertiary dark:text-fg-tertiary-dark">Platform user</p>
+              <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-tertiary dark:text-fg-tertiary-dark">{t('userDetailPage.header.platformUser')}</p>
               <Title
                 titulo={displayName}
-                subtitulo={unavailable(identity.email)}
+                subtitulo={unavailable(identity.email, t)}
                 variant="titSecundario"
                 titleMarginBottom={2}
                 subtitleMarginBottom={0}
               />
-              <p className="mt-2 text-xs text-fg-tertiary dark:text-fg-tertiary-dark">User ID {identity.user_id}</p>
+              <p className="mt-2 text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('userDetailPage.header.userId', { id: identity.user_id })}</p>
             </div>
           </div>
           <div className="flex flex-wrap gap-2 sm:justify-end">
-            <Badge label={identity.is_active ? 'Account active' : 'Account inactive'} variant={identity.is_active ? 'success' : 'default'} />
-            {identity.is_omniadmin && <Badge label="Omniadmin" variant="secondary" />}
+            <Badge label={t(identity.is_active ? 'userDetailPage.header.accountActive' : 'userDetailPage.header.accountInactive')} variant={identity.is_active ? 'success' : 'default'} />
+            {identity.is_omniadmin && <Badge label={t('userManagement.omniadmin')} variant="secondary" />}
           </div>
         </div>
       </CardApp>
@@ -926,13 +974,18 @@ function UserHeader({ identity, displayName }: { readonly identity: DetailIdenti
 }
 
 function UserSummaryCards({ detail }: { readonly detail: UserDetail }) {
+  const { t } = useTranslation('common');
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {[
-        { label: 'Owned apps', value: detail.owned_apps.length, detail: 'Apps owned by this user' },
-        { label: 'App memberships', value: detail.collaborations.length, detail: 'Invitations and memberships' },
-        { label: 'API keys', value: detail.api_keys.length, detail: 'Keys owned by this user' },
-        { label: 'System LLM calls', value: detail.usage?.call_count ?? 0, detail: `Since ${formatDate(detail.usage?.billing_period_start)}` },
+        { label: t('userDetailPage.summary.ownedApps'), value: detail.owned_apps.length, detail: t('userDetailPage.summary.ownedAppsDetail') },
+        { label: t('userDetailPage.summary.memberships'), value: detail.collaborations.length, detail: t('userDetailPage.summary.membershipsDetail') },
+        { label: t('userDetailPage.summary.apiKeys'), value: detail.api_keys.length, detail: t('userDetailPage.summary.apiKeysDetail') },
+        {
+          label: t('userDetailPage.summary.llmCalls'),
+          value: detail.usage?.call_count ?? 0,
+          detail: t('userDetailPage.summary.since', { date: formatDate(detail.usage?.billing_period_start, t) }),
+        },
       ].map((item) => (
         <CardApp key={item.label} className="p-4">
           <p className="text-sm font-medium text-fg-secondary dark:text-fg-secondary-dark">{item.label}</p>
@@ -945,20 +998,21 @@ function UserSummaryCards({ detail }: { readonly detail: UserDetail }) {
 }
 
 function IdentitySection({ identity }: { readonly identity: DetailIdentity }) {
+  const { t } = useTranslation('common');
   return (
     <SectionCard
-      title="Identity and account"
-      description="Account identity and sign-in information. Missing values are shown as unavailable rather than inferred."
+      title={t('userDetailPage.identity.title')}
+      description={t('userDetailPage.identity.description')}
     >
       <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <div><dt className={labelClass}>User ID</dt><dd className={valueClass}>{identity.user_id}</dd></div>
-        <div><dt className={labelClass}>Name</dt><dd className={valueClass}>{unavailable(identity.name)}</dd></div>
-        <div><dt className={labelClass}>Email</dt><dd className={valueClass}>{unavailable(identity.email)}</dd></div>
-        <div><dt className={labelClass}>Created</dt><dd className={valueClass}>{formatDate(identity.created_at)}</dd></div>
-        <div><dt className={labelClass}>Authentication method</dt><dd className={valueClass}>{unavailable(identity.auth_method)}</dd></div>
+        <div><dt className={labelClass}>{t('userDetailPage.identity.userId')}</dt><dd className={valueClass}>{identity.user_id}</dd></div>
+        <div><dt className={labelClass}>{t('userDetailPage.identity.name')}</dt><dd className={valueClass}>{unavailable(identity.name, t)}</dd></div>
+        <div><dt className={labelClass}>{t('userDetailPage.identity.email')}</dt><dd className={valueClass}>{unavailable(identity.email, t)}</dd></div>
+        <div><dt className={labelClass}>{t('userDetailPage.identity.created')}</dt><dd className={valueClass}>{formatDate(identity.created_at, t)}</dd></div>
+        <div><dt className={labelClass}>{t('userDetailPage.identity.authMethod')}</dt><dd className={valueClass}>{unavailable(identity.auth_method, t)}</dd></div>
         <div>
-          <dt className={labelClass}>Email verification</dt>
-          <dd className={valueClass}>{identity.email_verified ? 'Verified' : 'Not verified'}</dd>
+          <dt className={labelClass}>{t('userDetailPage.identity.emailVerification')}</dt>
+          <dd className={valueClass}>{t(identity.email_verified ? 'userDetailPage.identity.verified' : 'userDetailPage.identity.notVerified')}</dd>
         </div>
       </dl>
     </SectionCard>
@@ -982,10 +1036,10 @@ function deriveAccessState(detail: UserDetail, adminApps: AdminAppOption[], sele
   };
 }
 
-function buildDeleteDialogUser(identity: DetailIdentity, source: UserDetail): User {
+function buildDeleteDialogUser(identity: DetailIdentity, source: UserDetail, t: CommonT): User {
   return {
     user_id: identity.user_id,
-    email: identity.email ?? 'Unavailable',
+    email: identity.email ?? t('userDetailPage.unavailable'),
     name: identity.name ?? undefined,
     created_at: identity.created_at ?? '',
     owned_apps_count: source.owned_apps.length,
@@ -1047,12 +1101,12 @@ function UserDetailPage() {
         setDetailState({
           userId: requestedUserId,
           status: 'error',
-          message: errorMessage(error, 'Unable to load this user.'),
+          message: errorMessage(error, t('userDetailPage.loadErrorFallback')),
         });
       }
       return false;
     }
-  }, [userId]);
+  }, [userId, t]);
 
   const refreshDetail = useCallback(async (targetUserId: number): Promise<UserDetail | null> => {
     if (routeUserIdRef.current !== targetUserId) return null;
@@ -1063,11 +1117,11 @@ function UserDetailPage() {
       return latestDetail;
     } catch (error: unknown) {
       if (routeUserIdRef.current === targetUserId) {
-        setActionError(`The action completed, but the latest user details could not be loaded: ${errorMessage(error, 'Unknown error')}`);
+        setActionError(t('userDetailPage.actions.refreshFailed', { error: errorMessage(error, t('userManagement.unknownError')) }));
       }
       return null;
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     setSelectedMetricsApp(null);
@@ -1092,12 +1146,12 @@ function UserDetailPage() {
         if (active) setAdminApps(apps);
       })
       .catch((error: unknown) => {
-        if (active) setAdminAppsError(errorMessage(error, 'Unable to load apps.'));
+        if (active) setAdminAppsError(errorMessage(error, t('userDetailPage.loadAppsFailed')));
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   const openAppMetrics = useCallback((appId: number, appName: string | null) => {
     setSelectedMetricsApp({ app_id: appId, name: appName });
@@ -1110,7 +1164,7 @@ function UserDetailPage() {
   const isSelf = identity !== undefined && currentUser?.user_id === identity.user_id;
   const isProtectedTarget = identity?.is_omniadmin === true;
   const isProtected = isSelf || isProtectedTarget;
-  const displayName = identity?.name || identity?.email || 'User';
+  const displayName = identity?.name || identity?.email || t('userDetailPage.defaultDisplayName');
   const ownedAppCount = detail?.owned_apps.length ?? 0;
 
   async function runMutation(
@@ -1130,10 +1184,10 @@ function UserDetailPage() {
       if (confirmOptions && !(await confirm(confirmOptions))) return;
       if (routeUserIdRef.current !== targetUserId) return;
       const result = await mutate(operation, {
-        loading: `${action}…`,
+        loading: withEllipsis(action),
         success: (data) => resultMessage(data) || successFallback,
         error: (error) => {
-          const message = errorMessage(error, `${action} failed.`);
+          const message = errorMessage(error, t('userDetailPage.actions.failed', { action: stripEllipsis(action) }));
           if (routeUserIdRef.current === targetUserId) setActionError(message);
           return message;
         },
@@ -1151,27 +1205,29 @@ function UserDetailPage() {
 
   async function handleSetPlatformRole(role: 'viewer' | 'editor' | 'admin'): Promise<void> {
     if (!identity) return;
-    const roleLabels: Record<typeof role, string> = {
-      viewer: 'Viewer',
-      editor: 'Editor',
-      admin: 'Admin',
-    };
+    const roleLabel = platformRoleLabel(role, t);
     const downgradeWarning = role === 'viewer' && ownedAppCount > 0;
-    const appNoun = ownedAppCount === 1 ? 'app' : 'apps';
+    const changeRoleMessage = t('userManagement.changeRoleMessage', { name: displayName, role: roleLabel });
+    let message = changeRoleMessage;
+    if (downgradeWarning) {
+      message = t('userManagement.roleDowngradeWithApps', {
+        name: displayName,
+        count: ownedAppCount,
+        appLabel: t(ownedAppCount === 1 ? 'userManagement.appSingular' : 'userManagement.appPlural'),
+      });
+    } else if (role === 'admin') {
+      message = `${changeRoleMessage}\n\n${t('adminAppManagement.adminPromotionWarning', { until: adminPromotionDeadline() })}`;
+    }
     await runMutation(
       identity.user_id,
-      'Updating role',
+      t('userDetailPage.actions.updatingRole'),
       () => adminService.setPlatformRole(identity.user_id, role),
-      'Platform role updated.',
+      t('userDetailPage.success.roleUpdated'),
       {
-        title: `Set role to ${roleLabels[role]}?`,
-        message: downgradeWarning
-          ? `${displayName} owns ${ownedAppCount} ${appNoun}. As a viewer, they will no longer be able to modify them but will retain ownership. Continue?`
-          : role === 'admin'
-            ? `Change ${displayName}'s platform role to ${roleLabels[role]}?\n\n${t('adminAppManagement.adminPromotionWarning', { until: adminPromotionDeadline() })}`
-            : `Change ${displayName}'s platform role to ${roleLabels[role]}?`,
+        title: t('userManagement.setRoleTitle', { role: roleLabel }),
+        message,
         variant: downgradeWarning ? 'warning' : undefined,
-        confirmLabel: 'Confirm',
+        confirmLabel: t('userManagement.confirm'),
       },
     );
   }
@@ -1182,14 +1238,14 @@ function UserDetailPage() {
     const role = identity.platform_role === 'viewer' ? 'viewer' : selectedAppRole;
     await runMutation(
       identity.user_id,
-      'Granting app access',
+      t('userDetailPage.actions.grantingAccess'),
       () => adminService.setUserAppRole(identity.user_id, Number(selectedAppId), role),
-      'App access granted.',
+      t('userDetailPage.success.accessGranted'),
       role === 'administrator'
         ? {
-            title: 'Grant admin access?',
+            title: t('userDetailPage.confirm.grantAdminTitle'),
             message: t('adminAppManagement.adminPromotionWarning', { until: adminPromotionDeadline() }),
-            confirmLabel: 'Confirm',
+            confirmLabel: t('userManagement.confirm'),
           }
         : undefined,
     );
@@ -1199,14 +1255,14 @@ function UserDetailPage() {
     if (!identity) return;
     await runMutation(
       identity.user_id,
-      'Updating app role',
+      t('userDetailPage.actions.updatingAppRole'),
       () => adminService.setUserAppRole(identity.user_id, appId, role),
-      'App role updated.',
+      t('userDetailPage.success.appRoleUpdated'),
       role === 'administrator'
         ? {
-            title: 'Make app admin?',
+            title: t('userDetailPage.confirm.makeAppAdminTitle'),
             message: t('adminAppManagement.adminPromotionWarning', { until: adminPromotionDeadline() }),
-            confirmLabel: 'Confirm',
+            confirmLabel: t('userManagement.confirm'),
           }
         : undefined,
     );
@@ -1214,17 +1270,17 @@ function UserDetailPage() {
 
   async function handleRemoveAppAccess(appId: number, appName: string | null): Promise<void> {
     if (!identity) return;
-    const targetAppLabel = appLabel(appName, appId);
+    const targetAppLabel = appLabel(appName, appId, t);
     await runMutation(
       identity.user_id,
-      'Removing app access',
+      t('userDetailPage.actions.removingAccess'),
       () => adminService.removeUserAppAccess(identity.user_id, appId),
-      'App access removed.',
+      t('userDetailPage.success.accessRemoved'),
       {
-        title: 'Remove app access?',
-        message: `Remove ${displayName}'s access to ${targetAppLabel}?`,
+        title: t('userDetailPage.confirm.removeAccessTitle'),
+        message: t('userDetailPage.confirm.removeAccessMessage', { name: displayName, app: targetAppLabel }),
         variant: 'warning',
-        confirmLabel: 'Remove access',
+        confirmLabel: t('userDetailPage.memberships.removeAccess'),
       },
     );
   }
@@ -1235,7 +1291,7 @@ function UserDetailPage() {
     blocked: boolean,
   ): Promise<void> {
     if (!identity) return;
-    const targetApp = appLabel(appName, appId);
+    const targetApp = appLabel(appName, appId, t);
     await runMutation(
       identity.user_id,
       t(blocked ? 'adminAppManagement.blocking' : 'adminAppManagement.unblocking'),
@@ -1259,7 +1315,7 @@ function UserDetailPage() {
     if (!identity || !transferApp || !transferRecipient) return;
     const { id: appId, name: appName } = transferApp;
     const newOwner = transferRecipient;
-    const targetApp = appLabel(appName, appId);
+    const targetApp = appLabel(appName, appId, t);
     setTransferApp(null);
     setTransferRecipient(null);
     await runMutation(
@@ -1279,7 +1335,7 @@ function UserDetailPage() {
 
   async function handleDeleteApp(appId: number, appName: string | null): Promise<void> {
     if (!identity) return;
-    const targetApp = appLabel(appName, appId);
+    const targetApp = appLabel(appName, appId, t);
     await runMutation(
       identity.user_id,
       t('adminAppManagement.deleting'),
@@ -1299,14 +1355,14 @@ function UserDetailPage() {
     if (!identity) return;
     await runMutation(
       identity.user_id,
-      isActive ? 'Reactivating API key' : 'Deactivating API key',
+      t(isActive ? 'userDetailPage.actions.reactivatingKey' : 'userDetailPage.actions.deactivatingKey'),
       () => adminService.setUserAPIKeyStatus(identity.user_id, keyId, isActive),
-      isActive ? 'API key reactivated.' : 'API key deactivated.',
+      t(isActive ? 'userDetailPage.success.keyReactivated' : 'userDetailPage.success.keyDeactivated'),
       isActive ? undefined : {
-        title: 'Deactivate API key?',
-        message: `Deactivate "${keyName}"? Applications using it will no longer be able to authenticate.`,
+        title: t('userDetailPage.confirm.deactivateKeyTitle'),
+        message: t('userDetailPage.confirm.deactivateKeyMessage', { name: keyName }),
         variant: 'warning',
-        confirmLabel: 'Deactivate key',
+        confirmLabel: t('userDetailPage.confirm.deactivateKey'),
       },
     );
   }
@@ -1315,14 +1371,14 @@ function UserDetailPage() {
     if (!identity) return;
     await runMutation(
       identity.user_id,
-      'Deactivating user',
+      t('userManagement.deactivatingUser'),
       () => adminService.deactivateUser(identity.user_id),
-      'User deactivated.',
+      t('userManagement.userDeactivated'),
       {
-        title: 'Deactivate user?',
-        message: `Deactivate ${displayName}? They will not be able to access the system until reactivated.`,
+        title: t('userManagement.deactivateTitle'),
+        message: t('userManagement.deactivateMessage', { name: displayName }),
         variant: 'warning',
-        confirmLabel: 'Deactivate',
+        confirmLabel: t('userManagement.deactivate'),
       },
     );
   }
@@ -1331,9 +1387,9 @@ function UserDetailPage() {
     if (!identity) return;
     await runMutation(
       identity.user_id,
-      'Activating user',
+      t('userManagement.activatingUser'),
       () => adminService.activateUser(identity.user_id),
-      'User activated.',
+      t('userManagement.userActivated'),
     );
   }
 
@@ -1341,14 +1397,14 @@ function UserDetailPage() {
     if (!identity) return;
     await runMutation(
       identity.user_id,
-      'Resetting marketplace quota',
+      t('userManagement.resettingQuota'),
       () => adminService.resetUserMarketplaceQuota(identity.user_id),
-      'Marketplace quota reset.',
+      t('userDetailPage.success.quotaReset'),
       {
-        title: 'Reset marketplace quota?',
-        message: `Reset the marketplace call quota for ${displayName}? Their current-month counter will be set to 0, allowing them to make up to the full quota again.`,
+        title: t('userManagement.resetQuotaTitle'),
+        message: t('userManagement.resetQuotaMessage', { name: displayName }),
         variant: 'warning',
-        confirmLabel: 'Reset quota',
+        confirmLabel: t('userManagement.resetQuota'),
       },
     );
   }
@@ -1357,18 +1413,18 @@ function UserDetailPage() {
     if (!identity || actionLockRef.current) return;
     const targetUserId = identity.user_id;
     actionLockRef.current = true;
-    setPendingAction('reset-link');
+    setPendingAction(t('userDetailPage.actions.generatingResetLink'));
     setActionError(null);
     setActionSuccess(null);
     try {
       const result = await adminService.issueResetLink(targetUserId);
       if (routeUserIdRef.current !== targetUserId) return;
       setResetLinkState({ token: result.set_password_token, expiresAt: result.expires_at });
-      setActionSuccess('Password reset link generated.');
+      setActionSuccess(t('userDetailPage.success.resetLinkGenerated'));
       await refreshDetail(targetUserId);
     } catch (error: unknown) {
       if (routeUserIdRef.current === targetUserId) {
-        setActionError(`Failed to issue reset link: ${errorMessage(error, 'Unknown error')}`);
+        setActionError(t('userManagement.resetLinkFailed', { error: errorMessage(error, t('userManagement.unknownError')) }));
       }
     } finally {
       actionLockRef.current = false;
@@ -1380,7 +1436,7 @@ function UserDetailPage() {
     if (!identity) {
       throw new Error('A loaded user is required to open the delete dialog.');
     }
-    return buildDeleteDialogUser(identity, source);
+    return buildDeleteDialogUser(identity, source, t);
   }
 
   async function handleDelete(): Promise<void> {
@@ -1392,15 +1448,15 @@ function UserDetailPage() {
     }
 
     actionLockRef.current = true;
-    setPendingAction('delete');
+    setPendingAction(t('userManagement.deletingUser'));
     setActionError(null);
     setActionSuccess(null);
     try {
       const ok = await confirm({
-        title: 'Delete user?',
-        message: `Delete ${displayName}? This action cannot be undone.`,
+        title: t('userManagement.deleteTitle'),
+        message: t('userManagement.deleteMessage', { name: displayName }),
         variant: 'danger',
-        confirmLabel: 'Delete',
+        confirmLabel: t('userManagement.delete'),
       });
       if (!ok || routeUserIdRef.current !== targetUserId) return;
 
@@ -1408,9 +1464,9 @@ function UserDetailPage() {
         const result = await adminService.deleteUser(targetUserId);
         if (routeUserIdRef.current !== targetUserId) return;
         void mutate(() => Promise.resolve(result), {
-          loading: 'Deleting user…',
+          loading: withEllipsis(t('userManagement.deletingUser')),
           success: (data) => data.message,
-          error: (error) => errorMessage(error, 'Failed to delete user'),
+          error: (error) => errorMessage(error, t('userManagement.deleteFailed')),
         });
         navigate('/admin/users');
       } catch (error: unknown) {
@@ -1421,11 +1477,11 @@ function UserDetailPage() {
           }
         } else {
           if (routeUserIdRef.current !== targetUserId) return;
-          setActionError(errorMessage(error, 'Failed to delete user'));
+          setActionError(errorMessage(error, t('userManagement.deleteFailed')));
           void mutate(() => Promise.reject(error), {
-            loading: 'Deleting user…',
-            success: 'User deleted',
-            error: (cause) => errorMessage(cause, 'Failed to delete user'),
+            loading: withEllipsis(t('userManagement.deletingUser')),
+            success: t('userManagement.userDeleted'),
+            error: (cause) => errorMessage(cause, t('userManagement.deleteFailed')),
           });
         }
       }
@@ -1451,12 +1507,12 @@ function UserDetailPage() {
       <UserHeader identity={identity} displayName={displayName} />
 
       <div role="status" aria-live="polite" className="sr-only">
-        {pendingAction ? `${pendingAction} in progress` : actionSuccess ?? ''}
+        {pendingAction ? t('userDetailPage.actions.inProgress', { action: stripEllipsis(pendingAction) }) : actionSuccess ?? ''}
       </div>
-      {actionError && <Alert type="error" title="Action failed" message={actionError} />}
+      {actionError && <Alert type="error" title={t('userDetailPage.actions.failedTitle')} message={actionError} />}
       {actionSuccess && (
         <div aria-hidden="true">
-          <Alert type="success" title="Action completed" message={actionSuccess} />
+          <Alert type="success" title={t('userDetailPage.actions.completedTitle')} message={actionSuccess} />
         </div>
       )}
 
@@ -1465,8 +1521,8 @@ function UserDetailPage() {
       {access.hasPausedAccess && (
         <Alert
           type="info"
-          title="Some access is paused by plan limits"
-          message="An owned app can be paused when the owner's plan allows fewer apps than they currently have. A collaboration can be paused when its app exceeds the plan's collaborator limit. Review the relevant plan limits; removing resources or changing the plan may restore access."
+          title={t('userDetailPage.pausedAlert.title')}
+          message={t('userDetailPage.pausedAlert.message')}
         />
       )}
 
@@ -1489,7 +1545,7 @@ function UserDetailPage() {
       >
         <div className="space-y-4">
           <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
-            {t('adminAppManagement.transferModalDescription', { app: appLabel(transferApp?.name ?? null, transferApp?.id ?? 0) })}
+            {t('adminAppManagement.transferModalDescription', { app: appLabel(transferApp?.name ?? null, transferApp?.id ?? 0, t) })}
           </p>
           <UserPicker
             inputId="app-transfer-user-picker"
@@ -1566,13 +1622,13 @@ function UserDetailPage() {
           onClose={() => setResetLinkState(null)}
           token={resetLinkState.token}
           expiresAt={resetLinkState.expiresAt}
-          title="Password reset link"
+          title={t('userManagement.passwordResetLinkTitle')}
         />
       )}
       {selectedMetricsApp && (
         <AdminAppMetricsModal
           appId={selectedMetricsApp.app_id}
-          appName={appLabel(selectedMetricsApp.name, selectedMetricsApp.app_id)}
+          appName={appLabel(selectedMetricsApp.name, selectedMetricsApp.app_id, t)}
           onClose={() => setSelectedMetricsApp(null)}
         />
       )}
