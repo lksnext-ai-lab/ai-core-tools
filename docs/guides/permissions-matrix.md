@@ -145,9 +145,9 @@ Notes:
 
 ### Who can delete
 
-A user can be deleted by someone who has the right to revoke that user's access, under the rules in [Platform Permissions](#platform-permissions-users) and [App Permissions](#app-permissions).
+Deleting a user is a platform-level decision. Only the **Block / delete user** column of [Platform Permissions](#platform-permissions-users) applies, including the 24 h window between admins.
 
-- If the target is an ADMINISTRATOR of another app, the same rules as revoking that ADMINISTRATOR apply.
+- App permissions do not limit it. Deleting the user removes all of their app memberships, even in apps where the actor could not revoke that user's access, and `cascade_apps` / `transfer_apps` act on all of the user's owned apps.
 - Self-deletion is never allowed.
 
 ### Endpoint
