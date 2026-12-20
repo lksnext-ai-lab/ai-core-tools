@@ -91,6 +91,25 @@ class AppOwnershipService:
             )
             db.delete(existing_collab)
 
+        # Cancel every other pending ownership offer of this app: it was made by the
+        # previous owner and must not be able to undo this change later.
+        stale_offers = db.execute(
+            select(AppCollaborator)
+            .where(
+                AppCollaborator.app_id == app.app_id,
+                AppCollaborator.user_id != new_owner_id,
+                AppCollaborator.role == CollaborationRole.OWNER,
+                AppCollaborator.status == CollaborationStatus.PENDING,
+            )
+            .with_for_update()
+        ).scalars().all()
+        for stale_offer in stale_offers:
+            logger.info(
+                f"transfer_owner: cancelling stale ownership offer collab_id={stale_offer.id} "
+                f"app_id={app.app_id} recipient={stale_offer.user_id} actor_user_id={actor_user_id}"
+            )
+            db.delete(stale_offer)
+
         logger.info(
             f"transfer_owner: staged owner_id={new_owner_id} for app_id={app.app_id} "
             f"actor_user_id={actor_user_id}"
@@ -351,6 +370,11 @@ class AppOwnershipService:
 
         if app is None:
             raise AppNotFoundError(app_id)
+
+        # Only an offer made by the current owner can be accepted. One made by a previous
+        # owner (the app changed hands since) answers like a missing offer.
+        if offer.invited_by is None or int(offer.invited_by) != int(app.owner_id):
+            raise OwnershipOfferNotFoundError(collaboration_id=collaboration_id)
 
         previous_owner_id: int = app.owner_id
 
