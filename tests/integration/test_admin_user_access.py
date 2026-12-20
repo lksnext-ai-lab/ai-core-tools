@@ -203,9 +203,11 @@ def test_admin_blocking_app_removes_access_and_restores_previously_active_keys(
     assert response.status_code == 403
     assert response.json()["detail"]["code"] == "APP_ADMIN_BLOCKED"
     assert "contact the administrator" in response.json()["detail"]["message"]
+    # "My apps" still lists the blocked app, flagged so the UI shows it as blocked and not clickable.
     response = client.get("/internal/apps/", headers=auth_headers)
     assert response.status_code == 200
-    assert fake_app.app_id not in {app["app_id"] for app in response.json()}
+    listed = {app["app_id"]: app for app in response.json()}
+    assert listed[fake_app.app_id]["is_admin_blocked"] is True
 
     response = client.patch(
         f"/internal/admin/apps/{fake_app.app_id}/block",
@@ -219,3 +221,7 @@ def test_admin_blocking_app_removes_access_and_restores_previously_active_keys(
     assert fake_api_key.disabled_by_app is False
     assert inactive_key.is_active is False
     assert inactive_key.disabled_by_app is False
+
+    response = client.get("/internal/apps/", headers=auth_headers)
+    listed = {app["app_id"]: app for app in response.json()}
+    assert listed[fake_app.app_id]["is_admin_blocked"] is False
