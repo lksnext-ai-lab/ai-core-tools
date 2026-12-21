@@ -44,7 +44,7 @@ from models.agent import MarketplaceVisibility
 from utils.logger import get_logger
 from utils.error_handlers import ConflictError, NotFoundError, ValidationError
 from utils.service_lifecycle import ServiceRetiredError
-from utils.tool_policy_errors import ToolPolicyError
+from utils.tool_policy_errors import ToolPolicyConfigError, ToolPolicyError
 
 logger = get_logger(__name__)
 
@@ -248,8 +248,10 @@ async def import_agent(
             message=f"Agent '{summary.component_name}' imported successfully",
             summary=summary
         )
-    except HTTPException:
+    except (HTTPException, ToolPolicyError):
         raise
+    except ToolPolicyConfigError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e))
     except ValueError as e:
         if "already exists" in str(e):
             raise HTTPException(

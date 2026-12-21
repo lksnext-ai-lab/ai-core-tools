@@ -25,9 +25,12 @@ from services.silo_import_service import SiloImportService
 from services.repository_import_service import RepositoryImportService
 from services.domain_import_service import DomainImportService
 from services.agent_import_service import AgentImportService
+from services.middleware_import_service import MiddlewareImportService
 from repositories.app_repository import AppRepository
 from models.app import App
+from models.middleware import MiddlewareType
 from utils.error_handlers import AppError
+from utils.tool_policy_errors import ToolPolicyConfigError, ToolPolicyError
 import logging
 
 logger = logging.getLogger(__name__)
@@ -73,7 +76,7 @@ class FullAppImportService:
         self.repository_import = RepositoryImportService(session)
         self.domain_import = DomainImportService(session)
         self.agent_import = AgentImportService(session)
-        
+
         # Track name mappings for renamed components (original_name -> new_id)
         self.ai_service_mapping = {}
         self.embedding_service_mapping = {}
@@ -399,6 +402,8 @@ class FullAppImportService:
         """
         start_time = time.time()
 
+        auto_included: List[str] = []
+
         # Filter export_data based on component_selection
         if component_selection is not None:
             _TYPE_TO_FIELD: Dict[str, str] = {
@@ -433,6 +438,17 @@ class FullAppImportService:
                 selected_middlewares = {
                     name for agent in filtered["agents"] for name in agent.middleware_names
                 }
+            # The tool policy travels with the agent: an imported agent must never end up unrestricted because the
+            # selection left its tool_authorization middleware out, so those are always included.
+            policy_names = {
+                m.name for m in export_data.middlewares
+                if m.middleware_type == MiddlewareType.TOOL_AUTHORIZATION.value
+            }
+            required = {
+                name for agent in filtered["agents"] for name in agent.middleware_names if name in policy_names
+            }
+            auto_included = sorted(required - set(selected_middlewares))
+            selected_middlewares = set(selected_middlewares) | required
             filtered["middlewares"] = [
                 m for m in export_data.middlewares if m.name in set(selected_middlewares)
             ]
@@ -447,10 +463,17 @@ class FullAppImportService:
                     )
                 )
 
+        # Validate every tool policy BEFORE the first write: sub-importers commit as they go, so a bad policy found
+        # later would leave a half-built App behind. Raises ToolPolicyConfigError / ToolPolicyError.
+        MiddlewareImportService.validate_tool_policies(export_data.middlewares, agents=export_data.agents)
+
         # Create new app
         app_id, app_name = self._create_new_app(
             export_data, user_id, conflict_mode, new_name
         )
+        # Make the App durable now: later per-component rollbacks (e.g. a failed non-policy middleware) must not
+        # discard it (_create_new_app only flushes).
+        self.session.commit()
 
         logger.info(
             f"Starting full app import into app '{app_name}' (ID: {app_id})"
@@ -458,7 +481,10 @@ class FullAppImportService:
 
         components_imported = {}
         components_skipped = {}
-        all_warnings = []
+        all_warnings = [
+            f"Tool permissions middleware '{name}' was imported with its agents although it was not selected"
+            for name in auto_included
+        ]
         all_errors = []
         
         # Track component name -> new ID mappings for dependency resolution
@@ -486,6 +512,11 @@ class FullAppImportService:
                     if component_type in component_id_mappings:
                         component_id_mappings[component_type].update(mappings)
                     logger.info(f"Successfully imported {count}/{len(component_data)} {component_type}")
+                except (ToolPolicyError, ToolPolicyConfigError):
+                    # Not a per-component error: abort so the router maps it to 422 / 503. Policies are pre-validated
+                    # before any write, so this is rare; components already imported are NOT undone (sub-importers
+                    # commit as they go), only the work not yet committed is rolled back.
+                    raise
                 except Exception as e:
                     error_msg = f"{component_type}: {str(e)}"
                     all_errors.append(error_msg)
@@ -866,19 +897,40 @@ class FullAppImportService:
                 count += 1
 
         elif component_type == "middlewares":
-            from services.middleware_import_service import MiddlewareImportService
-
             middleware_import = MiddlewareImportService(self.session)
             for item in component_data:
-                result = middleware_import.import_item(
-                    item, app_id, conflict_mode,
-                    ai_service_id_map=component_id_mappings["ai_services"],
-                )
+                # No tool_renames here, on purpose: the App is always fresh and agent names are unique within an
+                # export, so no tool agent is renamed; passing renames would move a rule to the wrong agent.
+                try:
+                    result = middleware_import.import_item(
+                        item, app_id, conflict_mode,
+                        ai_service_id_map=component_id_mappings["ai_services"],
+                    )
+                except ToolPolicyError:
+                    raise
+                except Exception as e:  # noqa: BLE001 - one bad middleware must not stop the next ones
+                    if item.middleware_type == MiddlewareType.TOOL_AUTHORIZATION.value:
+                        # Agents importing without their policy would run unrestricted: abort (fail closed).
+                        logger.warning(f"Tool authorization middleware import failed: {type(e).__name__}")
+                        raise ToolPolicyConfigError(
+                            "middleware", f"Middleware '{item.name}' could not be imported"
+                        ) from None
+                    try:
+                        self.session.rollback()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    warnings.append(f"Middleware '{item.name}' was not imported: {e}")
+                    continue
                 warnings.extend(result.warnings)
                 new_mappings[item.name] = result.component_id
                 count += 1
 
         elif component_type == "agents":
+            # An agent must never be created without its tool policy: abort if one did not make it in.
+            for mw in export_data.middlewares:
+                if (mw.middleware_type == MiddlewareType.TOOL_AUTHORIZATION.value
+                        and mw.name not in component_id_mappings["middlewares"]):
+                    raise ToolPolicyConfigError("middleware", f"Middleware '{mw.name}' could not be imported")
             # Tool agents first, so the agents using them can resolve them by name.
             for item in _agents_in_dependency_order(component_data):
                 from schemas.export_schemas import AgentExportFileSchema
@@ -897,6 +949,8 @@ class FullAppImportService:
                     )
                     warnings.extend(result.warnings)
                     count += 1
+                except (ToolPolicyError, ToolPolicyConfigError):
+                    raise
                 except Exception as e:
                     # Log error but continue with next agent (allows partial import)
                     logger.warning(

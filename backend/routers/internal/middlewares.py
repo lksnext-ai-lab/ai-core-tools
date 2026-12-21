@@ -23,7 +23,7 @@ from services.middleware_import_service import MiddlewareImportService
 from services.middleware_service import MiddlewareService, MiddlewareValidationError
 from utils.logger import get_logger
 from utils.schema_utils import sanitize_identifier
-from utils.tool_policy_errors import ToolPolicyError
+from utils.tool_policy_errors import ToolPolicyConfigError, ToolPolicyError
 from .auth_utils import get_current_user_oauth
 
 logger = get_logger(__name__)
@@ -100,6 +100,9 @@ def import_middleware(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The file is not a middleware export")
     try:
         summary = MiddlewareImportService(db).import_middleware(export_data, app_id, conflict_mode, new_name)
+    except ToolPolicyConfigError as e:
+        logger.warning("Middleware import rejected: invalid tool authorization policy")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e))
     except ValueError as e:
         logger.warning(f"Middleware import failed: {e}")
         code = status.HTTP_409_CONFLICT if "already exists" in str(e) else status.HTTP_400_BAD_REQUEST

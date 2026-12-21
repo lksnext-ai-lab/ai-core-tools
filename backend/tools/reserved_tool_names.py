@@ -59,6 +59,13 @@ def is_reserved_tool_name_shape(name: str) -> bool:
             or _RETRIEVER_SHAPE.fullmatch(name) is not None)
 
 
+def agent_name_is_reserved(name: Optional[str]) -> bool:
+    """True when an agent named ``name`` (as sanitized into its tool name) would take a platform tool's name/shape."""
+    from utils.schema_utils import sanitize_identifier  # noqa: PLC0415
+
+    return is_reserved_tool_name_shape(sanitize_identifier(name or ""))
+
+
 def safe_tool_name(name: Any) -> str:
     """A remote-controlled name made safe for logs: capped, non-printable characters replaced."""
     text = name if isinstance(name, str) else repr(type(name).__name__)

@@ -27,6 +27,7 @@ from schemas.import_schemas import (
 )
 from .auth_utils import get_current_user_oauth
 from routers.controls.role_authorization import require_min_role, AppRole, has_min_role
+from utils.tool_policy_errors import ToolPolicyConfigError, ToolPolicyError
 from utils.secret_utils import mask_api_key, is_masked_key, normalize_credential_map
 
 from .a2a_connections import a2a_connections_router
@@ -205,8 +206,10 @@ async def import_full_app(
             ),
             summary=summary,
         )
-    except HTTPException:
+    except (HTTPException, ToolPolicyError):
         raise
+    except ToolPolicyConfigError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
     except ValueError as e:
         if "already exists" in str(e):
             raise HTTPException(

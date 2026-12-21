@@ -732,10 +732,9 @@ class AgentService:
     def _reject_reserved_agent_name(name: Optional[str]) -> None:
         """An agent used as a tool is named ``sanitize_identifier(name)``: it must not take a platform tool's name
         (tool policies and approval rules authorize by that name)."""
-        from tools.reserved_tool_names import is_reserved_tool_name_shape
-        from utils.schema_utils import sanitize_identifier
+        from tools.reserved_tool_names import agent_name_is_reserved
 
-        if is_reserved_tool_name_shape(sanitize_identifier(name or "")):
+        if agent_name_is_reserved(name):
             raise ValueError("The agent name conflicts with a reserved platform tool name or shape; choose another name")
 
     @staticmethod
