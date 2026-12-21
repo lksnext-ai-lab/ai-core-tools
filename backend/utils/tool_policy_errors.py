@@ -8,13 +8,13 @@ TOOL_POLICY_INVALID_MESSAGE = (
 )
 
 
-ToolPolicyReason = Literal["invalid_config", "engine_unavailable", "mint_failed"]
+ToolPolicyReason = Literal["invalid_config", "engine_unavailable", "mint_failed", "duplicate_tool_name"]
 
 
 class ToolPolicyError(AppError):
     """Raised when an agent's stored tool policy cannot be applied (fail-closed).
 
-    ``reason`` (invalid_config | engine_unavailable | mint_failed) and ``agent_id`` are for logs only and
+    ``reason`` (invalid_config | engine_unavailable | mint_failed | duplicate_tool_name) and ``agent_id`` are for logs only and
     never appear in the client-facing message.
     """
 

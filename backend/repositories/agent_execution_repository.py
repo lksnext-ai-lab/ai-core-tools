@@ -46,7 +46,9 @@ class AgentExecutionRepository:
             selectinload(Agent.tool_associations).joinedload(AgentTool.tool).joinedload(Agent.ai_service),
             selectinload(Agent.tool_associations).joinedload(AgentTool.tool).joinedload(Agent.silo),
             selectinload(Agent.tool_associations).joinedload(AgentTool.tool).selectinload(Agent.mcp_associations).joinedload(AgentMCP.mcp),
-            selectinload(Agent.tool_associations).joinedload(AgentTool.tool).joinedload(Agent.tool_associations)
+            selectinload(Agent.tool_associations).joinedload(AgentTool.tool).joinedload(Agent.tool_associations),
+            # Sub-agents build their own middleware chain (tool policy, summarization) on the event loop
+            selectinload(Agent.tool_associations).joinedload(AgentTool.tool).selectinload(Agent.middleware_associations).joinedload(AgentMiddleware.middleware),
         ).filter(Agent.agent_id == agent_id).first()
         
         return agent

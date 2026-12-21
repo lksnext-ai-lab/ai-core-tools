@@ -116,3 +116,52 @@ class TestNoMiddlewareEndToEnd:
         result = await _run_agent(fake_agent)
 
         assert not any(isinstance(m, SystemMessage) for m in result["messages"])
+
+
+class TestToolAuthorizationEndToEnd:
+    """DB rows -> real ``create_agent``. The scripted-model variants (HITL edit, sub-agents, OCR, server tools,
+    structured output) run DB-free in ``tests/unit/tools/tool_authorization/test_agent_construction.py`` and
+    ``test_construction_paths.py``; these cover the DB-backed row -> chain wiring."""
+
+    POLICY = {"default": "deny", "mode": "enforce", "tools": {"search": {}}}
+
+    @staticmethod
+    async def _build(agent):
+        from langchain.agents import create_agent as real_create
+
+        captured = {}
+
+        def spy(**kwargs):
+            captured.update(kwargs)
+            return real_create(**kwargs)
+
+        with patch("tools.agentTools.get_llm", return_value=FakeListChatModel(responses=["ok"])), \
+             patch("tools.agentTools.create_langchain_agent", side_effect=spy):
+            chain, _ = await create_agent(agent)
+        return chain, captured
+
+    @pytest.mark.asyncio
+    async def test_the_policy_is_bound_and_last_before_the_first_model_call(self, db, fake_app, fake_agent):
+        from tools.middleware.factory import tool_authorization_middleware
+
+        _attach(db, fake_app, fake_agent, MiddlewareType.TOOL_AUTHORIZATION, self.POLICY, "Policy", order=0)
+        _attach(db, fake_app, fake_agent, MiddlewareType.TOOL_CALL_LIMIT, {"max_calls": 5}, "Limit", order=1)
+
+        chain, captured = await self._build(fake_agent)
+
+        mw = tool_authorization_middleware(captured["middleware"])
+        assert mw is not None and mw._turn is not None
+        assert captured["middleware"][-1] is mw
+        result = await chain.ainvoke({"messages": [HumanMessage(content="Hi")]}, config={})
+        assert result["messages"][-1].content == "ok"
+
+    @pytest.mark.asyncio
+    async def test_an_invalid_stored_policy_fails_closed_even_in_observe(self, db, fake_app, fake_agent):
+        from utils.tool_policy_errors import ToolPolicyError
+
+        _attach(db, fake_app, fake_agent, MiddlewareType.TOOL_AUTHORIZATION,
+                {"mode": "observe", "tools": {"search": {"args": {"k": {"type": "bogus"}}}}}, "Bad")
+
+        with patch("tools.agentTools.get_llm", return_value=FakeListChatModel(responses=["ok"])):
+            with pytest.raises(ToolPolicyError):
+                await create_agent(fake_agent)

@@ -145,7 +145,9 @@ _engine_lock = threading.Lock()
 _import_failure_logged = False
 
 
-def _scrub_environment() -> None:
+def scrub_environment() -> None:
+    """Remove the unsupported ``TENUO_*`` variables from the environment (names only are logged). Call at process
+    start; the lazy call in ``_tenuo()`` stays as backup. Never imports Tenuo."""
     removed = [name for name in _SCRUBBED_ENV_VARS if name in os.environ]
     for name in removed:
         os.environ.pop(name, None)
@@ -153,6 +155,12 @@ def _scrub_environment() -> None:
         # Names only: never the values.
         logger.warning("Removed Tenuo environment variables that are not supported by this deployment: %s",
                        ", ".join(removed))
+
+
+def warm_engine() -> None:
+    """Load the engine now (blocking: ~0.3-0.6 s the first time). Run it in a thread from async code.
+    Raises ``ToolPolicyError(engine_unavailable)``."""
+    _tenuo()
 
 
 def _tenuo() -> _Engine:
@@ -165,7 +173,7 @@ def _tenuo() -> _Engine:
         if _engine is not None:
             return _engine
         try:
-            _scrub_environment()
+            scrub_environment()
             logging.getLogger("tenuo").setLevel(logging.ERROR)
             import tenuo  # noqa: PLC0415 - the one and only import of the library
             import tenuo.config  # noqa: PLC0415

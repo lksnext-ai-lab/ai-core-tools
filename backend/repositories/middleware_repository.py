@@ -1,6 +1,7 @@
 from typing import Iterable, List, Optional, Set
 from sqlalchemy.orm import Session
-from models.middleware import Middleware, MiddlewareType
+from models.agent import AgentTool
+from models.middleware import AgentMiddleware, Middleware, MiddlewareType
 from models.ai_service import AIService
 
 
@@ -22,6 +23,32 @@ class MiddlewareRepository:
             Middleware.app_id == app_id,
             Middleware.middleware_type.in_(list(types)),
         ).all()
+
+    @staticmethod
+    def parent_agent_ids(db: Session, tool_agent_id: int) -> List[int]:
+        """Ids of the agents that use ``tool_agent_id`` as a tool."""
+        return [row[0] for row in db.query(AgentTool.agent_id).filter(AgentTool.tool_id == tool_agent_id).all()]
+
+    @staticmethod
+    def get_attached_to_agents(
+        db: Session, app_id: int, agent_ids: Iterable[int], types: Iterable[MiddlewareType],
+        lock: bool = False,
+    ) -> List[Middleware]:
+        """The app's middlewares of the given types attached to at least one of the agents."""
+        ids = list(agent_ids)
+        if not ids:
+            return []
+        query = (
+            db.query(Middleware)
+            .join(AgentMiddleware, AgentMiddleware.middleware_id == Middleware.middleware_id)
+            .filter(Middleware.app_id == app_id, AgentMiddleware.agent_id.in_(ids),
+                    Middleware.middleware_type.in_(list(types)))
+        )
+        if lock:
+            # Row lock on the middlewares (avoids a lost update with a concurrent edit); no DISTINCT with FOR UPDATE.
+            rows = query.with_for_update(of=Middleware).all()
+            return list({m.middleware_id: m for m in rows}.values())
+        return query.distinct().all()
 
     @staticmethod
     def get_by_id_and_app_id(db: Session, middleware_id: int, app_id: int) -> Optional[Middleware]:

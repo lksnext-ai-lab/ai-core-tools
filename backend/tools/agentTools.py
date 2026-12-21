@@ -7,6 +7,8 @@ from langchain.tools import BaseTool, tool
 from tools.outputParserTools import get_parser_model_by_id
 from tools.aiServiceTools import get_llm, get_output_parser
 from utils.service_lifecycle import ServiceRetiredError
+from utils.tool_policy_errors import ToolPolicyError
+from tools.server_tools import SERVER_TOOL_FORMATS, server_tool_key, server_tool_policy_name
 from tools.ai.fileTools import fetch_file_in_base64
 from tools.ai.workspaceTools import create_download_url_tool
 from typing import Any, Optional, Dict, List, Sequence, Tuple, Type
@@ -661,35 +663,35 @@ async def create_agent(
             + "</output_format_instructions>"
         )
 
-    from tools.middleware.factory import build_agent_middlewares
+    from tools.middleware.factory import (
+        abind_tool_authorization, abuild_agent_middlewares, tool_authorization_middleware,
+    )
+    # Fail-closed policy: the engine loads off the event loop and a bad policy aborts the turn here, before any
+    # MCP / sandbox work.
     middleware = (
-        build_agent_middlewares(
+        await abuild_agent_middlewares(
             agent, llm, ignore_agent_middlewares=True, chat_turn=True,
             # Frozen snapshot of the turn (never the ORM service, which expires after the pre-run commit).
             service_id=turn_config.ai_service_id, model_name=turn_config.ai_service_model,
             turn_diagnostics=turn_config.diagnostics,
         )
         if surface.ignore_agent_middlewares
-        else build_agent_middlewares(agent, llm)
+        else await abuild_agent_middlewares(agent, llm)
     )
+    has_policy = tool_authorization_middleware(middleware) is not None
+    fallback_sandbox_created = False
 
     tools = []
 
     # Provider-side tools — injected from agent.server_tools using provider-specific formats
-    _SERVER_TOOL_FORMATS = {
-        "OpenAI":     {"web_search": {"type": "web_search"}, "image_generation": {"type": "image_generation"}, "code_interpreter": {"type": "code_interpreter"}, "file_search": {"type": "file_search"}},
-        "Azure":      {"web_search": {"type": "web_search"}, "image_generation": {"type": "image_generation"}, "code_interpreter": {"type": "code_interpreter"}, "file_search": {"type": "file_search"}},
-        "Anthropic":  {"web_search": {"type": "web_search_20250305"}, "code_interpreter": {"type": "codeExecution_20250825"}},
-        "Google":     {"web_search": {"type": "google_search"}, "code_interpreter": {"type": "code_execution"}},
-        "MistralAI":  {},
-        "Custom":     {},
-    }
+    server_tool_keys: Dict[str, str] = {}
     provider_name = surface.ai_service.provider if surface.ai_service else None
-    provider_map = _SERVER_TOOL_FORMATS.get(provider_name, {})
+    provider_map = SERVER_TOOL_FORMATS.get(provider_name, {})
     for tool_name in surface.server_tools:
         tool_def = provider_map.get(tool_name)
         if tool_def:
-            tools.append(tool_def)
+            tools.append(dict(tool_def))  # a copy: SERVER_TOOL_FORMATS is shared module state
+            server_tool_keys[server_tool_key(tool_def)] = server_tool_policy_name(tool_name)
             logger.info("Server-side tool '%s' injected for provider %s", tool_name, provider_name)
         else:
             logger.warning("Server-side tool '%s' not supported by provider %s — skipped", tool_name, provider_name)
@@ -857,6 +859,7 @@ async def create_agent(
             )
             try:
                 sandbox_handle = sandbox_provider.create_sandbox(working_dir=working_dir)
+                fallback_sandbox_created = True
             except Exception as exc:
                 # A provider that resolves fine but is actually unreachable
                 # (e.g. registered but the backing service isn't running)
@@ -930,6 +933,9 @@ async def create_agent(
             logger.info(f"MCP tools loaded successfully: {len(mcp_tools)} tools")
             _prepare_mcp_tools(mcp_tools)
             mcp_tools = _drop_a2a_name_collisions(mcp_tools, a2a_names, agent.agent_id)
+            if has_policy:
+                mcp_tools = _policy_safe_mcp_tools(
+                    mcp_tools, agent, tools, surface.tool_associations, surface.a2a_specs)
             if mcp_tools:
                 for tool in mcp_tools:
                     _tag_tool(tool, "MCP")
@@ -979,6 +985,13 @@ async def create_agent(
             tools.append(skill_file_reader_tool)
 
     _tag_untyped_tools(tools)
+    # Mint the turn warrant for the FINAL tool list, before the first model call (``ToolPolicyError`` aborts the turn).
+    try:
+        await abind_tool_authorization(middleware, tools, server_tool_keys)
+    except ToolPolicyError:
+        await _release_after_failed_build(mcp_client, sandbox_provider if fallback_sandbox_created else None,
+                                          sandbox_handle if fallback_sandbox_created else None, agent.agent_id)
+        raise
 
     if pydantic_model:
         # In LangChain v1, response_format accepts the pydantic model directly.
@@ -1172,6 +1185,68 @@ def _drop_a2a_name_collisions(mcp_tools: List[Any], a2a_names: set, agent_id: in
             agent_id,
         )
     return kept
+
+
+TOOL_POLICY_UNAVAILABLE_MESSAGE = "Tool unavailable: its tool permissions cannot be applied."
+
+
+def _deferred_policy_message(exc: ToolPolicyError, agent_id: Any) -> str:
+    """Fixed tool answer for a sub-agent whose policy could not be applied (reason / ids stay in the log)."""
+    logger.warning("tool_policy.sub_agent_unavailable agent_id=%s reason=%s", agent_id, exc.reason)
+    return TOOL_POLICY_UNAVAILABLE_MESSAGE
+
+
+async def _release_after_failed_build(mcp_client: Any, sandbox_provider: Any, sandbox_handle: Any,
+                                      agent_id: Any) -> None:
+    """The caller never receives the resources of a build that failed: close the MCP client and destroy a sandbox
+    that ``create_agent`` itself created (best effort, class names only in the log)."""
+    for closer in (getattr(mcp_client, "aclose", None), getattr(mcp_client, "close", None)):
+        if closer is None:
+            continue
+        try:
+            result = closer()
+            if asyncio.iscoroutine(result):
+                await result
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Releasing the MCP client of agent %s failed (%s)", agent_id, type(exc).__name__)
+        break
+    if sandbox_provider is not None and sandbox_handle is not None:
+        try:
+            await asyncio.to_thread(sandbox_provider.destroy_sandbox, sandbox_handle)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Destroying the fallback sandbox of agent %s failed (%s)", agent_id, type(exc).__name__)
+
+
+def _planned_tool_names(agent: Any, tool_associations: Sequence[Any], a2a_specs: Sequence[Any]) -> set:
+    """Names an MCP tool must never take in an agent with a tool policy: every platform tool the builders can
+    create, the retriever tool, and the names of the agent's sub-agent / A2A tools, whether or not each exists
+    this turn (a policy that allows the name would otherwise also allow the remote tool)."""
+    from services.a2a_client.tool_naming import tool_name_for
+    from tools.reserved_tool_names import platform_tool_names
+    from tools.retriever_tool_builder import build_retriever_tool_name
+
+    names = set(platform_tool_names())
+    for assoc in tool_associations:
+        sub_agent = getattr(assoc, "tool", None)
+        # Mirrors the builders, which never build an internal-chat agent used as a tool.
+        if sub_agent is not None and not getattr(sub_agent, "is_internal_chat", False):
+            names.add(sanitize_identifier(sub_agent.name))
+    for spec in a2a_specs:
+        names.add(getattr(spec, "tool_name", None) or tool_name_for(spec.name))
+    silo = getattr(agent, "silo", None)
+    if silo is not None:
+        names.add(build_retriever_tool_name(silo))
+    return names
+
+
+def _policy_safe_mcp_tools(mcp_tools: List[Any], agent: Any, tools: List[Any], tool_associations: Sequence[Any],
+                           a2a_specs: Sequence[Any]) -> List[Any]:
+    """Under a tool policy, drop MCP tools whose (remote-controlled) name collides with another tool."""
+    from tools.reserved_tool_names import drop_policy_unsafe_mcp_tools
+
+    present = [t.name for t in tools if isinstance(t, BaseTool)]
+    return drop_policy_unsafe_mcp_tools(
+        mcp_tools, _planned_tool_names(agent, tool_associations, a2a_specs), present, agent.agent_id)
 
 
 def _tag_tool(tool: Any, tool_type: str, **extra: Any) -> None:
@@ -1501,7 +1576,8 @@ class IACTTool(BaseTool):
                 sandbox_session_key, sandbox_session_service, attached_files, user_message,
                 caller_filter, a2a_turn,
             )
-        except ServiceRetiredError as exc:
+        except (ServiceRetiredError, ToolPolicyError) as exc:
+            # A bad tool policy of a sub-agent must not break every parent: it fails only when the tool is invoked.
             instance.deferred_error = exc
             return instance
 
@@ -1545,6 +1621,15 @@ class IACTTool(BaseTool):
                 the existing RAG precedence resolution.
         """
         instance._ensure_llm()
+
+        # Built FIRST: a bad policy fails before any nested sub-agent, A2A, MCP or REPL work. Bound at the end,
+        # with the final tool list. A sub-agent cannot pause for a person: no human-approval middleware.
+        from tools.middleware.factory import (
+            abind_tool_authorization, abuild_agent_middlewares, tool_authorization_middleware,
+            tools_needing_approval,
+        )
+        sub_middleware = await abuild_agent_middlewares(agent, instance.llm, include_human_approval=False)
+        has_policy = tool_authorization_middleware(sub_middleware) is not None
 
         tools = []
         # Add nested tool agents recursively
@@ -1618,8 +1703,9 @@ class IACTTool(BaseTool):
         # a root turn (a2a_turn None) none are offered. Built before the approval filter below, so gated
         # A2A tools are withheld like any tool.
         a2a_names: set = set()
+        a2a_specs = await _load_a2a_specs(agent.agent_id) if (a2a_turn is not None or has_policy) else []
         if a2a_turn is not None:
-            a2a_names = _add_a2a_tools(await _load_a2a_specs(agent.agent_id), a2a_turn, tools)
+            a2a_names = _add_a2a_tools(a2a_specs, a2a_turn, tools)
 
         # Add MCP tools — mirrors create_agent. A failing MCP server degrades the
         # sub-agent but never breaks its construction.
@@ -1636,7 +1722,11 @@ class IACTTool(BaseTool):
                 )
                 _prepare_mcp_tools(mcp_tools)
                 mcp_tools = _drop_a2a_name_collisions(mcp_tools, a2a_names, agent.agent_id)
+                if has_policy:
+                    mcp_tools = _policy_safe_mcp_tools(mcp_tools, agent, tools, agent.tool_associations, a2a_specs)
                 if mcp_tools:
+                    for mcp_tool in mcp_tools:
+                        _tag_tool(mcp_tool, "MCP")
                     tools.extend(mcp_tools)
         except asyncio.TimeoutError:
             logger.warning(
@@ -1701,7 +1791,6 @@ class IACTTool(BaseTool):
         # A sub-agent runs inside the caller's tool call and cannot pause for a person, so
         # the tools its approval rules gate are withheld (never run unapproved). Its other
         # middlewares (guardrails, PII, limits, summarization) apply as in a direct chat.
-        from tools.middleware.factory import build_agent_middlewares, tools_needing_approval
         gated = tools_needing_approval(agent)
         if gated:
             withheld = [t.name for t in tools if getattr(t, "name", None) in gated]
@@ -1729,11 +1818,15 @@ class IACTTool(BaseTool):
         if pydantic_model:
             agent_kwargs["response_format"] = pydantic_model
 
+        _tag_untyped_tools(tools)
+        # After withholding the approval-gated tools: the warrant covers what the sub-agent can really call.
+        await abind_tool_authorization(sub_middleware, tools)
+
         instance.react_agent = create_langchain_agent(
             model=instance.llm,
             tools=tools,
             system_prompt=tool_system_prompt if tool_system_prompt else None,
-            middleware=build_agent_middlewares(agent, instance.llm, include_human_approval=False),
+            middleware=sub_middleware,
             **agent_kwargs,
         )
         return instance
@@ -1749,6 +1842,9 @@ class IACTTool(BaseTool):
         error = None
         try:
             if self.deferred_error is not None:
+                if isinstance(self.deferred_error, ToolPolicyError):
+                    error = self.deferred_error
+                    return _deferred_policy_message(self.deferred_error, self.agent.agent_id)
                 raise self.deferred_error
             formatted_prompt = self._format_tool_query(query)
             messages = [HumanMessage(content=formatted_prompt)]
@@ -1844,7 +1940,7 @@ class IACTTool(BaseTool):
         if not isinstance(data, dict):
             data = {}
 
-        if event_type in {"tool_start", "tool_end", "thinking"}:
+        if event_type in {"tool_start", "tool_end", "thinking", "tool_denied"}:
             raw_tool_call_id = data.get("tool_call_id")
             data = {
                 **data,
@@ -1887,6 +1983,9 @@ class IACTTool(BaseTool):
         interrupted = False
         try:
             if self.deferred_error is not None:
+                if isinstance(self.deferred_error, ToolPolicyError):
+                    error = self.deferred_error
+                    return _deferred_policy_message(self.deferred_error, self.agent.agent_id)
                 raise self.deferred_error
             formatted_prompt = self._format_tool_query(query)
             messages = [HumanMessage(content=formatted_prompt)]
@@ -2086,7 +2185,7 @@ class IACTOCRTool(BaseTool):
             return await cls._build(
                 instance, agent, user_context, attached_files, user_message, caller_filter, a2a_turn
             )
-        except ServiceRetiredError as exc:
+        except (ServiceRetiredError, ToolPolicyError) as exc:
             # Deferred to invocation (see IACTTool.create); already logged once by the guard.
             instance.deferred_error = exc
             return instance
@@ -2109,6 +2208,13 @@ class IACTOCRTool(BaseTool):
         except Exception:
             # Lenient as before: __init__ already warned that OCR needs service_id.
             instance.llm = None
+
+        from tools.middleware.factory import (
+            abind_tool_authorization, abuild_agent_middlewares, tool_authorization_middleware,
+        )
+        # Built FIRST (see IACTTool._build); OCR agents take no other middleware type.
+        ocr_middleware = await abuild_agent_middlewares(agent, instance.llm, ocr_only=True)
+        has_policy = tool_authorization_middleware(ocr_middleware) is not None
 
         tools: list = [fetch_file_in_base64]
 
@@ -2136,7 +2242,13 @@ class IACTOCRTool(BaseTool):
                     f"{len(mcp_tools)} tools"
                 )
                 _prepare_mcp_tools(mcp_tools)
+                if has_policy:
+                    mcp_tools = _policy_safe_mcp_tools(
+                        mcp_tools, agent, tools, agent.tool_associations,
+                        await _load_a2a_specs(agent.agent_id))
                 if mcp_tools:
+                    for mcp_tool in mcp_tools:
+                        _tag_tool(mcp_tool, "MCP")
                     tools.extend(mcp_tools)
         except Exception as e:
             logger.error(
@@ -2157,10 +2269,14 @@ class IACTOCRTool(BaseTool):
             if skills_section:
                 tool_system_prompt = tool_system_prompt + "\n" + skills_section
 
+        _tag_untyped_tools(tools)
+        await abind_tool_authorization(ocr_middleware, tools)
+
         instance.react_agent = create_langchain_agent(
             model=instance.llm,
             tools=tools,
             system_prompt=tool_system_prompt if tool_system_prompt else None,
+            middleware=ocr_middleware,
         )
         return instance
 
@@ -2182,6 +2298,8 @@ class IACTOCRTool(BaseTool):
         """Asynchronous execution of the OCR agent tool."""
 
         if self.deferred_error is not None:
+            if isinstance(self.deferred_error, ToolPolicyError):
+                return _deferred_policy_message(self.deferred_error, self.agent.agent_id)
             raise self.deferred_error
 
         if self.react_agent is None:

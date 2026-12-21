@@ -75,6 +75,10 @@ async def lifespan(app: FastAPI):
     try:
         validate_secret_key()
 
+        # Drop unsupported TENUO_* variables before anything can import the tool-policy engine (never imports it).
+        from tools.middleware.tool_policy import scrub_environment as scrub_tenuo_environment
+        scrub_tenuo_environment()
+
         # A malformed A2A_CLIENT_ALLOWED_PRIVATE_HOSTS entry raises here and fails startup (AC-55),
         # before any side effect (DBOS, seeding).
         from utils.a2a_client_config import get_a2a_client_config, log_effective_a2a_client_config

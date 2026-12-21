@@ -3,7 +3,13 @@
 Every type maps to a LangChain built-in (or a small middleware in this package) through
 ``_BUILDERS``. Stored configs are re-validated with the same Pydantic models used on
 write, so a malformed row is skipped with a warning instead of breaking the chat.
+
+The ONE exception is ``tool_authorization`` (a security control): a stored config that no longer validates, a policy
+engine that cannot load or a failed warrant mint raise ``ToolPolicyError`` and the agent is not built, even when the
+policy is in ``observe`` mode (deliberately stricter than the other types). It is not part of ``_BUILDERS``: it is
+always the LAST agent middleware (innermost ``wrap_model_call`` / ``wrap_tool_call``), whatever its ``order``.
 """
+import asyncio
 from typing import Any, Callable, List, Optional
 
 from langchain.agents.middleware import (
@@ -19,10 +25,13 @@ from tenacity import retry_if_exception, retry_if_exception_type
 from pydantic import ValidationError
 
 from models.middleware import MiddlewareType
-from schemas.middleware_schemas import HITLConfig, PIIConfig, SummarizationConfig, parse_middleware_config
+from schemas.middleware_schemas import (
+    HITLConfig, PIIConfig, SummarizationConfig, ToolAuthorizationConfig, parse_middleware_config,
+)
 from tools.middleware.guardrails import GuardrailsMiddleware
 from tools.middleware.history_normalizer import HistoryNormalizerMiddleware
 from tools.middleware.llm_pii import LLMPIIMiddleware
+from tools.middleware.tool_authorization import ToolAuthorizationMiddleware
 from utils.logger import get_logger
 from utils.tool_policy_errors import ToolPolicyError
 
@@ -281,16 +290,118 @@ _BUILDERS: dict[MiddlewareType, Callable[[Any, Any, Any], List[Any]]] = {
 }
 
 
-def _skip_unimplemented_tool_authorization(agent, mw) -> None:
-    """Temporary guard (step_006 replaces it): raise for enforce/unparseable policies, warn and skip for observe."""
+def _parse_tool_authorization(agent, mw) -> ToolAuthorizationConfig:
+    """The validated (and compiled) tool policy of a stored row. Fail-closed: raises ``ToolPolicyError``.
+
+    A ``ToolPolicyError`` raised by the translator (engine unavailable) propagates as it is.
+    """
     try:
-        cfg = parse_middleware_config(mw.middleware_type, mw.config)
-    except ValidationError:
+        return parse_middleware_config(MiddlewareType.TOOL_AUTHORIZATION, mw.config)
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        # Only the location: pydantic's ``input`` / message could echo stored values.
+        logger.warning("tool_policy.invalid_config agent_id=%s middleware_id=%s loc=%r",
+                       agent.agent_id, getattr(mw, "middleware_id", None), first.get("loc"))
         raise ToolPolicyError(agent_id=agent.agent_id, reason="invalid_config") from None
-    if cfg.mode == "enforce":
-        raise ToolPolicyError(agent_id=agent.agent_id, reason="engine_unavailable")
-    logger.warning("tool_policy.not_enforced agent_id=%s middleware_id=%s (enforcement lands in step_006)",
-                   agent.agent_id, mw.middleware_id)
+
+
+def _middleware_row(agent, mw_type: MiddlewareType):
+    """The agent's first Middleware row of the given type, if any."""
+    for assoc in getattr(agent, "middleware_associations", None) or []:
+        mw = assoc.middleware
+        if mw is not None and mw.middleware_type == mw_type:
+            return mw
+    return None
+
+
+def _tool_authorization_row(agent):
+    return _middleware_row(agent, MiddlewareType.TOOL_AUTHORIZATION)
+
+
+def _warm_tool_authorization(raw_config: Optional[dict]) -> None:
+    """Thread body: load the policy engine and fill the compiled-policy cache (the later parse is a cache hit)."""
+    from tools.middleware import tool_policy
+
+    tool_policy.warm_engine()
+    try:
+        parse_middleware_config(MiddlewareType.TOOL_AUTHORIZATION, raw_config)
+    except ValidationError:
+        pass  # the synchronous build reports it (fail-closed) with the agent context
+
+
+async def _prepare_tool_authorization(agent) -> None:
+    """Warm the policy engine OFF the event loop (first ``import tenuo`` ~0.3 s, a cache-missing compile ~50 ms)
+    when the agent carries a tool policy. ``ToolPolicyError`` (engine unavailable) propagates: the same fail-closed
+    outcome the build would give."""
+    mw = _tool_authorization_row(agent)
+    if mw is not None:
+        raw = dict(mw.config) if isinstance(mw.config, dict) else mw.config
+        await asyncio.to_thread(_warm_tool_authorization, raw)
+
+
+async def abuild_agent_middlewares(agent, llm, *, ocr_only: bool = False, **kwargs: Any) -> List[Any]:
+    """Async entry for every construction path: warms the policy engine off the event loop, then builds the chain.
+
+    ``ocr_only=True`` (OCR agents take no other middleware) returns only the tool-authorization middleware
+    (``[mw]`` or ``[]``). Otherwise ``kwargs`` go to ``build_agent_middlewares``. Fail-closed (``ToolPolicyError``)."""
+    if not (kwargs.get("ignore_agent_middlewares") or kwargs.get("chat_turn")):
+        await _prepare_tool_authorization(agent)
+    if ocr_only:
+        return build_tool_authorization_middlewares(agent)
+    return build_agent_middlewares(agent, llm, **kwargs)
+
+
+def tool_authorization_middleware(chain) -> Optional[ToolAuthorizationMiddleware]:
+    """The tool-authorization middleware of a built chain, if any."""
+    return next((m for m in chain or [] if isinstance(m, ToolAuthorizationMiddleware)), None)
+
+
+def build_tool_authorization_middlewares(agent) -> List[Any]:
+    """Only the tool-authorization middleware (``[mw]`` or ``[]``), for agents that take no other middleware (OCR).
+
+    Same fail-closed semantics as ``build_agent_middlewares``."""
+    mw = _tool_authorization_row(agent)
+    if mw is None:
+        return []
+    cfg = _parse_tool_authorization(agent, mw)
+    return [ToolAuthorizationMiddleware(cfg.compiled, agent_id=agent.agent_id, app_id=getattr(agent, "app_id", None))]
+
+
+def tool_authorization_config(agent) -> Optional[ToolAuthorizationConfig]:
+    """The validated tool-authorization config attached to the agent, or None (absent, invalid or the policy
+    engine cannot load)."""
+    mw = _tool_authorization_row(agent)
+    if mw is None:
+        return None
+    try:
+        return parse_middleware_config(MiddlewareType.TOOL_AUTHORIZATION, mw.config)
+    except (ValidationError, ToolPolicyError):
+        return None
+
+
+def _bind_tool_authorization(
+    chain, tools: List[Any], server_tool_keys: Optional[dict] = None, *, ttl_seconds: Optional[int] = None,
+) -> None:
+    mw = tool_authorization_middleware(chain)
+    if mw is None:
+        return
+    all_tools = list(tools) + [t for m in chain for t in (getattr(m, "tools", None) or [])]
+    mw.bind_turn_tools(all_tools, server_tool_keys, ttl_seconds=ttl_seconds)
+
+
+async def abind_tool_authorization(
+    chain, tools: List[Any], server_tool_keys: Optional[dict] = None, *, ttl_seconds: Optional[int] = None,
+) -> None:
+    """Mint the turn warrant of the chain's tool-authorization middleware for the FINAL tool list (no-op without one).
+
+    Precondition: ``tools`` is final (nothing is added later) and already tagged for metrics (``_tag_untyped_tools``,
+    done by the caller: that helper lives in ``agentTools``). Includes the tools other middlewares contribute
+    (``AgentMiddleware.tools``). Single-shot per chain: every construction path builds a fresh chain per turn / HITL
+    resume and binds it exactly once, before the first model call. Runs off the event loop. ``ToolPolicyError``
+    propagates."""
+    if tool_authorization_middleware(chain) is None:
+        return
+    await asyncio.to_thread(_bind_tool_authorization, chain, tools, server_tool_keys, ttl_seconds=ttl_seconds)
 
 
 def build_agent_middlewares(
@@ -318,16 +429,20 @@ def build_agent_middlewares(
     summary input even for models without a profile. Regular agents keep a fixed model and the
     approval-recovery path, so they get neither.
     """
+    if chat_turn and _tool_authorization_row(agent) is not None:
+        # Must not happen (a chat turn ignores the agent's middlewares): never silently drop a security control.
+        raise ToolPolicyError(agent_id=agent.agent_id, reason="invalid_config")
     configured: list[tuple[MiddlewareType, Any]] = []
     seen: set[MiddlewareType] = set()
+    tool_authorization: Optional[ToolAuthorizationConfig] = None
     for assoc in ([] if ignore_agent_middlewares else getattr(agent, "middleware_associations", None) or []):
         mw = assoc.middleware
         if mw is None or mw.middleware_type in seen:
             continue
         if mw.middleware_type == MiddlewareType.TOOL_AUTHORIZATION:
-            # TODO(step_006): TEMPORARY. Enforcement is not implemented yet: replace this block with the builder.
-            # Until then an "enforce" policy fails closed (the agent cannot be built) and "observe" is skipped.
-            _skip_unimplemented_tool_authorization(agent, mw)
+            # Fail-closed, unlike every other type (see the module docstring). Parsed ONCE here.
+            seen.add(mw.middleware_type)
+            tool_authorization = _parse_tool_authorization(agent, mw)
             continue
         try:
             cfg = parse_middleware_config(mw.middleware_type, mw.config)
@@ -351,6 +466,12 @@ def build_agent_middlewares(
             continue
         chain.extend(_BUILDERS[mw_type](agent, llm, cfg))
 
+    if tool_authorization is not None and not chat_turn:
+        # Always the last agent middleware: innermost wrap hooks, so it sees the final arguments (after HITL edits)
+        # and the final tool list. A chat turn (which never has agent middlewares) never gets one.
+        chain.append(ToolAuthorizationMiddleware(
+            tool_authorization.compiled, agent_id=agent.agent_id, app_id=getattr(agent, "app_id", None)))
+
     if chat_turn:
         chain.append(HistoryNormalizerMiddleware(
             patch_interrupted_tool_calls=True,
@@ -362,7 +483,7 @@ def build_agent_middlewares(
 
             chain.append(ChatToolCallLogMiddleware(turn_diagnostics))
 
-    if configured:
+    if configured or tool_authorization is not None:
         logger.info("Agent %s middleware chain: %s", agent.agent_id, [m.name for m in chain])
     return chain
 
@@ -375,14 +496,13 @@ def tools_needing_approval(agent) -> set[str]:
 
 def human_in_the_loop_config(agent) -> Optional[HITLConfig]:
     """The validated HITL config attached to the agent, if any."""
-    for assoc in getattr(agent, "middleware_associations", None) or []:
-        mw = assoc.middleware
-        if mw is not None and mw.middleware_type == MiddlewareType.HUMAN_IN_THE_LOOP:
-            try:
-                return parse_middleware_config(mw.middleware_type, mw.config)
-            except ValidationError:
-                return None
-    return None
+    mw = _middleware_row(agent, MiddlewareType.HUMAN_IN_THE_LOOP)
+    if mw is None:
+        return None
+    try:
+        return parse_middleware_config(mw.middleware_type, mw.config)
+    except ValidationError:
+        return None
 
 
 def redacts_output(agent) -> bool:

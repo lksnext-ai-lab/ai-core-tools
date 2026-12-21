@@ -398,6 +398,10 @@ def parse_middleware_config(middleware_type: MiddlewareType, config: Optional[Di
     return CONFIG_MODELS[middleware_type].model_validate(config or {})
 
 
+# The only types whose config can reference an AI service (see ``referenced_ai_service_ids``).
+AI_SERVICE_REFERENCING_TYPES = frozenset({MiddlewareType.SUMMARIZATION, MiddlewareType.PII})
+
+
 def referenced_ai_service_ids(config: BaseModel) -> List[int]:
     """AIService ids referenced by a validated config (``ai_service:<id>`` values)."""
     refs: List[str] = []

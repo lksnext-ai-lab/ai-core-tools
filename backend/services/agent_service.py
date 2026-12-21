@@ -701,21 +701,42 @@ class AgentService:
         if not hasattr(agent, 'type') or agent.type is None:
             agent.type = agent_type
         
+        from services.middleware_service import MiddlewareService
+        approvals_to_cancel: list = []
+        name_changed = is_new_agent or previous_name != agent.name
+        if name_changed:
+            self._reject_reserved_agent_name(agent.name)
+        if previous_name and previous_name != agent.name:
+            # Rules written for the agent's tool name follow it to the new name, in the SAME transaction as the
+            # rename (committed by the save below); a clash or invalid result rejects the rename untouched.
+            from utils.schema_utils import sanitize_identifier
+            try:
+                approvals_to_cancel = MiddlewareService.apply_agent_tool_rename(
+                    db, agent.app_id, agent.agent_id,
+                    sanitize_identifier(previous_name), sanitize_identifier(agent.name))
+            except ValueError:
+                db.rollback()
+                raise
+
         # Use repository to save the agent
         if agent.agent_id:
             agent = AgentRepository.update(db, agent)
         else:
             agent = AgentRepository.create(db, agent)
 
-        if previous_name and previous_name != agent.name:
-            # Approval rules name an agent used as a tool by its tool name.
-            from services.middleware_service import MiddlewareService
-            from utils.schema_utils import sanitize_identifier
-            MiddlewareService.rename_tool_in_approval_rules(
-                db, agent.app_id, sanitize_identifier(previous_name), sanitize_identifier(agent.name)
-            )
+        MiddlewareService.cancel_approvals_after_rename(db, approvals_to_cancel)
 
         return agent.agent_id
+
+    @staticmethod
+    def _reject_reserved_agent_name(name: Optional[str]) -> None:
+        """An agent used as a tool is named ``sanitize_identifier(name)``: it must not take a platform tool's name
+        (tool policies and approval rules authorize by that name)."""
+        from tools.reserved_tool_names import is_reserved_tool_name_shape
+        from utils.schema_utils import sanitize_identifier
+
+        if is_reserved_tool_name_shape(sanitize_identifier(name or "")):
+            raise ValueError("The agent name conflicts with a reserved platform tool name or shape; choose another name")
 
     @staticmethod
     def _validate_owned_resource(resource, app_id: int, field_name: str, allow_system: bool) -> None:

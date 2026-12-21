@@ -24,10 +24,11 @@ Security / privacy properties:
 """
 from __future__ import annotations
 
-import json
+import copy
 import logging
 import secrets
 import threading
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
@@ -48,7 +49,10 @@ from tools.middleware.tool_policy import (
     is_offered,
     mint_turn_warrant,
 )
+from tools.reserved_tool_names import safe_tool_name
+from tools.server_tools import server_tool_key
 from utils.logger import get_logger
+from utils.tool_policy_errors import ToolPolicyError
 
 logger = get_logger("tool_policy")
 
@@ -163,6 +167,14 @@ class ToolAuthorizationMiddleware(AgentMiddleware):
             raise RuntimeError("tool policy already bound")
         keys = dict(server_tool_keys or {})
         names = [t.name for t in tools if isinstance(t, BaseTool)]
+        duplicates = sorted(n for n, count in Counter(names).items() if count > 1)
+        if duplicates:
+            # Two sources published the same name (e.g. a remote MCP server naming a tool like an allowed one):
+            # the warrant is per name, so one of them would run under the other's permission. Fail closed.
+            logger.warning("tool_policy.duplicate_tool_name agent_id=%s app_id=%s count=%d tools=%r",
+                           self._agent_id, self._app_id, len(duplicates),
+                           [safe_tool_name(n) for n in duplicates[:10]])
+            raise ToolPolicyError(agent_id=self._agent_id, reason="duplicate_tool_name")
         names.extend(keys.values())
         turn = mint_turn_warrant(self._policy, names, ttl_seconds=ttl_seconds)
         self._server_keys = keys
@@ -243,12 +255,14 @@ class ToolAuthorizationMiddleware(AgentMiddleware):
                     kept.append(tool)
             elif isinstance(tool, dict):
                 try:
-                    key = json.dumps(tool, sort_keys=True)
+                    key = server_tool_key(tool)
                 except (TypeError, ValueError):
                     continue
                 server_name = self._server_keys.get(key)
                 if server_name is not None and is_offered(self._policy, server_name):
-                    kept.append(tool)
+                    # A copy: some providers' ``bind_tools`` mutate the dict in place (the key would then
+                    # no longer match on the next model call).
+                    kept.append(copy.deepcopy(tool))
             # anything else is unknown: dropped
         return kept
 
