@@ -633,7 +633,6 @@
     "entity": "Middleware"
   },
   "middlewareForm": {
-    "a2aSource": "Remote agent (A2A)",
     "validation": {
       "summaryTitle_one": "Check {{count}} field",
       "summaryTitle_other": "Check {{count}} fields",

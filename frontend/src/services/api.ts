@@ -612,7 +612,7 @@ export interface TestConnectionResult {
   status: 'success' | 'error';
   message: string;
   response?: string;
-  tools?: Array<{ name: string; description: string }>;
+  tools?: Array<{ name: string; description: string; args?: Record<string, unknown> | string }>;
 }
 
 export interface SystemSetting {

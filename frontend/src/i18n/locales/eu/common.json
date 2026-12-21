@@ -633,7 +633,6 @@
     "entity": "Middleware-a"
   },
   "middlewareForm": {
-    "a2aSource": "Urruneko agentea (A2A)",
     "validation": {
       "summaryTitle_one": "Egiaztatu {{count}} eremu",
       "summaryTitle_other": "Egiaztatu {{count}} eremu",

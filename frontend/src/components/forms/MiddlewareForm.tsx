@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { apiService, type AIService } from '../../services/api';
 import { ServiceOptionStatus, serviceStatusId } from '../ui/ServiceOptionStatus';
-import type { MCPConfig, Middleware, MiddlewarePayload, MiddlewareType } from '../../core/types';
-import { MIDDLEWARE_TYPES, agentToolName } from '../../constants/middlewares';
+import type { Middleware, MiddlewarePayload, MiddlewareType } from '../../core/types';
+import { MIDDLEWARE_TYPES } from '../../constants/middlewares';
 import { selectableServiceOptions, serviceOptionLabel } from '../../utils/serviceLifecycle';
 import FormActions from '../ui/FormActions';
 import { ButtonCard } from '../ui/ButtonCard';
-import { ButtonApp } from '../ui/ButtonApp';
 import { FormField, FormSelect, FormTextArea } from '../ui/FormField';
 import CardApp from '../ui/CardApp';
 import Alert from '../ui/Alert';
 import Table from '../ui/Table';
+import ToolPicker from './ToolPicker';
 
 // Limits mirror backend/schemas/middleware_schemas.py so errors show before saving.
 const PII_TYPES = ['email', 'credit_card', 'ip', 'mac_address', 'url'] as const;
@@ -57,12 +57,6 @@ const DEFAULT_CONFIG: Record<MiddlewareType, Record<string, any>> = {
   tool_call_limit: { max_calls: 50 },
   summarization: { summarization_model: 'agent_llm', trigger_tokens: null, keep_messages: 20, trim_tokens: null },
 };
-
-interface ToolOption {
-  name: string;
-  label: string;
-  source: string;
-}
 
 interface MiddlewareFormProps {
   middleware?: Middleware | null;
@@ -211,12 +205,6 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
   }, [serverError]);
 
   const [aiServices, setAiServices] = useState<AIService[]>([]);
-  const [agentTools, setAgentTools] = useState<ToolOption[]>([]);
-  const [a2aTools, setA2aTools] = useState<ToolOption[]>([]);
-  const [mcpConfigs, setMcpConfigs] = useState<MCPConfig[]>([]);
-  const [mcpTools, setMcpTools] = useState<Record<number, ToolOption[] | string>>({});
-  const [loadingMcp, setLoadingMcp] = useState<number | null>(null);
-  const [customTool, setCustomTool] = useState('');
   const [entitiesText, setEntitiesText] = useState<string>(
     (middleware?.config?.llm_detector?.extra_entities ?? []).join(', '),
   );
@@ -241,20 +229,6 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
     apiService.getAIServices(appId).then((list) => setAiServices(list.filter((s) => !s.is_system))).catch(() => setAiServices([]));
   }, [appId, needsServices]);
 
-  useEffect(() => {
-    if (type !== 'human_in_the_loop') return;
-    apiService.getAgents(appId)
-      .then((agents) => setAgentTools(agents.filter((a) => a.is_tool).map((a) => ({
-        name: agentToolName(a.name), label: a.name, source: 'Agent used as a tool',
-      }))))
-      .catch(() => setAgentTools([]));
-    apiService.getMCPConfigs(appId).then(setMcpConfigs).catch(() => setMcpConfigs([]));
-    // A failed load only hides the remote-agent options; the other tools stay selectable.
-    apiService.getA2AConnections(appId)
-      .then((list) => setA2aTools(list.map((c) => ({ name: c.tool_name, label: c.name, source: '' }))))
-      .catch(() => setA2aTools([]));
-  }, [appId, type]);
-
   const selectType = (next: MiddlewareType) => {
     setType(next);
     setConfig(DEFAULT_CONFIG[next]);
@@ -267,43 +241,28 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
   const numberValue = (raw: string) => (raw === '' ? '' : Number(raw));
   const optionalNumberValue = (raw: string) => (raw === '' ? null : Number(raw));
 
-  const loadMcpTools = async (cfg: MCPConfig) => {
-    setLoadingMcp(cfg.config_id);
-    try {
-      const result = await apiService.testMCPConnection(appId, cfg.config_id);
-      setMcpTools((prev) => ({
-        ...prev,
-        [cfg.config_id]: result.status === 'success'
-          ? (result.tools ?? []).map((tool) => ({ name: tool.name, label: tool.name, source: cfg.name }))
-          : result.message || t('middlewareForm.mcp.connectionFailed'),
-      }));
-    } catch (err) {
-      setMcpTools((prev) => ({
-        ...prev,
-        [cfg.config_id]: err instanceof Error ? err.message : t('middlewareForm.mcp.loadToolsFailed'),
-      }));
-    } finally {
-      setLoadingMcp(null);
-    }
-  };
-
   const interruptOn: Record<string, { allowed_decisions: Decision[] }> = config.interrupt_on ?? {};
-  const toggleTool = (toolName: string) => {
-    const next = { ...interruptOn };
-    if (next[toolName]) delete next[toolName];
-    else next[toolName] = { allowed_decisions: ['approve', 'reject'] };
-    patch({ interrupt_on: next });
-  };
+  const toggleTool = useCallback((toolName: string) => {
+    setConfig((prev) => {
+      const next = { ...(prev.interrupt_on ?? {}) };
+      if (next[toolName]) delete next[toolName];
+      else next[toolName] = { allowed_decisions: ['approve', 'reject'] };
+      return { ...prev, interrupt_on: next };
+    });
+  }, []);
   const toggleDecision = (toolName: string, decision: Decision) => {
     const current = interruptOn[toolName].allowed_decisions;
     const allowed = current.includes(decision) ? current.filter((d) => d !== decision) : [...current, decision];
     patch({ interrupt_on: { ...interruptOn, [toolName]: { allowed_decisions: DECISIONS.filter((d) => allowed.includes(d)) } } });
   };
-  const addCustomTool = () => {
-    const toolName = customTool.trim();
-    if (toolName && !interruptOn[toolName]) toggleTool(toolName);
-    setCustomTool('');
-  };
+  const addCustomTool = useCallback((toolName: string) => {
+    setConfig((prev) => {
+      const current = prev.interrupt_on ?? {};
+      if (current[toolName]) return prev;
+      return { ...prev, interrupt_on: { ...current, [toolName]: { allowed_decisions: ['approve', 'reject'] } } };
+    });
+  }, []);
+  const selectedTools = useMemo(() => Object.keys(interruptOn), [interruptOn]);
 
   const buildPayloadConfig = () => (type === 'pii'
     ? {
@@ -369,13 +328,6 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
     <p id={groupErrorId(field)} className="mt-2 text-xs text-error dark:text-error-dark">{fieldErrors[field]}</p>
   ) : null);
   const groupDescribedBy = (field: FieldKey) => (fieldErrors[field] ? groupErrorId(field) : undefined);
-
-  const knownTools: ToolOption[] = [
-    ...agentTools,
-    ...a2aTools.map((tool) => ({ ...tool, source: t('middlewareForm.a2aSource') })),
-    ...Object.values(mcpTools).flatMap((v) => (Array.isArray(v) ? v : [])),
-  ];
-  const extraSelected = Object.keys(interruptOn).filter((name) => !knownTools.some((k) => k.name === name));
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6 px-4 pt-3" noValidate>
@@ -661,113 +613,15 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
               {t('middlewareForm.approval.timeoutHelp')}
             </p>
           </div>
-          <fieldset className="space-y-2">
-            <legend className={labelClass}>{t('middlewareForm.approval.agentsAsTools')}</legend>
-            {agentTools.length === 0 && (
-              <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noAgents')}</p>
-            )}
-            {agentTools.map((tool) => (
-              <FormField
-                key={tool.name}
-                id={`mw-agent-tool-${tool.name}`}
-                type="checkbox"
-                label={<>{tool.label} <code className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{tool.name}</code></>}
-                checked={!!interruptOn[tool.name]}
-                onChange={() => toggleTool(tool.name)}
-                disabled={isSubmitting}
-                className="flex items-center gap-2"
-              />
-            ))}
-          </fieldset>
-          <fieldset className="space-y-2">
-            <legend className={labelClass}>{t('middlewareForm.approval.a2aTools')}</legend>
-            {a2aTools.length === 0 && (
-              <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noA2a')}</p>
-            )}
-            {a2aTools.map((tool) => (
-              <FormField
-                key={tool.name}
-                id={`mw-a2a-tool-${tool.name}`}
-                type="checkbox"
-                label={<>{tool.label} <code className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{tool.name}</code></>}
-                checked={!!interruptOn[tool.name]}
-                onChange={() => toggleTool(tool.name)}
-                disabled={isSubmitting}
-                className="flex items-center gap-2"
-              />
-            ))}
-          </fieldset>
-          <fieldset className="space-y-2">
-            <legend className={labelClass}>{t('middlewareForm.approval.mcpTools')}</legend>
-            {mcpConfigs.length === 0 && (
-              <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noMcpServers')}</p>
-            )}
-            {mcpConfigs.map((cfg) => {
-              const tools = mcpTools[cfg.config_id];
-              return (
-                <div key={cfg.config_id} className="rounded-lg border border-line p-3 dark:border-line-dark">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-fg truncate dark:text-fg-dark">{cfg.name}</span>
-                    {!Array.isArray(tools) && (
-                      <button type="button" onClick={() => void loadMcpTools(cfg)} disabled={loadingMcp !== null}
-                        className="shrink-0 text-xs px-2 py-1 rounded border border-line-strong text-fg-secondary hover:bg-surface-hover disabled:opacity-50 dark:border-line-strong-dark dark:text-fg-secondary-dark dark:hover:bg-surface-hover-dark">
-                        {loadingMcp === cfg.config_id
-                          ? t('middlewareForm.approval.loadingTools')
-                          : t('middlewareForm.approval.showTools')}
-                      </button>
-                    )}
-                  </div>
-                  {typeof tools === 'string' && <p className="mt-1 text-xs text-error dark:text-error-dark">{tools}</p>}
-                  {Array.isArray(tools) && tools.length === 0 && (
-                    <p className="mt-1 text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noTools')}</p>
-                  )}
-                  {Array.isArray(tools) && tools.map((tool) => (
-                    <FormField
-                      key={tool.name}
-                      id={`mw-mcp-tool-${cfg.config_id}-${tool.name}`}
-                      type="checkbox"
-                      label={<code className="text-xs">{tool.name}</code>}
-                      checked={!!interruptOn[tool.name]}
-                      onChange={() => toggleTool(tool.name)}
-                      disabled={isSubmitting}
-                      className="mt-1 flex items-center gap-2"
-                    />
-                  ))}
-                </div>
-              );
-            })}
-          </fieldset>
-          <div>
-            <div className="flex gap-2">
-              <FormField id="mw-custom-tool" label={t('middlewareForm.approval.otherTool')} className="min-w-0 flex-1" value={customTool} onChange={(e) => setCustomTool(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomTool(); } }}
-                placeholder={t('middlewareForm.approval.otherToolPlaceholder')} disabled={isSubmitting}
-                ariaDescribedBy={groupDescribedBy('approval_tools')} />
-              <ButtonApp
-                type="button"
-                label={t('middlewareForm.approval.addTool')}
-                onClick={addCustomTool}
-                disabled={!customTool.trim() || isSubmitting}
-                variant="primary"
-                size="control"
-                className="shrink-0 self-end"
-              />
-            </div>
-            <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-3">
-              {extraSelected.map((toolName) => (
-                <FormField
-                  key={toolName}
-                  id={`mw-extra-tool-${toolName}`}
-                  type="checkbox"
-                  label={toolName}
-                  checked
-                  onChange={() => toggleTool(toolName)}
-                  className="flex items-center gap-2"
-                />
-              ))}
-            </div>
-            {groupError('approval_tools')}
-          </div>
+          <ToolPicker
+            appId={appId}
+            selected={selectedTools}
+            onToggle={toggleTool}
+            onAddCustom={addCustomTool}
+            disabled={isSubmitting}
+            ariaDescribedBy={groupDescribedBy('approval_tools')}
+            error={groupError('approval_tools')}
+          />
 
           {Object.keys(interruptOn).length > 0 && (
             <div>

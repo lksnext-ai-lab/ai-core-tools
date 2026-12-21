@@ -633,7 +633,6 @@
     "entity": "Middleware"
   },
   "middlewareForm": {
-    "a2aSource": "Agente remoto (A2A)",
     "validation": {
       "summaryTitle_one": "Revisa {{count}} campo",
       "summaryTitle_other": "Revisa {{count}} campos",
