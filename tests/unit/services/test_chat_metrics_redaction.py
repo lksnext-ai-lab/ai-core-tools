@@ -36,7 +36,8 @@ class TestChatRedaction:
         summary = chat_failure_summary(RuntimeError("x"))
         assert _build("INTERNAL_CHAT", "RuntimeError", summary)["event"]["error_message"] == summary
 
-    @pytest.mark.parametrize("code", ["TIMEOUT", "Cancelled", "SERVICE_RETIRED", "approval_not_supported_in_channel"])
+    @pytest.mark.parametrize("code", ["TIMEOUT", "Cancelled", "SERVICE_RETIRED", "TOOL_POLICY_INVALID", "TOOL_POLICY_UNAVAILABLE",
+                                      "approval_not_supported_in_channel"])
     def test_our_own_texts_are_kept(self, code):
         assert _build("INTERNAL_CHAT", code, "our text")["event"]["error_message"] == "our text"
 

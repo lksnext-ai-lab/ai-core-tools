@@ -19,6 +19,7 @@ from schemas.platform_chatbot_schemas import (
 from schemas.chat_schemas import ChatResponseSchema
 from utils.logger import get_logger
 from utils.service_lifecycle import ServiceRetiredError
+from utils.tool_policy_errors import ToolPolicyError
 
 logger = get_logger(__name__)
 
@@ -103,7 +104,7 @@ async def platform_chatbot_chat(
             channel=ApprovalChannel.PLATFORM_CHATBOT,
         )
         return ChatResponseSchema(**result)
-    except (HTTPException, ServiceRetiredError):
+    except (HTTPException, ServiceRetiredError, ToolPolicyError):
         raise
     except Exception as exc:
         logger.error(f"Platform chatbot execution error: {exc}")
@@ -175,7 +176,7 @@ async def platform_chatbot_chat_stream(
                 "X-Accel-Buffering": "no",
             },
         )
-    except (HTTPException, ServiceRetiredError):
+    except (HTTPException, ServiceRetiredError, ToolPolicyError):
         raise
     except Exception as exc:
         logger.error(f"Platform chatbot streaming error: {exc}")

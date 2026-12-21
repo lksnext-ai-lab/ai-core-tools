@@ -65,10 +65,14 @@ class ConflictError(AppError):
         super().__init__(message, error_code, 409)
 
 
-def _is_service_retired(exc: BaseException) -> bool:
-    """True for ServiceRetiredError. Lazy import: service_lifecycle imports this module."""
+def _is_expected_app_error(exc: BaseException) -> bool:
+    """True for ServiceRetiredError / ToolPolicyError (already logged where raised).
+
+    Lazy imports: service_lifecycle and tool_policy_errors import this module.
+    """
     from utils.service_lifecycle import ServiceRetiredError  # noqa: PLC0415
-    return isinstance(exc, ServiceRetiredError)
+    from utils.tool_policy_errors import ToolPolicyError  # noqa: PLC0415
+    return isinstance(exc, (ServiceRetiredError, ToolPolicyError))
 
 
 def handle_database_errors(operation: str = None):
@@ -82,7 +86,7 @@ def handle_database_errors(operation: str = None):
                 logger.error(f"Database error in {operation or func.__name__}: {str(e)}", exc_info=True)
                 raise DatabaseError(f"Database operation failed: {str(e)}", operation)
             except Exception as e:
-                if _is_service_retired(e):
+                if _is_expected_app_error(e):
                     # Already logged once (WARNING) where it was raised.
                     raise
                 logger.error(f"Unexpected error in {operation or func.__name__}: {str(e)}", exc_info=True)

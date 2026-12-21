@@ -758,3 +758,12 @@ def test_sanitize_error_service_retired_surfaces_detail():
 def test_sanitize_error_service_retired_without_detail_is_generic_and_capped():
     assert sanitize_error({"error_kind": "service_retired"}) == "Agent execution failed."
     assert len(sanitize_error({"error_kind": "service_retired", "detail": "x" * 5000})) == 2000
+
+
+def test_sanitize_error_tool_policy_kinds_use_fixed_messages_and_ignore_detail():
+    assert sanitize_error({"error_kind": "tool_policy_invalid", "detail": "secret"}) == (
+        "The agent's tool permissions are misconfigured."
+    )
+    assert sanitize_error({"error_kind": "tool_policy_unavailable", "detail": "secret"}) == (
+        "The agent's tool permissions cannot be applied right now."
+    )

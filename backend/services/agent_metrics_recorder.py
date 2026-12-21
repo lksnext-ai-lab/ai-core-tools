@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from utils.logger import get_logger
+from utils.tool_policy_errors import TOOL_POLICY_ERROR_CODES
 from utils.turn_failure_log import SafeText
 
 logger = get_logger(__name__)
@@ -117,6 +118,7 @@ def _usage_from_messages(messages: list) -> tuple[Optional[int], Optional[int], 
 CHAT_CALLER_TYPE = "INTERNAL_CHAT"  # == chat_service.CALLER_TYPE_INTERNAL_CHAT
 # Codes whose text is built by our own code (never from provider/tool output).
 _SAFE_CHAT_ERROR_CODES = {"TIMEOUT", "CancelledError", "Cancelled", "SERVICE_RETIRED", "STEP_LIMIT_REACHED"}
+_SAFE_CHAT_ERROR_CODES |= TOOL_POLICY_ERROR_CODES
 
 
 def _is_safe_chat_error(error_code: Optional[str]) -> bool:

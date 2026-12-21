@@ -62,7 +62,7 @@ from lks_idprovider_fastapi.dependencies import get_default_provider
 from utils.logger import get_logger
 from utils.service_lifecycle import ServiceRetiredError
 from utils.error_handlers import AppError
-from utils.tool_policy_errors import ToolPolicyError
+from utils.tool_policy_errors import TOOL_POLICY_RETRY_AFTER_S, ToolPolicyError
 from utils.auth_config import AuthConfig
 from utils.secret_key import validate_secret_key
 from deployment_mode import is_saas_mode, validate_saas_env
@@ -426,9 +426,15 @@ async def _service_retired_handler(_request: Request, exc: ServiceRetiredError) 
 
 @app.exception_handler(ToolPolicyError)
 async def _tool_policy_invalid_handler(_request: Request, exc: ToolPolicyError) -> JSONResponse:
-    """Map an unusable tool policy to 409 with the fixed message (reason and agent id only go to the log)."""
+    """Map an unusable tool policy to 409 (config) or 503 (engine) with a fixed message.
+
+    Reason and agent id only go to the log.
+    """
     logger.warning("Tool policy rejected: reason=%s agent_id=%s", exc.reason, exc.agent_id)
-    return _app_error_json(exc)
+    response = _app_error_json(exc)
+    if exc.status_code == 503:
+        response.headers["Retry-After"] = str(TOOL_POLICY_RETRY_AFTER_S)
+    return response
 
 
 # Mount routers - clean structure with no nesting

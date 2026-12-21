@@ -40,6 +40,7 @@ from schemas.conversation_schemas import ConversationWithHistoryResponse, Market
 from schemas.chat_schemas import ChatResponseSchema
 from utils.logger import get_logger
 from utils.service_lifecycle import ServiceRetiredError
+from utils.tool_policy_errors import ToolPolicyError
 
 logger = get_logger(__name__)
 
@@ -792,7 +793,7 @@ async def marketplace_chat(
         )
         return ChatResponseSchema(**result)
 
-    except (HTTPException, ServiceRetiredError):
+    except (HTTPException, ServiceRetiredError, ToolPolicyError):
         raise
     except Exception as e:
         logger.error(f"Error in marketplace chat: {e}")
@@ -901,7 +902,7 @@ async def marketplace_chat_stream(
             },
         )
 
-    except (HTTPException, ServiceRetiredError):
+    except (HTTPException, ServiceRetiredError, ToolPolicyError):
         raise
     except Exception as e:
         logger.error(f"Error in marketplace streaming chat: {e}")

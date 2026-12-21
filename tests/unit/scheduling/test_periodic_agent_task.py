@@ -231,3 +231,43 @@ async def test_run_marks_failed_without_retry_or_delivery_for_retired_service():
     invoke.assert_awaited_once()
     deliveries.assert_not_called()
     prune.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["invalid_config", "engine_unavailable"])
+async def test_invoke_agent_returns_failure_dict_for_tool_policy_error(reason):
+    from utils.tool_policy_errors import ToolPolicyError
+
+    error = ToolPolicyError(agent_id=11, reason=reason)
+    service = MagicMock()
+    service.execute_agent_chat_with_file_refs = AsyncMock(side_effect=error)
+    db = MagicMock()
+    with (
+        patch.object(module, "SessionLocal", return_value=db),
+        patch("services.agent_execution_service.AgentExecutionService", return_value=service),
+    ):
+        result = await module._invoke_agent(11, {"message": "hi"}, 99, {"user_id": "scheduled_task_7"})
+
+    assert result == {"response": None, "files": [], "error": error.message, "error_code": error.error_code}
+    db.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["TOOL_POLICY_INVALID", "TOOL_POLICY_UNAVAILABLE"])
+async def test_run_marks_failed_without_retry_for_tool_policy_error(code):
+    task = _task()
+    db = _db_for(task)
+    failure = {"response": None, "files": [], "error": "fixed message", "error_code": code}
+    with (
+        patch.object(module, "SessionLocal", return_value=db),
+        patch.object(module.ConversationService, "create_conversation", return_value=SimpleNamespace(conversation_id=99)),
+        patch.object(module, "invoke_agent_step", new=AsyncMock(return_value=failure)),
+        patch("output.service.create_deliveries_for_run") as deliveries,
+        patch.object(module.ScheduledTaskService, "prune_runs", new=AsyncMock()),
+    ):
+        result = await module._run_scheduled_task(datetime.now(timezone.utc), 7)
+
+    run = db.add.call_args.args[0]
+    assert result == failure
+    assert run.status == "failed" and run.error_summary == "fixed message"
+    deliveries.assert_not_called()

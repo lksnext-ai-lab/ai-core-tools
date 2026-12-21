@@ -68,6 +68,7 @@ from services.agent_cache_service import (
 from utils.logger import get_logger
 from utils.turn_failure_log import chat_failure_summary, log_turn_failure
 from utils.service_lifecycle import ServiceRetiredError, agent_turn_context_kwargs, set_service_call_context
+from utils.tool_policy_errors import ToolPolicyError
 
 if TYPE_CHECKING:
     from services.internal_chat.resolved_config import ResolvedChatConfig
@@ -208,7 +209,8 @@ class AgentStreamingService:
            ``extra["error_kind"]`` a stable, small vocabulary (``"connection"``,
            ``"incomplete_turn"``, ``"http"``, ``"serialization"``,
            ``"agent_failure"``, ``"approval"``, ``"pii_blocked"``,
-           ``"service_retired"``) a non-SSE
+           ``"service_retired"``, ``"tool_policy_invalid"``,
+           ``"tool_policy_unavailable"``) a non-SSE
            consumer can switch on.
 
         Consumer contract:
@@ -776,6 +778,15 @@ class AgentStreamingService:
                 "error",
                 {"message": exc.message, "code": "service_retired"},
                 extra={"error_code": "SERVICE_RETIRED", "error_kind": "service_retired", "detail": exc.message},
+            )
+        except ToolPolicyError as exc:
+            # Expected outcome with a fixed message (no reason / agent id); already logged by the middleware factory.
+            metrics_status, metrics_error_code, metrics_error_message = "ERROR", exc.error_code, exc.message
+            terminal_event_yielded = True
+            yield AgentStreamEvent(
+                "error",
+                {"message": exc.message, "code": exc.error_kind},
+                extra={"error_code": exc.error_code, "error_kind": exc.error_kind, "detail": exc.message},
             )
         except _AgentStreamSerializationError as exc:
             if turn_config is not None:

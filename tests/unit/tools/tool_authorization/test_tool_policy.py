@@ -990,3 +990,47 @@ def test_unlisted_tool_under_default_allow_ignores_large_arguments(monkeypatch):
     assert early is None and eval_args == {}
     assert tp.evaluate(tw, "other", big).allowed is True
     assert asyncio.run(tp.aevaluate(tw, "other", big)).allowed is True
+
+
+def test_failed_engine_import_backs_off_then_retries(monkeypatch, tool_policy_reset):
+    import sys
+
+    from tools.middleware import tool_policy as tp
+
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(tp.time, "monotonic", lambda: clock["t"])
+    tool_policy_reset.reset_for_tests()
+    original = sys.modules.get("tenuo")
+    monkeypatch.setitem(sys.modules, "tenuo", None)
+    with pytest.raises(ToolPolicyError):
+        tp._tenuo()
+    # Importable again, but still inside the back-off window: fails without importing.
+    if original is not None:
+        sys.modules["tenuo"] = original
+    else:
+        sys.modules.pop("tenuo")
+    with pytest.raises(ToolPolicyError):
+        tp._tenuo()
+    clock["t"] += tp.ENGINE_RETRY_BACKOFF_S + 1
+    assert tp._tenuo() is not None
+
+
+def test_engine_lock_timeout_fails_closed_without_backoff(monkeypatch, tool_policy_reset):
+    tool_policy_reset.reset_for_tests()
+    monkeypatch.setattr(tp, "ENGINE_LOCK_TIMEOUT_S", 0.05)
+    assert tp._engine_lock.acquire(timeout=1)
+    result: list[BaseException] = []
+
+    def _call():
+        try:
+            tp._tenuo()
+        except BaseException as exc:  # noqa: BLE001
+            result.append(exc)
+
+    t = threading.Thread(target=_call)
+    t.start()
+    t.join(5)
+    tp._engine_lock.release()
+    assert isinstance(result[0], ToolPolicyError) and result[0].reason == "engine_unavailable"
+    assert tp._engine_retry_at == 0.0  # a lock timeout is not an import failure
+    assert tp._tenuo() is not None  # lock released: loads normally

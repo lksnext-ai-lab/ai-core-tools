@@ -53,6 +53,7 @@ from repositories.agent_execution_repository import AgentExecutionRepository
 from utils.logger import get_logger
 from utils.turn_failure_log import chat_failure_summary, log_turn_failure
 from utils.service_lifecycle import ServiceRetiredError, agent_turn_context_kwargs, service_call_context
+from utils.tool_policy_errors import ToolPolicyError
 from utils.config import get_app_config
 import config as settings
 from services.chat_attachment_service import ATTACHMENT_INDEXING_TIMEOUT_SECONDS
@@ -1181,8 +1182,8 @@ class AgentExecutionService:
             raise approval_http_exception(exc) from exc
         except HTTPException:
             raise
-        except ServiceRetiredError:
-            # Already logged once by ensure_service_active; mapped to 409 at the edge.
+        except (ServiceRetiredError, ToolPolicyError):
+            # Already logged once by the guard / the middleware factory; mapped at the edge.
             raise
         except InternalChatSessionError as e:
             # Caller/invariant bug (chat turn without a conversation session): fail the turn,
@@ -3122,25 +3123,46 @@ class AgentExecutionService:
         user_context = {**(user_context or {}), 'current_event_id': event_id}
         if turn_outcome is not None:
             turn_outcome.execution_event_id = event_id
-        # NOTE: a retired parent LLM raises from create_agent below, before the metrics block
-        # that records SERVICE_RETIRED, so that case is not recorded here (the streaming path is).
+        # Build-time failures that are an expected outcome (retired parent LLM, unusable tool policy) raise from
+        # create_agent, before the metrics block below: record that one ERROR row here (never twice: the block
+        # below only runs once the agent was built).
         try:
-            # Create the agent chain with all tools and capabilities
-            agent_chain, mcp_client = await create_agent(
-                fresh_agent,
-                search_params,
-                session_id_for_cache,
-                user_context,
-                working_dir,
-                sandbox_handle=sandbox_handle,
-                sandbox_provider=sandbox_provider,
-                sandbox_session_key=sandbox_session_key,
-                attached_files=processed_files,
-                temp_silo_ids=temp_silo_ids,
-                user_message=message,
-                turn_config=turn_config,
-                conversation_id=conversation_id,
-            )
+            try:
+                # Create the agent chain with all tools and capabilities
+                agent_chain, mcp_client = await create_agent(
+                    fresh_agent,
+                    search_params,
+                    session_id_for_cache,
+                    user_context,
+                    working_dir,
+                    sandbox_handle=sandbox_handle,
+                    sandbox_provider=sandbox_provider,
+                    sandbox_session_key=sandbox_session_key,
+                    attached_files=processed_files,
+                    temp_silo_ids=temp_silo_ids,
+                    user_message=message,
+                    turn_config=turn_config,
+                    conversation_id=conversation_id,
+                )
+            except (ServiceRetiredError, ToolPolicyError) as build_exc:
+                finished_at = datetime.utcnow()
+                record_agent_execution(
+                    event_id=event_id,
+                    fresh_agent=fresh_agent,
+                    user_context=user_context,
+                    started_at=finished_at,
+                    finished_at=finished_at,
+                    duration_ms=0,
+                    status="ERROR",
+                    error_code=build_exc.error_code,
+                    error_message=build_exc.message,
+                    result=None,
+                    image_files=image_files or [],
+                    message=message,
+                    collector=AgentMetricsCollector(),
+                    ai_service_override=turn_config.metrics_service() if turn_config is not None else None,
+                )
+                raise
 
             # Prepare configuration
             config = prepare_agent_config(fresh_agent, chat_turn=turn_config is not None)
@@ -3208,6 +3230,9 @@ class AgentExecutionService:
                 raise
             except ServiceRetiredError as exc:
                 status, error_code, error_message = "ERROR", "SERVICE_RETIRED", exc.message
+                raise
+            except ToolPolicyError as exc:
+                status, error_code, error_message = "ERROR", exc.error_code, exc.message
                 raise
             except GraphRecursionError as exc:
                 if turn_config is None:
@@ -3297,8 +3322,9 @@ class AgentExecutionService:
                 )
         except PIIDetectionError as pii_exc:
             raise HTTPException(status_code=422, detail=pii_blocked_message(pii_exc)) from pii_exc
-        except ServiceRetiredError:
-            # A retired service is not a corrupt checkpoint: never recover, never re-log.
+        except (ServiceRetiredError, ToolPolicyError):
+            # Neither a retired service nor an unusable tool policy is a corrupt checkpoint:
+            # never recover, never re-log.
             raise
         except Exception as invoke_exc:
             from services.agent_cache_service import (

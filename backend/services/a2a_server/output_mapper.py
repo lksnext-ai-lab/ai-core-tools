@@ -13,7 +13,7 @@ Error mapping (RB-7, carried into this step by the orchestrator): errors are
 sanitized on ``extra["error_kind"]`` -- the stable, closed vocabulary
 ``AgentStreamingService`` documents (``connection``, ``incomplete_turn``,
 ``http``, ``serialization``, ``agent_failure``, ``approval``, ``pii_blocked``,
-``service_retired``) -- never on
+``service_retired``, ``tool_policy_invalid``, ``tool_policy_unavailable``) -- never on
 ``extra["error_code"]`` (a raw exception class name / internal code, not a
 vocabulary a switch should be written against). ``extra["detail"]`` is only
 ever surfaced to the A2A caller when ``error_kind == "http"`` **and** the
@@ -21,7 +21,8 @@ status code is in the 4xx range (a caller-facing detail written by our own
 ``_prepare_turn``); 5xx and every other kind fall back to a fixed generic
 message, never the exception text or a stack trace. The one extra exception is
 ``service_retired``: its ``detail`` is built by our own lifecycle helper (service
-name, retirement date, admin notice), so it is surfaced (length-capped).
+name, retirement date, admin notice), so it is surfaced (length-capped). The two ``tool_policy_*`` kinds get a fixed
+message and never a detail.
 
 Final-text authority (AD-5, also carried into this step): the ``done``
 event's ``data["response"]`` is authoritative over this mapper's own running
@@ -138,6 +139,8 @@ _ERROR_KIND_MESSAGES: dict[str, str] = {
         "cannot provide. The tool was not executed."
     ),
     "pii_blocked": "The message was blocked because it contains personal data.",
+    "tool_policy_invalid": "The agent's tool permissions are misconfigured.",
+    "tool_policy_unavailable": "The agent's tool permissions cannot be applied right now.",
     # "http" is handled separately below -- its message depends on the
     # status code, not a fixed string.
 }

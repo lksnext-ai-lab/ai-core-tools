@@ -283,7 +283,7 @@ def test_env_is_scrubbed_at_process_start_without_importing_tenuo():
     main_src = (backend / "main.py").read_text()
     assert "scrub_tenuo_environment()" in main_src
     assert main_src.index("scrub_tenuo_environment()") < main_src.index("initialize_dbos()")
-    assert "tool_policy" not in (backend / "scheduling" / "periodic_agent_task.py").read_text()
+    assert "tools.middleware" not in (backend / "scheduling" / "periodic_agent_task.py").read_text()
 
 
 def test_scrub_environment_public_wrapper_removes_variables(monkeypatch):

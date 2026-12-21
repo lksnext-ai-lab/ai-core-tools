@@ -329,6 +329,13 @@ def _warm_tool_authorization(raw_config: Optional[dict]) -> None:
         pass  # the synchronous build reports it (fail-closed) with the agent context
 
 
+async def awarm_policy_engine(raw_config: Optional[dict]) -> None:
+    """Load the policy engine and fill the compiled-policy cache OFF the event loop, so a later parse of the same
+    config on the loop is a cache hit. ``ToolPolicyError`` (engine unavailable) propagates; an invalid config is
+    ignored here (the caller's own validation reports it)."""
+    await asyncio.to_thread(_warm_tool_authorization, raw_config)
+
+
 async def _prepare_tool_authorization(agent) -> None:
     """Warm the policy engine OFF the event loop (first ``import tenuo`` ~0.3 s, a cache-missing compile ~50 ms)
     when the agent carries a tool policy. ``ToolPolicyError`` (engine unavailable) propagates: the same fail-closed
@@ -336,7 +343,7 @@ async def _prepare_tool_authorization(agent) -> None:
     mw = _tool_authorization_row(agent)
     if mw is not None:
         raw = dict(mw.config) if isinstance(mw.config, dict) else mw.config
-        await asyncio.to_thread(_warm_tool_authorization, raw)
+        await awarm_policy_engine(raw)
 
 
 async def abuild_agent_middlewares(agent, llm, *, ocr_only: bool = False, **kwargs: Any) -> List[Any]:

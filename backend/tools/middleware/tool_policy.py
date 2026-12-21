@@ -39,6 +39,7 @@ import os
 import posixpath
 import re
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -46,7 +47,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional
 
 from schemas.middleware_schemas import SERVER_TOOL_KEY_PATTERN, SERVER_TOOL_PREFIX
 from utils.logger import get_logger
-from utils.tool_policy_errors import ToolPolicyConfigError, ToolPolicyError
+from utils.tool_policy_errors import TOOL_POLICY_RETRY_AFTER_S, ToolPolicyConfigError, ToolPolicyError
 
 if TYPE_CHECKING:  # pragma: no cover - the schema imports this module lazily (no import cycle at runtime)
     from schemas.middleware_schemas import ToolAuthorizationConfig
@@ -143,6 +144,9 @@ _NO_SCHEMAS = _NoSchemas()
 _engine: Optional[_Engine] = None
 _engine_lock = threading.Lock()
 _import_failure_logged = False
+_engine_retry_at = 0.0  # monotonic time before which a failed import is not retried
+ENGINE_RETRY_BACKOFF_S = float(TOOL_POLICY_RETRY_AFTER_S)
+ENGINE_LOCK_TIMEOUT_S = 5.0
 
 
 def scrub_environment() -> None:
@@ -164,39 +168,58 @@ def warm_engine() -> None:
 
 
 def _tenuo() -> _Engine:
-    """Import Tenuo once (lazy, thread-safe). Any failure -> ``ToolPolicyError(reason="engine_unavailable")``."""
-    global _engine, _import_failure_logged
+    """Import Tenuo once (lazy, thread-safe). Any failure -> ``ToolPolicyError(reason="engine_unavailable")``.
+
+    A failed import is remembered for ``ENGINE_RETRY_BACKOFF_S`` (monotonic clock): calls in that window fail at once
+    instead of repeating the expensive import, and the import is retried afterwards (a transient failure heals).
+    """
+    global _engine
     engine = _engine
     if engine is not None:
         return engine
-    with _engine_lock:
-        if _engine is not None:
-            return _engine
-        try:
-            scrub_environment()
-            logging.getLogger("tenuo").setLevel(logging.ERROR)
-            import tenuo  # noqa: PLC0415 - the one and only import of the library
-            import tenuo.config  # noqa: PLC0415
-            import tenuo.runtime  # noqa: PLC0415
+    # Bounded wait: another thread may be importing (slow disk). Timing out is not an import failure: no back-off.
+    if not _engine_lock.acquire(timeout=ENGINE_LOCK_TIMEOUT_S):
+        raise ToolPolicyError(reason="engine_unavailable")
+    try:
+        return _import_engine_locked()
+    finally:
+        _engine_lock.release()
 
-            logging.getLogger("tenuo").setLevel(logging.ERROR)
-            _engine = _Engine(
-                Wildcard=tenuo.Wildcard, Exact=tenuo.Exact, OneOf=tenuo.OneOf, NotOneOf=tenuo.NotOneOf,
-                Pattern=tenuo.Pattern, Regex=tenuo.Regex, Range=tenuo.Range, Subpath=tenuo.Subpath,
-                UrlSafe=tenuo.UrlSafe, UrlPattern=tenuo.UrlPattern, Cidr=tenuo.Cidr, Shlex=tenuo.Shlex,
-                SigningKey=tenuo.SigningKey, Warrant=tenuo.Warrant,
-                enforce_tool_call=tenuo.enforce_tool_call,
-                enforce_tool_call_async=tenuo.enforce_tool_call_async,
-                enforce_mode=tenuo.config.EnforcementMode.ENFORCE,
-                get_config=tenuo.config.get_config,
-                get_runtime=tenuo.runtime.get_runtime,
-            )
-        except Exception as exc:  # noqa: BLE001 - any import/attribute failure means "no engine"
-            if not _import_failure_logged:
-                _import_failure_logged = True
-                logger.warning("tool_policy engine unavailable (%s)", type(exc).__name__)
-            raise ToolPolicyError(reason="engine_unavailable") from None
+
+def _import_engine_locked() -> _Engine:
+    """Import body of ``_tenuo`` (``_engine_lock`` held)."""
+    global _engine, _import_failure_logged, _engine_retry_at
+    if _engine is not None:
         return _engine
+    if time.monotonic() < _engine_retry_at:
+        raise ToolPolicyError(reason="engine_unavailable")
+    try:
+        scrub_environment()
+        logging.getLogger("tenuo").setLevel(logging.ERROR)
+        import tenuo  # noqa: PLC0415 - the one and only import of the library
+        import tenuo.config  # noqa: PLC0415
+        import tenuo.runtime  # noqa: PLC0415
+
+        logging.getLogger("tenuo").setLevel(logging.ERROR)
+        _engine = _Engine(
+            Wildcard=tenuo.Wildcard, Exact=tenuo.Exact, OneOf=tenuo.OneOf, NotOneOf=tenuo.NotOneOf,
+            Pattern=tenuo.Pattern, Regex=tenuo.Regex, Range=tenuo.Range, Subpath=tenuo.Subpath,
+            UrlSafe=tenuo.UrlSafe, UrlPattern=tenuo.UrlPattern, Cidr=tenuo.Cidr, Shlex=tenuo.Shlex,
+            SigningKey=tenuo.SigningKey, Warrant=tenuo.Warrant,
+            enforce_tool_call=tenuo.enforce_tool_call,
+            enforce_tool_call_async=tenuo.enforce_tool_call_async,
+            enforce_mode=tenuo.config.EnforcementMode.ENFORCE,
+            get_config=tenuo.config.get_config,
+            get_runtime=tenuo.runtime.get_runtime,
+        )
+    except Exception as exc:  # noqa: BLE001 - any import/attribute failure means "no engine"
+        _engine_retry_at = time.monotonic() + ENGINE_RETRY_BACKOFF_S
+        if not _import_failure_logged:
+            _import_failure_logged = True
+            logger.warning("tool_policy engine unavailable (%s)", type(exc).__name__)
+        raise ToolPolicyError(reason="engine_unavailable") from None
+    _import_failure_logged = False  # a later failure after recovery is logged again
+    return _engine
 
 
 _unsafe_logged = False
@@ -644,10 +667,12 @@ def compile_policy(cfg: "ToolAuthorizationConfig") -> CompiledPolicy:
 
 def reset_for_tests() -> None:
     """Forget the cached engine, issuer key, once-only log flags and compiled policies (tests only)."""
-    global _engine, _import_failure_logged, _issuer_key, _unsafe_logged, _mint_unsafe_logged, _policy_cache_weight
+    global _engine, _import_failure_logged, _engine_retry_at, _issuer_key
+    global _unsafe_logged, _mint_unsafe_logged, _policy_cache_weight
     with _engine_lock:
         _engine = None
         _import_failure_logged = False
+        _engine_retry_at = 0.0
         _unsafe_logged = False
         _mint_unsafe_logged = False
     with _issuer_lock:

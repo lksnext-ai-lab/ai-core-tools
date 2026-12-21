@@ -44,6 +44,7 @@ from models.agent import MarketplaceVisibility
 from utils.logger import get_logger
 from utils.error_handlers import ConflictError, NotFoundError, ValidationError
 from utils.service_lifecycle import ServiceRetiredError
+from utils.tool_policy_errors import ToolPolicyError
 
 logger = get_logger(__name__)
 
@@ -858,7 +859,7 @@ async def chat_with_agent(
         logger.info(f"Chat request processed for agent {agent_id} by user {auth_context.identity.id}")
         return ChatResponseSchema(**result)
 
-    except (HTTPException, ServiceRetiredError):
+    except (HTTPException, ServiceRetiredError, ToolPolicyError):
         raise
     except Exception as e:
         logger.error(f"Error in chat endpoint: {str(e)}")
@@ -962,7 +963,7 @@ async def chat_with_agent_stream(
             },
         )
 
-    except (HTTPException, ServiceRetiredError):
+    except (HTTPException, ServiceRetiredError, ToolPolicyError):
         raise
     except Exception as e:
         logger.error(f"Error in streaming chat endpoint: {str(e)}")
