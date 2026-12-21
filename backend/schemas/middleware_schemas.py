@@ -2,7 +2,7 @@ from datetime import datetime
 import json
 import re
 import unicodedata
-from typing import Annotated, Any, Dict, List, Literal, Optional, Union
+from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Literal, Optional, Union
 
 from pydantic import (
     BaseModel,
@@ -20,6 +20,10 @@ from pydantic import (
 
 from models.middleware import MiddlewareType
 from utils.config import Config
+from utils.tool_policy_errors import ToolPolicyConfigError
+
+if TYPE_CHECKING:  # pragma: no cover
+    from tools.middleware.tool_policy import CompiledPolicy
 
 # ==================== PER-TYPE CONFIG ====================
 #
@@ -174,7 +178,12 @@ JsonNumber = Annotated[
 ]
 
 ARG_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_\-]*")
+SERVER_TOOL_PREFIX = "server:"
 SERVER_TOOL_KEY_PATTERN = re.compile(r"server:[a-z0-9_]+")
+# Each regex/pattern/url_pattern costs real memory and CPU in the engine when compiled (tens of ms and MBs for a
+# large regex), so the number per policy is capped.
+MAX_PATTERN_RULES = 32
+_PATTERN_RULE_TYPES = frozenset({"regex", "pattern", "url_pattern"})
 MAX_TOOL_RULES = 500
 MAX_ARGS_PER_TOOL = 50
 MAX_POLICY_BYTES = 256 * 1024
@@ -290,9 +299,13 @@ def _check_key(name: str, what: str) -> None:
         raise ValueError(f"{what} must not start or end with whitespace")
     if any(unicodedata.category(c) in ("Cc", "Cf") for c in name):
         raise ValueError(f"{what} must not contain control or format characters")
+    if "*" in name:  # a capability named "*" would match every tool in the engine
+        raise ValueError(f"{what} must not contain '*'")
 
 
 class ToolRule(_StrictConfig):
+    """Rules of one tool. An empty ``args`` allows the tool with any arguments, and then ``allow_unknown_args``
+    has no effect (it only matters when at least one argument has a rule)."""
     args: Dict[str, ArgRule] = Field(default_factory=dict, max_length=MAX_ARGS_PER_TOOL)
     allow_unknown_args: bool = False
 
@@ -310,12 +323,12 @@ class ToolAuthorizationConfig(_StrictConfig):
     mode: Literal["enforce", "observe"] = "observe"
     tools: Dict[str, ToolRule] = Field(default_factory=dict, max_length=MAX_TOOL_RULES)
 
-    # Filled by the policy translator (step_004); typed as CompiledPolicy there.
+    # Filled by the policy translator on validation; typed as ``CompiledPolicy`` there. Never serialized.
     _compiled: Any = PrivateAttr(default=None)
 
     @property
-    def compiled(self) -> Any:
-        """Compiled policy, or None until the translator (step_004) populates it."""
+    def compiled(self) -> Optional["CompiledPolicy"]:
+        """Compiled policy (set by the ``_compile`` validator, so it is present on every validated config)."""
         return self._compiled
 
     @model_validator(mode="before")
@@ -335,7 +348,7 @@ class ToolAuthorizationConfig(_StrictConfig):
     def _tool_keys(cls, v: Dict[str, ToolRule]) -> Dict[str, ToolRule]:
         for name, rule in v.items():
             _check_key(name, "tool names")
-            if name.lower().startswith("server:"):
+            if name.lower().startswith(SERVER_TOOL_PREFIX):
                 if not SERVER_TOOL_KEY_PATTERN.fullmatch(name):
                     raise ValueError("server tool names must match server:[a-z0-9_]+")
                 if rule.args:
@@ -351,8 +364,21 @@ class ToolAuthorizationConfig(_StrictConfig):
         rules = [r for t in self.tools.values() for r in t.args.values()]
         if len(rules) > MAX_TOTAL_ARG_RULES:
             raise ValueError(f"tool policy has too many argument rules (max {MAX_TOTAL_ARG_RULES})")
+        if sum(1 for r in rules if r.type in _PATTERN_RULE_TYPES) > MAX_PATTERN_RULES:
+            raise ToolPolicyConfigError("tools", "too many pattern rules")
         if sum(len(r.values) for r in rules if isinstance(r, _ScalarListRule)) > MAX_TOTAL_LIST_VALUES:
             raise ValueError(f"tool policy has too many one_of/not_one_of values (max {MAX_TOTAL_LIST_VALUES})")
+        return self
+
+    @model_validator(mode="after")
+    def _compile(self) -> "ToolAuthorizationConfig":
+        # Local import: tools.middleware.tool_policy imports this module (schemas <-> tools cycle).
+        from tools.middleware.tool_policy import compile_policy
+
+        # ToolPolicyConfigError (path + fixed reason) is a ValueError: pydantic keeps the instance in the error
+        # ``ctx`` and CreateUpdateMiddlewareSchema renders it. ToolPolicyError (engine unavailable) is not a
+        # ValueError, so pydantic lets it propagate.
+        self._compiled = compile_policy(self)
         return self
 
 
@@ -433,10 +459,16 @@ class CreateUpdateMiddlewareSchema(BaseModel):
             parsed = parse_middleware_config(self.middleware_type, self.config)
         except ValidationError as exc:
             first = exc.errors()[0]
+            msg = first["msg"]
             if self.middleware_type == MiddlewareType.TOOL_AUTHORIZATION:
                 loc = tool_policy_error_loc(first["loc"]) or "config"
+                if first["type"] == "union_tag_invalid":
+                    msg = "unknown rule type"  # pydantic would echo the submitted tag
+                cause = (first.get("ctx") or {}).get("error")
+                if isinstance(cause, ToolPolicyConfigError):
+                    loc, msg = cause.path, cause.reason
             else:
                 loc = ".".join(str(p) for p in first["loc"]) or "config"
-            raise ValueError(f"invalid config for {self.middleware_type.value} ({loc}): {first['msg']}") from None
+            raise ValueError(f"invalid config for {self.middleware_type.value} ({loc}): {msg}") from None
         self.config = parsed.model_dump()
         return self

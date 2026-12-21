@@ -51,7 +51,7 @@ from tenuo import (
     enforce_tool_call_async,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("tenuo_default_logger_level")]
 
 LENIENT = os.environ.get("CI_PERF_LENIENT") == "1"
 # Default safety multiplier on perf thresholds (see module docstring).

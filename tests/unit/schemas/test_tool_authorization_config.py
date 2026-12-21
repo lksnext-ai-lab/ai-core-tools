@@ -15,7 +15,7 @@ from schemas.middleware_schemas import (
 VALID_RULES = {
     "any": {"type": "any"},
     "exact": {"type": "exact", "value": "x"},
-    "one_of": {"type": "one_of", "values": ["a", 1, True]},
+    "one_of": {"type": "one_of", "values": ["a", 1, 2.5]},
     "not_one_of": {"type": "not_one_of", "values": ["rm"]},
     "pattern": {"type": "pattern", "pattern": "docs/*"},
     "regex": {"type": "regex", "pattern": "^[a-z]+$"},
@@ -54,7 +54,8 @@ def test_each_rule_type_is_valid_and_round_trips(rule):
 def test_defaults():
     cfg = parse_middleware_config(MiddlewareType.TOOL_AUTHORIZATION, {})
     assert (cfg.default, cfg.mode, cfg.tools) == ("deny", "observe", {})
-    assert cfg.compiled is None
+    assert cfg.compiled is not None  # compiled by the validator (step_004)
+    assert (cfg.compiled.mode, cfg.compiled.default) == ("observe", "deny")
 
 
 def test_exact_keeps_type():
@@ -95,8 +96,11 @@ def test_empty_lists_rejected_with_path(rule):
 
 def test_422_message_includes_path_for_unknown_rule_type():
     with pytest.raises(ValueError) as exc:
-        CreateUpdateMiddlewareSchema(**_payload(_cfg({"k": {"type": "nope"}})))
-    assert "tools.search_x_1.args.k" in str(exc.value)
+        CreateUpdateMiddlewareSchema(**_payload(_cfg({"k": {"type": "SECRET-TAG-42"}})))
+    msg = exc.value.errors()[0]["msg"]  # (pydantic's str() also renders a truncated input_value)
+    assert "tools.search_x_1.args.k" in msg
+    assert "unknown rule type" in msg
+    assert "SECRET-TAG-42" not in msg  # the submitted tag is never echoed
 
 
 @pytest.mark.parametrize("config", [
