@@ -981,3 +981,12 @@ def test_reset_for_tests_clears_issuer_and_state():  # L6
     first = tp._issuer()
     tp.reset_for_tests()
     assert tp._issuer() is not first
+
+
+def test_unlisted_tool_under_default_allow_ignores_large_arguments(monkeypatch):
+    tw = _turn({"search": {}}, names=["search", "other"], default="allow")
+    big = {"blob": "x" * 1_000_000}
+    early, eval_args = tp._prepare(tw, "other", big)
+    assert early is None and eval_args == {}
+    assert tp.evaluate(tw, "other", big).allowed is True
+    assert asyncio.run(tp.aevaluate(tw, "other", big)).allowed is True

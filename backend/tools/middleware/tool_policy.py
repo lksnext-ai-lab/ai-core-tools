@@ -786,7 +786,9 @@ def _prepare(tw: TurnWarrant, tool_name: str, args: Mapping[str, Any]) -> tuple[
     if rule is None:
         if tw.policy is None or tw.policy.default != "allow":
             return Decision(False, "tool_not_allowed", None, tw.warrant_id), {}  # never ask the engine
-        return None, dict(args)
+        # The capability of an unlisted tool under default=allow has no constraints: the arguments are irrelevant
+        # to the verdict, so they never reach the engine (no multi-MB payloads through Rust on the event loop).
+        return None, {}
     for arg in sorted(rule.required_args):
         if args.get(arg) is None:
             return Decision(False, "missing_argument", arg, tw.warrant_id), {}
