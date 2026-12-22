@@ -2,6 +2,7 @@
 
 from typing import Optional, List, Dict
 from datetime import datetime
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from models.agent import Agent, AgentTool
 from models.ai_service import AIService
@@ -503,7 +504,7 @@ class AgentImportService:
         bundled_tools = export_data.agent_tools if import_bundled_agent_tools else []
         if self._prepared_mcp is None:
             mcp_plans = self._plan_mcp_import(export_data, app_id, bundled_configs, bundled_tools)
-            if bundled_configs or any(mcp_plans):
+            if bundled_configs or any(mcp_plans) or conflict_mode == ConflictMode.OVERRIDE:
                 return run_mcp_import(
                     self.session,
                     lambda scoped: AgentImportService(scoped, prepared_mcp=PreparedMCPImport(mcp_plans)).import_agent(
@@ -541,6 +542,13 @@ class AgentImportService:
             agent_name = new_name
 
         if existing_agent and conflict_mode == ConflictMode.OVERRIDE:
+            try:
+                AgentRepository.lock_saved_agent(self.session, app_id, existing_agent.agent_id, nowait=True)
+            except OperationalError as exc:
+                code = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+                if code == "55P03":
+                    raise MCPPortabilityError("The agent is being edited; retry the import") from None
+                raise
             self._reject_legacy_mcp_replacement(existing_agent, mcp_plans[0])
 
         # Step 1: Import or resolve AI service (MANDATORY)
@@ -1120,9 +1128,9 @@ class AgentImportService:
 
     def _reject_legacy_mcp_replacement(self, agent: Agent, bindings: list[MCPBinding]) -> None:
         replacements = {binding.name for binding in bindings if binding.mode is None and binding.config_id is None}
-        if not replacements:
-            return
         for assoc in AgentRepository.get_agent_mcp_associations(self.session, agent.agent_id):
+            if assoc.tools_mode == "profiles":
+                raise MCPPortabilityError("Import cannot override an agent with MCP profile policies")
             if assoc.mcp is not None and assoc.mcp.name in replacements and assoc.tools_mode != "all":
                 raise MCPPortabilityError(
                     f"Legacy import would replace restricted MCP connection '{assoc.mcp.name}'; "

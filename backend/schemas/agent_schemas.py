@@ -303,7 +303,7 @@ class AgentMcpToolPolicySchema(BaseModel):
 
 
 class AgentMcpProfilesPolicySchema(BaseModel):
-    """Reserved profile selection contract. An empty selection grants no tools."""
+    """A profile selection. An empty selection grants no tools."""
 
     config_id: int
     mode: Literal['profiles']
@@ -394,7 +394,7 @@ class AgentDetailSchema(BaseModel):
     output_parsers: List[Dict[str, Any]]
     tools: List[Dict[str, Any]]
     mcp_configs: List[Dict[str, Any]]
-    mcp_tool_policies: List[AgentMcpToolPolicySchema] = []
+    mcp_tool_policies: List[AgentMcpProfileCapablePolicy] = []
     skills: List[Dict[str, Any]]
     middlewares: List[Dict[str, Any]] = []
     marketplace_visibility: Optional[str] = None
@@ -444,7 +444,7 @@ class CreateUpdateAgentSchema(RagConfigFieldsMixin, ExposedChatFiltersMixin, A2A
     tool_ids: Optional[List[int]] = []
     mcp_config_ids: Optional[List[int]] = []
     # None = omitted = keep the tool policy of the existing links.
-    mcp_tool_policies: Optional[List[AgentMcpToolPolicySchema]] = None
+    mcp_tool_policies: Optional[List[AgentMcpProfileCapablePolicy]] = None
     skill_ids: Optional[List[int]] = []
     # None = leave the agent's middlewares untouched; a list replaces them (order = chain order).
     middleware_ids: Optional[List[int]] = None

@@ -1,10 +1,13 @@
+import json
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import delete
+from sqlalchemy.exc import IntegrityError
 
 from models.agent import AgentMCP
 from models.app_collaborator import CollaborationRole
-from models.mcp_config import MCPConfig
+from models.mcp_config import MCPConfig, MCPToolProfile
 from services import mcp_config_service
 from tests.factories import AppFactory, configure_factories
 from tests.integration.routers.internal._eos_helpers import member_headers
@@ -111,3 +114,97 @@ def test_catalog_admin_publishes_stdio_and_editor_reads_without_starting_it(
     assert contacted_servers == []
     db.refresh(policy)
     assert (policy.tools_mode, policy.allowed_tools) == ("custom", allowed)
+
+
+def _profiles_url(app_id, config_id):
+    return f"/internal/apps/{app_id}/mcp-configs/{config_id}/tool-profiles"
+
+
+def test_profiles_require_current_exact_catalog_and_scoped_permissions(client, db, fake_app, contacted_servers):
+    configure_factories(db)
+    other_app = AppFactory()
+    connections = {"remote": {"transport": "http", "url": "https://saved.test/mcp?token=private-value"}}
+    config = _save_config(db, fake_app.app_id, connections)
+    foreign = _save_config(db, other_app.app_id, connections)
+    administrator = member_headers(db, fake_app, CollaborationRole.ADMINISTRATOR)
+    editor = member_headers(db, fake_app, CollaborationRole.EDITOR)
+    viewer = member_headers(db, fake_app, CollaborationRole.VIEWER)
+    url = _profiles_url(fake_app.app_id, config.config_id)
+    foreign_url = _profiles_url(fake_app.app_id, foreign.config_id)
+    data = {"name": "Lookup", "tools": [{"server": "remote", "tool": "lookup"}]}
+    assert client.get(url, headers=viewer).status_code == 403
+    assert client.post(url, json=data, headers=editor).status_code == 403
+    assert client.get(foreign_url, headers=editor).status_code == 404
+    assert client.post(foreign_url, json=data, headers=administrator).status_code == 404
+    assert contacted_servers == []
+
+    for invalid in ({"server": "other", "tool": "lookup"}, {"server": "remote", "tool": "Lookup"}):
+        response = client.post(url, json={**data, "tools": [invalid]}, headers=administrator)
+        assert response.status_code == 400
+        assert "private-value" not in response.text
+    created = client.post(url, json=data, headers=administrator)
+    assert created.status_code == 201, created.text
+    assert "private-value" not in created.text
+    assert created.json()["usage_count"] == 0
+    assert client.post(url, json=data, headers=administrator).status_code == 409
+    assert client.get(url, headers=editor).json() == [created.json()]
+
+    connection_url = url.removesuffix("/tool-profiles")
+    replacement = {"name": config.name, "config": json.dumps({"remote": {
+        "transport": "http", "url": "https://replacement.test/mcp",
+    }})}
+    blocked = client.post(connection_url, json=replacement, headers=administrator)
+    assert blocked.status_code == 409
+    assert "private-value" not in blocked.text
+    profile_url = f"{url}/{created.json()['profile_id']}"
+    assert client.put(profile_url, json={**data, "tools": []}, headers=administrator).status_code == 200
+    assert client.post(connection_url, json=replacement, headers=administrator).status_code == 200
+
+
+def test_agent_profile_assignment_is_atomic_and_blocks_deletion(client, db, fake_app, fake_agent, contacted_servers):
+    config = _save_config(db, fake_app.app_id, {"remote": {"transport": "http", "url": "https://saved.test/mcp"}})
+    other = _save_config(db, fake_app.app_id, {}, "other")
+    administrator = member_headers(db, fake_app, CollaborationRole.ADMINISTRATOR)
+    editor = member_headers(db, fake_app, CollaborationRole.EDITOR)
+    url = _profiles_url(fake_app.app_id, config.config_id)
+    other_url = _profiles_url(fake_app.app_id, other.config_id)
+    data = {"name": "Empty", "tools": []}
+    first = client.post(url, json=data, headers=administrator).json()["profile_id"]
+    second = client.post(url, json={**data, "name": "Second"}, headers=administrator).json()["profile_id"]
+    wrong = client.post(other_url, json=data, headers=administrator).json()["profile_id"]
+    assert client.get(f"{other_url}/{first}", headers=editor).status_code == 404
+    profile_url = f"{url}/{first}"
+    agent_url = f"/internal/apps/{fake_app.app_id}/agents/{fake_agent.agent_id}"
+    agent_data = {"name": fake_agent.name, "service_id": fake_agent.service_id}
+
+    def assign(ids, **changes):
+        policy = {"config_id": config.config_id, "mode": "profiles", "profile_ids": ids}
+        return client.post(agent_url, json={**agent_data, **changes, "mcp_tool_policies": [policy]}, headers=editor)
+
+    assert assign([first, wrong], name="must not persist", mcp_config_ids=[config.config_id]).status_code == 400
+    unchanged = client.get(agent_url, headers=editor).json()
+    assert unchanged["name"] == agent_data["name"]
+    assert unchanged["mcp_config_ids"] == []
+    assigned = assign([first, second], mcp_config_ids=[config.config_id])
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["mcp_tool_policies"][0]["profile_ids"] == [first, second]
+    assert client.get(profile_url, headers=editor).json()["usage_count"] == 1
+    assert client.delete(profile_url, headers=administrator).status_code == 409
+    stmt = delete(MCPToolProfile).where(MCPToolProfile.profile_id == first)
+    with pytest.raises(IntegrityError, match="fk_agent_mcp_tool_profiles_profile"), db.begin_nested():
+        db.execute(stmt)
+    tools = [{"server": "remote", "tool": "lookup"}]
+    edited = client.put(profile_url, headers=administrator, json={"name": "Renamed", "tools": tools})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["usage_count"] == 1
+    assert edited.json()["tools"] == tools
+    assert [server for server, _ in contacted_servers] == ["remote"]
+
+    retained = client.post(agent_url, json=agent_data, headers=editor).json()
+    assert retained["mcp_tool_policies"][0]["profile_ids"] == [first, second]
+    cleared = assign([])
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["mcp_tool_policies"] == [
+        {"config_id": config.config_id, "mode": "profiles", "profile_ids": [], "tools": []},
+    ]
+    assert client.delete(profile_url, headers=administrator).status_code == 204

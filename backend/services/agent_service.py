@@ -2,10 +2,10 @@ from typing import Union, List, Dict, Any, Optional, Set, Tuple
 from sqlalchemy.orm import Session
 from models.agent import (
     Agent, DEFAULT_AGENT_TEMPERATURE, DEFAULT_MEMORY_SUMMARIZE_THRESHOLD, DEFAULT_PROMPT_TEMPLATE,
-    MCP_TOOLS_MODES, MCP_TOOLS_MODE_CUSTOM, MCP_TOOLS_MODE_NONE,
+    MCP_TOOLS_MODES, MCP_TOOLS_MODE_CUSTOM, MCP_TOOLS_MODE_NONE, MCP_TOOLS_MODE_PROFILES,
 )
 from models.ocr_agent import OCRAgent
-from schemas.agent_schemas import AgentListItemSchema, AgentDetailSchema
+from schemas.agent_schemas import AgentListItemSchema, AgentDetailSchema, AgentMcpProfileCapablePolicy
 from repositories.agent_repository import AgentRepository
 from repositories.mcp_config_repository import MCPConfigRepository
 from repositories.skill_repository import SkillRepository
@@ -21,6 +21,7 @@ from utils.logger import get_logger
 from types import SimpleNamespace
 
 logger = get_logger(__name__)
+MCPPolicyOverrides = dict[int, tuple[str, list[dict[str, str]] | None, list[int]]]
 
 
 def _typed_attr(obj, name: str, expected_type, default=None):
@@ -213,7 +214,7 @@ class AgentService:
             temperature=agent.temperature if agent.temperature is not None else DEFAULT_AGENT_TEMPERATURE,
             tool_ids=associations['tool_ids'],
             mcp_config_ids=associations['mcp_ids'],
-            mcp_tool_policies=self.mcp_tool_policies_detail(associations.get('mcp_associations', [])),
+            mcp_tool_policies=self.mcp_tool_policies_detail(associations.get('mcp_associations', []), db, agent_id),
             skill_ids=associations['skill_ids'],
             middleware_ids=associations['middleware_ids'],
             created_at=agent.create_date,
@@ -306,14 +307,25 @@ class AgentService:
         return AgentRepository.get_agent_associations_dict(db, agent_id)
 
     @staticmethod
-    def mcp_tool_policies_detail(associations: list) -> List[Dict[str, Any]]:
+    def mcp_tool_policies_detail(
+        associations: list, db: Session | None = None, agent_id: int | None = None,
+    ) -> List[Dict[str, Any]]:
         """Map AgentMCP links to ``[{config_id, mode, tools: [{server, tool}]}]`` for the detail view.
 
         Goes through ``policy_from_association`` so an unknown mode or malformed ``allowed_tools``
         is reported as ``none`` (the same fail-closed reading the runtime applies).
         """
         details = []
+        profile_ids = (
+            AgentRepository.get_mcp_profile_ids(db, agent_id)
+            if db is not None and agent_id is not None
+            and any(assoc.tools_mode == MCP_TOOLS_MODE_PROFILES for assoc in associations) else {}
+        )
         for assoc in associations:
+            if assoc.tools_mode == MCP_TOOLS_MODE_PROFILES:
+                details.append({'config_id': assoc.config_id, 'mode': MCP_TOOLS_MODE_PROFILES,
+                                'profile_ids': profile_ids.get(assoc.config_id, [])})
+                continue
             policy = policy_from_association(assoc)
             details.append({
                 'config_id': policy.config_id,
@@ -613,7 +625,10 @@ class AgentService:
         values, _ = self._fetch_distinct_values(db, candidate_silo_ids, field_name)
         return sorted(values)
 
-    def create_or_update_agent(self, db: Session, agent_data: dict, agent_type: str, user_id: int = None) -> int:
+    def create_or_update_agent(
+        self, db: Session, agent_data: dict, agent_type: str, user_id: int = None,
+        *, mcp_selection: tuple[list[int], MCPPolicyOverrides] | None = None,
+    ) -> int:
         """Create or update agent"""
         agent_id = agent_data.get('agent_id')
 
@@ -724,10 +739,12 @@ class AgentService:
             agent.type = agent_type
         
         # Use repository to save the agent
-        if agent.agent_id:
-            agent = AgentRepository.update(db, agent)
+        save = AgentRepository.update if agent.agent_id else AgentRepository.create
+        if mcp_selection is None:
+            agent = save(db, agent)
         else:
-            agent = AgentRepository.create(db, agent)
+            agent = save(db, agent, commit=False)
+            self.update_agent_mcps(db, agent.agent_id, mcp_selection[0], policies=mcp_selection[1])
 
         if previous_name and previous_name != agent.name:
             # Approval rules name an agent used as a tool by its tool name.
@@ -1016,10 +1033,27 @@ class AgentService:
         db.commit()
     
     @staticmethod
+    def prepare_mcp_selection(
+        db: Session, app_id: int, agent_id: int, mcp_ids: list[int] | None,
+        policies: list[AgentMcpProfileCapablePolicy] | None,
+    ) -> tuple[list[int], MCPPolicyOverrides] | None:
+        if mcp_ids is None and not policies:
+            return None
+        if agent_id:
+            AgentRepository.lock_saved_agent(db, app_id, agent_id)
+        existing_ids = {assoc.config_id for assoc in AgentRepository.get_agent_mcp_associations(db, agent_id)} if agent_id else set()
+        selected_ids = set(mcp_ids) if mcp_ids is not None else existing_ids
+        locked = MCPConfigRepository.lock_configs(db, app_id, selected_ids | existing_ids)
+        if not selected_ids.issubset(locked):
+            raise ValueError("An MCP configuration does not exist in this app")
+        selected = sorted(selected_ids)
+        return selected, AgentService.validate_mcp_tool_policies(db, app_id, selected, policies)
+
+    @staticmethod
     def validate_mcp_tool_policies(
-        db: Session, app_id: int, mcp_config_ids: list, policies: Optional[list]
-    ) -> Dict[int, Tuple[str, Optional[List[Dict[str, str]]]]]:
-        """Validate per-link MCP tool policies and return ``{config_id: (mode, allowed_tools)}``.
+        db: Session, app_id: int, mcp_config_ids: list[int], policies: list[AgentMcpProfileCapablePolicy] | None,
+    ) -> MCPPolicyOverrides:
+        """Validate per-link MCP tool policies and return mode, tool refs and profile IDs.
 
         ``allowed_tools`` is the normalized ref list for ``custom`` (``[]`` = no tools) and None otherwise.
         None / empty ``policies`` yields ``{}`` (links keep their current policy).
@@ -1040,22 +1074,25 @@ class AgentService:
         if set(policy_ids) != set(MCPConfigRepository.get_valid_config_ids_for_app(db, policy_ids, app_id)):
             raise ValueError("Tool permissions refer to an MCP configuration that does not exist in this app")
 
-        result: Dict[int, Tuple[str, Optional[List[Dict[str, str]]]]] = {}
-        for policy, config_id in zip(policies, policy_ids):
-            mode = policy.mode
-            if mode not in MCP_TOOLS_MODES:
-                raise ValueError(f"Invalid tool permission mode for MCP configuration {config_id}")
-            refs = [ref.model_dump() if hasattr(ref, 'model_dump') else ref for ref in (policy.tools or [])]
-            if mode != MCP_TOOLS_MODE_CUSTOM:
-                if refs:
-                    raise ValueError(f"MCP configuration {config_id}: tools are only allowed in 'custom' mode")
-                result[config_id] = (mode, None)
-                continue
-            try:
-                result[config_id] = (mode, normalize_tool_refs(refs))
-            except ValueError as exc:
-                raise ValueError(f"MCP configuration {config_id}: {exc}") from exc
-        return result
+        return {policy.config_id: AgentService._validate_mcp_policy(db, app_id, policy) for policy in policies}
+
+    @staticmethod
+    def _validate_mcp_policy(
+        db: Session, app_id: int, policy: AgentMcpProfileCapablePolicy,
+    ) -> tuple[str, list[dict[str, str]] | None, list[int]]:
+        mode = policy.mode
+        if mode == MCP_TOOLS_MODE_PROFILES:
+            ids = policy.profile_ids
+            if ids and len(MCPConfigRepository.tool_profiles(db, app_id, policy.config_id, ids)) != len(ids):
+                raise ValueError("An MCP tool profile does not belong to the selected connection")
+            return mode, None, ids
+        if mode not in MCP_TOOLS_MODES:
+            raise ValueError("Invalid MCP tool permission mode")
+        if mode == MCP_TOOLS_MODE_CUSTOM:
+            return mode, normalize_tool_refs(ref.model_dump() for ref in policy.tools), []
+        if policy.tools:
+            raise ValueError("MCP tools are only allowed in 'custom' mode")
+        return mode, None, []
 
     def update_agent_mcps(
         self,
@@ -1063,7 +1100,7 @@ class AgentService:
         agent_id: int,
         mcp_ids: list,
         form_data: dict = None,
-        policies: Optional[Dict[int, Tuple[str, Optional[List[Dict[str, str]]]]]] = None,
+        policies: MCPPolicyOverrides | None = None,
     ):
         """Update agent MCP associations.
 
@@ -1081,42 +1118,33 @@ class AgentService:
         # Convert mcp_ids to list if it's not already
         if isinstance(mcp_ids, str):
             mcp_ids = [mcp_ids]
-        elif not isinstance(mcp_ids, list):
-            mcp_ids = []
 
         # Get existing MCP associations
         existing_mcps = {assoc.config_id: assoc for assoc in AgentRepository.get_agent_mcp_associations(db, agent_id)}
 
         # Convert mcp_ids to set of integers, filtered to configs that exist and belong to
         # this agent's app (cross-tenant MCP config attachment / IDOR otherwise).
-        requested_mcp_ids = [int(id) for id in mcp_ids if id]
+        requested_mcp_ids = [int(config_id) for config_id in (mcp_ids or []) if config_id]
         valid_mcp_ids = set(
             MCPConfigRepository.get_valid_config_ids_for_app(db, requested_mcp_ids, agent.app_id)
         )
         
         # Remove associations that are no longer needed
-        for mcp_id in existing_mcps.keys():
-            if mcp_id not in valid_mcp_ids:
-                AgentRepository.delete_agent_mcp_association(db, existing_mcps[mcp_id])
+        for mcp_id in existing_mcps.keys() - valid_mcp_ids:
+            AgentRepository.delete_agent_mcp_association(db, existing_mcps[mcp_id])
         
         # Update or create associations
         for mcp_id in valid_mcp_ids:
-            description = form_data.get(f'mcp_description_{mcp_id}') if form_data else None
             override = policies.get(mcp_id)
-            
-            if mcp_id in existing_mcps:
-                # Update existing association
-                assoc = existing_mcps[mcp_id]
-                assoc.description = description
-                if override is not None:
-                    assoc.tools_mode, assoc.allowed_tools = override
-                db.add(assoc)
-            elif override is not None:
-                AgentRepository.create_agent_mcp_association(
-                    db, agent_id, mcp_id, description, override[0], override[1]
-                )
-            else:
-                AgentRepository.create_agent_mcp_association(db, agent_id, mcp_id, description, MCP_TOOLS_MODE_NONE)
+            assoc = existing_mcps.get(mcp_id)
+            if assoc is None:
+                assoc = AgentRepository.create_agent_mcp_association(db, agent_id, mcp_id, tools_mode=MCP_TOOLS_MODE_NONE)
+            if form_data and f'mcp_description_{mcp_id}' in form_data:
+                assoc.description = form_data[f'mcp_description_{mcp_id}']
+            if override is not None:
+                assoc.tools_mode, assoc.allowed_tools = override[:2]
+                db.flush()
+                AgentRepository.replace_mcp_profile_ids(db, agent_id, mcp_id, override[2])
         
         db.commit()
 

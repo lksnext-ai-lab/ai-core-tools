@@ -9,6 +9,7 @@ from typing import Any, TypeVar
 from sqlalchemy.orm import Session
 
 from core.export_constants import CURRENT_EXPORT_VERSION, MCP_POLICY_EXPORT_VERSION
+from models.agent import MCP_TOOLS_MODE_PROFILES
 from models.mcp_config import MCPConfig
 from repositories.mcp_config_repository import MCPConfigRepository
 from schemas.export_schemas import ExportAgentMCPRefSchema, ExportAgentSchema, ExportMCPConfigSchema, ExportMetadataSchema
@@ -97,6 +98,8 @@ def _validate_known_tools(config: MCPConfig, tools: list[dict[str, str]] | None)
 
 
 def export_mcp_reference(association: Any, app_id: int) -> ExportAgentMCPRefSchema:
+    if association.tools_mode == MCP_TOOLS_MODE_PROFILES:
+        raise MCPPortabilityError("MCP profile policies cannot be exported yet")
     config = association.mcp
     if config is None or config.app_id != app_id:
         raise MCPPortabilityError(f"MCP connection {association.config_id} is missing from this App; repair the agent link")

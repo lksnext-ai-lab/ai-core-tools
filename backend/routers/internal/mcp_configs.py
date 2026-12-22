@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from schemas.mcp_config_schemas import (
     MCPConfigListItemSchema, MCPConfigDetailSchema,
     CreateUpdateMCPConfigSchema, MCPConfigCatalogSchema,
+    CreateUpdateMCPToolProfileSchema, MCPToolProfileDetailSchema,
 )
 from schemas.import_schemas import ConflictMode, ImportResponseSchema
 from schemas.export_schemas import MCPConfigExportFileSchema
@@ -19,7 +20,10 @@ from routers.controls.role_authorization import require_min_role, AppRole
 
 # Import database and service
 from db.database import get_db
-from services.mcp_config_service import MCPCatalogConfigChangedError, MCPConfigService
+from services.mcp_config_service import (
+    MCPCatalogConfigChangedError, MCPConfigService, MCPDestinationReviewRequiredError,
+    MCPProfileConflictError, MCPProfileNotFoundError,
+)
 from services.mcp_config_export_service import MCPConfigExportService
 from services.mcp_config_import_service import MCPConfigImportService
 
@@ -34,6 +38,69 @@ MCP_CONFIG_NOT_FOUND_ERROR = "MCP config not found"
 logger = get_logger(__name__)
 
 mcp_configs_router = APIRouter()
+
+ProfileEditor = Annotated[AppRole, Depends(require_min_role("editor"))]
+ProfileAdministrator = Annotated[AppRole, Depends(require_min_role("administrator"))]
+ProfileDB = Annotated[Session, Depends(get_db)]
+PROFILE_NOT_FOUND = "MCP connection or tool profile not found"
+
+
+@mcp_configs_router.get("/{config_id}/tool-profiles", response_model=list[MCPToolProfileDetailSchema])
+async def list_mcp_tool_profiles(app_id: int, config_id: int, db: ProfileDB, role: ProfileEditor):
+    try:
+        return MCPConfigService.list_tool_profiles(db, app_id, config_id)
+    except MCPProfileNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND) from None
+
+
+@mcp_configs_router.get("/{config_id}/tool-profiles/{profile_id}", response_model=MCPToolProfileDetailSchema)
+async def get_mcp_tool_profile(app_id: int, config_id: int, profile_id: int, db: ProfileDB, role: ProfileEditor):
+    try:
+        return MCPConfigService.list_tool_profiles(db, app_id, config_id, profile_id)[0]
+    except MCPProfileNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND) from None
+
+
+async def _save_profile(
+    db: Session, app_id: int, config_id: int, data: CreateUpdateMCPToolProfileSchema, profile_id: int | None = None,
+) -> MCPToolProfileDetailSchema:
+    try:
+        return await MCPConfigService.save_tool_profile(db, app_id, config_id, data, profile_id)
+    except MCPProfileNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND) from None
+    except MCPProfileConflictError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    except ValueError:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Profile tools must match the current MCP catalog") from None
+
+
+@mcp_configs_router.post("/{config_id}/tool-profiles", response_model=MCPToolProfileDetailSchema,
+                         status_code=status.HTTP_201_CREATED)
+async def create_mcp_tool_profile(
+    app_id: int, config_id: int, data: CreateUpdateMCPToolProfileSchema, db: ProfileDB, role: ProfileAdministrator,
+):
+    return await _save_profile(db, app_id, config_id, data)
+
+
+@mcp_configs_router.put("/{config_id}/tool-profiles/{profile_id}", response_model=MCPToolProfileDetailSchema)
+async def update_mcp_tool_profile(
+    app_id: int, config_id: int, profile_id: int, data: CreateUpdateMCPToolProfileSchema,
+    db: ProfileDB, role: ProfileAdministrator,
+):
+    return await _save_profile(db, app_id, config_id, data, profile_id)
+
+
+@mcp_configs_router.delete("/{config_id}/tool-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_mcp_tool_profile(
+    app_id: int, config_id: int, profile_id: int, db: ProfileDB, role: ProfileAdministrator,
+) -> Response:
+    try:
+        MCPConfigService.delete_tool_profile(db, app_id, config_id, profile_id)
+    except MCPProfileNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND) from None
+    except MCPProfileConflictError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 # ==================== STATIC ROUTES (without {config_id} parameter) ====================
 
@@ -81,6 +148,8 @@ async def import_mcp_config(
     except json.JSONDecodeError as e:
         logger.warning(f"Invalid JSON: {str(e)}")
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid JSON file")
+    except MCPDestinationReviewRequiredError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except ValueError as e:
         logger.warning(f"Import failed: {str(e)}")
         if "already exists" in str(e):
@@ -237,6 +306,8 @@ async def create_or_update_mcp_config(
         # in sync with get_mcp_config's signature (app_id, config_id, auth_context, db, role).
         return await get_mcp_config(app_id, config.config_id, auth_context, db, role)
         
+    except MCPDestinationReviewRequiredError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except HTTPException:
         raise
     except Exception as e:

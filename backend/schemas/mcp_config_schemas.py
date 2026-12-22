@@ -81,5 +81,6 @@ class CreateUpdateMCPToolProfileSchema(BaseModel):
 class MCPToolProfileDetailSchema(CreateUpdateMCPToolProfileSchema):
     config_id: int
     profile_id: int
+    usage_count: int = 0
 
     model_config = ConfigDict(from_attributes=True)

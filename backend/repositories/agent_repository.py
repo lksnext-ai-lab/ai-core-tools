@@ -1,7 +1,11 @@
 from typing import Optional, List, Dict, Any, Set
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from models.agent import Agent, AgentMCP, AgentTool, AgentSkill, MCP_TOOLS_MODES, MCP_TOOLS_MODE_CUSTOM
+from models.agent import (
+    Agent, AgentMCP, AgentMCPToolProfile, AgentTool, AgentSkill,
+    MCP_TOOLS_MODES, MCP_TOOLS_MODE_CUSTOM, MCP_TOOLS_MODE_PROFILES,
+)
 from models.middleware import AgentMiddleware
 from models.ocr_agent import OCRAgent
 from models.ai_service import AIService
@@ -27,6 +31,12 @@ class AgentRepository:
     """Repository class for Agent database operations"""
     
     # ==================== BASIC AGENT OPERATIONS ====================
+
+    @staticmethod
+    def lock_saved_agent(db: Session, app_id: int, agent_id: int, *, nowait: bool = False) -> None:
+        stmt = select(Agent.agent_id).where(Agent.app_id == app_id, Agent.agent_id == agent_id).with_for_update(nowait=nowait)
+        if db.scalar(stmt) is None:
+            raise ValueError("Agent does not exist in this app")
 
     @staticmethod
     def visible_agents_clause():
@@ -131,19 +141,25 @@ class AgentRepository:
         return query.all()
     
     @staticmethod
-    def create(db: Session, agent: Agent) -> Agent:
+    def create(db: Session, agent: Agent, *, commit: bool = True) -> Agent:
         """Create a new agent"""
         db.add(agent)
-        db.commit()
-        db.refresh(agent)
+        if commit:
+            db.commit()
+            db.refresh(agent)
+        else:
+            db.flush()
         return agent
     
     @staticmethod
-    def update(db: Session, agent: Agent) -> Agent:
+    def update(db: Session, agent: Agent, *, commit: bool = True) -> Agent:
         """Update an existing agent"""
         db.add(agent)
-        db.commit()
-        db.refresh(agent)
+        if commit:
+            db.commit()
+            db.refresh(agent)
+        else:
+            db.flush()
         return agent
     
     @staticmethod
@@ -196,6 +212,24 @@ class AgentRepository:
     def get_agent_mcp_associations(db: Session, agent_id: int) -> List[AgentMCP]:
         """Get all MCP associations for an agent"""
         return db.query(AgentMCP).filter(AgentMCP.agent_id == agent_id).all()
+
+    @staticmethod
+    def get_mcp_profile_ids(db: Session, agent_id: int) -> dict[int, list[int]]:
+        stmt = (select(AgentMCPToolProfile.config_id, AgentMCPToolProfile.profile_id)
+                .where(AgentMCPToolProfile.agent_id == agent_id)
+                .order_by(AgentMCPToolProfile.profile_id))
+        result: dict[int, list[int]] = {}
+        for config_id, profile_id in db.execute(stmt):
+            result.setdefault(config_id, []).append(profile_id)
+        return result
+
+    @staticmethod
+    def replace_mcp_profile_ids(db: Session, agent_id: int, config_id: int, profile_ids: list[int]) -> None:
+        db.execute(delete(AgentMCPToolProfile).where(
+            AgentMCPToolProfile.agent_id == agent_id, AgentMCPToolProfile.config_id == config_id,
+        ))
+        db.add_all(AgentMCPToolProfile(agent_id=agent_id, config_id=config_id, profile_id=profile_id)
+                   for profile_id in profile_ids)
     
     @staticmethod
     def delete_agent_tool_association(db: Session, association: AgentTool) -> None:
@@ -249,7 +283,7 @@ class AgentRepository:
         allowed_tools: Optional[List[Dict[str, str]]] = None,
     ) -> AgentMCP:
         """Create a new agent MCP association (no tools allowed unless ``tools_mode`` says otherwise)."""
-        if tools_mode not in MCP_TOOLS_MODES:
+        if tools_mode not in (*MCP_TOOLS_MODES, MCP_TOOLS_MODE_PROFILES):
             raise ValueError("Invalid MCP tools mode")
         association = AgentMCP(
             agent_id=agent_id,

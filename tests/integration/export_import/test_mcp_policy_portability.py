@@ -102,6 +102,22 @@ def test_unbundled_agent_copy_reuses_exact_connection(db, fake_agent, connection
     assert (copied.tools_mode, copied.allowed_tools) == ("custom", ALLOWED)
 
 
+def test_agent_copy_and_override_refuse_to_lose_profile_policy(db, fake_agent, connection):
+    exporter = AgentExportService(db)
+    previous_export = exporter.export_agent(fake_agent.agent_id, fake_agent.app_id, include_mcp_configs=False)
+    link = get_link(db, fake_agent.agent_id)
+    link.tools_mode, link.allowed_tools = "profiles", None
+    db.flush()
+
+    with pytest.raises(MCPPortabilityError, match="cannot be exported"):
+        exporter.export_agent(fake_agent.agent_id, fake_agent.app_id)
+
+    importer = AgentImportService(db)
+    with pytest.raises(MCPPortabilityError, match="cannot override"):
+        importer.import_agent(previous_export, fake_agent.app_id, conflict_mode=ConflictMode.OVERRIDE)
+    assert "profiles" == get_link(db, fake_agent.agent_id).tools_mode
+
+
 @pytest.mark.parametrize("override", [False, True])
 def test_legacy_agent_import_only_defaults_new_links_to_all(db, fake_agent, connection, override):
     exported = AgentExportService(db).export_agent(fake_agent.agent_id, fake_agent.app_id, include_mcp_configs=False)

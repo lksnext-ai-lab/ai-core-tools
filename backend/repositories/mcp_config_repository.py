@@ -1,11 +1,55 @@
 from typing import Optional, List
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from models.mcp_config import MCPConfig
-from models.agent import AgentMCP
+from models.mcp_config import MCPConfig, MCPToolProfile
+from models.agent import AgentMCP, AgentMCPToolProfile, MCP_TOOLS_MODE_CUSTOM
 
 
 class MCPConfigRepository:
+
+    @staticmethod
+    def lock_configs(db: Session, app_id: int, config_ids: set[int]) -> dict[int, MCPConfig]:
+        if not config_ids:
+            return {}
+        stmt = (
+            select(MCPConfig)
+            .where(MCPConfig.app_id == app_id, MCPConfig.config_id.in_(config_ids))
+            .order_by(MCPConfig.config_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return {config.config_id: config for config in db.scalars(stmt)}
+
+    @staticmethod
+    def tool_profiles(
+        db: Session, app_id: int, config_id: int, profile_ids: list[int] | None = None,
+    ) -> list[tuple[MCPToolProfile, int]]:
+        usage = (
+            select(func.count())
+            .where(
+                AgentMCPToolProfile.config_id == MCPToolProfile.config_id,
+                AgentMCPToolProfile.profile_id == MCPToolProfile.profile_id,
+            )
+            .correlate(MCPToolProfile)
+            .scalar_subquery()
+        )
+        stmt = (
+            select(MCPToolProfile, usage)
+            .join(MCPConfig, MCPConfig.config_id == MCPToolProfile.config_id)
+            .where(MCPConfig.app_id == app_id, MCPToolProfile.config_id == config_id)
+            .order_by(MCPToolProfile.profile_id)
+        )
+        if profile_ids is not None:
+            stmt = stmt.where(MCPToolProfile.profile_id.in_(profile_ids))
+        return [(profile, count) for profile, count in db.execute(stmt)]
+
+    @staticmethod
+    def restricted_tool_refs(db: Session, config: MCPConfig) -> list[list[dict[str, str]]]:
+        custom = select(AgentMCP.allowed_tools).where(
+            AgentMCP.config_id == config.config_id, AgentMCP.tools_mode == MCP_TOOLS_MODE_CUSTOM,
+        )
+        profiles = select(MCPToolProfile.tools).where(MCPToolProfile.config_id == config.config_id)
+        return [refs for stmt in (custom, profiles) for refs in db.scalars(stmt) if isinstance(refs, list)]
     
     @staticmethod
     def get_all_by_app_id(db: Session, app_id: int) -> List[MCPConfig]:
@@ -44,12 +88,7 @@ class MCPConfigRepository:
 
     @staticmethod
     def lock_for_catalog_publish(db: Session, app_id: int, config_id: int) -> MCPConfig | None:
-        return db.scalar(
-            select(MCPConfig)
-            .where(MCPConfig.app_id == app_id, MCPConfig.config_id == config_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
+        return MCPConfigRepository.lock_configs(db, app_id, {config_id}).get(config_id)
 
     @staticmethod
     def create(db: Session, config: MCPConfig) -> MCPConfig:
@@ -77,7 +116,7 @@ class MCPConfigRepository:
     @staticmethod
     def delete_by_id_and_app_id(db: Session, config_id: int, app_id: int) -> bool:
         """Delete an MCP config by ID and app ID"""
-        config = MCPConfigRepository.get_by_id_and_app_id(db, config_id, app_id)
+        config = MCPConfigRepository.lock_configs(db, app_id, {config_id}).get(config_id)
         if config:
             MCPConfigRepository.delete(db, config)
             return True

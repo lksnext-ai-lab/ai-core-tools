@@ -4,8 +4,9 @@ from hashlib import sha256
 from urllib.parse import parse_qsl, unquote, urlsplit
 from anyio import CapacityLimiter
 from anyio.lowlevel import RunVar
-from models.mcp_config import MCPConfig
+from models.mcp_config import MCPConfig, MCPToolProfile
 from repositories.mcp_config_repository import MCPConfigRepository
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from datetime import UTC, datetime
 import json
@@ -14,6 +15,7 @@ from pydantic import ValidationError
 from schemas.mcp_config_schemas import (
     MCPConfigListItemSchema, MCPConfigDetailSchema, CreateUpdateMCPConfigSchema,
     MCPConfigCatalogSchema, MCPCatalogServerSchema, MCPCatalogToolSchema,
+    CreateUpdateMCPToolProfileSchema, MCPToolProfileDetailSchema,
 )
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from utils.logger import get_logger
@@ -36,6 +38,39 @@ _LIVE_TRANSPORTS = ("http", "sse", "streamable_http", "streamable-http")
 
 class MCPCatalogConfigChangedError(Exception):
     """The saved configuration changed before its discovery could be published."""
+
+
+class MCPProfileNotFoundError(Exception):
+    pass
+
+
+class MCPProfileConflictError(Exception):
+    pass
+
+
+class MCPDestinationReviewRequiredError(ValueError):
+    """An in-place destination change would reuse a restricted selection."""
+
+
+def _server_entries(config: Any) -> dict[str, Any]:
+    try:
+        entries = json.loads(config) if isinstance(config, str) else config
+    except ValueError:
+        return {}
+    return entries if isinstance(entries, dict) else {}
+
+
+def ensure_mcp_destination_change_safe(db: Session, config: MCPConfig, replacement: Any) -> None:
+    """Reject a change under any selected key; the caller holds the connection row lock."""
+    previous, proposed = _server_entries(config.config), _server_entries(replacement)
+    changed = {key for key in previous.keys() | proposed.keys() if previous.get(key) != proposed.get(key)}
+    if changed and any(
+        isinstance(ref, dict) and isinstance(ref.get("server"), str) and ref["server"] in changed
+        for refs in MCPConfigRepository.restricted_tool_refs(db, config) for ref in refs
+    ):
+        raise MCPDestinationReviewRequiredError(
+            "Review and clear restricted tool selections for changed MCP server entries before replacing them"
+        )
 
 
 def _new_mcp_client(connections: dict[str, Any], ssl_verify: bool) -> MultiServerMCPClient:
@@ -185,6 +220,85 @@ async def _catalog_servers(
 
 class MCPConfigService:
     @staticmethod
+    def list_tool_profiles(
+        db: Session, app_id: int, config_id: int, profile_id: int | None = None,
+    ) -> list[MCPToolProfileDetailSchema]:
+        if MCPConfigRepository.get_by_id_and_app_id(db, config_id, app_id) is None:
+            raise MCPProfileNotFoundError
+        rows = MCPConfigRepository.tool_profiles(db, app_id, config_id, None if profile_id is None else [profile_id])
+        if profile_id is not None and not rows:
+            raise MCPProfileNotFoundError
+        return [MCPConfigService._profile_detail(profile, count) for profile, count in rows]
+
+    @staticmethod
+    def _profile_detail(profile: MCPToolProfile, count: int) -> MCPToolProfileDetailSchema:
+        return MCPToolProfileDetailSchema(
+            config_id=profile.config_id, profile_id=profile.profile_id,
+            name=profile.name, tools=profile.tools, usage_count=count,
+        )
+
+    @staticmethod
+    async def save_tool_profile(
+        db: Session, app_id: int, config_id: int, data: CreateUpdateMCPToolProfileSchema,
+        profile_id: int | None = None,
+    ) -> MCPToolProfileDetailSchema:
+        config = MCPConfigRepository.get_by_id_and_app_id(db, config_id, app_id)
+        if config is None:
+            raise MCPProfileNotFoundError
+        if profile_id is not None:
+            MCPConfigService.list_tool_profiles(db, app_id, config_id, profile_id)
+        identity = _connection_identity(config)
+        catalog = await MCPConfigService.get_tools_catalog(db, app_id, config_id) if data.tools else None
+        config = MCPConfigRepository.lock_configs(db, app_id, {config_id}).get(config_id)
+        if config is None:
+            raise MCPProfileNotFoundError
+        if _connection_identity(config) != identity:
+            raise MCPProfileConflictError("MCP configuration changed; reload the catalog and review the selection")
+
+        tools = {(server.server, tool.name) for server in (catalog.servers if catalog else [])
+                 if server.source == "live" and server.status == "complete" for tool in server.tools}
+        tools.update((server, name) for server, names in get_published_tool_names(config).items() for name in names)
+        if any((ref.server, ref.tool) not in tools for ref in data.tools):
+            raise ValueError("Profile tools must match the current MCP catalog")
+
+        count = 0
+        if profile_id is None:
+            profile = MCPToolProfile(config_id=config_id)
+        else:
+            rows = MCPConfigRepository.tool_profiles(db, app_id, config_id, [profile_id])
+            if not rows:
+                raise MCPProfileNotFoundError
+            profile, count = rows[0]
+        profile.name = data.name
+        profile.tools = [ref.model_dump() for ref in data.tools]
+        db.add(profile)
+        try:
+            db.flush()
+            result = MCPConfigService._profile_detail(profile, count)
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise MCPProfileConflictError("A profile with this name already exists on the connection") from exc
+        return result
+
+    @staticmethod
+    def delete_tool_profile(db: Session, app_id: int, config_id: int, profile_id: int) -> None:
+        if not MCPConfigRepository.lock_configs(db, app_id, {config_id}):
+            raise MCPProfileNotFoundError
+        rows = MCPConfigRepository.tool_profiles(db, app_id, config_id, [profile_id])
+        if not rows:
+            raise MCPProfileNotFoundError
+        profile, count = rows[0]
+        if count:
+            raise MCPProfileConflictError("MCP tool profile is assigned to an agent")
+        db.delete(profile)
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise MCPProfileConflictError("MCP tool profile is assigned to an agent") from exc
+
+    @staticmethod
     def list_mcp_configs(db: Session, app_id: int) -> List[MCPConfigListItemSchema]:
         """Get all MCP configs for a specific app as list items"""
         configs = MCPConfigRepository.get_all_by_app_id(db, app_id)
@@ -247,21 +361,23 @@ class MCPConfigService:
             config.create_date = datetime.now()
         else:
             # Update existing MCP config
-            config = MCPConfigRepository.get_by_id_and_app_id(db, config_id, app_id)
+            config = MCPConfigRepository.lock_configs(db, app_id, {config_id}).get(config_id)
             
             if not config:
                 return None
         
-        # Update config data
+        # Parse config JSON field
+        try:
+            replacement = json.loads(config_data.config) if isinstance(config_data.config, str) else config_data.config
+        except json.JSONDecodeError:
+            replacement = {}
+
+        if config_id != 0:
+            ensure_mcp_destination_change_safe(db, config, replacement)
         config.name = config_data.name
         config.description = config_data.description
         config.ssl_verify = config_data.ssl_verify
-        
-        # Parse config JSON field
-        try:
-            config.config = json.loads(config_data.config) if isinstance(config_data.config, str) else config_data.config
-        except json.JSONDecodeError:
-            config.config = {}
+        config.config = replacement
         
         # Use repository to save
         if config_id == 0:

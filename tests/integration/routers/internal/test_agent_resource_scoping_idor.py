@@ -264,7 +264,7 @@ class TestToolIdsScoping:
 
 
 class TestMcpConfigIdsScoping:
-    def test_drops_mcp_config_id_from_another_app(
+    def test_rejects_mcp_config_id_from_another_app(
         self, client, fake_app, other_app, fake_user, owner_headers, db
     ):
         from models.mcp_config import MCPConfig
@@ -283,8 +283,8 @@ class TestMcpConfigIdsScoping:
             json=_create_payload(mcp_config_ids=[other_mcp.config_id]),
             headers=headers,
         )
-        assert response.status_code in (200, 201)
-        assert other_mcp.config_id not in response.json()["mcp_config_ids"]
+        assert response.status_code == 400
+        assert response.json()["detail"] == "An MCP configuration does not exist in this app"
 
     def test_accepts_mcp_config_id_from_the_same_app(
         self, client, fake_app, fake_user, owner_headers, db

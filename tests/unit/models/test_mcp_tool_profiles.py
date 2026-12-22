@@ -41,7 +41,7 @@ def test_profile_definition_preserves_exact_tool_identity():
     assert definition.model_dump() == {'name': 'Search', 'tools': refs[::-1]}
     profile = MCPToolProfile(profile_id=3, config_id=1, **definition.model_dump())
     assert MCPToolProfileDetailSchema.model_validate(profile).model_dump() == {
-        'profile_id': 3, 'config_id': 1, **definition.model_dump(),
+        'profile_id': 3, 'config_id': 1, 'usage_count': 0, **definition.model_dump(),
     }
     assert CreateUpdateMCPToolProfileSchema(name='Empty', tools=[]).tools == []
 
@@ -61,22 +61,23 @@ def test_profile_policy_accepts_zero_or_more_unique_ids():
 @pytest.mark.parametrize('mode', ['profiles', 'custom', 'none', 'all'])
 def test_policy_rejects_mixed_profile_and_tool_selections(mode):
     payload = {'config_id': 1, 'mode': mode, 'profile_ids': [3], 'tools': [{'server': 'primary', 'tool': 'lookup'}]}
+    policy = TypeAdapter(AgentMcpProfileCapablePolicy)
     with pytest.raises(ValidationError):
-        TypeAdapter(AgentMcpProfileCapablePolicy).validate_python(payload)
+        policy.validate_python(payload)
 
 
-def test_profiles_are_not_a_live_write_mode_and_legacy_payload_is_unchanged():
+def test_profiles_are_a_live_write_mode_and_legacy_payload_is_unchanged():
     payload = {'name': 'Agent', 'mcp_config_ids': [1]}
     assert CreateUpdateAgentSchema.model_validate(payload).mcp_tool_policies is None
     for mode in ('all', 'none', 'custom'):
         parsed = CreateUpdateAgentSchema.model_validate({**payload, 'mcp_tool_policies': [{'config_id': 1, 'mode': mode}]})
         assert parsed.model_dump()['mcp_tool_policies'] == [{'config_id': 1, 'mode': mode, 'tools': []}]
     assert MCP_TOOLS_MODE_PROFILES not in MCP_TOOLS_MODES
-    for mode, ids in (('profiles', []), ('profiles', [3]), ('custom', [3])):
-        with pytest.raises(ValidationError):
-            CreateUpdateAgentSchema.model_validate({
-                **payload, 'mcp_tool_policies': [{'config_id': 1, 'mode': mode, 'profile_ids': ids}],
-            })
+    for ids in ([], [3]):
+        parsed = CreateUpdateAgentSchema.model_validate({
+            **payload, 'mcp_tool_policies': [{'config_id': 1, 'mode': 'profiles', 'profile_ids': ids}],
+        })
+        assert parsed.mcp_tool_policies[0].profile_ids == ids
 
 
 def test_unresolved_profiles_deny_without_reading_associations():

@@ -14,6 +14,7 @@ from schemas.import_schemas import (
 )
 from core.export_constants import validate_export_version
 from repositories.mcp_config_repository import MCPConfigRepository
+from services.mcp_config_service import ensure_mcp_destination_change_safe
 import logging
 
 logger = logging.getLogger(__name__)
@@ -159,6 +160,10 @@ class MCPConfigImportService:
         # Handle conflict
         final_name = export_data.mcp_config.name
         existing_config = self.get_by_name_and_app(final_name, app_id)
+        if existing_config is not None and conflict_mode == ConflictMode.OVERRIDE:
+            existing_config = self.mcp_config_repo.lock_configs(
+                self.session, app_id, {existing_config.config_id},
+            ).get(existing_config.config_id)
         warnings = validation.warnings.copy()
         next_steps = []
 
@@ -213,6 +218,7 @@ class MCPConfigImportService:
 
         # Create or update MCP Config
         if conflict_mode == ConflictMode.OVERRIDE and existing_config:
+            ensure_mcp_destination_change_safe(self.session, existing_config, config_json)
             # Update existing
             existing_config.name = final_name
             existing_config.description = export_data.mcp_config.description
