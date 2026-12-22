@@ -1,13 +1,15 @@
 import json
 from typing import Annotated, List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import JSONResponse
 from lks_idprovider import AuthContext
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from db.database import get_db
+from models.middleware import MiddlewareType
+from routers.controls.app_error_route import app_error_route
 from routers.controls.role_authorization import require_min_role, AppRole
 from schemas.middleware_schemas import (
     CreateUpdateMiddlewareSchema,
@@ -21,13 +23,41 @@ from services.middleware_import_service import MiddlewareImportService
 from services.middleware_service import MiddlewareService, MiddlewareValidationError
 from utils.logger import get_logger
 from utils.schema_utils import sanitize_identifier
+from utils.tool_policy_errors import ToolPolicyConfigError, ToolPolicyError
 from .auth_utils import get_current_user_oauth
 
 logger = get_logger(__name__)
 
 MIDDLEWARE_NOT_FOUND_ERROR = "Middleware not found"
+MAX_IMPORT_BYTES = 1024 * 1024  # a middleware export is a small JSON document
 
-middlewares_router = APIRouter()
+
+async def _warm_policy_engine(request: Request) -> None:
+    """Compile a ``tool_authorization`` config in a worker thread before the body is validated.
+
+    FastAPI validates the body (which compiles the policy and may import the engine, ~0.5 s) on the event loop. Here
+    the same config is parsed off the loop first, so the validator's compile is a cache hit. Best effort: a body
+    that is not JSON, an invalid config or an unavailable engine are ignored here and reported by the validation.
+    """
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001 - not JSON: the normal 422 path reports it
+        return
+    if not isinstance(body, dict) or body.get("middleware_type") != MiddlewareType.TOOL_AUTHORIZATION.value:
+        return
+    config = body.get("config")
+    if config is not None and not isinstance(config, dict):
+        return
+    from tools.middleware.factory import awarm_policy_engine  # noqa: PLC0415 - heavy import, only when needed
+
+    try:
+        await awarm_policy_engine(config)
+    except ToolPolicyError:
+        pass
+
+
+# Scrub 422 bodies so a rejected policy/config is not echoed back.
+middlewares_router = APIRouter(route_class=app_error_route(scrub_validation_errors=True))
 
 
 @middlewares_router.get("/",
@@ -49,7 +79,7 @@ async def list_middlewares(
                          tags=["Middlewares", "Export/Import"],
                          response_model=ImportResponseSchema,
                          status_code=status.HTTP_201_CREATED)
-async def import_middleware(
+def import_middleware(
     app_id: int,
     file: Annotated[UploadFile, File(...)],
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
@@ -58,15 +88,21 @@ async def import_middleware(
     conflict_mode: Annotated[ConflictMode, Query()] = ConflictMode.FAIL,
     new_name: Annotated[Optional[str], Query(max_length=100)] = None,
 ):
-    """Import a middleware from its JSON export file."""
+    """Import a middleware from its JSON export file (sync: the config compile runs in the threadpool)."""
+    content = file.file.read(MAX_IMPORT_BYTES + 1)
+    if len(content) > MAX_IMPORT_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "The import file is too large")
     try:
-        export_data = MiddlewareExportFileSchema(**json.loads(await file.read()))
+        export_data = MiddlewareExportFileSchema(**json.loads(content))
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid JSON file")
     except ValidationError:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The file is not a middleware export")
     try:
         summary = MiddlewareImportService(db).import_middleware(export_data, app_id, conflict_mode, new_name)
+    except ToolPolicyConfigError as e:
+        logger.warning("Middleware import rejected: invalid tool authorization policy")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e))
     except ValueError as e:
         logger.warning(f"Middleware import failed: {e}")
         code = status.HTTP_409_CONFLICT if "already exists" in str(e) else status.HTTP_400_BAD_REQUEST
@@ -124,15 +160,20 @@ async def get_middleware(
                          summary="Create or update middleware",
                          tags=["Middlewares"],
                          response_model=MiddlewareDetailSchema)
-async def create_or_update_middleware(
+def create_or_update_middleware(
     app_id: int,
     middleware_id: int,
     data: CreateUpdateMiddlewareSchema,
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
     db: Annotated[Session, Depends(get_db)],
     role: Annotated[AppRole, Depends(require_min_role("administrator"))],
+    _warm: Annotated[None, Depends(_warm_policy_engine)],
 ):
-    """Create (``middleware_id`` = 0) or update a middleware."""
+    """Create (``middleware_id`` = 0) or update a middleware.
+
+    Sync on purpose: the service work (DB, policy compile) runs in the threadpool. The engine is warmed by
+    ``_warm_policy_engine`` because FastAPI validates the body (which compiles a policy) on the loop.
+    """
     try:
         detail = MiddlewareService.create_or_update_middleware(db, app_id, middleware_id, data)
     except MiddlewareValidationError as e:

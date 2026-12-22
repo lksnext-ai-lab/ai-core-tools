@@ -6,6 +6,7 @@ import { resolveCurrentUser } from '../auth/resolveCurrentUser';
 import { clearPlatformChatbotStorage } from '../utils/platformChatbotStorage';
 import { apiService } from '../services/api';
 import { useAuthenticatedImage } from '../hooks/useAuthenticatedImage';
+import { invalidateToolCatalog } from '../hooks/useToolCatalog';
 
 export interface User {
   user_id: number;
@@ -161,6 +162,7 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
     requestIdRef.current++;
     // Local per-user data must not outlive the session on a shared browser.
     clearPlatformChatbotStorage();
+    invalidateToolCatalog();
     if (oidcLogout) {
       await oidcLogout();
     } else {

@@ -24,6 +24,8 @@ export interface TableProps<T = any> {
   readonly onRowClick?: (row: T) => void;
   readonly rowClassName?: string | ((row: T) => string);
   readonly className?: string;
+  /** Makes the horizontal scroll area a focusable, labelled region so keyboard users can scroll it. */
+  readonly scrollRegionLabel?: string;
 }
 
 function Table<T = any>({
@@ -38,6 +40,7 @@ function Table<T = any>({
   onRowClick,
   rowClassName = 'hover:bg-surface-tint dark:hover:bg-surface-tint-dark',
   className = '',
+  scrollRegionLabel,
 }: TableProps<T>) {
   const getRowClassName = (row: T): string => {
     if (typeof rowClassName === 'function') {
@@ -70,7 +73,10 @@ function Table<T = any>({
 
   return (
     <div className={`bg-surface border border-line rounded-lg overflow-visible dark:bg-surface-dark dark:border-line-dark ${className}`}>
-      <div className={stickyEdgeColumns ? 'overflow-x-auto' : 'overflow-x-auto overflow-visible'}>
+      <div
+        className={`${stickyEdgeColumns ? 'overflow-x-auto' : 'overflow-x-auto overflow-visible'}${scrollRegionLabel ? ' focus:outline-none focus-visible:ring-2 focus-visible:ring-focus dark:focus-visible:ring-focus-dark' : ''}`}
+        {...(scrollRegionLabel ? { role: 'region', 'aria-label': scrollRegionLabel, tabIndex: 0 } : {})}
+      >
         <table className="min-w-full divide-y divide-line dark:divide-line-dark">
           <thead className="bg-tableCab dark:bg-tableCab-dark">
             <tr>

@@ -35,6 +35,7 @@ from routers.controls.rate_limit import apply_agent_rate_limit
 
 from utils.logger import get_logger
 from utils.service_lifecycle import ServiceRetiredError
+from utils.tool_policy_errors import ToolPolicyError
 
 logger = get_logger(__name__)
 
@@ -179,7 +180,7 @@ async def call_agent(
         logger.info(f"Public API chat request processed for agent {agent_id}, conversation: {result.get('conversation_id')}")
         return response_data
 
-    except (HTTPException, ServiceRetiredError):
+    except (HTTPException, ServiceRetiredError, ToolPolicyError):
         raise
     except Exception as e:
         logger.error(f"Error in public chat endpoint: {str(e)}")
@@ -230,6 +231,7 @@ async def call_agent_stream(
     - **token**: Partial LLM text output
     - **tool_start**: A tool invocation has started
     - **tool_end**: A tool invocation has finished
+    - **tool_denied**: A tool call was blocked by a tool policy (only `tool_call_id`, `tool`, `ref`)
     - **thinking**: Human-readable status message
     - **hitl_interrupt**: The agent paused for human approval (approval_id, expires_at, actions)
     - **done**: Stream complete with full response and generated files; ``status`` is
@@ -301,7 +303,7 @@ async def call_agent_stream(
             },
         )
 
-    except (HTTPException, ServiceRetiredError):
+    except (HTTPException, ServiceRetiredError, ToolPolicyError):
         raise
     except Exception as e:
         logger.error(f"Error in public streaming chat endpoint: {str(e)}")

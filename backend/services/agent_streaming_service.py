@@ -46,6 +46,7 @@ from tools.streaming_utils import (
     map_stream_event,
     SSE_TOKEN,
     SSE_HITL_INTERRUPT,
+    redact_tool_denied_for_public,
 )
 from services.agent_execution_context import TurnCompletedHook, is_chat_turn, notify_before_model, tracing_kwargs
 from services.agent_execution_service import (
@@ -68,6 +69,7 @@ from services.agent_cache_service import (
 from utils.logger import get_logger
 from utils.turn_failure_log import chat_failure_summary, log_turn_failure
 from utils.service_lifecycle import ServiceRetiredError, agent_turn_context_kwargs, set_service_call_context
+from utils.tool_policy_errors import ToolPolicyError
 
 if TYPE_CHECKING:
     from services.internal_chat.resolved_config import ResolvedChatConfig
@@ -147,6 +149,12 @@ async def _final_answer_message_id(agent_chain, config) -> "str | None":
         return None
 
 
+#: Channels whose users are guaranteed members of the App: they get the full ``tool_denied`` payload.
+#: Every other channel (public API, marketplace, platform chatbot -- login only, no membership check --,
+#: OpenAI-compatible, A2A, MCP, ...) gets it redacted.
+_MEMBER_POLICY_CHANNELS = frozenset({ApprovalChannel.PLAYGROUND, ApprovalChannel.INTERNAL_CHAT})
+
+
 class AgentStreamingService:
     """Service for streaming agent responses via Server-Sent Events."""
 
@@ -208,7 +216,8 @@ class AgentStreamingService:
            ``extra["error_kind"]`` a stable, small vocabulary (``"connection"``,
            ``"incomplete_turn"``, ``"http"``, ``"serialization"``,
            ``"agent_failure"``, ``"approval"``, ``"pii_blocked"``,
-           ``"service_retired"``) a non-SSE
+           ``"service_retired"``, ``"tool_policy_invalid"``,
+           ``"tool_policy_unavailable"``) a non-SSE
            consumer can switch on.
 
         Consumer contract:
@@ -542,6 +551,12 @@ class AgentStreamingService:
                             events = map_stream_event(mode, chunk)
                             if events:
                                 for event in events:
+                                    if event["type"] == "tool_denied" and channel not in _MEMBER_POLICY_CHANNELS:
+                                        # Non-member channels: observe events dropped, enforced ones reduced (D-6)
+                                        redacted = redact_tool_denied_for_public("tool_denied", event["data"])
+                                        if redacted is None:
+                                            continue
+                                        event = {"type": "tool_denied", "data": redacted}
                                     if event["type"] == SSE_TOKEN:
                                         if first_token_at is None:
                                             first_token_at = datetime.utcnow()
@@ -776,6 +791,15 @@ class AgentStreamingService:
                 "error",
                 {"message": exc.message, "code": "service_retired"},
                 extra={"error_code": "SERVICE_RETIRED", "error_kind": "service_retired", "detail": exc.message},
+            )
+        except ToolPolicyError as exc:
+            # Expected outcome with a fixed message (no reason / agent id); already logged by the middleware factory.
+            metrics_status, metrics_error_code, metrics_error_message = "ERROR", exc.error_code, exc.message
+            terminal_event_yielded = True
+            yield AgentStreamEvent(
+                "error",
+                {"message": exc.message, "code": exc.error_kind},
+                extra={"error_code": exc.error_code, "error_kind": exc.error_kind, "detail": exc.message},
             )
         except _AgentStreamSerializationError as exc:
             if turn_config is not None:

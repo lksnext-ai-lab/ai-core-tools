@@ -12,6 +12,7 @@ from models.conversation import ConversationSource
 from services.conversation_service import ConversationService
 from services.scheduled_task_service import ScheduledTaskService, task_user_context
 from utils.logger import get_logger
+from utils.tool_policy_errors import TOOL_POLICY_ERROR_CODES
 
 logger = get_logger(__name__)
 
@@ -23,6 +24,10 @@ except ImportError:  # Keeps unit tests and local tooling usable before dependen
 
 
 SERVICE_RETIRED_CODE = "SERVICE_RETIRED"
+# Failures that cannot succeed on retry: the run is recorded as failed, nothing is re-raised.
+# TOOL_POLICY_UNAVAILABLE too: the DBOS retry window (~15 s) is shorter than the 30 s engine back-off, so a retry would
+# only fail fast; the next scheduled occurrence is the retry.
+NON_RETRYABLE_CODES = frozenset({SERVICE_RETIRED_CODE}) | TOOL_POLICY_ERROR_CODES
 
 
 async def _invoke_agent(
@@ -37,6 +42,7 @@ async def _invoke_agent(
     from services.agent_execution_service import AgentExecutionService
     from services.hitl_approval_service import ApprovalNotSupportedError
     from utils.service_lifecycle import ServiceRetiredError
+    from utils.tool_policy_errors import ToolPolicyError
 
     context = input_context or {}
     message = context.get("message") or json.dumps(context, ensure_ascii=False, default=str)
@@ -56,10 +62,10 @@ async def _invoke_agent(
         if isinstance(exc.detail, dict) and exc.detail.get("code") == ApprovalNotSupportedError.code:
             return {"response": exc.detail["message"], "files": []}
         raise
-    except ServiceRetiredError as exc:
+    except (ServiceRetiredError, ToolPolicyError) as exc:
         # Return (never raise) so the DBOS step does not retry a run that cannot succeed.
-        # Already logged once by the lifecycle guard.
-        return {"response": None, "files": [], "error": exc.message, "error_code": SERVICE_RETIRED_CODE}
+        # Already logged once by the lifecycle guard / the middleware factory.
+        return {"response": None, "files": [], "error": exc.message, "error_code": exc.error_code}
     finally:
         db.close()
     return {
@@ -162,8 +168,8 @@ async def _run_scheduled_task(scheduled_time: datetime, task_id: int):
 
         context = task.input if isinstance(task.input, dict) else {"input": task.input}
         result = await invoke_agent_step(task.agent_id, context, run.conversation_id, task_user_context(task))
-        if (result or {}).get("error_code") == SERVICE_RETIRED_CODE:
-            # A retired service cannot succeed on retry: fail the run with the reason,
+        if (result or {}).get("error_code") in NON_RETRYABLE_CODES:
+            # A retired service or an unusable tool policy cannot succeed on retry: fail the run with the reason,
             # deliver nothing, and do not re-raise (DBOS would recover the workflow).
             run.status = "failed"
             run.finished_at = datetime.now(timezone.utc)

@@ -13,6 +13,7 @@ middlewares.
 """
 
 import pytest
+from sqlalchemy import text
 
 
 # ---------------------------------------------------------------------------
@@ -478,3 +479,95 @@ class TestDeleteMiddleware:
 
         response = client.delete(middlewares_url(fake_app.app_id, middleware_id), headers=outsider_headers)
         assert response.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# tool_authorization middleware type
+# ---------------------------------------------------------------------------
+
+TOOL_AUTH_CONFIG = {
+    "default": "deny",
+    "mode": "enforce",
+    "tools": {"search_x_1": {"args": {"k": {"type": "range", "min": 1, "max": 10},
+                                      "q": {"type": "exact", "value": 5}}}},
+}
+
+
+class TestToolAuthorization:
+    def _create(self, client, app_id, headers, name="Tool policy", config=None):
+        return client.post(
+            middlewares_url(app_id, 0),
+            json=middleware_payload(name=name, middleware_type="tool_authorization",
+                                    config=TOOL_AUTH_CONFIG if config is None else config),
+            headers=headers,
+        )
+
+    def test_administrator_creates_and_it_persists(self, client, fake_app, app_admin_headers, db):
+        db.flush()
+        response = self._create(client, fake_app.app_id, app_admin_headers)
+        assert response.status_code == 200, response.text
+        mw_id = response.json()["middleware_id"]
+        db.expire_all()
+        raw = db.execute(text('SELECT middleware_type FROM "Middleware" WHERE middleware_id = :id'),
+                         {"id": mw_id}).scalar_one()
+        assert raw == "TOOL_AUTHORIZATION"
+        got = client.get(middlewares_url(fake_app.app_id, mw_id), headers=app_admin_headers)
+        assert got.status_code == 200
+        body = got.json()
+        assert body["middleware_type"] == "tool_authorization"
+        assert body["config"]["tools"]["search_x_1"]["args"]["q"]["value"] == 5
+        assert type(body["config"]["tools"]["search_x_1"]["args"]["q"]["value"]) is int
+
+    def test_editor_cannot_create(self, client, fake_app, app_editor_headers, db):
+        db.flush()
+        assert self._create(client, fake_app.app_id, app_editor_headers).status_code == 403
+
+    def test_viewer_lists_the_type(self, client, fake_app, app_admin_headers, app_viewer_headers, db):
+        db.flush()
+        assert self._create(client, fake_app.app_id, app_admin_headers).status_code == 200
+        listing = client.get(middlewares_list_url(fake_app.app_id), headers=app_viewer_headers)
+        assert listing.status_code == 200
+        assert [m["middleware_type"] for m in listing.json()] == ["tool_authorization"]
+
+    def test_deny_enforce_without_tools_is_422_with_message(self, client, fake_app, app_admin_headers, db):
+        db.flush()
+        response = self._create(client, fake_app.app_id, app_admin_headers,
+                                config={"default": "deny", "mode": "enforce", "tools": {}})
+        assert response.status_code == 422
+        assert "would block every tool call" in response.text
+
+    def test_deny_observe_without_tools_is_accepted(self, client, fake_app, app_admin_headers, db):
+        db.flush()
+        response = self._create(client, fake_app.app_id, app_admin_headers,
+                                config={"default": "deny", "mode": "observe", "tools": {}})
+        assert response.status_code == 200, response.text
+
+    def test_422_includes_field_path(self, client, fake_app, app_admin_headers, db):
+        db.flush()
+        bad = {"default": "allow", "mode": "enforce",
+               "tools": {"search_x_1": {"args": {"k": {"type": "range", "min": 9, "max": 1}}}}}
+        response = self._create(client, fake_app.app_id, app_admin_headers, config=bad)
+        assert response.status_code == 422
+        assert "tools.search_x_1.args.k" in response.text
+        assert "input" not in response.json()["detail"][0]  # scrubbed 422
+
+    def test_editor_can_detach_and_replace_attached_policy(
+        self, client, fake_app, fake_ai_service, app_admin_headers, app_editor_headers, db
+    ):
+        db.flush()
+        first = self._create(client, fake_app.app_id, app_admin_headers, name="Policy A").json()["middleware_id"]
+        second = self._create(client, fake_app.app_id, app_admin_headers, name="Policy B").json()["middleware_id"]
+        url = f"/internal/apps/{fake_app.app_id}/agents/0"
+        created = client.post(url, json=_agent_payload(fake_ai_service, [first]), headers=app_editor_headers)
+        assert created.status_code in (200, 201), created.text
+        agent_id = created.json()["agent_id"]
+        assert created.json()["middleware_ids"] == [first]
+
+        agent_url = f"/internal/apps/{fake_app.app_id}/agents/{agent_id}"
+        replaced = client.post(agent_url, json=_agent_payload(fake_ai_service, [second]), headers=app_editor_headers)
+        assert replaced.status_code in (200, 201), replaced.text
+        assert replaced.json()["middleware_ids"] == [second]
+
+        detached = client.post(agent_url, json=_agent_payload(fake_ai_service, []), headers=app_editor_headers)
+        assert detached.status_code in (200, 201), detached.text
+        assert detached.json()["middleware_ids"] == []

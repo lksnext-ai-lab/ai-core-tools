@@ -22,6 +22,10 @@ export interface SummaryStats {
   ttft_p95_ms: number | null;
   tool_calls: number;
   tool_errors: number;
+  /** Tool calls blocked by tool permissions; never counted in `tool_errors`. */
+  tool_denied?: number;
+  /** Calls that observe mode would have blocked. */
+  tool_would_deny?: number;
   active_apps: number;
   active_agents: number;
   active_users: number;
@@ -80,6 +84,11 @@ export interface ToolStats {
   error_rate: number;
   avg_duration_ms: number | null;
   p95_duration_ms: number | null;
+  /** Blocked by tool permissions; excluded from `errors` and `error_rate`. */
+  denied?: number;
+  would_deny?: number;
+  denied_by_reason?: Record<string, number>;
+  would_deny_by_reason?: Record<string, number>;
 }
 
 export interface ToolsResponse {

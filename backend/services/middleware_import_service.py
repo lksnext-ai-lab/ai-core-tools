@@ -12,10 +12,17 @@ from models.ai_service import AIService
 from models.middleware import Middleware, MiddlewareType
 from schemas.export_schemas import ExportMiddlewareSchema, MiddlewareExportFileSchema
 from schemas.import_schemas import ComponentType, ConflictMode, ImportSummarySchema
-from schemas.middleware_schemas import CreateUpdateMiddlewareSchema, parse_middleware_config
+from schemas.middleware_schemas import (
+    CreateUpdateMiddlewareSchema,
+    SERVER_TOOL_PREFIX,
+    parse_middleware_config,
+    tool_policy_error_loc,
+)
 from services.middleware_export_service import AGENT_LLM, AI_SERVICE_CONFIG_PATHS, set_config_ref
 from services.middleware_service import MiddlewareService
+from tools.reserved_tool_names import is_reserved_tool_name_shape
 from utils.logger import get_logger
+from utils.tool_policy_errors import ToolPolicyConfigError
 
 logger = get_logger(__name__)
 
@@ -72,7 +79,7 @@ class MiddlewareImportService:
         config = self._validated_config(item, middleware_type, config, tool_renames)
 
         final_name, target_id = item.name, 0
-        existing = self.get_by_name_and_app(item.name, app_id)
+        existing = self.get_by_name_and_app(item.name.strip(), app_id)
         if existing:
             if reuse_identical and existing.middleware_type == middleware_type and existing.config == config:
                 return self._summary(existing.middleware_id, existing.name, conflict_mode, False, True, warnings)
@@ -81,7 +88,9 @@ class MiddlewareImportService:
             )
 
         data = CreateUpdateMiddlewareSchema(
-            name=final_name, description=item.description or "", middleware_type=middleware_type, config=config
+            name=final_name,
+            # The create schema caps descriptions at 1000 characters; an exported one may be longer.
+            description=(item.description or "")[:1000], middleware_type=middleware_type, config=config
         )
         detail = MiddlewareService.create_or_update_middleware(self.session, app_id, target_id, data)
         logger.info(f"Imported middleware '{detail.name}' (ID: {detail.middleware_id}) into app {app_id}")
@@ -101,15 +110,114 @@ class MiddlewareImportService:
         config: dict,
         tool_renames: Optional[Dict[str, str]],
     ) -> dict:
-        """Apply tool renames to approval rules and return the normalised, validated config."""
+        """Apply tool renames to approval rules / tool policies and return the normalised, validated config."""
         if middleware_type == MiddlewareType.HUMAN_IN_THE_LOOP and tool_renames:
             config["interrupt_on"] = {
                 tool_renames.get(tool, tool): rule for tool, rule in (config.get("interrupt_on") or {}).items()
             }
+        if middleware_type == MiddlewareType.TOOL_AUTHORIZATION and tool_renames:
+            config = MiddlewareImportService._rename_policy_tools(item, config, tool_renames)
         try:
             return parse_middleware_config(middleware_type, config).model_dump()
         except ValidationError as exc:
-            raise ValueError(f"Middleware '{item.name}' is not valid: {exc.errors()[0]['msg']}") from None
+            first = exc.errors()[0]
+            if middleware_type == MiddlewareType.TOOL_AUTHORIZATION:
+                # Only loc + a fixed message: pydantic would echo the submitted value / rule tag.
+                loc = tool_policy_error_loc(first["loc"]) or "config"
+                msg = first["msg"]
+                if first["type"] == "union_tag_invalid":
+                    msg = "unknown rule type"
+                cause = (first.get("ctx") or {}).get("error")
+                if isinstance(cause, ToolPolicyConfigError):
+                    loc, msg = cause.path, cause.reason
+                raise ToolPolicyConfigError(loc, f"Middleware '{item.name}' is not valid: {msg}") from None
+            raise ValueError(f"Middleware '{item.name}' is not valid: {first['msg']}") from None
+
+    @staticmethod
+    def _rename_policy_tools(item: ExportMiddlewareSchema, config: dict, tool_renames: Dict[str, str]) -> dict:
+        """Move tool rules to the new names of tool agents renamed on import (``server:*`` keys are untouched).
+
+        Fail closed (a rule is never dropped or left on a stale name): the RESULT must have no duplicate key (a swap
+        or a chain of renames is fine), a new name must not be reserved, and a key that differs only in case from a
+        renamed tool is rejected (tool names are exact at runtime, so it would not follow the rename).
+        """
+        tools = config.get("tools")
+        if not isinstance(tools, dict):
+            return config
+        moved = {old: new for old, new in tool_renames.items() if old != new}
+        moved_folded = {old.casefold() for old in moved}
+        label = f"Middleware '{item.name}'"
+        renamed: dict = {}
+        for key, rule in tools.items():
+            if not isinstance(key, str) or key.lower().startswith(SERVER_TOOL_PREFIX):
+                new_key = key
+            elif key in moved:
+                new_key = moved[key]
+                if is_reserved_tool_name_shape(new_key):
+                    raise ToolPolicyConfigError(
+                        "config.tools", f"{label}: tool renames collide with an existing tool rule")
+            elif key.casefold() in moved_folded:
+                raise ToolPolicyConfigError(
+                    "config.tools", f"{label}: a tool rule differs only in case from a renamed tool")
+            else:
+                new_key = key
+            if new_key in renamed:
+                raise ToolPolicyConfigError(
+                    "config.tools", f"{label}: tool renames collide with an existing tool rule")
+            renamed[new_key] = rule
+        return {**config, "tools": renamed}
+
+    @staticmethod
+    def validate_tool_policies(
+        items: List[ExportMiddlewareSchema],
+        tool_renames: Optional[Dict[str, str]] = None,
+        agents: Optional[list] = None,
+    ) -> None:
+        """Validate every tool_authorization item WITHOUT persisting anything.
+
+        Run before the first write of an import: raises ``ToolPolicyConfigError`` (invalid policy / rename clash /
+        ambiguous names) or ``ToolPolicyError`` (engine unavailable), so a bad policy cannot leave a half-built import
+        behind. Tool policies reference no AI service, so no app lookup is needed. Names are resolved by (stripped)
+        name at import, so a policy sharing its name with another item, a blank-named policy, or an agent
+        referencing two policies is rejected (a shadowed policy would silently not be imported).
+
+        Accepted residual: rename collisions / case mismatches / reserved targets and the linked-policy check need
+        the real tool renames, known only after bundled tool agents are imported (and committed). They still fail
+        closed (422) but may leave those tool agents behind.
+        """
+        policy_type = MiddlewareType.TOOL_AUTHORIZATION.value
+        names: Dict[str, List[str]] = {}
+        for item in items:
+            names.setdefault(item.name.strip(), []).append(item.middleware_type)
+        policy_names = set()
+        for name, types in names.items():
+            if policy_type not in types:
+                continue
+            if not name or len(types) > 1:
+                raise ToolPolicyConfigError("middlewares", "duplicate middleware name")
+            policy_names.add(name)
+        for agent in agents or []:
+            referenced = [n.strip() for n in (agent.middleware_names or []) if n.strip() in policy_names]
+            if len(set(referenced)) > 1:
+                raise ToolPolicyConfigError("middlewares", "duplicate middleware name")
+        for item in items:
+            if item.middleware_type != policy_type:
+                continue
+            MiddlewareImportService._validated_config(
+                item, MiddlewareType.TOOL_AUTHORIZATION, copy.deepcopy(item.config or {}), tool_renames
+            )
+
+    @staticmethod
+    def check_linked_policy_follows_renames(existing: Middleware, tool_renames: Optional[Dict[str, str]]) -> None:
+        """An existing app policy linked by name keeps its keys: reject it if a renamed tool has a rule in it."""
+        if not tool_renames or existing.middleware_type != MiddlewareType.TOOL_AUTHORIZATION:
+            return
+        tools = (existing.config or {}).get("tools") or {}
+        if any(old != new and old in tools for old, new in tool_renames.items()):
+            raise ToolPolicyConfigError(
+                "config.tools",
+                f"Middleware '{existing.name}': its tool rules would not follow the renamed tool agents",
+            )
 
     def _resolve_conflict(
         self,
@@ -150,6 +258,7 @@ class MiddlewareImportService:
                 if existing is None:
                     warnings.append(f"Middleware '{name}' was not in the export and does not exist in the app; skipped")
                     continue
+                self.check_linked_policy_follows_renames(existing, tool_renames)
                 ids.append(existing.middleware_id)
                 continue
             try:
@@ -157,7 +266,14 @@ class MiddlewareImportService:
                     item, app_id, ConflictMode.RENAME,
                     ai_service_id_map=ai_service_id_map, reuse_identical=True, tool_renames=tool_renames,
                 )
+            except ToolPolicyConfigError:
+                raise  # skipping the policy would leave the agent unrestricted: fail the import
             except ValueError as exc:
+                if item.middleware_type == MiddlewareType.TOOL_AUTHORIZATION.value:
+                    # Fail closed by item type, whatever the cause (name clash, description too long...): a skipped
+                    # policy would create the agent unrestricted (or drop the one it already had on OVERRIDE).
+                    logger.warning(f"Tool authorization middleware import failed: {type(exc).__name__}")
+                    raise ToolPolicyConfigError("middleware", f"Middleware '{item.name}' could not be imported") from None
                 warnings.append(str(exc))
                 continue
             ids.append(summary.component_id)

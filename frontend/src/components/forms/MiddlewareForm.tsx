@@ -1,18 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { apiService, type AIService } from '../../services/api';
 import { ServiceOptionStatus, serviceStatusId } from '../ui/ServiceOptionStatus';
-import type { MCPConfig, Middleware, MiddlewarePayload, MiddlewareType } from '../../core/types';
-import { MIDDLEWARE_TYPES, agentToolName } from '../../constants/middlewares';
+import type { Middleware, MiddlewarePayload, MiddlewareType } from '../../core/types';
+import { MIDDLEWARE_TYPES } from '../../constants/middlewares';
 import { selectableServiceOptions, serviceOptionLabel } from '../../utils/serviceLifecycle';
 import FormActions from '../ui/FormActions';
 import { ButtonCard } from '../ui/ButtonCard';
-import { ButtonApp } from '../ui/ButtonApp';
 import { FormField, FormSelect, FormTextArea } from '../ui/FormField';
 import CardApp from '../ui/CardApp';
 import Alert from '../ui/Alert';
 import Table from '../ui/Table';
+import ToolPicker from './ToolPicker';
+import ToolAuthorizationFields, { type RevealRequest } from './ToolAuthorizationFields';
+import {
+  draftFromConfig,
+  draftToConfig,
+  locateServerError,
+  newToolAuthDraft,
+  ruleErrors,
+  type ToolAuthDraft,
+} from '../../utils/toolAuthorization';
 
 // Limits mirror backend/schemas/middleware_schemas.py so errors show before saving.
 const PII_TYPES = ['email', 'credit_card', 'ip', 'mac_address', 'url'] as const;
@@ -53,16 +62,11 @@ const DEFAULT_CONFIG: Record<MiddlewareType, Record<string, any>> = {
   human_in_the_loop: {
     interrupt_on: {}, description_prefix: 'Tool execution requires approval', approval_timeout_seconds: 3600,
   },
+  tool_authorization: { default: 'deny', mode: 'observe', tools: {} },
   model_call_limit: { max_calls: 25 },
   tool_call_limit: { max_calls: 50 },
   summarization: { summarization_model: 'agent_llm', trigger_tokens: null, keep_messages: 20, trim_tokens: null },
 };
-
-interface ToolOption {
-  name: string;
-  label: string;
-  source: string;
-}
 
 interface MiddlewareFormProps {
   middleware?: Middleware | null;
@@ -84,6 +88,7 @@ type FieldKey =
   | 'trigger_tokens' | 'keep_messages' | 'trim_tokens'
   | 'pii_types' | 'pii_targets'
   | 'approval_timeout' | 'approval_tools' | 'approval_decisions'
+  | 'tool_auth_tools' | 'tool_auth_rules'
   | 'custom_prompt';
 
 /** Field -> message. Insertion order follows the visual order of the form. */
@@ -92,6 +97,8 @@ type FieldErrors = Partial<Record<FieldKey, string>>;
 interface ValidationResult {
   errors: FieldErrors;
   decisionTool?: string;
+  /** Tool permissions: blocking problems of the rules keyed by the id of the control that holds them. */
+  ruleErrors?: Record<string, string>;
 }
 
 function validateCallLimit(config: Record<string, any>, t: TFunction<'common'>): ValidationResult {
@@ -144,7 +151,19 @@ function validateGuardrails(config: Record<string, any>, t: TFunction<'common'>)
     : { errors: {} };
 }
 
-const CONFIG_VALIDATORS: Record<MiddlewareType, (config: Record<string, any>, t: TFunction<'common'>) => ValidationResult> = {
+function validateToolAuthorization(draft: ToolAuthDraft, t: TFunction<'common'>): ValidationResult {
+  const errors: FieldErrors = {};
+  if (draft.default === 'deny' && draft.mode === 'enforce' && Object.keys(draft.tools).length === 0) {
+    errors.tool_auth_tools = t('middlewareForm.validation.toolAuthNoTools');
+  }
+  const rules = ruleErrors(draft, t);
+  const count = Object.keys(rules).length;
+  if (count > 0) errors.tool_auth_rules = t('middlewareForm.validation.toolAuthRules', { count });
+  return { errors, ruleErrors: rules };
+}
+
+/** Validators of the types whose config is the payload itself (tool permissions validate their draft instead). */
+const CONFIG_VALIDATORS: Record<Exclude<MiddlewareType, 'tool_authorization'>, (config: Record<string, any>, t: TFunction<'common'>) => ValidationResult> = {
   model_call_limit: validateCallLimit,
   tool_call_limit: validateCallLimit,
   summarization: validateSummarization,
@@ -153,16 +172,16 @@ const CONFIG_VALIDATORS: Record<MiddlewareType, (config: Record<string, any>, t:
   guardrails: validateGuardrails,
 };
 
-function validate(type: MiddlewareType, name: string, config: Record<string, any>, t: TFunction<'common'>): ValidationResult {
+function validate(type: MiddlewareType, name: string, config: Record<string, any>, toolAuth: ToolAuthDraft, t: TFunction<'common'>): ValidationResult {
   const errors: FieldErrors = {};
   if (!name.trim()) errors.name = t('middlewareForm.validation.nameRequired');
   else if (name.trim().length > 100) errors.name = t('middlewareForm.validation.nameMaxLength');
-  const configResult = CONFIG_VALIDATORS[type](config, t);
-  return { errors: { ...errors, ...configResult.errors }, decisionTool: configResult.decisionTool };
+  const configResult = type === 'tool_authorization' ? validateToolAuthorization(toolAuth, t) : CONFIG_VALIDATORS[type](config, t);
+  return { errors: { ...errors, ...configResult.errors }, decisionTool: configResult.decisionTool, ruleErrors: configResult.ruleErrors };
 }
 
 /** Id of the control that receives focus for each field error. */
-function focusTargetId(field: FieldKey, decisionTool?: string): string {
+function focusTargetId(field: FieldKey, decisionTool?: string, firstRuleError?: string): string {
   switch (field) {
     case 'name': return 'mw-name';
     case 'max_calls': return 'mw-limit';
@@ -174,6 +193,8 @@ function focusTargetId(field: FieldKey, decisionTool?: string): string {
     case 'approval_timeout': return 'mw-approval-timeout';
     case 'approval_tools': return 'mw-custom-tool';
     case 'approval_decisions': return `mw-decision-${DECISIONS[0]}-${decisionTool ?? ''}`;
+    case 'tool_auth_tools': return 'mw-custom-tool';
+    case 'tool_auth_rules': return firstRuleError ?? '';
     case 'custom_prompt': return 'mw-custom-prompt';
   }
 }
@@ -198,10 +219,28 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
   const [config, setConfig] = useState<Record<string, any>>(
     middleware ? { ...DEFAULT_CONFIG[middleware.middleware_type], ...middleware.config } : DEFAULT_CONFIG.guardrails,
   );
+  const [revealRequest, setRevealRequest] = useState<RevealRequest | null>(null);
+  const [toolAuth, setToolAuthState] = useState<ToolAuthDraft>(
+    () => (middleware?.middleware_type === 'tool_authorization' ? draftFromConfig(middleware.config) : newToolAuthDraft()),
+  );
+  /** Server error located at a rule control (id -> reason); cleared as soon as the rules change. */
+  const [serverRuleError, setServerRuleError] = useState<Record<string, string>>({});
+  const setToolAuth = useCallback((update: (prev: ToolAuthDraft) => ToolAuthDraft) => {
+    setToolAuthState(update);
+    setServerRuleError({});
+    setRevealRequest(null);
+  }, []);
   /** Validation errors show only after the first save attempt; from then on they update live. */
   const [submitAttempted, setSubmitAttempted] = useState(false);
   /** Error returned by the server when saving — shown as a banner inside the panel. */
   const [serverError, setServerError] = useState<string | null>(null);
+  const revealRule = useCallback((id: string) => setRevealRequest((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 })), []);
+  /** Message of the last 422 that was shown at a rule, kept to show it as a banner if that rule cannot be found. */
+  const lastServerMessage = useRef<string | null>(null);
+  const handleRevealMissing = useCallback(() => {
+    setServerRuleError({});
+    setServerError(lastServerMessage.current ?? t('middlewaresPage.saveFailed'));
+  }, [t]);
   const serverErrorRef = useRef<HTMLDivElement>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -211,12 +250,6 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
   }, [serverError]);
 
   const [aiServices, setAiServices] = useState<AIService[]>([]);
-  const [agentTools, setAgentTools] = useState<ToolOption[]>([]);
-  const [a2aTools, setA2aTools] = useState<ToolOption[]>([]);
-  const [mcpConfigs, setMcpConfigs] = useState<MCPConfig[]>([]);
-  const [mcpTools, setMcpTools] = useState<Record<number, ToolOption[] | string>>({});
-  const [loadingMcp, setLoadingMcp] = useState<number | null>(null);
-  const [customTool, setCustomTool] = useState('');
   const [entitiesText, setEntitiesText] = useState<string>(
     (middleware?.config?.llm_detector?.extra_entities ?? []).join(', '),
   );
@@ -227,7 +260,7 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
 
   // Unsaved changes = the editable values differ from the ones the form opened with.
   // Setting a value back to what it was no longer counts as a change.
-  const snapshot = JSON.stringify({ type, name, description, config, entitiesText });
+  const snapshot = JSON.stringify({ type, name, description, config, entitiesText, toolAuth });
   const [initialSnapshot] = useState(snapshot);
   const isDirty = snapshot !== initialSnapshot;
   useEffect(() => {
@@ -241,23 +274,12 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
     apiService.getAIServices(appId).then((list) => setAiServices(list.filter((s) => !s.is_system))).catch(() => setAiServices([]));
   }, [appId, needsServices]);
 
-  useEffect(() => {
-    if (type !== 'human_in_the_loop') return;
-    apiService.getAgents(appId)
-      .then((agents) => setAgentTools(agents.filter((a) => a.is_tool).map((a) => ({
-        name: agentToolName(a.name), label: a.name, source: 'Agent used as a tool',
-      }))))
-      .catch(() => setAgentTools([]));
-    apiService.getMCPConfigs(appId).then(setMcpConfigs).catch(() => setMcpConfigs([]));
-    // A failed load only hides the remote-agent options; the other tools stay selectable.
-    apiService.getA2AConnections(appId)
-      .then((list) => setA2aTools(list.map((c) => ({ name: c.tool_name, label: c.name, source: '' }))))
-      .catch(() => setA2aTools([]));
-  }, [appId, type]);
-
   const selectType = (next: MiddlewareType) => {
     setType(next);
     setConfig(DEFAULT_CONFIG[next]);
+    setToolAuthState(newToolAuthDraft());
+    setServerRuleError({});
+    setRevealRequest(null);
     setSubmitAttempted(false);
   };
 
@@ -267,45 +289,32 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
   const numberValue = (raw: string) => (raw === '' ? '' : Number(raw));
   const optionalNumberValue = (raw: string) => (raw === '' ? null : Number(raw));
 
-  const loadMcpTools = async (cfg: MCPConfig) => {
-    setLoadingMcp(cfg.config_id);
-    try {
-      const result = await apiService.testMCPConnection(appId, cfg.config_id);
-      setMcpTools((prev) => ({
-        ...prev,
-        [cfg.config_id]: result.status === 'success'
-          ? (result.tools ?? []).map((tool) => ({ name: tool.name, label: tool.name, source: cfg.name }))
-          : result.message || t('middlewareForm.mcp.connectionFailed'),
-      }));
-    } catch (err) {
-      setMcpTools((prev) => ({
-        ...prev,
-        [cfg.config_id]: err instanceof Error ? err.message : t('middlewareForm.mcp.loadToolsFailed'),
-      }));
-    } finally {
-      setLoadingMcp(null);
-    }
-  };
-
   const interruptOn: Record<string, { allowed_decisions: Decision[] }> = config.interrupt_on ?? {};
-  const toggleTool = (toolName: string) => {
-    const next = { ...interruptOn };
-    if (next[toolName]) delete next[toolName];
-    else next[toolName] = { allowed_decisions: ['approve', 'reject'] };
-    patch({ interrupt_on: next });
-  };
+  const toggleTool = useCallback((toolName: string) => {
+    setConfig((prev) => {
+      const next = { ...(prev.interrupt_on ?? {}) };
+      if (next[toolName]) delete next[toolName];
+      else next[toolName] = { allowed_decisions: ['approve', 'reject'] };
+      return { ...prev, interrupt_on: next };
+    });
+  }, []);
   const toggleDecision = (toolName: string, decision: Decision) => {
     const current = interruptOn[toolName].allowed_decisions;
     const allowed = current.includes(decision) ? current.filter((d) => d !== decision) : [...current, decision];
     patch({ interrupt_on: { ...interruptOn, [toolName]: { allowed_decisions: DECISIONS.filter((d) => allowed.includes(d)) } } });
   };
-  const addCustomTool = () => {
-    const toolName = customTool.trim();
-    if (toolName && !interruptOn[toolName]) toggleTool(toolName);
-    setCustomTool('');
-  };
+  const addCustomTool = useCallback((toolName: string) => {
+    setConfig((prev) => {
+      const current = prev.interrupt_on ?? {};
+      if (current[toolName]) return prev;
+      return { ...prev, interrupt_on: { ...current, [toolName]: { allowed_decisions: ['approve', 'reject'] } } };
+    });
+  }, []);
+  const selectedTools = useMemo(() => Object.keys(interruptOn), [interruptOn]);
 
-  const buildPayloadConfig = () => (type === 'pii'
+  const buildPayloadConfig = () => (type === 'tool_authorization'
+    ? draftToConfig(toolAuth)
+    : type === 'pii'
     ? {
       ...config,
       llm_detector: {
@@ -315,11 +324,15 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
     }
     : config);
 
-  const validation = validate(type, name, buildPayloadConfig(), t);
+  const validation = validate(type, name, type === 'tool_authorization' ? {} : buildPayloadConfig(), toolAuth, t);
+  const firstRuleError = Object.keys(validation.ruleErrors ?? {})[0];
   const fieldErrors: FieldErrors = submitAttempted ? validation.errors : {};
   const errorFields = Object.keys(fieldErrors) as FieldKey[];
   const focusField = (field: FieldKey) => {
-    document.getElementById(focusTargetId(field, validation.decisionTool))?.focus();
+    const targetId = focusTargetId(field, validation.decisionTool, firstRuleError);
+    // Rule controls may sit in a collapsed panel: the tool fields open it, then focus the control.
+    if (field === 'tool_auth_rules') revealRule(targetId);
+    else document.getElementById(targetId)?.focus();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -337,7 +350,16 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
     try {
       await onSubmit({ name: name.trim(), description: description.trim(), middleware_type: type, config: payloadConfig });
     } catch (err) {
-      setServerError(err instanceof Error && err.message ? err.message : t('middlewaresPage.saveFailed'));
+      const message = err instanceof Error && err.message ? err.message : t('middlewaresPage.saveFailed');
+      // A 422 pointing at a rule is shown next to that rule; anything else is a general form error.
+      const located = type === 'tool_authorization' ? locateServerError(message, toolAuth) : null;
+      if (located) {
+        lastServerMessage.current = message;
+        setServerRuleError({ [located.id]: located.reason || t('middlewaresPage.saveFailed') });
+        revealRule(located.id);
+      } else {
+        setServerError(message);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -366,16 +388,9 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
 
   /** Inline error under a group of checkboxes (the group points to it with aria-describedby). */
   const groupError = (field: FieldKey) => (fieldErrors[field] ? (
-    <p id={groupErrorId(field)} className="mt-2 text-xs text-error dark:text-error-dark">{fieldErrors[field]}</p>
+    <p id={groupErrorId(field)} role="alert" className="mt-2 text-xs text-error dark:text-error-dark">{fieldErrors[field]}</p>
   ) : null);
   const groupDescribedBy = (field: FieldKey) => (fieldErrors[field] ? groupErrorId(field) : undefined);
-
-  const knownTools: ToolOption[] = [
-    ...agentTools,
-    ...a2aTools.map((tool) => ({ ...tool, source: t('middlewareForm.a2aSource') })),
-    ...Object.values(mcpTools).flatMap((v) => (Array.isArray(v) ? v : [])),
-  ];
-  const extraSelected = Object.keys(interruptOn).filter((name) => !knownTools.some((k) => k.name === name));
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6 px-4 pt-3" noValidate>
@@ -661,113 +676,15 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
               {t('middlewareForm.approval.timeoutHelp')}
             </p>
           </div>
-          <fieldset className="space-y-2">
-            <legend className={labelClass}>{t('middlewareForm.approval.agentsAsTools')}</legend>
-            {agentTools.length === 0 && (
-              <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noAgents')}</p>
-            )}
-            {agentTools.map((tool) => (
-              <FormField
-                key={tool.name}
-                id={`mw-agent-tool-${tool.name}`}
-                type="checkbox"
-                label={<>{tool.label} <code className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{tool.name}</code></>}
-                checked={!!interruptOn[tool.name]}
-                onChange={() => toggleTool(tool.name)}
-                disabled={isSubmitting}
-                className="flex items-center gap-2"
-              />
-            ))}
-          </fieldset>
-          <fieldset className="space-y-2">
-            <legend className={labelClass}>{t('middlewareForm.approval.a2aTools')}</legend>
-            {a2aTools.length === 0 && (
-              <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noA2a')}</p>
-            )}
-            {a2aTools.map((tool) => (
-              <FormField
-                key={tool.name}
-                id={`mw-a2a-tool-${tool.name}`}
-                type="checkbox"
-                label={<>{tool.label} <code className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{tool.name}</code></>}
-                checked={!!interruptOn[tool.name]}
-                onChange={() => toggleTool(tool.name)}
-                disabled={isSubmitting}
-                className="flex items-center gap-2"
-              />
-            ))}
-          </fieldset>
-          <fieldset className="space-y-2">
-            <legend className={labelClass}>{t('middlewareForm.approval.mcpTools')}</legend>
-            {mcpConfigs.length === 0 && (
-              <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noMcpServers')}</p>
-            )}
-            {mcpConfigs.map((cfg) => {
-              const tools = mcpTools[cfg.config_id];
-              return (
-                <div key={cfg.config_id} className="rounded-lg border border-line p-3 dark:border-line-dark">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-fg truncate dark:text-fg-dark">{cfg.name}</span>
-                    {!Array.isArray(tools) && (
-                      <button type="button" onClick={() => void loadMcpTools(cfg)} disabled={loadingMcp !== null}
-                        className="shrink-0 text-xs px-2 py-1 rounded border border-line-strong text-fg-secondary hover:bg-surface-hover disabled:opacity-50 dark:border-line-strong-dark dark:text-fg-secondary-dark dark:hover:bg-surface-hover-dark">
-                        {loadingMcp === cfg.config_id
-                          ? t('middlewareForm.approval.loadingTools')
-                          : t('middlewareForm.approval.showTools')}
-                      </button>
-                    )}
-                  </div>
-                  {typeof tools === 'string' && <p className="mt-1 text-xs text-error dark:text-error-dark">{tools}</p>}
-                  {Array.isArray(tools) && tools.length === 0 && (
-                    <p className="mt-1 text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noTools')}</p>
-                  )}
-                  {Array.isArray(tools) && tools.map((tool) => (
-                    <FormField
-                      key={tool.name}
-                      id={`mw-mcp-tool-${cfg.config_id}-${tool.name}`}
-                      type="checkbox"
-                      label={<code className="text-xs">{tool.name}</code>}
-                      checked={!!interruptOn[tool.name]}
-                      onChange={() => toggleTool(tool.name)}
-                      disabled={isSubmitting}
-                      className="mt-1 flex items-center gap-2"
-                    />
-                  ))}
-                </div>
-              );
-            })}
-          </fieldset>
-          <div>
-            <div className="flex gap-2">
-              <FormField id="mw-custom-tool" label={t('middlewareForm.approval.otherTool')} className="min-w-0 flex-1" value={customTool} onChange={(e) => setCustomTool(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomTool(); } }}
-                placeholder={t('middlewareForm.approval.otherToolPlaceholder')} disabled={isSubmitting}
-                ariaDescribedBy={groupDescribedBy('approval_tools')} />
-              <ButtonApp
-                type="button"
-                label={t('middlewareForm.approval.addTool')}
-                onClick={addCustomTool}
-                disabled={!customTool.trim() || isSubmitting}
-                variant="primary"
-                size="control"
-                className="shrink-0 self-end"
-              />
-            </div>
-            <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-3">
-              {extraSelected.map((toolName) => (
-                <FormField
-                  key={toolName}
-                  id={`mw-extra-tool-${toolName}`}
-                  type="checkbox"
-                  label={toolName}
-                  checked
-                  onChange={() => toggleTool(toolName)}
-                  className="flex items-center gap-2"
-                />
-              ))}
-            </div>
-            {groupError('approval_tools')}
-          </div>
+          <ToolPicker
+            appId={appId}
+            selected={selectedTools}
+            onToggle={toggleTool}
+            onAddCustom={addCustomTool}
+            disabled={isSubmitting}
+            ariaDescribedBy={groupDescribedBy('approval_tools')}
+            error={groupError('approval_tools')}
+          />
 
           {Object.keys(interruptOn).length > 0 && (
             <div>
@@ -806,6 +723,21 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
             </div>
           )}
         </div>
+      )}
+
+      {/* Tool permissions */}
+      {type === 'tool_authorization' && (
+        <ToolAuthorizationFields
+          appId={appId}
+          draft={toolAuth}
+          setDraft={setToolAuth}
+          disabled={isSubmitting}
+          groupError={groupError('tool_auth_tools')}
+          groupDescribedBy={groupDescribedBy('tool_auth_tools')}
+          fieldErrors={{ ...(submitAttempted ? validation.ruleErrors : {}), ...serverRuleError }}
+          revealRequest={revealRequest}
+          onRevealMissing={handleRevealMissing}
+        />
       )}
 
       {/* Guardrails */}

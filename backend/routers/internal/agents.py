@@ -8,6 +8,8 @@ import json
 
 from services.a2a_client.errors import A2AClientAppError, safe_message
 from services.agent_service import AgentService
+from services.tool_catalog_service import ToolCatalogService
+from schemas.tool_catalog_schemas import EffectiveToolsResponse
 from services.agent_export_service import AgentExportService
 from services.agent_import_service import AgentImportService
 from services.mcp_server_service import MCPServerService
@@ -44,6 +46,7 @@ from models.agent import MarketplaceVisibility
 from utils.logger import get_logger
 from utils.error_handlers import ConflictError, NotFoundError, ValidationError
 from utils.service_lifecycle import ServiceRetiredError
+from utils.tool_policy_errors import ToolPolicyConfigError, ToolPolicyError
 
 logger = get_logger(__name__)
 
@@ -247,8 +250,10 @@ async def import_agent(
             message=f"Agent '{summary.component_name}' imported successfully",
             summary=summary
         )
-    except HTTPException:
+    except (HTTPException, ToolPolicyError):
         raise
+    except ToolPolicyConfigError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e))
     except ValueError as e:
         if "already exists" in str(e):
             raise HTTPException(
@@ -544,6 +549,21 @@ async def get_agent_mcp_usage(
         "mcp_servers": servers,
         "used_in_mcp_servers": len(servers) > 0
     }
+
+
+@agents_router.get("/{agent_id}/effective-tools",
+                   response_model=EffectiveToolsResponse,
+                   summary="Tools the agent is built with and their tool-policy status",
+                   tags=["Agents"])
+def get_agent_effective_tools(
+    app_id: int,
+    agent_id: int,
+    auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
+    role: Annotated[AppRole, Depends(require_min_role("viewer"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> EffectiveToolsResponse:
+    """Effective tool list of the agent (MCP tools are not enumerated), policy status and unmatched rules."""
+    return ToolCatalogService.effective_tools(db, app_id, agent_id)
 
 
 @agents_router.get("/{agent_id}/available-chat-filter-fields",
@@ -858,7 +878,7 @@ async def chat_with_agent(
         logger.info(f"Chat request processed for agent {agent_id} by user {auth_context.identity.id}")
         return ChatResponseSchema(**result)
 
-    except (HTTPException, ServiceRetiredError):
+    except (HTTPException, ServiceRetiredError, ToolPolicyError):
         raise
     except Exception as e:
         logger.error(f"Error in chat endpoint: {str(e)}")
@@ -962,7 +982,7 @@ async def chat_with_agent_stream(
             },
         )
 
-    except (HTTPException, ServiceRetiredError):
+    except (HTTPException, ServiceRetiredError, ToolPolicyError):
         raise
     except Exception as e:
         logger.error(f"Error in streaming chat endpoint: {str(e)}")

@@ -12,10 +12,12 @@ from schemas.middleware_schemas import (
     CreateUpdateMiddlewareSchema,
     MiddlewareDetailSchema,
     MiddlewareListItemSchema,
+    AI_SERVICE_REFERENCING_TYPES,
     parse_middleware_config,
     referenced_ai_service_ids,
 )
 from utils.logger import get_logger
+from utils.tool_policy_errors import ToolPolicyError
 from utils.service_lifecycle import SERVICE_KIND_AI, RetiredServiceAssignmentError, ensure_assignable
 
 logger = get_logger(__name__)
@@ -91,8 +93,12 @@ class MiddlewareService:
             raise MiddlewareValidationError(f"A middleware named '{data.name}' already exists in this app")
 
         # Referenced AI services must belong to this app (tenant isolation).
-        config = parse_middleware_config(data.middleware_type, data.config)
-        service_ids = referenced_ai_service_ids(config)
+        # Types that reference no AI service need no second parse (the schema already validated, and for
+        # tool_authorization compiled, the config: re-parsing would repeat the work and load the policy engine).
+        if data.middleware_type not in AI_SERVICE_REFERENCING_TYPES:
+            service_ids: List[int] = []
+        else:
+            service_ids = referenced_ai_service_ids(parse_middleware_config(data.middleware_type, data.config))
         if service_ids:
             found = MiddlewareRepository.get_existing_ai_service_ids_for_app(db, service_ids, app_id)
             if set(service_ids) - found:
@@ -130,7 +136,7 @@ class MiddlewareService:
         Services the stored config already referenced are kept as they are.
         """
         old_ids: set = set()
-        if middleware_id:
+        if middleware_id and middleware.middleware_type in AI_SERVICE_REFERENCING_TYPES:
             try:
                 old_config = parse_middleware_config(middleware.middleware_type, middleware.config)
                 old_ids = set(referenced_ai_service_ids(old_config))
@@ -166,30 +172,81 @@ class MiddlewareService:
         return [m.name for m in MiddlewareService.using_ai_service(db, app_id, service_id)]
 
     @staticmethod
-    def rename_tool_in_approval_rules(db: Session, app_id: Optional[int], old_name: str, new_name: str) -> None:
-        """Move human-approval rules to a tool's new name (an agent used as a tool was renamed).
+    def apply_agent_tool_rename(
+        db: Session, app_id: Optional[int], renamed_agent_id: int, old_name: str, new_name: str,
+    ) -> List[int]:
+        """Carry the rules written for an agent used as a tool over to its new tool name.
 
-        Without it the rule would keep the old name and the renamed tool would run unapproved.
-        Pending approvals of the affected agents are cancelled, as with any rule change.
+        Scope: ONLY the middlewares attached to agents that use the renamed agent as a tool (its parents).
+        Other policies / approval rules that happen to contain the same key (e.g. a platform tool) are never
+        touched, and nothing is moved for reserved platform names. A middleware attached ONLY to parents has its
+        key moved. A tool policy shared with other agents rejects the rename (an administrator must update it); an
+        approval-rule middleware shared with others keeps the old key too (a copy only adds an approval).
+
+        It changes the session only (no commit): the caller commits it together with the agent rename, so name and
+        rules never get out of sync. Raises ``ValueError`` (fixed messages) BEFORE changing anything when a tool
+        policy already has a rule for the new name or the renamed policy would be invalid.
+
+        Returns the ids of the agents whose human-approval rules changed (their pending approvals must be cancelled
+        once the rename is committed).
         """
-        if not app_id or old_name == new_name:
-            return
-        changed = []
-        for middleware in MiddlewareRepository.get_by_app_id_and_types(db, app_id, (MiddlewareType.HUMAN_IN_THE_LOOP,)):
+        from tools.reserved_tool_names import is_reserved_platform_name
+
+        if not app_id or old_name == new_name or is_reserved_platform_name(old_name):
+            return []
+        parents = set(MiddlewareRepository.parent_agent_ids(db, renamed_agent_id))
+        if not parents:
+            return []
+
+        def _exclusive(middleware) -> bool:
+            return {a.agent_id for a in middleware.agent_associations} <= parents
+
+        policy_updates = []
+        for middleware in MiddlewareRepository.get_attached_to_agents(
+                db, app_id, parents, (MiddlewareType.TOOL_AUTHORIZATION,), lock=True):
+            tools = dict((middleware.config or {}).get("tools") or {})
+            if new_name in tools:
+                # Whether or not the old name has a rule here: the renamed tool would silently inherit it.
+                raise ValueError("A tool policy already has a rule for that tool name")
+            if old_name not in tools:
+                continue
+            if not _exclusive(middleware):
+                # Copying the rule into a policy that other agents share could change what they are allowed to do.
+                raise ValueError("The tool policy is shared with other agents; an administrator must update it")
+            moved = dict(tools)
+            moved[new_name] = moved.pop(old_name)
+            try:
+                renamed = parse_middleware_config(
+                    MiddlewareType.TOOL_AUTHORIZATION, {**middleware.config, "tools": moved}).model_dump()
+            except (ValidationError, ToolPolicyError):
+                raise ValueError("The new tool name cannot be used in a tool policy") from None
+            policy_updates.append((middleware, renamed))
+
+        approval_updates = []
+        for middleware in MiddlewareRepository.get_attached_to_agents(
+                db, app_id, parents, (MiddlewareType.HUMAN_IN_THE_LOOP,), lock=True):
             interrupt_on = dict((middleware.config or {}).get("interrupt_on") or {})
             if old_name not in interrupt_on:
                 continue
-            rule = interrupt_on.pop(old_name)
+            rule = interrupt_on[old_name]
+            if _exclusive(middleware):
+                del interrupt_on[old_name]
             interrupt_on.setdefault(new_name, rule)
-            middleware.config = {**middleware.config, "interrupt_on": interrupt_on}
-            changed.append(middleware)
-        if not changed:
-            return
-        approvals.cancel_pending_for_agents(
-            db, [a.agent_id for m in changed for a in m.agent_associations], reason="approval_rules_changed"
-        )
-        db.commit()
-        logger.info("Renamed tool %r to %r in %d approval rule(s) of app %s", old_name, new_name, len(changed), app_id)
+            approval_updates.append((middleware, {**middleware.config, "interrupt_on": interrupt_on}))
+
+        for middleware, config in policy_updates + approval_updates:
+            middleware.config = config
+        if policy_updates or approval_updates:
+            logger.info("Renamed tool %r to %r in %d tool polic(ies) and %d approval rule(s) of app %s",
+                        old_name, new_name, len(policy_updates), len(approval_updates), app_id)
+        return sorted({a.agent_id for m, _ in approval_updates for a in m.agent_associations})
+
+    @staticmethod
+    def cancel_approvals_after_rename(db: Session, agent_ids: List[int]) -> None:
+        """Cancel the pending approvals of agents whose approval rules changed (call after the rename commit)."""
+        if agent_ids:
+            approvals.cancel_pending_for_agents(db, agent_ids, reason="approval_rules_changed")
+            db.commit()
 
     @staticmethod
     def delete_middleware(db: Session, app_id: int, middleware_id: int) -> bool:

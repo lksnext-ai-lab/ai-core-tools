@@ -312,3 +312,128 @@ class TestMapUpdatesChunkHumanApproval:
             "type": SSE_TOOL_END,
             "data": {"tool_name": "search_docs", "tool_call_id": "call_1", "tool_output": "ok"},
         }]
+
+
+# ---------------------------------------------------------------------------
+# tool_denied (step_010)
+# ---------------------------------------------------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from tools.streaming_utils import (  # noqa: E402
+    SSE_TOOL_DENIED,
+    redact_tool_denied_for_public,
+    sanitize_tool_denied,
+)
+
+_MARK = "VALUE-MARKER-7f3a"
+
+
+def _denied_payload(**over):
+    data = {
+        "tool_call_id": "c1", "tool": "search_x_1", "ref": "abcd1234", "code": "constraint_violation",
+        "field": "k", "mode": "enforce", "enforced": True,
+    }
+    data.update(over)
+    return data
+
+
+def test_custom_tool_denied_keeps_only_whitelisted_keys():
+    chunk = {"type": "tool_denied", "data": _denied_payload(extra=_MARK, args={"k": _MARK}), "tool_call": {"args": {"k": _MARK}}}
+    events = map_stream_event("custom", chunk)
+    assert events == [{"type": SSE_TOOL_DENIED, "data": _denied_payload()}]
+    assert _MARK not in str(events)
+
+
+def test_tool_denied_types_are_checked_and_truncated():
+    out = sanitize_tool_denied(_denied_payload(field="f" * 1000, enforced="yes", subagent_id="3", ref=5))
+    assert len(out["field"]) == 255
+    assert "enforced" not in out and "subagent_id" not in out and "ref" not in out
+    assert sanitize_tool_denied("junk") == {}
+
+
+def test_tool_denied_subagent_keys_pass():
+    out = sanitize_tool_denied(_denied_payload(
+        parent_tool_name="agent_x", subagent_name="X", subagent_id=7, raw_tool_call_id="r1"))
+    assert out["subagent_id"] == 7 and out["raw_tool_call_id"] == "r1" and out["parent_tool_name"] == "agent_x"
+
+
+def test_tool_end_denied_outcome():
+    msg = ToolMessage(content="Tool call not authorized by policy (ref: abcd1234)", tool_call_id="c1", name="t",
+                      status="error", response_metadata={"mattin_tool_policy": {"outcome": "denied", "ref": "abcd1234"}})
+    events = map_stream_event("updates", {"tools": {"messages": [msg]}})
+    assert events[0]["type"] == SSE_TOOL_END
+    assert events[0]["data"]["outcome"] == "denied"
+
+
+def test_tool_end_plain_has_no_outcome():
+    msg = ToolMessage(content="ok", tool_call_id="c1", name="t")
+    events = map_stream_event("updates", {"tools": {"messages": [msg]}})
+    assert "outcome" not in events[0]["data"]
+
+
+def test_redact_public_enforced_reduced():
+    out = redact_tool_denied_for_public("tool_denied", _denied_payload(field="k", code="x"))
+    assert out == {"tool_call_id": "c1", "tool": "search_x_1", "ref": "abcd1234"}
+
+
+def test_redact_public_observe_dropped():
+    assert redact_tool_denied_for_public("tool_denied", _denied_payload(mode="observe", enforced=False)) is None
+    assert redact_tool_denied_for_public("tool_denied", _denied_payload(enforced=False)) is None
+    assert redact_tool_denied_for_public("tool_denied", {"tool": "t"}) is None
+
+
+def test_redact_passes_other_types_through():
+    assert redact_tool_denied_for_public("tool_end", {"a": 1}) == {"a": 1}
+
+
+def test_member_channels_are_internal_only():
+    from models.hitl_approval import ApprovalChannel
+    from services.agent_streaming_service import _MEMBER_POLICY_CHANNELS
+
+    assert _MEMBER_POLICY_CHANNELS == {ApprovalChannel.PLAYGROUND, ApprovalChannel.INTERNAL_CHAT}
+
+
+def test_schema_accepts_tool_denied():
+    from schemas.streaming_schemas import StreamEventSchema
+
+    assert StreamEventSchema(type="tool_denied", data={}).type == "tool_denied"
+
+
+def test_iact_tool_forwards_tool_denied_with_prefixing():
+    from tools.agentTools import IACTTool
+
+    sent = []
+    fake = SimpleNamespace(name="agent_x", agent=SimpleNamespace(name="X", agent_id=7))
+    IACTTool._emit_subagent_stream_event(fake, sent.append, {"type": "tool_denied", "data": _denied_payload()})
+    assert len(sent) == 1
+    ev = sent[0]
+    assert ev["type"] == "tool_denied"
+    assert ev["data"]["parent_tool_name"] == "agent_x"
+    assert ev["data"]["subagent_name"] == "X" and ev["data"]["subagent_id"] == 7
+    assert ev["data"]["raw_tool_call_id"] == "c1"
+    assert ev["data"]["tool_call_id"] == "agent_x:7:c1"
+    # and it survives the custom-chunk mapper with the sub-agent keys
+    mapped = map_stream_event("custom", ev)[0]["data"]
+    assert mapped["subagent_id"] == 7 and mapped["raw_tool_call_id"] == "c1"
+
+
+def test_custom_tool_denied_without_id_or_tool_emits_nothing():
+    assert map_stream_event("custom", {"type": "tool_denied", "data": {"ref": "r"}}) is None
+    assert map_stream_event("custom", {"type": "tool_denied", "data": {"tool": "t"}}) is None
+    assert map_stream_event("custom", {"type": "tool_denied", "data": "junk"}) is None
+
+
+def test_sanitize_strips_control_and_bidi_chars():
+    out = sanitize_tool_denied(_denied_payload(field="a\x00b\nc\u202ed\u2067e\x7f"))
+    assert out["field"] == "abcde"
+
+
+def test_tool_denied_policy_message_overrides_hitl_rejected_in_middleware_node():
+    msg = ToolMessage(content="x", tool_call_id="c1", name="t", status="error",
+                      response_metadata={"mattin_tool_policy": {"outcome": "denied", "ref": "r"}})
+    events = map_stream_event("updates", {"Mw.after_model": {"messages": [msg]}})
+    assert events[0]["data"]["outcome"] == "denied"
+    plain = ToolMessage(content="x", tool_call_id="c1", name="t", status="error")
+    events = map_stream_event("updates", {"Mw.after_model": {"messages": [plain]}})
+    assert events[0]["data"]["outcome"] == "rejected"

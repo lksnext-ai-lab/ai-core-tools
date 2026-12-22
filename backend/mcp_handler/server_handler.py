@@ -19,6 +19,7 @@ from models.mcp_server import MCPServer
 from services.agent_execution_service import AgentExecutionService
 from utils.logger import get_logger
 from utils.service_lifecycle import ServiceRetiredError
+from utils.tool_policy_errors import ToolPolicyError
 
 logger = get_logger(__name__)
 
@@ -282,9 +283,9 @@ class MCPServerHandler:
 
         except MCPError:
             raise
-        except ServiceRetiredError as e:
+        except (ServiceRetiredError, ToolPolicyError) as e:
             # Tool execution failure (MCP isError result), not a protocol error. Already
-            # logged once by the lifecycle guard, so nothing is logged here.
+            # logged once by the lifecycle guard / middleware factory, so nothing is logged here.
             return {
                 "content": [{"type": "text", "text": e.message}],
                 "isError": True,

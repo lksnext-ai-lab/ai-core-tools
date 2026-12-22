@@ -112,7 +112,8 @@ export type MiddlewareType =
   | 'tool_call_limit'
   | 'pii'
   | 'human_in_the_loop'
-  | 'guardrails';
+  | 'guardrails'
+  | 'tool_authorization';
 
 export interface Middleware {
   middleware_id: number;
@@ -128,6 +129,87 @@ export interface MiddlewarePayload {
   description?: string;
   middleware_type: MiddlewareType;
   config: Record<string, any> | null;
+}
+
+// ---- Tool permissions (`tool_authorization` middleware). Mirror backend/schemas/middleware_schemas.py ----
+
+export type ToolAuthorizationMode = 'enforce' | 'observe';
+export type ToolAuthorizationDefault = 'deny' | 'allow';
+export type ArgRuleScalar = string | number | boolean;
+
+export type ArgRule =
+  | { type: 'any' }
+  | { type: 'exact'; value: ArgRuleScalar }
+  | { type: 'one_of'; values: ArgRuleScalar[] }
+  | { type: 'not_one_of'; values: ArgRuleScalar[] }
+  | { type: 'pattern'; pattern: string }
+  | { type: 'regex'; pattern: string }
+  | { type: 'range'; min?: number; max?: number }
+  | { type: 'subpath'; root: string }
+  | { type: 'url_safe'; allow_domains: string[] }
+  | { type: 'url_pattern'; pattern: string }
+  | { type: 'cidr'; cidr: string }
+  | { type: 'shlex'; allow: string[] };
+
+export type ArgRuleType = ArgRule['type'];
+
+export interface ToolRule {
+  args: Record<string, ArgRule>;
+  allow_unknown_args: boolean;
+}
+
+export interface ToolAuthorizationConfig {
+  default: ToolAuthorizationDefault;
+  mode: ToolAuthorizationMode;
+  tools: Record<string, ToolRule>;
+}
+
+/** JSON-schema subset of a tool's arguments: `{properties: {name: {type}}, required: [...]}`. */
+export interface ToolArgsSchema {
+  properties?: Record<string, { type?: unknown } | undefined>;
+  required?: string[];
+}
+
+export interface ToolCatalogItem {
+  name: string;
+  group: 'platform' | 'server';
+  /** Null/absent for tools without a static input model. */
+  args_schema?: ToolArgsSchema | null;
+}
+
+export interface ToolCatalogResponse {
+  tools: ToolCatalogItem[];
+}
+
+export type EffectiveToolGroup = 'agent' | 'a2a' | 'platform' | 'server';
+
+export interface EffectiveTool {
+  name: string;
+  group: EffectiveToolGroup;
+  /**
+   * Result of the policy, not of enforcement: read it with `policy.mode`. In `observe`, `denied` means
+   * "would be denied". Null when the agent has no valid policy.
+   */
+  status: 'allowed' | 'restricted' | 'denied' | null;
+  hitl: boolean;
+  contexts: Array<'root' | 'sub_agent'>;
+}
+
+export interface EffectiveToolsResponse {
+  agent_id: number;
+  policy: {
+    middleware_id: number | null;
+    name: string | null;
+    /** Null when the stored policy is invalid or cannot be validated right now. */
+    mode: ToolAuthorizationMode | null;
+    default: ToolAuthorizationDefault | null;
+  } | null;
+  policy_status: 'none' | 'valid' | 'invalid' | 'unavailable';
+  tools: EffectiveTool[];
+  mcp_configs: Array<{ config_id: number; name: string }>;
+  orphan_rules: string[];
+  unverified_rules: string[];
+  reserved_rule_names: string[];
 }
 
 // MCP Server types - for exposing agents as MCP tools

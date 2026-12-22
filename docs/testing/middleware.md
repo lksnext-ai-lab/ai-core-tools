@@ -13,10 +13,12 @@ that an agent runs around every model and tool call. They are created under
 | `human_in_the_loop` | `HumanInTheLoopMiddleware` | `interrupt_on: {tool_name: {allowed_decisions: [approve, edit, reject]}}`, `description_prefix`, `approval_timeout_seconds` (60 – `HITL_MAX_APPROVAL_TTL_SECONDS`, default 3600) |
 | `model_call_limit` | `ModelCallLimitMiddleware(run_limit=max_calls)` | `max_calls` 1–10000 |
 | `tool_call_limit` | `ToolCallLimitMiddleware(run_limit=max_calls)` | `max_calls` 1–10000 |
+| `tool_authorization` | **Tool permissions** (UI name; `ToolAuthorizationMiddleware`, `backend/tools/middleware/tool_authorization.py`): filters the tools offered to the model and checks every tool call against a policy (allowlist/denylist plus argument rules). Always the **last** middleware, whatever its `order`. Details: [Tool permissions](../ai/agent-system.md#tool-permissions-tool_authorization) | `default` (`deny`/`allow`, default `deny`), `mode` (`enforce`/`observe`, default `observe`), `tools: {<tool name>: {args: {<arg>: <rule>}, allow_unknown_args}}`; limits: 500 tools, 50 args per tool, 2000 argument rules, 32 regex/pattern/url_pattern rules, 256 KiB. `default=deny` + `enforce` + no tools is rejected |
 | `summarization` | `SummarizationMiddleware` (replaces the default one of agents with memory) | `summarization_model` (`agent_llm` or `ai_service:<id>` of the same app), `trigger_tokens` (empty = 85% of the model window, max 150k; 32k without a model profile), `keep_messages` (default 20), `trim_tokens` (empty = automatic: the older history is sent whole while it fits the summary model's window minus an overhead, so history that grew on one model is never trimmed; above that it is cut to about 80% of the window, keeping the earlier summary; a model without a profile is not bounded, except in the App Chat, which assumes about 37.6k; an explicit value wins). The summary call is retried only on transient errors (HTTP 4xx other than 408/429 are tried once) |
 
 The chain is built in `backend/tools/middleware/factory.py`. Summarization always runs first; the
-rest follow the agent's order (`agent_middlewares.order`).
+rest follow the agent's order (`agent_middlewares.order`); `tool_authorization` is not in the builder
+table and is appended last (it must see the final tool list and arguments).
 
 ## Rules
 
@@ -35,7 +37,14 @@ rest follow the agent's order (`agent_middlewares.order`).
 - **Tenant isolation:** middlewares, and the AI services a config references, must belong to the
   same app (`404`/`400`/`422` otherwise).
 - **Stored configs are re-validated** when the chain is built: an invalid row is skipped with a
-  warning instead of breaking the chat.
+  warning instead of breaking the chat. **Exception: `tool_authorization`** fails closed (the turn is
+  not run, even in `observe` mode): `409 TOOL_POLICY_INVALID` / `503 TOOL_POLICY_UNAVAILABLE`, see
+  [Tool permissions](../ai/agent-system.md#tool-permissions-tool_authorization).
+- **Tool permissions and renames:** renaming a tool agent rewrites the rule keys of the policies of
+  its parent agents; a policy shared with an agent that is not a parent makes the rename fail (`400`,
+  an administrator must edit the policy first). Agent names shaped like platform tools
+  (`playground_content_retriever_*`, `server:*`, `a2a_*`, `*_repl`, `search_<slug>_<id>`, the static
+  platform names) are rejected on create/rename/import.
 - **Deletion:** deleting a middleware detaches it from its agents; deleting an agent removes its
   associations, conversations (with their checkpoints, media, sandboxes and files) and approvals but
   keeps the middlewares; deleting an app removes everything, middlewares before AI services.
@@ -79,6 +88,13 @@ for the integrator view.
 8. Agent streams send `: ping` every 15 s and every turn is bounded by `AICT_AGENT_RUN_TIMEOUT_SECONDS`
    (default 600): a hung model or tool ends with an `error{code: "run_timeout"}` event.
 
+## Tool permissions (`tool_authorization`) in the human-in-the-loop flow
+
+The policy is evaluated after human approval (it is the innermost middleware). An approved call can
+still be denied; a call the policy denies is never executed, whatever the reviewer decided. A resume
+rebuilds the agent, so it uses the policy as it is at that moment. See
+[Human approval](../guides/human-approval.md#interaction-with-tool-permissions).
+
 ## Manual test checklist
 
 Use an app with an AI service, an agent marked **is tool** (e.g. "Docs Search") and a main agent
@@ -110,6 +126,24 @@ using it, with memory on.
    approval rule of the calling agent follows the new name.
 8. **Export/import** — export a PII middleware with an LLM detector and import it into another app,
    with and without an AI service of the same name (the second shows a warning).
+9. **Tool permissions** (Advanced tab, **Tool permissions**) — use an agent with one tool
+   (for example a silo retriever) and memory on.
+   - Start in `observe` (the default): add a policy with `default=deny` and no rule for the tool. The
+     chat works; Playground shows the call as *would be blocked* and App/agent metrics count it as
+     `would_deny`. Switch to `enforce`: the call is blocked (*denied*, with a reference id), the
+     model answers without the tool, metrics count `DENIED`.
+   - `default=allow` + `enforce` with an argument rule (for example `range` on a numeric argument):
+     a value outside the range is denied, one inside runs.
+   - Open the agent card: the notices list rules that match no tool (orphan / reserved names) and HITL
+     tools the policy denies. Rename a silo or an A2A connection: the rule is orphaned (the card says so).
+   - Break the policy in the database (or stop the engine in a test): the chat returns
+     `409 TOOL_POLICY_INVALID` (stream: `error` with `code: "tool_policy_invalid"`); an engine fault
+     returns `503 TOOL_POLICY_UNAVAILABLE` with `Retry-After: 30`.
+   - Public API / marketplace / MCP: an enforced denial shows only `{tool_call_id, tool, ref}`; `observe`
+     decisions are never streamed.
+   - Export the agent and import it into another app: the policy travels with it; a policy that does
+     not validate aborts the import (`422`).
+   - App Chat: the policy never applies (the hidden chat agent has none).
 
 ## Automated tests
 
@@ -129,8 +163,49 @@ using it, with memory on.
 | Claim compare-and-set, one pending approval per conversation, cascade | `tests/integration/repositories/test_hitl_approval_repository.py` |
 | Streaming pause / resume / stale / non-interactive channel / busy conversation | `tests/unit/services/test_agent_streaming_service.py` |
 | Heartbeat, run timeout, cancellation of agent streams | `tests/unit/tools/test_stream_guard.py` |
-| Tool events for rejected / edited calls | `tests/unit/tools/test_streaming_utils.py` |
+| Tool events for rejected / edited calls, `tool_denied` redaction, `tool_end.outcome="denied"` | `tests/unit/tools/test_streaming_utils.py` |
+| **Tool permissions** — Tenuo contract (pinned `tenuo==0.3.11`: constraint signatures, error types, mint/enforce semantics, perf budgets) | `tests/unit/tools/tool_authorization/test_tenuo_contract.py`, `test_tenuo_contract_extra.py` |
+| Translator (schema → constraints, regex cost budgets, cache, error vocabulary, fail-closed engine state) and static guard (no Tenuo adapters outside `tool_policy.py`) | `tests/unit/tools/tool_authorization/test_tool_policy.py`, `test_tool_policy_static.py`, `tests/unit/schemas/test_tool_authorization_config.py` |
+| Middleware (coercion, enforce/observe, unknown tools, `server:` names, logs without argument values) | `tests/unit/tools/tool_authorization/test_tool_authorization_middleware.py` |
+| Agent / sub-agent / OCR construction, warrant bound on every build path | `tests/unit/tools/tool_authorization/test_agent_construction.py`, `test_construction_paths.py`, `test_subagent_enforcement.py` |
+| Error mapping (409/503, `Retry-After`), import 422/413, rename, catalog | `tests/unit/routers/test_tool_policy_error_handler.py`, `test_import_tool_policy_errors.py`, `tests/unit/services/test_middleware_import_tool_policy.py`, `test_middleware_service_tool_policy_rename.py`, `test_tool_catalog_service.py` |
+| Per channel with a real DB (public API, MCP, A2A, scheduled, playground, sub-agents, HITL, isolation, privacy of logs) | `tests/integration/tool_authorization/` |
+| Endpoints `tool-catalog` / `effective-tools`, import, `tauth001` migration (upgrade/downgrade) | `tests/integration/routers/internal/test_tool_catalog.py`, `tests/integration/services/test_middleware_import_tool_policy_integration.py`, `tests/integration/test_tauth001_migration.py` |
+| Metrics (`DENIED`, `would_deny`, reasons) | `tests/unit/services/test_agent_metrics_collector.py`, `tests/integration/test_metrics_endpoints.py` |
+| UI (form, card, denied states, axe) | `frontend/tests/ui/*ToolAuthorization*`, `*.denied.test.tsx`, `ToolAuthorization.axe.test.tsx`; `frontend/tests/I18nLocales.test.cjs` (also fails if any locale value contains the engine's brand name) |
 
-CI runs the unit suite plus these integration files in the **Middleware Integration Tests** job
+How to run the tool-permissions suites:
+
+```bash
+pytest tests/unit/tools/tool_authorization tests/unit/schemas/test_tool_authorization_config.py -v
+./scripts/test.sh -m integration tests/integration/tool_authorization tests/integration/test_tauth001_migration.py
+```
+
+The contract tests include timing budgets (compile / mint / evaluate). On a slow or shared CI runner
+set `CI_PERF_LENIENT=1` to raise the multiplier to 10x (test-only variable, read by
+`test_tenuo_contract.py` and `test_tool_policy.py`; it is not an application setting, and the unit job in CI does not
+set it). Re-run the contract tests on every `tenuo` bump (exact pin in `pyproject.toml`).
+
+CI runs the unit suite plus a fixed list of integration files in the **Middleware Integration Tests** job
 (`.github/workflows/test.yml`, real PostgreSQL); its coverage (`coverage-middlewares.xml`) is sent
-to SonarCloud with the unit and A2A coverage.
+to SonarCloud with the unit and A2A coverage. **None** of the tool-permissions integration files runs in
+an enabled CI job today (the generic integration job is disabled with `if: false`, and the Middleware job
+only runs its fixed list):
+
+- `tests/integration/tool_authorization/`
+- `tests/integration/test_tauth001_migration.py`
+- `tests/integration/routers/internal/test_tool_catalog.py`
+- `tests/integration/services/test_middleware_import_tool_policy_integration.py`
+- `tests/integration/test_metrics_endpoints.py`
+
+Run them locally when you touch the feature:
+
+```bash
+./scripts/test.sh -m integration tests/integration/tool_authorization tests/integration/test_tauth001_migration.py \
+  tests/integration/routers/internal/test_tool_catalog.py \
+  tests/integration/services/test_middleware_import_tool_policy_integration.py \
+  tests/integration/test_metrics_endpoints.py
+```
+
+Helpers: DB-free test helpers live in `tests/support/tool_authorization.py`; the log-contract tests are
+`tests/unit/tools/tool_authorization/test_tool_policy_log_contract.py` (formerly `test_step013_harness.py`).

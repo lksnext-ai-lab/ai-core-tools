@@ -78,6 +78,9 @@ def _is_root():
     return AEE.parent_execution_id.is_(None)
 
 
+INVALID_ARGUMENTS_REASON = "invalid_arguments"
+
+
 def _is_error():
     return AEE.status == AgentExecutionStatus.ERROR
 
@@ -151,6 +154,8 @@ class MetricsQueryService:
         tools = db.query(
             func.count(ATC.tool_call_id).label("calls"),
             func.count(ATC.tool_call_id).filter(ATC.status == AgentToolCallStatus.ERROR).label("errors"),
+            func.count(ATC.tool_call_id).filter(ATC.status == AgentToolCallStatus.DENIED).label("denied"),
+            func.count(ATC.tool_call_id).filter(ATC.policy_would_deny.is_(True)).label("would_deny"),
         ).join(AEE, AEE.event_id == ATC.event_id).filter(*window).one()
 
         executions = _num(row.executions)
@@ -173,6 +178,8 @@ class MetricsQueryService:
             ttft_p95_ms=_opt_float(row.ttft_p95),
             tool_calls=_num(tools.calls),
             tool_errors=_num(tools.errors),
+            tool_denied=_num(tools.denied),
+            tool_would_deny=_num(tools.would_deny),
             active_apps=_num(row.active_apps),
             active_agents=_num(row.active_agents),
             active_users=_num(row.active_users),
@@ -278,16 +285,46 @@ class MetricsQueryService:
     def tools(db: Session, scope: MetricsScope, range_str: str) -> ToolsResponse:
         since, until, _, _ = parse_range(range_str)
         calls = func.count(ATC.tool_call_id)
+        window = [*scope.filters(), AEE.started_at >= since, AEE.started_at < until]
+        ran = sa.and_(
+            ATC.status != AgentToolCallStatus.DENIED,
+            ATC.policy_reason.is_distinct_from(INVALID_ARGUMENTS_REASON),
+        )
         rows = db.query(
             ATC.tool_name,
             ATC.tool_type,
             calls.label("calls"),
             func.count(ATC.tool_call_id).filter(ATC.status == AgentToolCallStatus.ERROR).label("errors"),
-            func.avg(ATC.duration_ms).label("avg_ms"),
-            _p(0.95, ATC.duration_ms).label("p95_ms"),
-        ).join(AEE, AEE.event_id == ATC.event_id).filter(
-            *scope.filters(), AEE.started_at >= since, AEE.started_at < until,
-        ).group_by(ATC.tool_name, ATC.tool_type).order_by(calls.desc()).limit(TOOLS_LIMIT).all()
+            func.count(ATC.tool_call_id).filter(ATC.status == AgentToolCallStatus.DENIED).label("denied"),
+            func.count(ATC.tool_call_id).filter(ATC.policy_would_deny.is_(True)).label("would_deny"),
+            # Denied calls and invalid-argument rejections never ran (duration 0): no latency to average.
+            func.avg(ATC.duration_ms).filter(ran).label("avg_ms"),
+            _p(0.95, ATC.duration_ms).filter(ran).label("p95_ms"),
+        ).join(AEE, AEE.event_id == ATC.event_id).filter(*window).group_by(
+            ATC.tool_name, ATC.tool_type,
+        ).order_by(calls.desc()).limit(TOOLS_LIMIT).all()
+
+        denied_by: dict[tuple[str, str], dict[str, int]] = {}
+        would_by: dict[tuple[str, str], dict[str, int]] = {}
+        if rows:
+            reason_rows = db.query(
+                ATC.tool_name,
+                ATC.tool_type,
+                ATC.status,
+                ATC.policy_reason,
+                func.count(ATC.tool_call_id).label("n"),
+            ).join(AEE, AEE.event_id == ATC.event_id).filter(
+                *window,
+                or_(ATC.status == AgentToolCallStatus.DENIED, ATC.policy_would_deny.is_(True)),
+                sa.tuple_(ATC.tool_name, ATC.tool_type).in_([(r.tool_name, r.tool_type) for r in rows]),
+            ).group_by(
+                ATC.tool_name, ATC.tool_type, ATC.status, ATC.policy_reason,
+            ).all()
+            for rr in reason_rows:
+                bucket = denied_by if rr.status == AgentToolCallStatus.DENIED else would_by
+                reasons = bucket.setdefault((rr.tool_name, _enum_value(rr.tool_type)), {})
+                key = rr.policy_reason or "unknown"
+                reasons[key] = reasons.get(key, 0) + _num(rr.n)
 
         return ToolsResponse(range=range_str, tools=[
             ToolStats(
@@ -295,9 +332,13 @@ class MetricsQueryService:
                 tool_type=_enum_value(r.tool_type),
                 calls=_num(r.calls),
                 errors=_num(r.errors),
-                error_rate=(_num(r.errors) / _num(r.calls)) if r.calls else 0.0,
+                error_rate=_tool_error_rate(r.errors, r.calls, r.denied),
                 avg_duration_ms=_opt_float(r.avg_ms),
                 p95_duration_ms=_opt_float(r.p95_ms),
+                denied=_num(r.denied),
+                would_deny=_num(r.would_deny),
+                denied_by_reason=denied_by.get((r.tool_name, _enum_value(r.tool_type)), {}),
+                would_deny_by_reason=would_by.get((r.tool_name, _enum_value(r.tool_type)), {}),
             )
             for r in rows
         ])
@@ -352,6 +393,13 @@ class MetricsQueryService:
                 for r in recent
             ],
         )
+
+
+def _tool_error_rate(errors, calls, denied) -> float:
+    """Errors over non-denied calls. Invalid-argument rejections count as errors and stay in the denominator
+    (they are failed calls); only their zero duration is kept out of avg/p95."""
+    executed = _num(calls) - _num(denied)
+    return (_num(errors) / executed) if executed > 0 else 0.0
 
 
 def _enum_value(value) -> str:

@@ -21,6 +21,17 @@ import { Skeleton } from '../ui/Skeleton';
 import Alert from '../ui/Alert';
 import Title from '../ui/Title';
 
+type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+/** Errors, permission-blocked and would-be-blocked (observation mode) calls are reported side by side, never summed. */
+function toolCallsHint(errors: number, denied: number, wouldDeny: number, t: Translate): string | undefined {
+  const parts: string[] = [];
+  if (errors) parts.push(t('metricsDashboard.kpi.failed', { count: errors, formattedCount: formatCount(errors) }));
+  if (denied) parts.push(t('metricsDashboard.kpi.blocked', { count: denied, formattedCount: formatCount(denied) }));
+  if (wouldDeny) parts.push(t('metricsDashboard.kpi.wouldBlock', { count: wouldDeny, formattedCount: formatCount(wouldDeny) }));
+  return parts.length ? parts.join(' · ') : undefined;
+}
+
 interface Props {
   api: MetricsScopeApi;
   dimensions: BreakdownDimension[];
@@ -87,7 +98,7 @@ export function MetricsDashboard({ api, dimensions, title, description, systemSc
         change: relativeChange(c.avg_tokens_per_execution, p.avg_tokens_per_execution), higherIsBetter: false,
         hint: t('metricsDashboard.kpi.llmCalls', { count: c.llm_calls, formattedCount: formatCount(c.llm_calls) }) },
       { label: t('metricsDashboard.kpi.toolCalls'), value: formatCount(c.tool_calls), change: relativeChange(c.tool_calls, p.tool_calls),
-        hint: c.tool_errors ? t('metricsDashboard.kpi.failed', { count: c.tool_errors, formattedCount: formatCount(c.tool_errors) }) : undefined },
+        hint: toolCallsHint(c.tool_errors, c.tool_denied ?? 0, c.tool_would_deny ?? 0, t) },
       systemScope
         ? { label: t('metricsDashboard.kpi.activeApps'), value: formatCount(c.active_apps), change: relativeChange(c.active_apps, p.active_apps),
             hint: t('metricsDashboard.kpi.activeAppsHint', { agents: formatCount(c.active_agents), users: formatCount(c.active_users) }) }

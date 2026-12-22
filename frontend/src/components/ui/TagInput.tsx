@@ -1,5 +1,6 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 interface TagInputProps {
   readonly id?: string;
@@ -8,6 +9,14 @@ interface TagInputProps {
   readonly maxTags?: number;
   readonly placeholder?: string;
   readonly disabled?: boolean;
+  /** Keep the typed case (default lowercases every tag, which suits labels but not case-sensitive values). */
+  readonly preserveCase?: boolean;
+  /** Accessible name of the text input when there is no visible label tied to `id`. */
+  readonly ariaLabel?: string;
+  /** Marks the text input as invalid (error shown by the parent). */
+  readonly ariaInvalid?: boolean;
+  /** Ids of the elements that describe the input (errors, warnings). */
+  readonly ariaDescribedBy?: string;
 }
 
 /**
@@ -18,31 +27,42 @@ export function TagInput({
   tags,
   onChange,
   maxTags = 5,
-  placeholder = 'Type and press Enter',
+  placeholder,
   disabled = false,
+  preserveCase = false,
+  ariaLabel,
+  ariaInvalid,
+  ariaDescribedBy,
 }: TagInputProps) {
+  const { t } = useTranslation('common');
   const [inputValue, setInputValue] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  /** Screen-reader message, only for the limit being reached and for removals (not on every change). */
+  const [announcement, setAnnouncement] = useState('');
 
   const addTag = useCallback(
     (value: string) => {
       if (disabled) return;
-      const trimmed = value.trim().toLowerCase();
+      const trimmed = preserveCase ? value.trim() : value.trim().toLowerCase();
       if (!trimmed) return;
       if (tags.length >= maxTags) return;
       if (tags.includes(trimmed)) return;
 
       onChange([...tags, trimmed]);
       setInputValue('');
+      setAnnouncement(tags.length + 1 >= maxTags ? t('tagInput.maxReached') : '');
     },
-    [tags, maxTags, onChange, disabled],
+    [tags, maxTags, onChange, disabled, preserveCase, t],
   );
 
   const removeTag = useCallback(
     (index: number) => {
       if (disabled) return;
+      setAnnouncement(t('tagInput.removed', { tag: tags[index] }));
       onChange(tags.filter((_, i) => i !== index));
+      inputRef.current?.focus();
     },
-    [tags, onChange, disabled],
+    [tags, onChange, disabled, t],
   );
 
   const handleKeyDown = useCallback(
@@ -63,7 +83,7 @@ export function TagInput({
   return (
     <div>
       <div
-        className={`flex flex-wrap items-center gap-2 w-full px-3 py-2 text-sm border rounded-lg focus-within:outline-none focus-within:border-accent dark:border-line-strong-dark dark:focus-within:border-accent ${
+        className={`flex flex-wrap items-center gap-2 w-full px-3 py-2 text-sm border rounded-lg focus-within:outline-none focus-within:ring-2 focus-within:ring-focus dark:border-line-strong-dark dark:focus-within:ring-focus-dark ${ariaInvalid ? 'border-error dark:border-error-dark' : ''} ${
           disabled ? 'bg-surface-hover text-fg-tertiary cursor-not-allowed dark:bg-surface-hover-dark dark:text-fg-tertiary-dark' : 'bg-surface text-fg dark:bg-surface-dark dark:text-fg-dark'
         }`}
       >
@@ -79,29 +99,34 @@ export function TagInput({
               <button
                 type="button"
                 onClick={() => removeTag(idx)}
-                className="ml-0.5 text-bronze dark:text-bronze-dark font-medium bg-bronze-bg-soft dark:bg-bronze-bg-soft-dark"
-                aria-label={`Remove tag ${tag}`}
+                className="ml-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent text-bronze dark:text-bronze-dark font-medium bg-bronze-bg-soft dark:bg-bronze-bg-soft-dark"
+                aria-label={t('tagInput.removeTag', { tag })}
               >
-                <X className="w-3 h-3" />
+                <X className="w-3 h-3" aria-hidden="true" />
               </button>
             )}
           </span>
         ))}
         <input
           id={id}
+          ref={inputRef}
           type="text"
+          aria-label={ariaLabel}
+          aria-invalid={ariaInvalid || undefined}
+          aria-describedby={ariaDescribedBy}
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={tags.length === 0 && !atLimit ? placeholder : ''}
+          placeholder={tags.length === 0 && !atLimit ? (placeholder ?? t('tagInput.placeholder')) : ''}
           disabled={disabled}
           readOnly={!disabled && atLimit}
           className="flex-1 min-w-[120px] border-none outline-none text-sm bg-transparent p-0 text-fg dark:text-fg-dark placeholder:text-fg-faint dark:placeholder:text-fg-faint-dark disabled:cursor-not-allowed disabled:text-fg-tertiary dark:disabled:text-fg-tertiary-dark read-only:cursor-default"
         />
       </div>
-      <p className="text-xs text-fg-tertiary mt-1 dark:text-fg-tertiary-dark" aria-live="polite">
-        {tags.length}/{maxTags} tags
-        {atLimit ? ' (maximum reached)' : ' — press Enter to add'}
+      <p role="status" className="sr-only">{announcement}</p>
+      <p className="text-xs text-fg-secondary mt-1 dark:text-fg-secondary-dark">
+        {t('tagInput.count', { count: tags.length, max: maxTags })}
+        {atLimit ? ` (${t('tagInput.maxReached')})` : ` — ${t('tagInput.pressEnter')}`}
       </p>
     </div>
   );

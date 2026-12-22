@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Enum
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Enum, Boolean, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from db.database import Base
@@ -45,6 +45,9 @@ class AgentToolCall(Base):
     )
     error_message = Column(Text, nullable=True)
     started_at = Column(DateTime, nullable=False)
+    # Tool authorization (closed vocabulary, never argument values); would_deny = observe mode.
+    policy_reason = Column(String(32), nullable=True)
+    policy_would_deny = Column(Boolean, nullable=False, default=False, server_default=text('false'))
 
     # Relationships
     event = relationship('AgentExecutionEvent', back_populates='tool_call_rows')

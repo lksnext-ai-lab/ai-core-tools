@@ -16,6 +16,7 @@ class StreamEventSchema(BaseModel):
         "token",
         "tool_start",
         "tool_end",
+        "tool_denied",
         "thinking",
         "code_output",
         "metadata",

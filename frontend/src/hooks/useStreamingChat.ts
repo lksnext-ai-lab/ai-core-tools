@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { StreamEvent, ActiveTool, HitlPendingApproval, HitlResume } from '../types/streaming';
+import type { StreamEvent, ActiveTool, HitlPendingApproval, HitlResume, ToolDeniedEventData } from '../types/streaming';
 import { getStreamingMessage } from '../i18n/streaming';
 import { randomId } from '../utils/randomId';
 import type { ChatTurnConfig, ChatTurnInfo } from '../types/appChat';
@@ -14,7 +14,14 @@ export interface ToolOutputLine {
 }
 
 export type ToolExecutionStatus =
-  | 'awaiting_approval' | 'running' | 'complete' | 'rejected' | 'expired' | 'cancelled';
+  | 'awaiting_approval' | 'running' | 'complete' | 'rejected' | 'denied' | 'expired' | 'cancelled';
+
+/** Why the tool-permissions policy blocked a call; `field` is an argument name, never a value. */
+export interface ToolDenialInfo {
+  readonly code?: string;
+  readonly field?: string;
+  readonly ref?: string;
+}
 
 export interface ToolExecutionRecord {
   readonly id: string;
@@ -31,6 +38,8 @@ export interface ToolExecutionRecord {
   readonly toolInput?: string;     // serialised args from tool_start
   readonly edited?: boolean;       // a reviewer changed the args before it ran
   readonly toolOutput?: string;    // result from tool_end
+  readonly denial?: ToolDenialInfo;          // status 'denied': what the policy blocked
+  readonly wouldBeDenied?: ToolDenialInfo;   // observe mode: it ran, but the policy would have blocked it
 }
 
 function buildToolRecordId(toolName: string, toolCallId?: string): string {
@@ -155,14 +164,19 @@ function completeMatchingToolRecords(
   toolName: string,
   toolCallId?: string,
   toolOutput?: string,
-  rejected = false,
+  outcome?: 'rejected' | 'denied',
 ): ToolExecutionRecord[] {
   const endedAt = Date.now();
   let changed = false;
+  const rejected = outcome === 'rejected';
+  const denied = outcome === 'denied';
 
   const updated = prev.map((record) => {
-    // A rejection is shown as soon as it is sent; its tool_end only adds the reason.
-    const awaitsReason = rejected && record.status === 'rejected' && record.toolOutput === undefined;
+    // A rejection is shown as soon as it is sent; its tool_end only adds the reason. A policy denial
+    // takes precedence over a human rejection and is terminal: it only receives its output once.
+    const awaitsReason =
+      (rejected && record.status === 'rejected' && record.toolOutput === undefined) ||
+      (denied && (record.status === 'rejected' || record.status === 'denied') && record.toolOutput === undefined);
     const matches =
       (isOpenRecord(record) || awaitsReason) &&
       (
@@ -172,10 +186,42 @@ function completeMatchingToolRecords(
 
     if (!matches) return record;
     changed = true;
-    return { ...record, status: rejected ? 'rejected' as const : 'complete' as const, endedAt, toolOutput };
+    let status: ToolExecutionStatus = 'complete';
+    if (denied) status = 'denied';
+    else if (rejected) status = 'rejected';
+    return { ...record, status, endedAt, toolOutput };
   });
 
   return changed ? updated : prev;
+}
+
+/**
+ * Applies a `tool_denied` event to its record. Enforced: the call is blocked (terminal `denied`). Observe: the
+ * call keeps its status and only gets the "would have been blocked" mark. Events for unknown calls are ignored.
+ */
+function applyToolDenied(
+  prev: ToolExecutionRecord[],
+  data: ToolDeniedEventData,
+): ToolExecutionRecord[] {
+  const info: ToolDenialInfo = { code: data.code, field: data.field, ref: data.ref };
+  const observe = data.mode === 'observe' || data.enforced === false;
+  const toolCallId = data.tool_call_id || undefined;
+  let idx = -1;
+  if (toolCallId) {
+    idx = prev.findIndex((record) => record.toolCallId === toolCallId);
+  } else if (data.tool && !data.parent_tool_name && !data.subagent_name && !data.raw_tool_call_id) {
+    // Name-based match only for a plain top-level call: a sub-agent's tool of the same name must not be hit.
+    for (let i = prev.length - 1; i >= 0; i -= 1) {
+      if (prev[i].toolName === data.tool && isOpenRecord(prev[i])) { idx = i; break; }
+    }
+  }
+  if (idx === -1) return prev;
+  const updated = [...prev];
+  const record = prev[idx];
+  updated[idx] = observe
+    ? { ...record, wouldBeDenied: info }
+    : { ...record, status: 'denied', denial: info, endedAt: record.endedAt ?? Date.now() };
+  return updated;
 }
 
 function completeOpenTools(prev: ToolExecutionRecord[], fallbackOutput?: string): ToolExecutionRecord[] {
@@ -412,14 +458,24 @@ export function useStreamingChat(streamFn: StreamFn): UseStreamingChatReturn {
                 const toolName = (event.data as { tool_name?: string }).tool_name || '';
                 const toolCallId = (event.data as { tool_call_id?: string }).tool_call_id || undefined;
                 const toolOutput = (event.data as { tool_output?: string }).tool_output ?? undefined;
-                const rejected = (event.data as { outcome?: string }).outcome === 'rejected';
+                const rawOutcome = (event.data as { outcome?: string }).outcome;
+                const outcome = rawOutcome === 'denied' || rawOutcome === 'rejected' ? rawOutcome : undefined;
                 setActiveTools(markToolComplete(toolName, toolCallId));
                 if (isCodeTool(toolName)) {
                   setIsCodeRunning(false);
                 }
                 setToolExecutionHistory((prev) =>
-                  completeMatchingToolRecords(prev, toolName, toolCallId, toolOutput, rejected),
+                  completeMatchingToolRecords(prev, toolName, toolCallId, toolOutput, outcome),
                 );
+                break;
+              }
+
+              case 'tool_denied': {
+                const data = event.data as ToolDeniedEventData;
+                if (data.mode !== 'observe' && data.enforced !== false) {
+                  setActiveTools(markToolComplete(data.tool || '', data.tool_call_id || undefined));
+                }
+                setToolExecutionHistory((prev) => applyToolDenied(prev, data));
                 break;
               }
 

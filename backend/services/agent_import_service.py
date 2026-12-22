@@ -38,7 +38,9 @@ from repositories.ai_service_repository import AIServiceRepository
 from repositories.silo_repository import SiloRepository
 from repositories.output_parser_repository import OutputParserRepository
 from repositories.mcp_config_repository import MCPConfigRepository
+from tools.reserved_tool_names import agent_name_is_reserved
 from utils.schema_utils import sanitize_identifier
+from utils.tool_policy_errors import ToolPolicyConfigError, ToolPolicyError
 from utils.service_lifecycle import SERVICE_KIND_AI, RetiredServiceAssignmentError, ensure_assignable
 import logging
 
@@ -539,6 +541,19 @@ class AgentImportService:
             # No conflict but user provided a custom name
             agent_name = new_name
 
+        # Imported agents are created here, not through AgentService: apply the same reserved-name rule (tool
+        # policies and approval rules authorize by the agent's tool name). Rejected before any side effect.
+        if agent_name_is_reserved(agent_name):
+            raise ValueError(
+                "The agent name conflicts with a reserved platform tool name or shape; choose another name"
+            )
+
+        # Validate every bundled tool policy (this agent's and its bundled tool agents', which share the export's
+        # middleware list) before the first write: sub-importers commit as they go.
+        MiddlewareImportService.validate_tool_policies(
+            export_data.middlewares, agents=[export_data.agent, *export_data.agent_tools]
+        )
+
         # Step 1: Import or resolve AI service (MANDATORY)
         service_id = None
         # Priority 1: Check ID map from full app import (already imported services)
@@ -832,6 +847,8 @@ class AgentImportService:
                     )
                     tool_renames[sanitize_identifier(tool_agent.name)] = sanitize_identifier(imported_tool.name)
                     warnings.extend(tool_import_result.warnings)
+            except (ToolPolicyError, ToolPolicyConfigError):
+                raise  # an invalid / unavailable tool policy fails the import (422 / 503), never a warning
             except Exception as e:
                 logger.warning(f"Failed to import tool agent: {e}")
                 warnings.append(f"Failed to import tool agent: {e}")
@@ -924,6 +941,11 @@ class AgentImportService:
                     replace=True,
                 )
 
+                if tool_renames:
+                    # A policy that stays attached (middleware_names empty) is not rewritten: it must not hold rules
+                    # for tools renamed on this import.
+                    for assoc in existing_agent.middleware_associations:
+                        MiddlewareImportService.check_linked_policy_follows_renames(assoc.middleware, tool_renames)
                 if export_data.agent.middleware_names:
                     self._attach_middlewares(existing_agent, middleware_ids, warnings)
                 self.session.commit()
@@ -1083,6 +1105,15 @@ class AgentImportService:
         if not names:
             return []
         if middleware_id_map is not None:
+            # (The full-app path has no bundled middlewares here; it is covered by the App-level check at the start
+            # of the agents step in FullAppImportService.)
+            missing_policies = {
+                m.name for m in export_data.middlewares
+                if m.middleware_type == "tool_authorization" and m.name in names and m.name not in middleware_id_map
+            }
+            if missing_policies:
+                # Never create the agent unrestricted because its policy was not imported.
+                raise ToolPolicyConfigError("middleware", "A tool permissions middleware of the agent was not imported")
             ids = [middleware_id_map[name] for name in names if name in middleware_id_map]
             warnings.extend(
                 f"Middleware '{name}' was not imported; agent '{export_data.agent.name}' runs without it"

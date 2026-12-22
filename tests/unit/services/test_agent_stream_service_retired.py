@@ -67,3 +67,26 @@ async def test_retired_mid_stream_after_a_token_yields_one_error_no_done():
     assert not [e for e in events if e.type == "done"]
     assert harness.recorded_kwargs["error_code"] == "SERVICE_RETIRED"
     assert ctx_after["channel"] == "playground" and ctx_after["resource_type"] == "agent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reason", "code", "kind"),
+    [
+        ("invalid_config", "TOOL_POLICY_INVALID", "tool_policy_invalid"),
+        ("mint_failed", "TOOL_POLICY_UNAVAILABLE", "tool_policy_unavailable"),
+    ],
+)
+async def test_tool_policy_error_yields_single_error_event(reason, code, kind):
+    from utils.tool_policy_errors import ToolPolicyError
+
+    exc = ToolPolicyError(agent_id=3, reason=reason)
+    events, harness = await _run_events(ctx=_make_ctx(), create_agent_mock=AsyncMock(side_effect=exc))
+
+    errors = [e for e in events if e.type == "error"]
+    assert len(errors) == 1 and events[-1] is errors[0]
+    assert errors[0].data == {"message": exc.message, "code": kind}
+    assert errors[0].extra == {"error_code": code, "error_kind": kind, "detail": exc.message}
+    assert harness.recorded_kwargs["status"] == "ERROR"
+    assert harness.recorded_kwargs["error_code"] == code
+    assert not [e for e in events if e.type == "done"]

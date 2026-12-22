@@ -7,7 +7,8 @@ export type StreamEventType =
   | 'metadata'
   | 'error'
   | 'done'
-  | 'hitl_interrupt';
+  | 'hitl_interrupt'
+  | 'tool_denied';
 
 export interface StreamEvent {
   type: StreamEventType;
@@ -31,9 +32,29 @@ export interface ToolEndEventData {
   tool_name: string;
   tool_call_id?: string;
   tool_output?: string;
+  /** `denied`: the tool-permissions policy blocked the call; `rejected`: a human reviewer did. */
+  outcome?: 'denied' | 'rejected' | (string & {});
   parent_tool_name?: string;
   subagent_name?: string;
   subagent_id?: number;
+}
+
+/**
+ * A tool call blocked (or, in observe mode, that would have been blocked) by the agent's tool permissions.
+ * Public channels only get `tool_call_id`, `tool` and `ref`; `field` is an argument name, never a value.
+ */
+export interface ToolDeniedEventData {
+  tool_call_id?: string;
+  tool?: string;
+  ref?: string;
+  code?: string;
+  field?: string;
+  mode?: 'enforce' | 'observe';
+  enforced?: boolean;
+  parent_tool_name?: string;
+  subagent_name?: string;
+  subagent_id?: number;
+  raw_tool_call_id?: string;
 }
 
 export interface ThinkingEventData {

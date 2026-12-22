@@ -5,7 +5,10 @@ from utils.config import get_app_config
 from utils.path_safety import UnsafePathError, resolve_within
 
 
-@tool
+FETCH_FILE_TOOL_NAME = "fetch_file_in_base64"
+
+
+@tool(FETCH_FILE_TOOL_NAME)
 def fetch_file_in_base64(file_path: str):
     """This tool is useful to get the file in base64 format."""
     # The path comes from the LLM, so it is untrusted: only files under

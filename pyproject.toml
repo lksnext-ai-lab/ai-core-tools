@@ -99,7 +99,7 @@ jinja2 = ">=3.1.6,<4.0.0"
 jiter = ">=0.10.0,<1.0.0"
 jsonpatch = ">=1.33,<2.0.0"
 jsonpointer = ">=3.0.0,<4.0.0"
-jsonschema = ">=4.25.0,<5.0.0"
+jsonschema = {version = ">=4.25.0,<5.0.0", extras = ["format-nongpl"]}  # non-GPL format checkers (rfc3986-validator, rfc3987-syntax); see LICENSING.md
 jsonschema-specifications = ">=2025.4.1,<2026.0.0"
 langchain-text-splitters = ">=1.1.0,<2.0.0"
 langgraph-checkpoint = ">=4.1.1,<5.0.0"
@@ -182,6 +182,7 @@ croniter = ">=6.0.0,<7.0.0"  # used directly by scheduled_task_service (was only
 # Exact pin: services/a2a_server/storage.py overrides private SDK attributes; bump only after tests/integration/a2a_server/test_sdk_contract.py passes
 # and the client suites pass: tests/unit/services/a2a_client/test_sdk_client_contract_static.py + tests/integration/a2a_client/test_sdk_client_contract.py (services/a2a_client/sdk_adapter.py)
 a2a-sdk = {version = "==1.2.2", extras = ["http-server"]}  # SDK DB stores run on our psycopg async_engine; no asyncpg extra
+tenuo = "==0.3.11"  # exact pin: 0.x API (may break between minors) over a Rust core; API validated by tests/unit/tools/tool_authorization/test_tenuo_contract.py
 
 [tool.poetry.scripts]
 dev = "uvicorn backend.main:app --reload --port 8000"

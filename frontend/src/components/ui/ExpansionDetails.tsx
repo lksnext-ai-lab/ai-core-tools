@@ -7,12 +7,24 @@ export interface ExpansionDetailsProps {
   readonly headerExtra?: ReactNode;
   readonly children: ReactNode;
   readonly defaultOpen?: boolean;
+  /** Controlled state: when set, the parent owns it (use with `onOpenChange`). */
+  readonly open?: boolean;
+  readonly onOpenChange?: (open: boolean) => void;
 }
 
 /** Collapsible section used to group related content, e.g. in CrawlPolicyForm. */
-export function ExpansionDetails({ header, headerStart, headerExtra, children, defaultOpen = true }: Readonly<ExpansionDetailsProps>) {
-  const [isOpen, setIsOpen] = useState(defaultOpen);
+export function ExpansionDetails({
+  header, headerStart, headerExtra, children, defaultOpen = true, open, onOpenChange,
+}: Readonly<ExpansionDetailsProps>) {
+  const [innerOpen, setInnerOpen] = useState(defaultOpen);
+  const isOpen = open ?? innerOpen;
   const contentId = useId();
+
+  const toggle = () => {
+    const next = !isOpen;
+    if (open === undefined) setInnerOpen(next);
+    onOpenChange?.(next);
+  };
 
   return (
     <div className="overflow-hidden rounded-md border border-line dark:border-line-dark">
@@ -22,25 +34,17 @@ export function ExpansionDetails({ header, headerStart, headerExtra, children, d
           type="button"
           aria-expanded={isOpen}
           aria-controls={contentId}
-          onClick={() => setIsOpen(open => !open)}
-          className="min-w-0 flex-1 text-left font-medium text-fg dark:text-fg-dark"
+          onClick={toggle}
+          className="min-h-9 min-w-0 flex-1 rounded-md text-left font-medium text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-focus dark:text-fg-dark dark:focus-visible:ring-focus-dark"
         >
           {header}
         </button>
         {headerExtra}
-        <button
-          type="button"
-          aria-label={isOpen ? 'Contraer detalles' : 'Expandir detalles'}
-          aria-expanded={isOpen}
-          aria-controls={contentId}
-          onClick={() => setIsOpen(open => !open)}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-fg hover:bg-surface-hover dark:text-fg-dark dark:hover:bg-surface-hover-dark"
-        >
+        <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center text-fg dark:text-fg-dark">
           <ChevronDown
-            className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`}
-            aria-hidden="true"
+            className={`h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none ${isOpen ? 'rotate-180' : ''}`}
           />
-        </button>
+        </span>
       </div>
       <div
         id={contentId}

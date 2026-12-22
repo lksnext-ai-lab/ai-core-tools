@@ -61,6 +61,8 @@ from lks_idprovider_fastapi.dependencies import get_default_provider
 
 from utils.logger import get_logger
 from utils.service_lifecycle import ServiceRetiredError
+from utils.error_handlers import AppError
+from utils.tool_policy_errors import TOOL_POLICY_RETRY_AFTER_S, ToolPolicyError
 from utils.auth_config import AuthConfig
 from utils.secret_key import validate_secret_key
 from deployment_mode import is_saas_mode, validate_saas_env
@@ -72,6 +74,10 @@ async def lifespan(app: FastAPI):
     """Application lifespan: startup and shutdown."""
     try:
         validate_secret_key()
+
+        # Drop unsupported TENUO_* variables before anything can import the tool-policy engine (never imports it).
+        from tools.middleware.tool_policy import scrub_environment as scrub_tenuo_environment
+        scrub_tenuo_environment()
 
         # A malformed A2A_CLIENT_ALLOWED_PRIVATE_HOSTS entry raises here and fails startup (AC-55),
         # before any side effect (DBOS, seeding).
@@ -407,10 +413,28 @@ async def _db_operational_error_handler(_request: Request, exc: SQLAlchemyOperat
     return _database_unavailable_response()
 
 
+def _app_error_json(exc: AppError) -> JSONResponse:
+    """The fixed ``{"detail", "error_code"}`` body shared by the domain-error handlers below."""
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message, "error_code": exc.error_code})
+
+
 @app.exception_handler(ServiceRetiredError)
 async def _service_retired_handler(_request: Request, exc: ServiceRetiredError) -> JSONResponse:
     """Map a retired service to 409 with its message (the guard already logged it)."""
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message, "error_code": exc.error_code})
+    return _app_error_json(exc)
+
+
+@app.exception_handler(ToolPolicyError)
+async def _tool_policy_invalid_handler(_request: Request, exc: ToolPolicyError) -> JSONResponse:
+    """Map an unusable tool policy to 409 (config) or 503 (engine) with a fixed message.
+
+    Reason and agent id only go to the log.
+    """
+    logger.warning("Tool policy rejected: reason=%s agent_id=%s", exc.reason, exc.agent_id)
+    response = _app_error_json(exc)
+    if exc.status_code == 503:
+        response.headers["Retry-After"] = str(TOOL_POLICY_RETRY_AFTER_S)
+    return response
 
 
 # Mount routers - clean structure with no nesting
