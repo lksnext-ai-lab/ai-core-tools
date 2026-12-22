@@ -1788,7 +1788,7 @@ function AgentFormPage() {
                   selectedIds={formData.a2a_connection_ids}
                   onToggle={handleA2AConnectionToggle}
                   onLoaded={handleA2AConnectionsLoaded}
-                  canEdit={canEditA2A}
+                  canEdit={canEdit}
                   onManage={() => navigate(`/apps/${appId}/settings/a2a-connections`)}
                 />
               )}
