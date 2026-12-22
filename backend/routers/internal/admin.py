@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from lks_idprovider import AuthContext
 from pydantic import BaseModel
@@ -13,6 +13,7 @@ from models.api_key import APIKey
 from models.app import App
 from models.app_collaborator import CollaborationRole
 from routers.internal.auth_utils import get_current_user_oauth
+from routers.internal.stored_image_endpoints import IMAGE_GET_RESPONSES, image_response
 from schemas.admin_schemas import (
     AdminAppOption,
     AdminAppBlockRequest,
@@ -50,6 +51,7 @@ from services.api_key_service import APIKeyService
 from services.app_collaboration_service import AppCollaborationService
 from schemas.service_lifecycle_schemas import ServiceUsageSchema
 from services.service_lifecycle_service import ServiceLifecycleService
+from services.stored_image_service import StoredImageService
 from services.system_settings_service import SystemSettingsService
 from utils.service_lifecycle import SERVICE_KIND_AI, SERVICE_KIND_EMBEDDING
 from services.user_service import UserService
@@ -161,6 +163,7 @@ async def get_user(
             platform_role=user.platform_role,
             platform_role_changed_at=user.platform_role_changed_at,
             is_omniadmin=detail.is_omniadmin,
+            avatar_updated_at=StoredImageService.user_avatars(db).get_updated_at(user.user_id),
             permissions=UserDetailPlatformPermissions(
                 can_change_platform_role=detail.user_flags.can_change_platform_role,
                 can_delete_user=detail.user_flags.can_delete_user,
@@ -287,6 +290,23 @@ async def delete_admin_app(
         )
     logger.info("admin:delete_app app_id=%s actor=%s", app_id, auth_context.identity.email)
     return UserAppAccessResponse(message="App deleted.", app_id=app_id)
+
+
+@router.get(
+    "/users/{user_id}/avatar",
+    summary="Get a user's profile picture",
+    description="Pass `v` (the identity's `avatar_updated_at` in GET /users/{user_id}) to get a response the browser may cache.",
+    response_class=Response,
+    responses=IMAGE_GET_RESPONSES,
+)
+async def get_user_avatar(
+    user_id: int,
+    auth_context: Annotated[AuthContext, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+    v: Annotated[Optional[str], Query(max_length=64)] = None,
+):
+    """Profile picture of any user, for the admin user detail page. 404 when the user has none."""
+    return image_response(StoredImageService.user_avatars(db), user_id, v)
 
 
 @router.put(

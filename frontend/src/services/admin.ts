@@ -36,6 +36,8 @@ export interface UserDetailIdentity {
   readonly platform_role: string | null;
   readonly platform_role_changed_at: string | null;
   readonly is_omniadmin: boolean;
+  /** Version of the profile picture (see `apiService.getUserAvatar`); null = no picture. */
+  readonly avatar_updated_at?: string | null;
   readonly permissions: UserDetailPlatformPermissions;
 }
 

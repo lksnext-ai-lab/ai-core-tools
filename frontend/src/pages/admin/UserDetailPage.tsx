@@ -25,15 +25,17 @@ import { Title } from '../../components/ui/Title';
 import { MetricsDashboard } from '../../components/metrics/MetricsDashboard';
 import DeleteUserDialog from '../../components/admin/DeleteUserDialog';
 import OneTimeLinkModal from '../../components/ui/OneTimeLinkModal';
+import UserAvatar from '../../components/ui/UserAvatar';
 import UserPicker from '../../components/ui/UserPicker';
 import { useConfirm } from '../../contexts/ConfirmContext';
 import { useDeploymentMode } from '../../contexts/DeploymentModeContext';
 import { useUser } from '../../contexts/UserContext';
 import { errorMessage } from '../../constants/messages';
 import { useApiMutation } from '../../hooks/useApiMutation';
+import { useAuthenticatedImage } from '../../hooks/useAuthenticatedImage';
 import { FormSelect } from '../../components/ui/FormField';
 import { LoadingState } from '../../components/ui/LoadingState';
-import { ApiError } from '../../services/api';
+import { ApiError, apiService } from '../../services/api';
 import { adminService, OwnedAppsError } from '../../services/admin';
 import type { AdminAppOption, AppAccessRole, User, UserDetail } from '../../services/admin';
 import { metricsApi } from '../../services/metrics';
@@ -943,14 +945,17 @@ function EditAccountSection({
 
 function UserHeader({ identity, displayName }: { readonly identity: DetailIdentity; readonly displayName: string }) {
   const { t } = useTranslation('common');
+  const avatarUrl = useAuthenticatedImage(
+    identity.user_id,
+    identity.avatar_updated_at,
+    (version) => apiService.getUserAvatar(identity.user_id, version),
+  );
   return (
     <header>
       <CardApp variant="canvas" className="overflow-hidden p-6">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-4">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-ink font-display text-xl font-medium text-ink-on dark:bg-ink-dark dark:text-ink-on-dark" aria-hidden="true">
-              {(identity.name?.trim().charAt(0) || identity.email?.trim().charAt(0) || '?').toUpperCase()}
-            </div>
+            <UserAvatar name={identity.name} email={identity.email} src={avatarUrl} size={56} />
             <div className="min-w-0">
               <p className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-tertiary dark:text-fg-tertiary-dark">{t('userDetailPage.header.platformUser')}</p>
               <Title

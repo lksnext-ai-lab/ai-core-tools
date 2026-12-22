@@ -981,6 +981,11 @@ class ApiService {
     return this.request('/internal/me/avatar', { method: 'DELETE' });
   }
 
+  /** Another user's profile picture, for platform admins. */
+  async getUserAvatar(userId: number, version?: string | null): Promise<Blob | null> {
+    return this.fetchImage(`/internal/admin/users/${userId}/avatar`, version);
+  }
+
   async getAppImage(appId: number, version?: string | null): Promise<Blob | null> {
     return this.fetchImage(`/internal/apps/${appId}/image`, version);
   }

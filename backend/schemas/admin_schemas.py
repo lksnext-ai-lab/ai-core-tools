@@ -52,6 +52,8 @@ class UserDetailIdentity(BaseModel):
     platform_role: Optional[str] = None
     platform_role_changed_at: Optional[datetime] = None
     is_omniadmin: bool = False
+    # Version of the profile picture (GET /admin/users/{id}/avatar); null = no picture, show initials.
+    avatar_updated_at: Optional[datetime] = None
     permissions: UserDetailPlatformPermissions
 
     model_config = ConfigDict(from_attributes=True)
