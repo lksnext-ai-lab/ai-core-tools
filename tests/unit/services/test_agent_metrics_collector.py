@@ -98,3 +98,182 @@ async def test_excludes_calls_made_inside_a_sub_agent():
 
 def test_no_usage_reported_yields_none():
     assert AgentMetricsCollector().token_usage() == (None, None, None)
+
+
+# ── tool policy decisions (mattin.tool_policy custom events) ──────────────────
+
+_MARKER = "SECRET-ARG-MARKER-123"
+
+
+def _policy_event(outcome, *, call_id="call_1", name="web_search", reason="not_allowed", tool_type="BUILTIN", **extra):
+    return {"tool_call_id": call_id, "tool_name": name, "tool_type": tool_type, "sub_agent_id": None,
+            "outcome": outcome, "reason": reason, **extra}
+
+
+def test_denied_event_records_denied_row_with_reason():
+    from uuid import uuid4
+
+    collector = AgentMetricsCollector()
+    collector.on_custom_event("mattin.tool_policy", _policy_event("denied", reason="constraint_violation"),
+                              run_id=uuid4())
+
+    assert len(collector.tool_calls) == 1
+    row = collector.tool_calls[0]
+    assert row["status"] == "DENIED"
+    assert row["policy_reason"] == "constraint_violation"
+    assert row["policy_would_deny"] is False
+    assert row["error_message"] is None and row["duration_ms"] == 0
+
+
+def test_invalid_arguments_event_records_error_row():
+    from uuid import uuid4
+
+    collector = AgentMetricsCollector()
+    collector.on_custom_event("mattin.tool_policy", _policy_event("invalid_arguments", reason="invalid_arguments"),
+                              run_id=uuid4())
+
+    row = collector.tool_calls[0]
+    assert (row["status"], row["error_message"], row["policy_reason"]) == ("ERROR", "Invalid arguments",
+                                                                           "invalid_arguments")
+
+
+def test_unrelated_or_unknown_events_are_ignored():
+    from uuid import uuid4
+
+    collector = AgentMetricsCollector()
+    collector.on_custom_event("other.event", _policy_event("denied"), run_id=uuid4())
+    collector.on_custom_event("mattin.tool_policy", _policy_event("something_else"), run_id=uuid4())
+    collector.on_custom_event("mattin.tool_policy", None, run_id=uuid4())
+    assert collector.tool_calls == []
+
+
+def test_tool_name_truncated_and_cap_respected():
+    from uuid import uuid4
+
+    from services.agent_metrics_collector import MAX_TOOL_CALLS
+
+    collector = AgentMetricsCollector()
+    collector.on_custom_event("mattin.tool_policy", _policy_event("denied", name="x" * 400), run_id=uuid4())
+    assert len(collector.tool_calls[0]["tool_name"]) == 255
+    for _ in range(MAX_TOOL_CALLS + 5):
+        collector.on_custom_event("mattin.tool_policy", _policy_event("denied"), run_id=uuid4())
+    assert len(collector.tool_calls) == MAX_TOOL_CALLS
+
+
+def test_nested_decision_is_ignored():
+    from uuid import uuid4
+
+    collector = AgentMetricsCollector()
+    agent_run, inner_chain = uuid4(), uuid4()
+    collector.on_tool_start({"name": "helper"}, "", run_id=agent_run, metadata={METRICS_TOOL_TYPE_KEY: "AGENT"})
+    collector.on_chain_start({}, {}, run_id=inner_chain, parent_run_id=agent_run)
+
+    collector.on_custom_event("mattin.tool_policy", _policy_event("denied"), run_id=inner_chain)
+    collector.on_custom_event("mattin.tool_policy", _policy_event("denied"), run_id=agent_run)
+
+    assert collector.tool_calls == []
+
+
+@pytest.mark.asyncio
+async def test_execution_failure_stays_error_not_denied():
+    collector = AgentMetricsCollector()
+
+    async def broken(q: str) -> str:
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        await _tool("flaky", broken).ainvoke({"q": "x"}, config={"callbacks": [collector]})
+
+    assert collector.tool_calls[0]["status"] == "ERROR"
+    assert collector.tool_calls[0]["policy_reason"] is None
+    assert collector.tool_calls[0]["policy_would_deny"] is False
+
+
+@pytest.mark.asyncio
+async def test_would_deny_flags_the_real_execution_row():
+    from uuid import uuid4
+
+    collector = AgentMetricsCollector()
+
+    async def search(q: str) -> str:
+        return "docs"
+
+    collector.on_custom_event("mattin.tool_policy", _policy_event("would_deny", call_id="call_9", name="search",
+                                                                  reason="constraint_violation"), run_id=uuid4())
+    assert collector.tool_calls == []  # nothing recorded until the tool really runs
+
+    await _tool("search", search).ainvoke(
+        {"type": "tool_call", "name": "search", "args": {"q": _MARKER}, "id": "call_9"},
+        config={"callbacks": [collector]})
+
+    assert len(collector.tool_calls) == 1
+    row = collector.tool_calls[0]
+    assert row["status"] == "SUCCESS"
+    assert row["policy_would_deny"] is True
+    assert row["policy_reason"] == "constraint_violation"
+    assert collector._would_deny == {}
+
+
+@pytest.mark.asyncio
+async def test_evaluation_error_in_observe_counts_as_would_deny():
+    from uuid import uuid4
+
+    collector = AgentMetricsCollector()
+
+    async def search(q: str) -> str:
+        return "docs"
+
+    collector.on_custom_event("mattin.tool_policy", _policy_event("evaluation_error", call_id="c1", name="search",
+                                                                  reason="evaluation_error"), run_id=uuid4())
+    await _tool("search", search).ainvoke(
+        {"type": "tool_call", "name": "search", "args": {"q": "x"}, "id": "c1"}, config={"callbacks": [collector]})
+
+    assert collector.tool_calls[0]["policy_would_deny"] is True
+    assert collector.tool_calls[0]["policy_reason"] == "evaluation_error"
+
+
+def test_would_deny_without_reason_is_stored_as_none_not_evaluation_error():
+    from uuid import uuid4
+
+    collector = AgentMetricsCollector()
+    collector.on_custom_event("mattin.tool_policy", _policy_event("would_deny", call_id="c1", reason=None),
+                              run_id=uuid4())
+    collector.on_custom_event("mattin.tool_policy", _policy_event("evaluation_error", call_id="c2", reason=None),
+                              run_id=uuid4())
+
+    assert collector._would_deny == {"c1": None, "c2": "evaluation_error"}
+
+
+def test_would_deny_cap_is_enforced_and_logged_once(monkeypatch):
+    from uuid import uuid4
+
+    from services import agent_metrics_collector as amc
+
+    messages = []
+    monkeypatch.setattr(amc.logger, "debug", lambda msg, *a, **k: messages.append(msg % a))
+    collector = AgentMetricsCollector()
+    for i in range(amc._MAX_PENDING_WOULD_DENY + 5):
+        collector.on_custom_event("mattin.tool_policy", _policy_event("would_deny", call_id=f"c{i}"),
+                                  run_id=uuid4())
+
+    assert len(collector._would_deny) == amc._MAX_PENDING_WOULD_DENY
+    assert len(messages) == 1 and "cap" in messages[0]
+
+
+@pytest.mark.asyncio
+async def test_policy_rows_never_contain_argument_values():
+    from uuid import uuid4
+
+    collector = AgentMetricsCollector()
+
+    async def search(q: str) -> str:
+        return "docs"
+
+    collector.on_custom_event("mattin.tool_policy", _policy_event("denied"), run_id=uuid4())
+    collector.on_custom_event("mattin.tool_policy", _policy_event("would_deny", call_id="c2", name="search"),
+                              run_id=uuid4())
+    await _tool("search", search).ainvoke(
+        {"type": "tool_call", "name": "search", "args": {"q": _MARKER}, "id": "c2"},
+        config={"callbacks": [collector]})
+
+    assert _MARKER not in repr(collector.tool_calls)

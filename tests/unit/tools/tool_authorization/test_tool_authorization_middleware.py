@@ -194,6 +194,20 @@ def test_observe_metrics_and_stream_event(monkeypatch):
     assert metrics[0][1]["tool_type"] == "BUILTIN"
 
 
+def test_decision_line_has_exc_class_for_an_unexpected_evaluation_failure(monkeypatch, logs):
+    tool = _make_tool()
+    mw = _mw(RANGE5, [tool])
+
+    def boom(*a, **k):
+        raise KeyError("SECRET-VALUE")
+
+    monkeypatch.setattr(ta, "evaluate", boom)
+    _run_sync(mw, _call_request(tool, {"k": 1}))
+    lines = [r.getMessage() for r in logs.records if "tool_policy.decision " in r.getMessage()]
+    assert len(lines) == 1 and "outcome=evaluation_error" in lines[0] and "exc_class=KeyError" in lines[0]
+    assert "SECRET-VALUE" not in logs.text()
+
+
 # ----------------------------------------------------------------------------- AC-9
 def test_ac9_unbound_turn_offers_nothing_and_warns(logs):
     tool = _make_tool()

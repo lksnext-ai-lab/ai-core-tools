@@ -69,9 +69,11 @@ WEIGHT_WIDE = 4
 WEIGHT_UNICODE = 64
 PATTERN_COST_CAP = 1600
 POLICY_COST_CAP = 16000
-# The compiled-policy cache is bounded by weight (1 + pattern cost per entry): a retained Unicode-heavy unit
-# costs ~0.001 MB, so this budget keeps the cache under ~64 MB in the worst case.
+# The compiled-policy cache is bounded by weight (1 + pattern cost + list values // VALUES_PER_WEIGHT per entry):
+# a retained Unicode-heavy unit costs ~0.001 MB and a list value ~0.000074 MB (measured ~0.74 MB per 10k one_of
+# values), i.e. one weight unit ~0.001 MB for both, so this budget keeps the cache under ~64 MB in the worst case.
 POLICY_CACHE_WEIGHT_BUDGET = 64_000
+VALUES_PER_WEIGHT = 10
 ERROR_TYPES = (
     "tool_not_allowed",
     "constraint_violation",
@@ -292,6 +294,7 @@ class CompiledPolicy:
     server_allowed: frozenset[str]
     pattern_count: int = 0  # regex/pattern/url_pattern constraints
     pattern_cost: int = 0  # summed regex cost (``_regex_cost``): what the engine retains for this policy
+    value_count: int = 0  # total one_of/not_one_of/url_safe/shlex list entries: retained by the compiled constraints
 
 
 def is_offered(policy: CompiledPolicy, name: str) -> bool:
@@ -596,6 +599,7 @@ def _compile(cfg: "ToolAuthorizationConfig") -> CompiledPolicy:
     rules: dict[str, CompiledRule] = {}
     server_allowed: set[str] = set()
     pattern_count = 0
+    value_count = 0
     for tool, tool_rule in cfg.tools.items():
         if tool.lower().startswith(SERVER_TOOL_PREFIX):
             if SERVER_TOOL_KEY_PATTERN.fullmatch(tool):
@@ -606,6 +610,10 @@ def _compile(cfg: "ToolAuthorizationConfig") -> CompiledPolicy:
             constraints[arg] = _compile_rule(engine, f"tools.{tool}.args.{arg}", arg_rule)
             if arg_rule.type in ("regex", "pattern", "url_pattern"):
                 pattern_count += 1
+            for attr in ("values", "allow", "allow_domains"):
+                items = getattr(arg_rule, attr, None)
+                if isinstance(items, list):
+                    value_count += len(items)
         rules[tool] = CompiledRule(
             constraints=MappingProxyType(constraints),
             ruled_args=frozenset(constraints),
@@ -614,10 +622,12 @@ def _compile(cfg: "ToolAuthorizationConfig") -> CompiledPolicy:
         )
     return CompiledPolicy(
         mode=cfg.mode, default=cfg.default, rules=MappingProxyType(rules), server_allowed=frozenset(server_allowed),
-        pattern_count=pattern_count, pattern_cost=pattern_cost,
+        pattern_count=pattern_count, pattern_cost=pattern_cost, value_count=value_count,
     )
 
 
+# Module-level containers: every one must be listed in the allowlist of
+# tests/integration/tool_authorization/test_isolation.py (no per-turn / per-agent state may live here).
 _POLICY_CACHE_MAX = 128
 _policy_cache: "OrderedDict[str, CompiledPolicy]" = OrderedDict()
 _policy_cache_weight = 0
@@ -630,7 +640,7 @@ def _content_key(cfg: "ToolAuthorizationConfig") -> str:
 
 
 def _weight(policy: CompiledPolicy) -> int:
-    return 1 + policy.pattern_cost
+    return 1 + policy.pattern_cost + policy.value_count // VALUES_PER_WEIGHT
 
 
 def _cache_put(key: str, compiled: CompiledPolicy) -> None:
@@ -784,6 +794,8 @@ class Decision:
     # True when the engine's global state (observe mode / installed runtime) makes any verdict untrustworthy.
     # The middleware MUST deny the call in BOTH modes (enforce and observe) and never pass it through.
     engine_unsafe: bool = False
+    # Exception class name of an unexpected evaluation failure (log only; never a message or argument value).
+    exc_class: Optional[str] = None
 
 
 _MAX_JSON_DEPTH = 32
@@ -852,7 +864,7 @@ def _to_decision(tw: TurnWarrant, result: Any, ruled_args: frozenset = frozenset
 
 def _evaluation_failed(tw: TurnWarrant, exc: Exception) -> Decision:
     logger.debug("tool_policy evaluation failed (%s)", type(exc).__name__)
-    return Decision(False, "evaluation_error", None, tw.warrant_id)
+    return Decision(False, "evaluation_error", None, tw.warrant_id, exc_class=type(exc).__name__)
 
 
 def _unsafe_decision(tw: TurnWarrant, engine: _Engine) -> Decision:

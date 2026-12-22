@@ -278,6 +278,8 @@ async def persist_metrics_payload(payload: dict[str, Any]) -> None:
                 status=tc['status'],
                 error_message=tc.get('error_message'),
                 started_at=_parse_dt(tc['started_at']),
+                policy_reason=tc.get('policy_reason'),
+                policy_would_deny=bool(tc.get('policy_would_deny')),
             ))
 
         db.commit()

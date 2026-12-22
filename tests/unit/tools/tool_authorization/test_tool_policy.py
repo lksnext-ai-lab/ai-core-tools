@@ -918,6 +918,14 @@ def test_cache_eviction_respects_the_weight_budget(monkeypatch):  # cache
         assert list(tp._policy_cache) == ["huge"]
 
 
+def test_large_value_list_policy_weighs_more():
+    small = _cfg({"t": _tool(k={"type": "one_of", "values": ["a", "b"]})}).compiled
+    big_values = [f"value-{i}" for i in range(200)]
+    big = _cfg({"t": _tool(k={"type": "one_of", "values": big_values})}).compiled
+    assert small.value_count == 2 and big.value_count == 200
+    assert tp._weight(big) == 1 + 200 // tp.VALUES_PER_WEIGHT > tp._weight(small) == 1
+
+
 def test_cache_weight_tracks_real_policies_and_resets():
     a = _cfg({"t": _tool(k={"type": "regex", "pattern": r"\w{10}"})}).compiled
     assert tp._policy_cache_weight == 1 + a.pattern_cost == 1 + 10 * tp.WEIGHT_UNICODE

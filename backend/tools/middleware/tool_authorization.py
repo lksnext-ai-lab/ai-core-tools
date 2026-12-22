@@ -40,6 +40,11 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import to_jsonable_python
 
 from schemas.middleware_schemas import SERVER_TOOL_PREFIX
+from services.agent_metrics_collector import (
+    METRICS_SUB_AGENT_ID_KEY,
+    METRICS_TOOL_TYPE_KEY,
+    TOOL_POLICY_EVENT,
+)
 from tools.middleware.tool_policy import (
     CompiledPolicy,
     Decision,
@@ -56,7 +61,6 @@ from utils.tool_policy_errors import ToolPolicyError
 
 logger = get_logger("tool_policy")
 
-METRICS_EVENT_NAME = "mattin.tool_policy"
 MAX_DECISION_LOGS = 50
 _MAX_FIELDS_IN_MESSAGE = 10
 _MAX_NAME_LEN = 128
@@ -182,7 +186,7 @@ class ToolAuthorizationMiddleware(AgentMiddleware):
 
     # ------------------------------------------------------------------ logging / events
     def _emit(self, level: int, outcome: str, *, tool: Any, error_type: Optional[str], field: Optional[str],
-              warrant_id: Optional[str], ref: Optional[str]) -> None:
+              warrant_id: Optional[str], ref: Optional[str], exc_class: Optional[str] = None) -> None:
         with self._log_lock:
             self._log_count += 1
             count = self._log_count
@@ -198,8 +202,9 @@ class ToolAuthorizationMiddleware(AgentMiddleware):
         logger.log(
             level,
             "tool_policy.decision outcome=%s agent_id=%s app_id=%s tool=%r error_type=%s field=%r "
-            "warrant_id=%s mode=%s ref=%s",
-            outcome, self._agent_id, self._app_id, tool, error_type, field, warrant_id, self._policy.mode, ref)
+            "warrant_id=%s mode=%s ref=%s exc_class=%s",
+            outcome, self._agent_id, self._app_id, tool, error_type, field, warrant_id, self._policy.mode, ref,
+            exc_class)
 
     def _warrant_id(self, decision: Optional[Decision] = None) -> Optional[str]:
         if decision is not None and decision.warrant_id:
@@ -208,7 +213,7 @@ class ToolAuthorizationMiddleware(AgentMiddleware):
 
     def _failed(self, exc: Exception) -> Decision:
         logger.debug("tool_policy evaluation failed (%s)", type(exc).__name__)
-        return Decision(False, "evaluation_error", None, self._warrant_id())
+        return Decision(False, "evaluation_error", None, self._warrant_id(), exc_class=type(exc).__name__)
 
     @staticmethod
     def _write_stream(payload: dict) -> None:
@@ -226,21 +231,21 @@ class ToolAuthorizationMiddleware(AgentMiddleware):
         return {
             "tool_call_id": call_id,
             "tool_name": name,
-            "tool_type": meta.get("mattin_tool_type") or "BUILTIN",
-            "sub_agent_id": meta.get("mattin_sub_agent_id"),
+            "tool_type": meta.get(METRICS_TOOL_TYPE_KEY) or "BUILTIN",
+            "sub_agent_id": meta.get(METRICS_SUB_AGENT_ID_KEY),
             "outcome": outcome,
             "reason": reason,
         }
 
     def _dispatch_metrics(self, data: dict) -> None:
         try:
-            dispatch_custom_event(METRICS_EVENT_NAME, data)
+            dispatch_custom_event(TOOL_POLICY_EVENT, data)
         except Exception as exc:  # noqa: BLE001 - no parent run outside a graph
             logger.debug("tool_policy metrics event skipped (%s)", type(exc).__name__)
 
     async def _adispatch_metrics(self, data: dict) -> None:
         try:
-            await adispatch_custom_event(METRICS_EVENT_NAME, data)
+            await adispatch_custom_event(TOOL_POLICY_EVENT, data)
         except Exception as exc:  # noqa: BLE001
             logger.debug("tool_policy metrics event skipped (%s)", type(exc).__name__)
 
@@ -275,7 +280,7 @@ class ToolAuthorizationMiddleware(AgentMiddleware):
             return request.override(tools=self._filtered_tools(list(request.tools or [])))
         except Exception as exc:  # noqa: BLE001 - fail closed: offer nothing
             self._emit(logging.WARNING, "evaluation_error", tool=None, error_type="evaluation_error", field=None,
-                       warrant_id=self._warrant_id(), ref=None)
+                       warrant_id=self._warrant_id(), ref=None, exc_class=type(exc).__name__)
             logger.debug("tool_policy tool filtering failed (%s)", type(exc).__name__)
             return request.override(tools=[])
 
@@ -400,7 +405,7 @@ class ToolAuthorizationMiddleware(AgentMiddleware):
         log_outcome = st.label or ("evaluation_error" if is_eval_error else outcome)
         level = logging.WARNING if (is_eval_error or decision.engine_unsafe) else logging.INFO
         self._emit(level, log_outcome, tool=st.name, error_type=decision.error_type, field=decision.field,
-                   warrant_id=wid, ref=ref)
+                   warrant_id=wid, ref=ref, exc_class=decision.exc_class)
         self._write_stream({"type": "tool_denied", "data": {
             "tool_call_id": st.call_id, "tool": st.name, "ref": ref, "code": decision.error_type,
             "field": decision.field, "mode": self._policy.mode, "enforced": deny_now}})

@@ -47,10 +47,11 @@ def _event(db, app_id, agent_id, *, minutes_ago=30, status="SUCCESS", parent=Non
     )
     db.add(event)
     db.flush()
-    for name, tool_type, tool_status, ms in tools:
+    for name, tool_type, tool_status, ms, *policy in tools:
+        reason, would_deny = (policy + [None, False])[:2] if policy else (None, False)
         db.add(AgentToolCall(
             event_id=event.event_id, tool_name=name, tool_type=tool_type, status=tool_status,
-            duration_ms=ms, started_at=event.started_at,
+            duration_ms=ms, started_at=event.started_at, policy_reason=reason, policy_would_deny=would_deny,
         ))
     db.flush()
     return event
@@ -162,6 +163,75 @@ class TestAppScope:
                                 "admin-metrics@mattin-test.com")
         resp = client.get(f"/internal/apps/{fake_app.app_id}/metrics/summary", headers=_headers(admin))
         assert resp.status_code == 200
+
+
+@pytest.fixture
+def policy_seeded(db, fake_app, fake_agent, fake_user):
+    """Denied and observe-would-deny rows (tool tuple: name, type, status, ms, policy_reason, would_deny)."""
+    app_id, agent_id = fake_app.app_id, fake_agent.agent_id
+    return [
+        _event(db, app_id, agent_id, user_id=fake_user.user_id, tools=[
+            ("web_search", "BUILTIN", "SUCCESS", 100),
+            ("web_search", "BUILTIN", "ERROR", 300),
+            ("web_search", "BUILTIN", "DENIED", 0, "tool_not_allowed", False),
+            ("web_search", "BUILTIN", "DENIED", 0, "tool_not_allowed", False),
+            ("web_search", "BUILTIN", "DENIED", 0, "constraint_violation", False),
+            ("web_search", "BUILTIN", "SUCCESS", 200, "constraint_violation", True),
+            # Rejected before running (duration 0): an error, but no latency sample.
+            ("web_search", "BUILTIN", "ERROR", 0, "invalid_arguments", False),
+            ("fetch", "BUILTIN", "SUCCESS", 50, "tool_not_allowed", True),
+        ]),
+    ]
+
+
+class TestPolicyMetrics:
+
+    def _tools(self, client, url, headers):
+        return {t["tool_name"]: t for t in client.get(url, headers=headers).json()["tools"]}
+
+    def test_agent_scope_denied_and_would_deny(self, client, fake_app, fake_agent, policy_seeded, owner_headers):
+        base = f"/internal/apps/{fake_app.app_id}/agents/{fake_agent.agent_id}/metrics"
+        tools = self._tools(client, f"{base}/tools?range=24h", owner_headers)
+        ws = tools["web_search"]
+        assert ws["calls"] == 7 and ws["errors"] == 2
+        assert ws["denied"] == 3
+        assert ws["denied_by_reason"] == {"tool_not_allowed": 2, "constraint_violation": 1}
+        assert ws["would_deny"] == 1
+        assert ws["would_deny_by_reason"] == {"constraint_violation": 1}
+        # Denied calls never ran: excluded from latency and from the error-rate denominator. An invalid_arguments
+        # rejection is an error (counted, in the denominator) but its 0 ms is not a latency sample.
+        assert ws["avg_duration_ms"] == pytest.approx(200)
+        assert ws["error_rate"] == pytest.approx(2 / 4)
+        assert tools["fetch"]["would_deny_by_reason"] == {"tool_not_allowed": 1}
+        assert tools["fetch"]["denied"] == 0 and tools["fetch"]["denied_by_reason"] == {}
+
+    def test_app_scope_summary_and_errors(self, client, fake_app, policy_seeded, owner_headers):
+        base = f"/internal/apps/{fake_app.app_id}/metrics"
+        current = client.get(f"{base}/summary?range=24h", headers=owner_headers).json()["current"]
+        assert current["tool_calls"] == 8
+        assert current["tool_errors"] == 2          # DENIED is not an error
+        assert current["tool_denied"] == 3
+        assert current["tool_would_deny"] == 2
+        assert current["errors"] == 0               # execution-level errors untouched
+        errors = client.get(f"{base}/errors?range=24h", headers=owner_headers).json()
+        assert errors["groups"] == [] and errors["recent"] == []
+        tools = self._tools(client, f"{base}/tools?range=24h", owner_headers)
+        assert tools["web_search"]["denied_by_reason"]["tool_not_allowed"] == 2
+
+    def test_platform_scope_does_not_count_denied_as_error(self, client, policy_seeded, platform_admin):
+        headers = _headers(platform_admin)
+        current = client.get("/internal/admin/metrics/summary?range=24h", headers=headers).json()["current"]
+        assert current["tool_errors"] >= 1 and current["tool_denied"] >= 3
+        errors = client.get("/internal/admin/metrics/errors?range=24h", headers=headers).json()
+        assert all(g["error_code"] != "DENIED" for g in errors["groups"])
+        tools = self._tools(client, "/internal/admin/metrics/tools?range=24h", headers)
+        assert tools["web_search"]["denied"] >= 3
+
+    def test_would_deny_is_visible_only_to_members(self, client, db, fake_app, fake_user, policy_seeded):
+        viewer = _user_with_role(db, fake_app.app_id, fake_user.user_id, CollaborationRole.VIEWER,
+                                   "viewer-policy-metrics@mattin-test.com")
+        url = f"/internal/apps/{fake_app.app_id}/metrics/tools"
+        assert client.get(url, headers=_headers(viewer)).status_code == 403
 
 
 class TestAgentScope:

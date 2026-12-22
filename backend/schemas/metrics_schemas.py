@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 MetricsRange = Literal["24h", "7d", "30d", "90d"]
 BreakdownDimension = Literal["app", "agent", "model", "provider", "channel", "user"]
@@ -32,6 +32,8 @@ class SummaryStats(BaseModel):
     ttft_p95_ms: Optional[float] = None
     tool_calls: int
     tool_errors: int
+    tool_denied: int = 0
+    tool_would_deny: int = 0
     active_apps: int
     active_agents: int
     active_users: int
@@ -90,6 +92,10 @@ class ToolStats(BaseModel):
     error_rate: float
     avg_duration_ms: Optional[float] = None
     p95_duration_ms: Optional[float] = None
+    denied: int = 0
+    would_deny: int = 0
+    denied_by_reason: dict[str, int] = Field(default_factory=dict)
+    would_deny_by_reason: dict[str, int] = Field(default_factory=dict)
 
 
 class ToolsResponse(BaseModel):
