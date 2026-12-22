@@ -15,6 +15,9 @@ from schemas.import_schemas import (
 from core.export_constants import validate_export_version
 from repositories.mcp_config_repository import MCPConfigRepository
 from services.mcp_config_service import ensure_mcp_destination_change_safe
+from services.mcp_policy_portability import (
+    MCPPortabilityError, find_unique_mcp_connection, mcp_policy_version, profile_fingerprint, read_profile_definitions,
+)
 import logging
 
 logger = logging.getLogger(__name__)
@@ -62,6 +65,7 @@ class MCPConfigImportService:
         """
         # Validate version
         validate_export_version(export_data.metadata.export_version)
+        read_profile_definitions(export_data.mcp_config, mcp_policy_version(export_data.metadata))
 
         # Validate config JSON structure if present
         warnings = []
@@ -156,11 +160,15 @@ class MCPConfigImportService:
         """
         # Validate
         validation = self.validate_import(export_data, app_id)
+        definitions = read_profile_definitions(export_data.mcp_config, mcp_policy_version(export_data.metadata))
 
         # Handle conflict
         final_name = export_data.mcp_config.name
-        existing_config = self.get_by_name_and_app(final_name, app_id)
-        if existing_config is not None and conflict_mode == ConflictMode.OVERRIDE:
+        if definitions and conflict_mode == ConflictMode.OVERRIDE:
+            existing_config = find_unique_mcp_connection(self.session, final_name, app_id, lock=True)
+        else:
+            existing_config = self.get_by_name_and_app(final_name, app_id)
+        if existing_config is not None and conflict_mode == ConflictMode.OVERRIDE and not definitions:
             existing_config = self.mcp_config_repo.lock_configs(
                 self.session, app_id, {existing_config.config_id},
             ).get(existing_config.config_id)
@@ -219,6 +227,7 @@ class MCPConfigImportService:
         # Create or update MCP Config
         if conflict_mode == ConflictMode.OVERRIDE and existing_config:
             ensure_mcp_destination_change_safe(self.session, existing_config, config_json)
+            additions = self._new_profile_definitions(existing_config, app_id, definitions)
             # Update existing
             existing_config.name = final_name
             existing_config.description = export_data.mcp_config.description
@@ -227,7 +236,10 @@ class MCPConfigImportService:
                 existing_config.ssl_verify = export_data.mcp_config.ssl_verify
             existing_config.update_date = datetime.now()
 
-            self.mcp_config_repo.update(self.session, existing_config)
+            if additions:
+                self.mcp_config_repo.save_with_tool_profiles(self.session, existing_config, additions)
+            else:
+                self.mcp_config_repo.update(self.session, existing_config)
 
             result_config_id = existing_config.config_id
             created = False
@@ -246,7 +258,10 @@ class MCPConfigImportService:
                 ssl_verify=export_data.mcp_config.ssl_verify,
             )
 
-            created_config = self.mcp_config_repo.create(self.session, new_config)
+            created_config = (
+                self.mcp_config_repo.save_with_tool_profiles(self.session, new_config, definitions)
+                if definitions else self.mcp_config_repo.create(self.session, new_config)
+            )
             result_config_id = created_config.config_id
             created = True
 
@@ -290,3 +305,16 @@ class MCPConfigImportService:
             warnings=warnings,
             next_steps=next_steps,
         )
+
+    def _new_profile_definitions(
+        self, config: MCPConfig, app_id: int, definitions: dict[str, list[dict[str, str]]],
+    ) -> dict[str, list[dict[str, str]]]:
+        if not definitions:
+            return {}
+        additions = definitions.copy()
+        for profile, _ in self.mcp_config_repo.tool_profiles(self.session, app_id, config.config_id):
+            if profile.name not in additions:
+                continue
+            if profile_fingerprint(profile.tools) != profile_fingerprint(additions.pop(profile.name)):
+                raise MCPPortabilityError(f"Conflicting MCP profile '{profile.name}' on connection '{config.name}'")
+        return additions

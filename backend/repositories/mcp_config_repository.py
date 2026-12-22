@@ -107,6 +107,15 @@ class MCPConfigRepository:
         return config
 
     @staticmethod
+    def save_with_tool_profiles(db: Session, config: MCPConfig, definitions: dict[str, list[dict[str, str]]]) -> MCPConfig:
+        db.add(config)
+        db.flush()
+        db.add_all(MCPToolProfile(config_id=config.config_id, name=name, tools=tools) for name, tools in definitions.items())
+        db.commit()
+        db.refresh(config)
+        return config
+
+    @staticmethod
     def delete(db: Session, config: MCPConfig) -> None:
         """Delete an MCP config"""
         db.query(AgentMCP).filter(AgentMCP.config_id == config.config_id).delete(synchronize_session=False)

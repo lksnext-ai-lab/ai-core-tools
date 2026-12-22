@@ -82,6 +82,16 @@ class ExportOutputParserSchema(BaseModel):
 # ==================== MCP CONFIG ====================
 
 
+class ExportMCPProfileSchema(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    tools: List[McpToolRefSchema]
+
+
+class ExportMCPProfileRefSchema(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    fingerprint: str = Field(..., pattern=r"^[a-f0-9]{64}$")
+
+
 class ExportMCPConfigSchema(BaseModel):
     """MCP Configuration export schema (sanitized)"""
 
@@ -89,6 +99,7 @@ class ExportMCPConfigSchema(BaseModel):
     description: Optional[str] = None
     config: Optional[str] = None  # JSON string (sanitized - no auth tokens)
     ssl_verify: bool = True
+    tool_profiles: Optional[List[ExportMCPProfileSchema]] = None
 
 
 # ==================== SILO ====================
@@ -179,8 +190,9 @@ class ExportAgentMCPRefSchema(BaseModel):
 
     mcp_name: str
     connection_fingerprint: Optional[str] = None
-    tools_mode: Optional[Literal["all", "none", "custom"]] = None
+    tools_mode: Optional[Literal["all", "none", "custom", "profiles"]] = None
     allowed_tools: Optional[List[McpToolRefSchema]] = None
+    profile_refs: Optional[List[ExportMCPProfileRefSchema]] = None
 
 
 class ExportAgentSchema(A2AAgentFieldsMixin):

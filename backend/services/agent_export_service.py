@@ -2,7 +2,6 @@
 
 from typing import Optional, List
 from sqlalchemy.orm import Session
-from core.export_constants import MCP_POLICY_EXPORT_VERSION
 from schemas.export_schemas import (
     ExportAgentSchema,
     AgentExportFileSchema,
@@ -13,7 +12,10 @@ from services.ai_service_export_service import AIServiceExportService
 from services.silo_export_service import SiloExportService
 from services.output_parser_export_service import OutputParserExportService
 from services.mcp_config_export_service import MCPConfigExportService
-from services.mcp_policy_portability import MCPPortabilityError, export_mcp_reference, find_unique_mcp_connection
+from core.export_constants import MCP_PROFILE_EXPORT_VERSION
+from services.mcp_policy_portability import (
+    MCPPortabilityError, agent_mcp_export_version, export_mcp_reference, find_unique_mcp_connection, plan_mcp_bindings,
+)
 from services.middleware_export_service import MiddlewareExportService
 from repositories.agent_repository import AgentRepository
 import logging
@@ -123,7 +125,7 @@ class AgentExportService(BaseExportService):
         mcp_associations = AgentRepository.get_agent_mcp_associations(
             self.session, agent_id
         )
-        agent_mcp_refs = [export_mcp_reference(assoc, app_id) for assoc in mcp_associations]
+        agent_mcp_refs = [export_mcp_reference(self.session, assoc, app_id) for assoc in mcp_associations]
         for ref in agent_mcp_refs:
             find_unique_mcp_connection(self.session, ref.mcp_name, app_id)
 
@@ -163,7 +165,6 @@ class AgentExportService(BaseExportService):
 
         # Create metadata
         metadata = self.create_metadata(user_id, app_id)
-        metadata.export_version = MCP_POLICY_EXPORT_VERSION
 
         # Optionally bundle dependencies
         bundled_ai_service = None
@@ -270,6 +271,11 @@ class AgentExportService(BaseExportService):
                             f"Failed to bundle agent tool "
                             f"{assoc.tool.agent_id}: {e}"
                         )
+
+        agents = [export_agent, *bundled_agent_tools]
+        metadata.export_version = agent_mcp_export_version(agents, bundled_mcp_configs)
+        if include_mcp_configs and metadata.export_version == MCP_PROFILE_EXPORT_VERSION:
+            plan_mcp_bindings(agents, bundled_mcp_configs, metadata.export_version)
 
         return AgentExportFileSchema(
             metadata=metadata,

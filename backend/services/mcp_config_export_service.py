@@ -3,6 +3,7 @@
 import json
 from typing import Any, Optional
 from sqlalchemy.orm import Session
+from core.export_constants import MCP_PROFILE_EXPORT_VERSION
 from models.mcp_config import MCPConfig
 from schemas.export_schemas import (
     ExportMCPConfigSchema,
@@ -80,6 +81,10 @@ class MCPConfigExportService(BaseExportService):
                 f"MCP Config with ID {config_id} not found in app {app_id}"
             )
 
+        from services.mcp_policy_portability import export_profile_definitions, read_profile_definitions
+
+        profiles = export_profile_definitions(self.session, mcp_config, app_id)
+
         # Sanitize config JSON
         config_str = None
         if mcp_config.config:
@@ -109,12 +114,17 @@ class MCPConfigExportService(BaseExportService):
             config=config_str,
             ssl_verify=mcp_config.ssl_verify is not False,
         )
+        if profiles:
+            export_config.tool_profiles = profiles
+            read_profile_definitions(export_config, MCP_PROFILE_EXPORT_VERSION)
 
         # Create export file with metadata
         export_file = MCPConfigExportFileSchema(
             metadata=self.create_metadata(user_id, app_id),
             mcp_config=export_config,
         )
+        if profiles:
+            export_file.metadata.export_version = MCP_PROFILE_EXPORT_VERSION
 
         logger.info(
             f"Exported MCP Config '{mcp_config.name}' (ID: {config_id}) "

@@ -4,7 +4,7 @@ from typing import Optional, List, Dict
 from datetime import datetime
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
-from models.agent import Agent, AgentTool
+from models.agent import Agent, AgentTool, MCP_TOOLS_MODE_PROFILES
 from models.ai_service import AIService
 from models.silo import Silo
 from models.output_parser import OutputParser
@@ -23,18 +23,19 @@ from schemas.import_schemas import (
     DependencyInfo,
     AgentImportPreviewSchema,
 )
-from core.export_constants import validate_export_version
+from core.export_constants import MCP_PROFILE_EXPORT_VERSION, validate_export_version
 from services.ai_service_import_service import AIServiceImportService
 from services.silo_import_service import SiloImportService
 from services.output_parser_import_service import OutputParserImportService
 from services.mcp_config_import_service import MCPConfigImportService
 from services.mcp_policy_portability import (
     MCPBinding, MCPPortabilityError, PreparedMCPImport, find_unique_mcp_connection, mcp_policy_version,
-    plan_mcp_bindings, run_mcp_import,
+    connection_identity, plan_mcp_bindings, resolve_profile_ids, run_mcp_import,
 )
 from services.middleware_import_service import MiddlewareImportService
 from repositories.agent_repository import AgentRepository
 from repositories.ai_service_repository import AIServiceRepository
+from repositories.mcp_config_repository import MCPConfigRepository
 from repositories.silo_repository import SiloRepository
 from repositories.output_parser_repository import OutputParserRepository
 from utils.schema_utils import sanitize_identifier
@@ -549,7 +550,7 @@ class AgentImportService:
                 if code == "55P03":
                     raise MCPPortabilityError("The agent is being edited; retry the import") from None
                 raise
-            self._reject_legacy_mcp_replacement(existing_agent, mcp_plans[0])
+            self._reject_legacy_mcp_replacement(existing_agent, mcp_plans[0], mcp_policy_version(export_data.metadata))
 
         # Step 1: Import or resolve AI service (MANDATORY)
         service_id = None
@@ -882,6 +883,7 @@ class AgentImportService:
                 # Update MCP associations
                 self._update_agent_mcps(
                     existing_agent.agent_id,
+                    app_id,
                     mcp_plans[0],
                     imported_mcp_ids,
                 )
@@ -999,6 +1001,7 @@ class AgentImportService:
         # Step 9: Create MCP associations
         self._update_agent_mcps(
             new_agent.agent_id,
+            app_id,
             mcp_plans[0],
             imported_mcp_ids,
         )
@@ -1124,12 +1127,13 @@ class AgentImportService:
         return plan_mcp_bindings(
             [export_data.agent, *tools], configs, mcp_policy_version(export_data.metadata),
             lambda name: find_unique_mcp_connection(self.session, name, app_id, lock=True),
+            db=self.session,
         )
 
-    def _reject_legacy_mcp_replacement(self, agent: Agent, bindings: list[MCPBinding]) -> None:
+    def _reject_legacy_mcp_replacement(self, agent: Agent, bindings: list[MCPBinding], version: str | None) -> None:
         replacements = {binding.name for binding in bindings if binding.mode is None and binding.config_id is None}
         for assoc in AgentRepository.get_agent_mcp_associations(self.session, agent.agent_id):
-            if assoc.tools_mode == "profiles":
+            if version != MCP_PROFILE_EXPORT_VERSION and assoc.tools_mode == MCP_TOOLS_MODE_PROFILES:
                 raise MCPPortabilityError("Import cannot override an agent with MCP profile policies")
             if assoc.mcp is not None and assoc.mcp.name in replacements and assoc.tools_mode != "all":
                 raise MCPPortabilityError(
@@ -1140,6 +1144,7 @@ class AgentImportService:
     def _update_agent_mcps(
         self,
         agent_id: int,
+        app_id: int,
         bindings: list[MCPBinding],
         imported_mcp_ids: Dict[str, int],
     ) -> None:
@@ -1153,13 +1158,29 @@ class AgentImportService:
 
         existing = {assoc.config_id: assoc for assoc in AgentRepository.get_agent_mcp_associations(self.session, agent_id)}
         for config_id, assoc in existing.items():
-            binding = resolved.get(config_id)
-            if binding is None:
+            if config_id not in resolved:
                 AgentRepository.delete_agent_mcp_association(self.session, assoc)
-            elif binding.mode is not None:
-                assoc.tools_mode, assoc.allowed_tools = binding.mode, binding.tools
         for config_id, binding in resolved.items():
-            if config_id not in existing:
+            assoc = existing.get(config_id)
+            if assoc is None:
                 AgentRepository.create_agent_mcp_association(
                     self.session, agent_id, config_id, tools_mode=binding.mode or "all", allowed_tools=binding.tools,
                 )
+            elif binding.mode is not None:
+                assoc.tools_mode, assoc.allowed_tools = binding.mode, binding.tools
+            self._update_mcp_profile_links(agent_id, app_id, config_id, binding)
+
+    def _update_mcp_profile_links(self, agent_id: int, app_id: int, config_id: int, binding: MCPBinding) -> None:
+        if binding.mode is None:
+            return
+        ids = []
+        if binding.mode == MCP_TOOLS_MODE_PROFILES:
+            config = MCPConfigRepository.get_by_id_and_app_id(self.session, config_id, app_id)
+            if config is None:
+                raise MCPPortabilityError(f"MCP connection '{binding.name}' is unavailable")
+            identity, _ = connection_identity(config.config, config.ssl_verify is not False)
+            if identity != binding.connection_fingerprint:
+                raise MCPPortabilityError(f"MCP connection '{binding.name}' is incompatible with the imported profile link")
+            ids = resolve_profile_ids(self.session, app_id, config, binding.profiles)
+        self.session.flush()
+        AgentRepository.replace_mcp_profile_ids(self.session, agent_id, config_id, ids)
