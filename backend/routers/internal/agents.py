@@ -470,6 +470,8 @@ async def create_or_update_agent(
             # Chain not sent: it stays as is, but must still fit the agent's new settings
             # (e.g. memory cannot be turned off under a human-approval middleware).
             AgentService.validate_current_middlewares(db, app_id, agent_id, bool(agent_data.has_memory))
+        # Tool selection must be valid and acyclic before anything is written.
+        agent_data.tool_ids = AgentService.validate_tool_selection(db, app_id, agent_id, agent_data.tool_ids or [])
         # Create or update the agent; A2A connection ids are validated first (400, nothing saved) and
         # linked after the save (None = unchanged).
         created_agent_id = agent_service.save_agent(

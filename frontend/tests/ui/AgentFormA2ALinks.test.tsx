@@ -70,7 +70,7 @@ function setupAgentForm(linked: number[], role = 'editor', create = false) {
     <Routes>
       <Route path="/apps/:appId/agents/:agentId" element={<AgentFormPage />} />
     </Routes>,
-    { path: create ? '/apps/7/agents/0' : '/apps/7/agents/3' },
+    { path: create ? '/apps/7/agents/0' : '/apps/7/agents/3?view=form' },
   );
 }
 
