@@ -1,5 +1,5 @@
 from sqlalchemy import Column, Integer, DateTime, ForeignKey, UniqueConstraint, Index
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import backref, relationship
 from db.database import Base
 from datetime import datetime
 
@@ -42,7 +42,9 @@ class MarketplaceUsage(Base):
     )
     
     # Relationships
-    user = relationship('User', backref='marketplace_usage')
+    # passive_deletes: deleting a User leaves these rows to the FK's ON DELETE CASCADE instead of
+    # letting the ORM null user_id (NOT NULL -> IntegrityError).
+    user = relationship('User', backref=backref('marketplace_usage', passive_deletes=True))
     
     def __repr__(self):
         return f"<MarketplaceUsage user_id={self.user_id}, {self.year}-{self.month:02d}, calls={self.call_count}>"
