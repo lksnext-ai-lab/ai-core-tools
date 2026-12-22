@@ -11,13 +11,14 @@ Local development only: the seeder refuses to run unless `AICT_LOGIN=LOCAL`. Nee
 ./lab.sh check              # run every scenario through the public API
 ./lab.sh calls              # what the tools really executed (`check` clears it)
 ./lab.sh metrics            # DENIED / would-deny rows recorded for the lab
-./lab.sh down               # stop the lab container (delete the App from the UI to remove the data)
+./lab.sh down               # stop the lab container, keep the data
+./lab.sh teardown [--yes]   # delete the App (agents, policies, key, metrics), the container and .env
 ```
 
 `up` can be re-run: it resets the lab's agents and policies to their definitions in `seed.py`, so it also discards
 your edits to them. Defaults assume the Compose project `mattin-dev`; override with `LAB_NETWORK`, `LAB_IMAGE`,
-`LAB_PORT`. Ids and the lab API key are kept in `.env` (git-ignored). If the App or the key was deleted, remove
-`.env` before running `up`.
+`LAB_PORT`. Ids and the lab API key are kept in `.env` (git-ignored). If you deleted the App or the key
+from the UI, run `teardown` before `up`.
 
 ## Agents
 
