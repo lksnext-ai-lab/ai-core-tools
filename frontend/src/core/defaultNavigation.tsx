@@ -28,6 +28,7 @@ import {
   Activity,
   Gauge,
   MessageSquare,
+  Network,
 } from 'lucide-react';
 import type { NavigationConfig } from './types';
 
@@ -194,6 +195,12 @@ export const defaultNavigation: NavigationConfig = {
       path: '/apps/:appId/settings/mcp-configs',
       name: 'MCP Configs',
       icon: <Plug size={16} />,
+      section: 'settings'
+    },
+    {
+      path: '/apps/:appId/settings/a2a-connections',
+      name: 'Remote agents (A2A)',
+      icon: <Network size={16} />,
       section: 'settings'
     },
     {

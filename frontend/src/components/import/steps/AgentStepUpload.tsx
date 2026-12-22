@@ -60,6 +60,15 @@ function AgentStepUpload({
               .map((m) => m.component_name)
               .join(', '),
           },
+          preview.a2a_connections.length > 0 && {
+            label: t('importModal.agentUpload.components.a2aConnections', {
+              count: preview.a2a_connections.length,
+            }),
+            icon: COMPONENT_TYPE_ICONS.a2a_connection,
+            name: preview.a2a_connections
+              .map((c) => c.component_name)
+              .join(', '),
+          },
           preview.agent_tools.length > 0 && {
             label: t('importModal.agentUpload.components.agentTools', {
               count: preview.agent_tools.length,

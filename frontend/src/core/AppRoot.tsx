@@ -49,6 +49,7 @@ import SystemOneServicesPage from '../pages/settings/SystemOneServicesPage';
 import AppSettingsPage from '../pages/settings/AppSettingsPage';
 import OutputDestinationsPage from '../pages/settings/OutputDestinationsPage';
 import MCPConfigsPage from '../pages/settings/MCPConfigsPage';
+import A2AConnectionsPage from '../pages/settings/A2AConnectionsPage';
 import SkillsPage from '../pages/settings/SkillsPage';
 import SkillFormPage from '../pages/settings/SkillFormPage';
 import MiddlewaresPage from '../pages/settings/MiddlewaresPage';
@@ -472,6 +473,12 @@ export const AppRoot: React.FC<AppRootProps> = ({ config }) => {
                 <Route path="/apps/:appId/settings/mcp-configs" element={
                   <EditorLayoutRoute {...commonLayoutProps}>
                       <SettingsLayout><MCPConfigsPage /></SettingsLayout>
+                  </EditorLayoutRoute>
+                } />
+
+                <Route path="/apps/:appId/settings/a2a-connections" element={
+                  <EditorLayoutRoute {...commonLayoutProps}>
+                      <SettingsLayout><A2AConnectionsPage /></SettingsLayout>
                   </EditorLayoutRoute>
                 } />
 

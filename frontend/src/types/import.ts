@@ -6,6 +6,7 @@ export type ComponentType =
   | 'embedding_service'
   | 'output_parser'
   | 'mcp_config'
+  | 'a2a_connection'
   | 'silo'
   | 'repository'
   | 'domain'
@@ -42,6 +43,7 @@ export interface AgentImportPreview {
   silo_output_parser: ComponentPreviewItem | null;
   output_parser: ComponentPreviewItem | null;
   mcp_configs: ComponentPreviewItem[];
+  a2a_connections: ComponentPreviewItem[];
   agent_tools: ComponentPreviewItem[];
   dependencies: DependencyInfo[];
   global_warnings: string[];
@@ -57,6 +59,7 @@ export interface AppImportPreview {
   embedding_services: ComponentPreviewItem[];
   output_parsers: ComponentPreviewItem[];
   mcp_configs: ComponentPreviewItem[];
+  a2a_connections: ComponentPreviewItem[];
   silos: ComponentPreviewItem[];
   repositories: ComponentPreviewItem[];
   domains: ComponentPreviewItem[];
@@ -73,6 +76,7 @@ export interface AgentImportOptions {
   importBundledSilo?: boolean;
   importBundledOutputParser?: boolean;
   importBundledMCPConfigs?: boolean;
+  importBundledA2AConnections?: boolean;
   importBundledAgentTools?: boolean;
 }
 
@@ -119,6 +123,7 @@ export const COMPONENT_TYPE_LABELS: Record<string, string> = {
   embedding_service: 'Embedding Service',
   output_parser: 'Output Parser',
   mcp_config: 'MCP Config',
+  a2a_connection: 'Remote agent (A2A)',
   silo: 'Silo',
   repository: 'Repository',
   domain: 'Domain',
@@ -132,6 +137,7 @@ export const COMPONENT_TYPE_ICONS: Record<string, string> = {
   embedding_service: 'Globe',
   output_parser: 'Webhook',
   mcp_config: 'Plug',
+  a2a_connection: 'Network',
   silo: 'Database',
   repository: 'FolderOpen',
   domain: 'Globe',

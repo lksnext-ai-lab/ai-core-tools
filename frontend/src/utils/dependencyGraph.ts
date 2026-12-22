@@ -128,6 +128,7 @@ function formatLabel(type: string): string {
     embedding_service: 'Embedding Service',
     output_parser: 'Output Parser',
     mcp_config: 'MCP Config',
+    a2a_connection: 'Remote agent (A2A)',
     silo: 'Silo',
     repository: 'Repository',
     domain: 'Domain',

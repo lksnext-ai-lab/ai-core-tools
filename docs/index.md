@@ -39,6 +39,7 @@
 - [MCP Integration](ai/mcp-integration.md) — Model Context Protocol servers, handlers, and configuration
 - [App Chat](ai/app-chat.md) — Per-App Chat: hidden internal agent, per-turn model/source/skills/MCP selection, code interpreter (sandbox), API, isolation, privacy, migrations `ichat001`-`ichat004`
 - [A2A Integration](ai/a2a-integration.md) — Agent2Agent protocol JSON-RPC server, visibility, task lifecycle, and deployment runbook
+- [A2A Client](ai/a2a-client.md) — Consuming remote A2A agents as tools: connections, SSRF policy and allowlist, credentials, continuity, file exchange, limits, error codes
 
 ### API Reference
 - [Internal API](api/internal-api.md) — Frontend-backend communication endpoints (session/OIDC auth)

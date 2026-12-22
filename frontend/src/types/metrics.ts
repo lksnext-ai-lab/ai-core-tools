@@ -78,7 +78,7 @@ export interface BreakdownResponse {
 
 export interface ToolStats {
   tool_name: string;
-  tool_type: 'AGENT' | 'MCP' | 'RETRIEVER' | 'BUILTIN';
+  tool_type: 'AGENT' | 'MCP' | 'A2A' | 'RETRIEVER' | 'BUILTIN';
   calls: number;
   errors: number;
   error_rate: number;
