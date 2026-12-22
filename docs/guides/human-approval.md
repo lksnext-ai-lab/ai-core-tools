@@ -91,11 +91,22 @@ A call to a remote agent made through an [A2A connection](chat-bot/kb-a2a-connec
 - The `args` the reviewer sees are the message (and file references) that would be sent to the remote agent, i.e. data leaving Mattin. An `edit` decision can rewrite them.
 - A2A tools of sub-agents (agent-as-tool) are withheld for approval like any gated tool. Non-interactive channels reject the pause as described above.
 
+## Interaction with tool permissions
+
+An agent can also have a **Tool permissions** policy ([details](../ai/agent-system.md#tool-permissions-tool_authorization)). The two are independent and both apply:
+
+- The policy is evaluated **after** human approval (it is the innermost middleware). An approved call can still be denied, and a call the policy denies never runs, whatever the reviewer decided. The tool then ends with `outcome: "denied"` (not `"rejected"`), and the model receives a "not authorized by policy" error with a reference id.
+- An `edit` decision is checked against the policy with the edited arguments.
+- A resume rebuilds the agent, so it uses the policy **as it is when the answer arrives**. If the policy changed while the approval was pending, the new one applies (editing or detaching the human-approval middleware is what cancels pending approvals, not changing the policy).
+- If the stored policy has become invalid or the engine is unavailable, the resume fails like a normal turn (`409 TOOL_POLICY_INVALID` / `503 TOOL_POLICY_UNAVAILABLE`).
+- In the agent card, HITL tools that the policy denies appear in the notice ("would be blocked" while the policy is in `observe`), because their approval can never lead to an execution.
+- Over the public API a policy denial is visible only as the fixed `tool_denied` payload `{tool_call_id, tool, ref}` (never for `observe` policies). The text "Executed instead..." that LangChain's human-approval wrapper adds can show up next to a denial; it is not changed.
+
 ## Errors
 
-Errors use `{"detail": {"code": "...", "message": "..."}}`.
+Approval errors use `{"detail": {"code": "...", "message": "..."}}`. The two tool-permissions rows at the end are different: their code is a **top-level** `error_code` field (`{"error_code": "TOOL_POLICY_INVALID", ...}`), not `detail.code`.
 
-| HTTP | `code` | Meaning |
+| HTTP | `detail.code` (top-level `error_code` for the last row) | Meaning |
 |---|---|---|
 | 404 | `approval_not_found` | Unknown id, or created with another API key |
 | 409 | `approval_pending` | New message on a conversation that is waiting for an answer |
@@ -104,6 +115,7 @@ Errors use `{"detail": {"code": "...", "message": "..."}}`.
 | 409 | `approval_stale` | The conversation no longer waits for this approval |
 | 409 | `approval_not_supported_in_channel` | MCP / OpenAI-compatible API / scheduled tasks cannot ask a person; the call was rejected |
 | 422 | `invalid_decision` | Missing, duplicated or unknown `action_id`, decision type not allowed, invalid `args` |
+| 409 / 503 | top-level `error_code`: `TOOL_POLICY_INVALID` / `TOOL_POLICY_UNAVAILABLE` | The agent's tool permissions cannot be applied (on the message or on the resume); 503 carries `Retry-After: 30` |
 
 ## Example (Python)
 

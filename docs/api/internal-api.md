@@ -167,6 +167,115 @@ See [App Export and Import](../guides/app-export-import.md) for details.
 | PATCH | `/{agent_id}/marketplace-visibility` | Update marketplace visibility | editor |
 | GET | `/{agent_id}/marketplace-profile` | Get marketplace profile | viewer |
 | POST | `/{agent_id}/marketplace-profile` | Create/update marketplace profile | editor |
+| GET | `/{agent_id}/effective-tools` | Tools the agent is built with + tool-permissions status | viewer |
+
+### Middlewares and tool permissions
+
+**Base**: `/internal/apps/{app_id}/middlewares` (agents are under `/internal/apps/{app_id}/agents`)
+
+| Method | Endpoint | Purpose | Min Role |
+|--------|----------|---------|----------|
+| GET | `/` | List middlewares of the app | viewer |
+| GET | `/{middleware_id}` | Get one (full config, including a tool policy) | viewer |
+| POST | `/{middleware_id}` | Create (`middleware_id` = `0`) or update | administrator |
+| DELETE | `/{middleware_id}` | Delete (detaches it from its agents) | administrator |
+| POST | `/{middleware_id}/export` | Export as JSON | viewer |
+| POST | `/import` | Import a middleware file (max 1 MiB, else `413`) | administrator |
+
+Tool-permissions read endpoints (both min role **viewer**, both read-only):
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/internal/apps/{app_id}/tool-catalog` | Tool names a policy of this App can name |
+| GET | `/internal/apps/{app_id}/agents/{agent_id}/effective-tools` | Effective tools of an agent and its policy status |
+
+A middleware of type `tool_authorization` ("Tool permissions") holds a **`ToolAuthorizationConfig`**; behaviour, limits and risks: [Agent System](../ai/agent-system.md#tool-permissions-tool_authorization).
+
+```json
+{
+  "middleware_type": "tool_authorization",
+  "name": "Docs only",
+  "config": {
+    "default": "deny",
+    "mode": "observe",
+    "tools": {
+      "search_docs_12": {},
+      "read_file": {"allow_unknown_args": false,
+                    "args": {"path": {"type": "subpath", "root": "/workspace"},
+                             "limit": {"type": "range", "min": 1, "max": 100}}},
+      "server:web_search": {}
+    }
+  }
+}
+```
+
+`default`: `deny` | `allow` (default `deny`). `mode`: `enforce` | `observe` (default `observe`). `tools`: map of exact tool name to `{args: {<arg>: <rule>}, allow_unknown_args}`. Rule `type` is one of `any`, `exact` (`value`), `one_of` / `not_one_of` (`values`), `pattern` / `regex` (`pattern`), `range` (`min`/`max`, at least one), `subpath` (`root`), `url_safe` (`allow_domains`), `url_pattern` (`pattern`), `cidr` (`cidr`), `shlex` (`allow`). Unknown fields are rejected.
+
+**Validation errors.** An invalid policy returns `422` with a message of the form `invalid config for tool_authorization (<path>): <fixed reason>`, where `<path>` is `tools.<tool>.args.<arg>[.<field>]` (or `tools`, `config`). The text never echoes the submitted values (422 bodies of this router are scrubbed). Tool names that contain `.` make the path ambiguous. If the policy engine cannot load, the write returns `503 TOOL_POLICY_UNAVAILABLE`.
+
+**Import.** `POST /import` rejects files over **1 MiB** with `413`. A policy that does not validate (including colliding tool-agent renames) returns `422` with a plain-text `detail` (`<path>: <reason>`, no `error_code`); the import of a whole App or an agent with an invalid policy also answers `422`/`503` instead of a `success=false` summary. See the non-atomic import note in [Agent System](../ai/agent-system.md#limits-and-accepted-risks).
+
+#### `GET /internal/apps/{app_id}/tool-catalog`
+
+Platform and provider tools a policy can name (retrievers of the App's silos, workspace, skill and sandbox tools, `server:<name>` tools). Not per agent, no network access. Cache it per App on the client.
+
+```json
+{"tools": [
+  {"name": "read_file", "group": "platform",
+   "args_schema": {"properties": {"path": {"type": "string"}}, "required": ["path"]}},
+  {"name": "server:web_search", "group": "server", "args_schema": null}
+]}
+```
+
+`group`: `platform` | `server`. `args_schema` is null for tools without a static input model. Argument names come from the tool's call schema (no aliases).
+
+#### `GET /internal/apps/{app_id}/agents/{agent_id}/effective-tools`
+
+The tools the agent is built with and what its policy does with each. Call it on demand (agent detail, policy editor), not per card in a list. MCP tools are **not** enumerated (no connection is made): only their configs. Never contains URLs, headers or credentials.
+
+```json
+{
+  "agent_id": 7,
+  "policy_status": "valid",
+  "policy": {"middleware_id": 3, "name": "Docs only", "mode": "observe", "default": "deny"},
+  "tools": [
+    {"name": "search_docs_12", "group": "platform", "status": "allowed", "hitl": false, "contexts": ["root"]},
+    {"name": "a2a_Invoice_Bot", "group": "a2a", "status": "denied", "hitl": true, "contexts": ["root", "sub_agent"]}
+  ],
+  "mcp_configs": [{"config_id": 2, "name": "Jira"}],
+  "orphan_rules": [],
+  "unverified_rules": ["jira_search"],
+  "reserved_rule_names": []
+}
+```
+
+| Field | Values / meaning |
+|---|---|
+| `policy_status` | `none` (no tool-permissions middleware), `valid`, `invalid` (stored config fails validation), `unavailable` (policy engine cannot load, so it could not be validated). `policy` is null when there is no middleware; otherwise it names the middleware and `mode`/`default` are null when the policy is `invalid` or `unavailable`. The endpoint never fails because of a broken policy (404 only for an agent that is not in the App, including the hidden App Chat agent) |
+| `tools[].group` | `agent` (sub-agent), `a2a`, `platform`, `server` |
+| `tools[].status` | Result **of the policy**, not of enforcement: `allowed`, `restricted` (has argument rules), `denied`; null without a valid policy. With `policy.mode == "observe"`, `denied` means "would be denied". Server tools are only `allowed`/`denied` |
+| `tools[].hitl` | A human-approval rule gates this tool |
+| `tools[].contexts` | `root` (agent runs directly) and/or `sub_agent` (it is `is_tool`, built differently) |
+| `orphan_rules` | Rules that match no tool of the agent and cannot be an MCP tool |
+| `unverified_rules` | Rules that name no known tool but may match a tool of an MCP server (not enumerated) |
+| `reserved_rule_names` | Rules with no matching tool whose name is reserved (platform / sub-agent / A2A / retriever names or shapes): an MCP tool with that name is dropped for agents with a policy, so the rule is never used |
+
+Notes: code-interpreter entries (`<language>_repl`, sandbox built-ins) are the **possible** set (the provider is not resolved); only `playground_content_retriever_0` is listed. A VIEWER sees the `a2a_<name>` names of connections whose credentials they cannot see (name only).
+
+#### Errors and events
+
+| Where | Code | Meaning |
+|---|---|---|
+| HTTP (chat, marketplace, public API, ...) | `409` `error_code: "TOOL_POLICY_INVALID"` | Stored policy no longer validates, or a tool-name collision. Fixed message, no reason |
+| HTTP | `503` `error_code: "TOOL_POLICY_UNAVAILABLE"` + `Retry-After: 30` | Policy engine could not load or a warrant could not be minted |
+| SSE `error` | `data.code`: `tool_policy_invalid` / `tool_policy_unavailable` (lower case) | Same two causes; also `extra.error_kind` |
+
+SSE events added to the agent stream:
+
+- `tool_denied`: a policy blocked (or, in `observe`, would block) a call. Playground and App Chat channels: `{tool_call_id, tool, ref, code, field?, mode, enforced, subagent_id?, subagent_name?, parent_tool_name?, raw_tool_call_id?}` (`code`: `tool_not_allowed`, `constraint_violation`, `missing_argument`, `expired`, `invalid_arguments`, `evaluation_error`, `policy_denied`; `field` is an argument name, never a value). Any other channel (public API, marketplace, platform chatbot): `{tool_call_id, tool, ref}` only, and no event for `observe`.
+- `tool_end` carries `outcome: "denied"` for a call the policy blocked (alongside the existing `"rejected"` for human approval).
+
+**Metrics responses** (`/internal/admin/metrics`, `/internal/apps/{app_id}/metrics`, `/internal/apps/{app_id}/agents/{agent_id}/metrics`; scopes are platform admin / app administrator / agent editor, so `observe` counts are never shown to non-members): summary adds `tool_denied` and `tool_would_deny`; each row of the tools table adds `denied`, `would_deny`, `denied_by_reason` and `would_deny_by_reason` (maps from reason to count). A denied call is stored with status `DENIED`; an observe-mode would-deny is a normal row with `policy_would_deny = true`. An `invalid_arguments` call is an `ERROR` row: it counts as an error and stays in the error-rate denominator (`errors / (calls - denied)`), but is excluded from average/p95 latency like `DENIED` rows. In `observe`, an `evaluation_error` is counted as would-deny with reason `evaluation_error`; a would-deny without a reason is reported under `unknown` in the `*_by_reason` maps.
 
 ### Marketplace
 
@@ -1005,8 +1114,11 @@ Response:
 | 401 | Unauthorized (not authenticated) |
 | 403 | Forbidden (insufficient permissions) |
 | 404 | Not Found |
-| 409 | Conflict (duplicate resource) |
+| 409 | Conflict (duplicate resource; also `TOOL_POLICY_INVALID`, see [Middlewares and tool permissions](#middlewares-and-tool-permissions)) |
+| 413 | Payload too large (middleware import over 1 MiB) |
+| 422 | Validation error (also an invalid tool policy, with the field path) |
 | 500 | Internal Server Error |
+| 503 | Service unavailable (`TOOL_POLICY_UNAVAILABLE`, with `Retry-After: 30`) |
 
 ## Pagination
 
