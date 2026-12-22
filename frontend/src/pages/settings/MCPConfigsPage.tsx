@@ -490,6 +490,7 @@ function MCPConfigsPage() {
         >
           <MCPConfigForm
             mcpConfig={editingConfig}
+            canEditProfiles={canEdit}
             onSubmit={handleSaveConfig}
             onCancel={handleCloseModal}
           />

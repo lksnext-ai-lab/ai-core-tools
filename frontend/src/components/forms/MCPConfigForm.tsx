@@ -6,6 +6,7 @@ import { FormCheckbox, FormField, FormTextArea } from '../ui/FormField';
 import Alert from '../ui/Alert';
 import ButtonApp from '../ui/ButtonApp';
 import { apiService } from '../../services/api';
+import { MCPToolProfiles } from './MCPToolProfiles';
 
 interface MCPConfigFormData {
   name: string;
@@ -25,11 +26,12 @@ interface MCPConfig {
 
 interface MCPConfigFormProps {
   mcpConfig?: MCPConfig | null;
+  canEditProfiles?: boolean;
   onSubmit: (data: MCPConfigFormData) => Promise<void>;
   onCancel: () => void;
 }
 
-function MCPConfigForm({ mcpConfig, onSubmit, onCancel }: Readonly<MCPConfigFormProps>) {
+function MCPConfigForm({ mcpConfig, canEditProfiles, onSubmit, onCancel }: Readonly<MCPConfigFormProps>) {
   const { appId } = useParams();
   const { t } = useTranslation('common');
   const [formData, setFormData] = useState<MCPConfigFormData>({
@@ -130,7 +132,7 @@ function MCPConfigForm({ mcpConfig, onSubmit, onCancel }: Readonly<MCPConfigForm
 
   const isValid = formData.name.trim() !== '' && formData.config.trim() !== '';
 
-  return (
+  const connectionForm = (
     <form onSubmit={handleSubmit} className="space-y-6">
       {error && <Alert type="error" message={error} />}
 
@@ -251,6 +253,15 @@ function MCPConfigForm({ mcpConfig, onSubmit, onCancel }: Readonly<MCPConfigForm
         />
       </div>
     </form>
+  );
+
+  return (
+    <div className="space-y-6">
+      {connectionForm}
+      {canEditProfiles && mcpConfig && isEditing && appId && (
+        <MCPToolProfiles key={`${appId}:${mcpConfig.config_id}`} appId={Number(appId)} configId={mcpConfig.config_id} />
+      )}
+    </div>
   );
 }
 

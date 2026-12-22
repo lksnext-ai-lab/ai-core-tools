@@ -69,7 +69,7 @@ async function openForm(agentId: number, policies?: AgentMcpToolPolicy[], ids = 
   apiMock.createAgent.mockResolvedValue(agent as never);
   apiMock.updateAgent.mockResolvedValue(agent as never);
 
-  const { user, navigations } = renderWithProviders(
+  const { user, navigations, unmount } = renderWithProviders(
     <Routes>
       <Route path="/apps/:appId/agents/:agentId" element={<AgentFormPage />} />
       <Route path="/apps/:appId/agents" element={null} />
@@ -83,7 +83,7 @@ async function openForm(agentId: number, policies?: AgentMcpToolPolicy[], ids = 
     }));
     await waitFor(() => expect(navigations.at(-1)?.pathname).toBe('/apps/7/agents'));
   };
-  return { user, save };
+  return { user, save, unmount };
 }
 
 const mode = (name = 'Research') => screen.getByRole('combobox', { name: policyText('label', { name }) });
@@ -188,5 +188,70 @@ describe('MCP tool permissions in Advanced', () => {
     expect(within(screen.getByRole('group', { name: policyText('unlisted') })).getAllByRole('checkbox')).toHaveLength(2);
     await save();
     expect(apiMock.updateAgent).toHaveBeenCalledWith(7, 12, expect.objectContaining({ mcp_tool_policies: [custom] }));
+  });
+
+  it('saves only profile IDs, restores them on reopen, and previews an exact deduplicated union', async () => {
+    apiMock.getMCPToolProfiles.mockResolvedValue([
+      { config_id: 30, profile_id: 1, name: 'Primary tools', tools: [searchTool], usage_count: 0 },
+      { config_id: 30, profile_id: 2, name: 'Mirrored tools', tools: [searchTool, mirroredTool], usage_count: 0 },
+      { config_id: 31, profile_id: 3, name: 'Other connection', tools: [legacyTool], usage_count: 0 },
+    ]);
+    const { user, save, unmount } = await openForm(12, [
+      { config_id: 30, mode: 'custom', tools: [legacyTool] }, { config_id: 31, mode: 'all', tools: [] },
+    ]);
+    await user.selectOptions(mode(), 'profiles');
+    const primary = await screen.findByRole('checkbox', { name: 'Primary tools' });
+    expect(screen.getByText(policyText('profileNoTools'))).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: 'Other connection' })).not.toBeInTheDocument();
+    primary.focus();
+    await user.keyboard(' ');
+    await user.click(screen.getByRole('checkbox', { name: 'Mirrored tools' }));
+    expect(screen.getAllByText(policyText('toolReference', searchTool))).toHaveLength(1);
+    expect(screen.getByText(policyText('toolReference', mirroredTool))).toBeVisible();
+    expect(screen.queryByText(policyText('toolReference', legacyTool))).not.toBeInTheDocument();
+    expect(apiMock.getMCPToolProfiles).toHaveBeenCalledExactlyOnceWith(7, 30);
+    expect(apiMock.getMCPToolsCatalog).not.toHaveBeenCalled();
+    await save();
+    const saved: AgentMcpToolPolicy[] = [
+      { config_id: 31, mode: 'all', tools: [] }, { config_id: 30, mode: 'profiles', profile_ids: [1, 2] },
+    ];
+    expect(apiMock.updateAgent).toHaveBeenCalledWith(7, 12, expect.objectContaining({ mcp_tool_policies: saved }));
+    unmount();
+    await openForm(12, saved);
+    expect(mode()).toHaveValue('profiles');
+    expect(mode('Tickets')).toHaveValue('all');
+    expect(await screen.findByRole('checkbox', { name: 'Primary tools' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Mirrored tools' })).toBeChecked();
+  });
+
+  it('retains references across load failure and retry and saves an explicit empty Profiles policy', async () => {
+    apiMock.getMCPToolProfiles.mockRejectedValueOnce(new Error('private server details')).mockResolvedValueOnce([
+      { config_id: 30, profile_id: 1, name: 'Empty profile', tools: [], usage_count: 1 },
+    ]);
+    const { user, save } = await openForm(12, [{ config_id: 30, mode: 'profiles', profile_ids: [1, 99] }]);
+    const missing = (id: number) => screen.getByRole('checkbox', { name: policyText('profileUnavailable', { id }) });
+    expect(await screen.findByText(policyText('profileFailed'))).toBeVisible();
+    expect(screen.queryByText('private server details')).not.toBeInTheDocument();
+    expect(missing(1)).toBeChecked();
+    expect(missing(99)).toBeChecked();
+    apiMock.updateAgent.mockRejectedValueOnce(apiError(409));
+    const saveLabel = tr('agentFormPage.saving.saveChanges');
+    await user.click(screen.getByRole('button', { name: saveLabel }));
+    await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalledWith(7, 12, expect.objectContaining({
+      mcp_tool_policies: [{ config_id: 30, mode: 'profiles', profile_ids: [1, 99] }],
+    })));
+    await waitFor(() => expect(screen.getByRole('button', { name: saveLabel })).toBeEnabled());
+    expect(missing(99)).toBeChecked();
+    await user.click(screen.getByRole('button', { name: policyText('profileRetry') }));
+    const empty = await screen.findByRole('checkbox', { name: 'Empty profile' });
+    expect(empty).toBeChecked();
+    expect(missing(99)).toBeChecked();
+    await user.click(missing(99));
+    expect(screen.getByText(policyText('profileNoTools'))).toBeVisible();
+    await user.click(empty);
+    await save();
+    expect(apiMock.updateAgent).toHaveBeenCalledWith(7, 12, expect.objectContaining({
+      mcp_tool_policies: [{ config_id: 30, mode: 'profiles', profile_ids: [] }],
+    }));
   });
 });

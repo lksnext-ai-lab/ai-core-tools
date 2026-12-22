@@ -1,12 +1,12 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { apiService, type AgentMcpToolPolicy, type McpToolCatalog, type McpToolRef } from '../../services/api';
+import { apiService, type AgentMcpToolPolicy, type McpToolCatalog, type McpToolProfile, type McpToolRef } from '../../services/api';
 import Alert from '../ui/Alert';
 import ButtonApp from '../ui/ButtonApp';
 import { FormCheckbox, FormSelect } from '../ui/FormField';
 
-const modes = ['all', 'none', 'custom'] as const;
+const modes = ['all', 'none', 'custom', 'profiles'] as const;
 const toolKey = ({ server, tool }: McpToolRef) => JSON.stringify([server, tool]);
 
 type CatalogState =
@@ -35,11 +35,14 @@ export function AgentMcpToolPolicyEditor({ appId, configId, name, policy, onChan
         options={modes.map(value => ({ value, label: t(value) }))}
         onChange={event => {
           const nextMode = modes.find(option => option === event.target.value);
-          if (nextMode && nextMode !== mode) onChange({ config_id: configId, mode: nextMode, tools: [] });
+          if (!nextMode || nextMode === mode) return;
+          onChange(nextMode === 'profiles'
+            ? { config_id: configId, mode: nextMode, profile_ids: [] }
+            : { config_id: configId, mode: nextMode, tools: [] });
         }}
       />
       {mode === 'custom' && (
-        <McpCustomTools
+        <McpCatalogToolPicker
           key={`${appId}:${configId}`}
           appId={appId}
           configId={configId}
@@ -47,18 +50,102 @@ export function AgentMcpToolPolicyEditor({ appId, configId, name, policy, onChan
           onChange={tools => onChange({ config_id: configId, mode: 'custom', tools })}
         />
       )}
+      {mode === 'profiles' && (
+        <McpProfileSelection
+          key={`${appId}:${configId}`}
+          appId={appId}
+          configId={configId}
+          profileIds={policy?.mode === 'profiles' ? policy.profile_ids : []}
+          onChange={profile_ids => onChange({ config_id: configId, mode: 'profiles', profile_ids })}
+        />
+      )}
     </div>
   );
 }
 
-interface McpCustomToolsProps {
+interface McpProfileSelectionProps {
+  readonly appId: number;
+  readonly configId: number;
+  readonly profileIds: readonly number[];
+  readonly onChange: (profileIds: readonly number[]) => void;
+}
+
+function McpProfileSelection({ appId, configId, profileIds, onChange }: McpProfileSelectionProps) {
+  const { t } = useTranslation('common', { keyPrefix: 'agentFormPage.advanced.mcpPolicy' });
+  const id = useId();
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<readonly McpToolProfile[] | 'loading' | 'failed'>('loading');
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const profiles = await apiService.getMCPToolProfiles(appId, configId);
+        if (active) setResult(profiles.filter(profile => profile.config_id === configId));
+      } catch {
+        if (active) setResult('failed');
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, [appId, configId, attempt]);
+
+  const profiles = typeof result === 'string' ? [] : result;
+  const missing = profileIds.filter(profileId => !profiles.some(profile => profile.profile_id === profileId));
+  const tools = new Map(profiles.filter(profile => profileIds.includes(profile.profile_id))
+    .flatMap(profile => profile.tools.map(tool => [toolKey(tool), tool] as const)));
+
+  function handleProfileChange(profileId: number, checked: boolean) {
+    onChange(checked ? [...profileIds, profileId] : profileIds.filter(id => id !== profileId));
+  }
+
+  return (
+    <div className="space-y-3">
+      {result === 'loading' && <Alert type="info" message={t('profileLoading')} />}
+      {result === 'failed' && (
+        <>
+          <Alert type="error" message={t('profileFailed')} />
+          <ButtonApp type="button" variant="secondary" size="small" label={t('profileRetry')} onClick={() => {
+            setResult('loading');
+            setAttempt(value => value + 1);
+          }} />
+        </>
+      )}
+      {typeof result !== 'string' && !profiles.length && <Alert type="info" message={t('profileEmpty')} />}
+      {(profiles.length > 0 || missing.length > 0) && (
+        <fieldset className="min-w-0 space-y-1">
+          <legend className="text-sm font-medium text-fg dark:text-fg-dark">{t('profiles')}</legend>
+          {profiles.map(profile => (
+            <FormCheckbox key={profile.profile_id} id={`${id}-${profile.profile_id}`} className="break-all"
+              label={profile.name} checked={profileIds.includes(profile.profile_id)}
+              onChange={event => handleProfileChange(profile.profile_id, event.target.checked)} />
+          ))}
+          {missing.map(profileId => (
+            <FormCheckbox key={profileId} id={`${id}-${profileId}`} label={t('profileUnavailable', { id: profileId })}
+              checked onChange={event => handleProfileChange(profileId, event.target.checked)} />
+          ))}
+        </fieldset>
+      )}
+      <div className="text-sm text-fg-secondary dark:text-fg-secondary-dark" aria-live="polite">
+        <p className="font-medium">{t('profileTools')}</p>
+        {tools.size > 0 ? (
+          <ul className="list-inside list-disc break-all">
+            {[...tools].map(([key, tool]) => <li key={key}>{t('toolReference', { ...tool })}</li>)}
+          </ul>
+        ) : (!profileIds.length || !missing.length) && <p>{t('profileNoTools')}</p>}
+      </div>
+    </div>
+  );
+}
+
+export interface McpCatalogToolPickerProps {
   readonly appId: number;
   readonly configId: number;
   readonly tools: readonly McpToolRef[];
   readonly onChange: (tools: readonly McpToolRef[]) => void;
 }
 
-function McpCustomTools({ appId, configId, tools, onChange }: McpCustomToolsProps) {
+export function McpCatalogToolPicker({ appId, configId, tools, onChange }: McpCatalogToolPickerProps) {
   const { t } = useTranslation('common', { keyPrefix: 'agentFormPage.advanced.mcpPolicy' });
   const id = useId();
   const [state, setState] = useState<CatalogState>({ status: 'idle' });
@@ -95,6 +182,7 @@ function McpCustomTools({ appId, configId, tools, onChange }: McpCustomToolsProp
   return (
     <div className="space-y-3">
       <ButtonApp
+        type="button"
         label={t(action)}
         variant="secondary"
         size="small"

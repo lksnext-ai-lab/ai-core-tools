@@ -156,10 +156,29 @@ export interface McpToolRef {
   readonly tool: string;
 }
 
-export interface AgentMcpToolPolicy {
+interface AgentMcpExplicitPolicy {
   readonly config_id: number;
   readonly mode: 'all' | 'none' | 'custom';
   readonly tools: readonly McpToolRef[];
+  readonly profile_ids?: readonly [];
+}
+
+export type AgentMcpToolPolicy = AgentMcpExplicitPolicy | {
+  readonly config_id: number;
+  readonly mode: 'profiles';
+  readonly profile_ids: readonly number[];
+  readonly tools?: readonly [];
+};
+
+export interface McpToolProfileInput {
+  readonly name: string;
+  readonly tools: readonly McpToolRef[];
+}
+
+export interface McpToolProfile extends McpToolProfileInput {
+  readonly config_id: number;
+  readonly profile_id: number;
+  readonly usage_count: number;
 }
 
 export interface McpToolCatalog {
@@ -1609,6 +1628,26 @@ class ApiService {
 
   async getMCPToolsCatalog(appId: number, configId: number): Promise<McpToolCatalog> {
     return this.request(`/internal/apps/${appId}/mcp-configs/${configId}/tools-catalog`);
+  }
+
+  async getMCPToolProfiles(appId: number, configId: number): Promise<McpToolProfile[]> {
+    return this.request(`/internal/apps/${appId}/mcp-configs/${configId}/tool-profiles`);
+  }
+
+  async getMCPToolProfile(appId: number, configId: number, profileId: number): Promise<McpToolProfile> {
+    return this.request(`/internal/apps/${appId}/mcp-configs/${configId}/tool-profiles/${profileId}`);
+  }
+
+  async saveMCPToolProfile(appId: number, configId: number, data: McpToolProfileInput, profileId?: number): Promise<McpToolProfile> {
+    const suffix = profileId === undefined ? '' : `/${profileId}`;
+    return this.request(`/internal/apps/${appId}/mcp-configs/${configId}/tool-profiles${suffix}`, {
+      method: profileId === undefined ? 'POST' : 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteMCPToolProfile(appId: number, configId: number, profileId: number): Promise<void> {
+    return this.request(`/internal/apps/${appId}/mcp-configs/${configId}/tool-profiles/${profileId}`, { method: 'DELETE' });
   }
 
   async createMCPConfig(appId: number, data: any): Promise<MCPConfig> {
