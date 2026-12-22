@@ -2645,12 +2645,34 @@
       "name": "Nombre",
       "description": "Descripción",
       "fields": "Campos",
+      "usage": "Uso",
       "created": "Creada",
       "actions": "Acciones"
     },
     "fieldCount_one": "{{count}} campo",
     "fieldCount_other": "{{count}} campos",
+    "usage": {
+      "notUsed": "Sin uso",
+      "agentsLabel": "Agentes",
+      "usedInLabel": "Usada en",
+      "usesLabel": "Usa",
+      "moreCount": "+{{count}} más",
+      "viewDetails": "Ver uso",
+      "panelBadge": "Uso",
+      "panelSubtitle": "Agentes y estructuras de datos conectadas con {{name}}.",
+      "usedByAgents_one": "{{count}} agente",
+      "usedByAgents_other": "{{count}} agentes",
+      "usedByStructures_one": "Usada por {{count}} estructura",
+      "usedByStructures_other": "Usada por {{count}} estructuras",
+      "usesStructures_one": "Usa {{count}} estructura",
+      "usesStructures_other": "Usa {{count}} estructuras"
+    },
+    "tree": {
+      "sharedBadge": "Compartida · ×{{count}}",
+      "sharedTooltip": "Es la misma estructura reutilizada en {{count}} sitios. Si la editas o eliminas, cambiará en todos."
+    },
     "actions": {
+      "usedBy": "Usada por",
       "edit": "Editar",
       "delete": "Eliminar",
       "menuForStructure": "Acciones para {{name}}"

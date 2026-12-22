@@ -4,6 +4,7 @@ from sqlalchemy import exists
 from models.output_parser import OutputParser
 from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
 from models.silo import Silo
+from models.agent import Agent
 
 
 class OutputParserRepository:
@@ -91,3 +92,12 @@ class OutputParserRepository:
             OutputParser.app_id == app_id,
             self.visible_clause(),
         ).first()
+
+    def get_agent_usages(self, db: Session, app_id: int, parser_ids: List[int]):
+        if not parser_ids:
+            return []
+        return db.query(Agent.output_parser_id, Agent.agent_id, Agent.name).filter(
+            Agent.app_id == app_id,
+            Agent.output_parser_id.in_(parser_ids),
+            Agent.visible_clause(),
+        ).all()

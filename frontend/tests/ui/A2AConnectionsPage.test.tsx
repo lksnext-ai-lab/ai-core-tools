@@ -292,6 +292,7 @@ describe('App import stepper: a2a_connection section', () => {
       app_name: 'Demo',
       ai_services: [],
       embedding_services: [],
+      rerank_services: [],
       output_parsers: [],
       mcp_configs: [],
       a2a_connections: [item],

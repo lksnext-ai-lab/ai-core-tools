@@ -2645,12 +2645,34 @@
       "name": "Name",
       "description": "Description",
       "fields": "Fields",
+      "usage": "Usage",
       "created": "Created",
       "actions": "Actions"
     },
     "fieldCount_one": "{{count}} field",
     "fieldCount_other": "{{count}} fields",
+    "usage": {
+      "notUsed": "Not used",
+      "agentsLabel": "Agents",
+      "usedInLabel": "Used in",
+      "usesLabel": "Uses",
+      "moreCount": "+{{count}} more",
+      "viewDetails": "View usage",
+      "panelBadge": "Usage",
+      "panelSubtitle": "Agents and data structures connected to {{name}}.",
+      "usedByAgents_one": "{{count}} agent",
+      "usedByAgents_other": "{{count}} agents",
+      "usedByStructures_one": "Used by {{count}} structure",
+      "usedByStructures_other": "Used by {{count}} structures",
+      "usesStructures_one": "Uses {{count}} structure",
+      "usesStructures_other": "Uses {{count}} structures"
+    },
+    "tree": {
+      "sharedBadge": "Shared · ×{{count}}",
+      "sharedTooltip": "Same structure reused in {{count}} places. Editing or deleting it affects all of them."
+    },
     "actions": {
+      "usedBy": "Used by",
       "edit": "Edit",
       "delete": "Delete",
       "menuForStructure": "Actions for {{name}}"
