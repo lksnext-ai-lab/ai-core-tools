@@ -22,6 +22,7 @@ A thin SSE bridge then renders each ``AgentStreamEvent`` as
 """
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Optional, TypedDict
 
@@ -71,7 +72,7 @@ class AgentStreamEvent:
     Attributes:
         type: One of the ``SSE_*`` constants in this module (``metadata``,
             ``token``, ``thinking``, ``tool_start``, ``tool_end``,
-            ``code_output``, ``done``, ``error``).
+            ``tool_denied``, ``code_output``, ``done``, ``error``).
         data: The exact payload that would be serialized under the SSE
             event's ``"data"`` key. Payload fields a consumer would also see
             over SSE always live here.
@@ -100,6 +101,9 @@ SSE_TOOL_START: str = "tool_start"
 #: A tool invocation has finished.
 SSE_TOOL_END: str = "tool_end"
 
+#: A tool-authorization policy blocked (or, in observe mode, would block) a tool call.
+SSE_TOOL_DENIED: str = "tool_denied"
+
 #: A human-readable status message about what the agent is doing.
 SSE_THINKING: str = "thinking"
 
@@ -117,6 +121,65 @@ SSE_DONE: str = "done"
 
 #: A HumanInTheLoop interrupt is waiting for approval.
 SSE_HITL_INTERRUPT: str = "hitl_interrupt"
+
+#: Keys of a ``tool_denied`` payload that may reach a member's stream. Argument values never.
+_TOOL_DENIED_STR_KEYS = (
+    "tool_call_id", "tool", "ref", "code", "field", "mode",
+    "parent_tool_name", "subagent_name", "raw_tool_call_id",
+)
+_TOOL_DENIED_MAX_STR = 255
+
+
+_UNSAFE_CHARS = re.compile("[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
+
+
+def _clip(value: Any) -> str | None:
+    if isinstance(value, str):
+        return _UNSAFE_CHARS.sub("", value)[:_TOOL_DENIED_MAX_STR]
+    return None
+
+
+def sanitize_tool_denied(data: Any) -> dict:
+    """Reduce a ``tool_denied`` payload to the whitelisted, type-checked keys.
+
+    ``field`` is an argument *name*; no argument value is ever part of the result.
+    """
+    if not isinstance(data, dict):
+        return {}
+    out: dict = {}
+    for key in _TOOL_DENIED_STR_KEYS:
+        clipped = _clip(data.get(key))
+        if clipped is not None:
+            out[key] = clipped
+    subagent_id = data.get("subagent_id")
+    if isinstance(subagent_id, int) and not isinstance(subagent_id, bool):
+        out["subagent_id"] = subagent_id
+    if isinstance(data.get("enforced"), bool):
+        out["enforced"] = data["enforced"]
+    return out
+
+
+def redact_tool_denied_for_public(event_type: str, data: Any) -> dict | None:
+    """Reduce a ``tool_denied`` event for non-member channels (D-6).
+
+    Observe-mode events (``mode == "observe"`` or ``enforced is False``) are dropped so that
+    outsiders learn nothing about a policy that did not block anything; enforced ones keep only
+    ``tool_call_id``, ``tool`` and ``ref``.
+
+    Args:
+        event_type: The event type; anything other than ``tool_denied`` is returned unchanged.
+        data: The event payload.
+
+    Returns:
+        The payload to send, or ``None`` when the event must not be sent at all.
+    """
+    if event_type != SSE_TOOL_DENIED:
+        return data
+    clean = sanitize_tool_denied(data)
+    if clean.get("mode") == "observe" or clean.get("enforced") is not True:
+        return None
+    return {k: clean[k] for k in ("tool_call_id", "tool", "ref") if k in clean}
+
 
 # ---------------------------------------------------------------------------
 # Thinking-message i18n map
@@ -359,7 +422,8 @@ def _map_updates_chunk(chunk: Any) -> list[dict] | None:
     - Messages with ``tool_calls`` from a non-middleware node → emit ``tool_start`` + ``thinking``.
     - Reviewer-edited tool calls → emit ``tool_start`` with ``edited: True`` and the new args.
     - ``ToolMessage`` in a "tools" or middleware node → emit ``tool_end``; a middleware's
-      error ToolMessage (human-approval rejection) carries ``outcome: "rejected"``.
+      error ToolMessage (human-approval rejection) carries ``outcome: "rejected"``, and one the
+      tool-authorization policy wrote (``response_metadata["mattin_tool_policy"]``) ``outcome: "denied"``.
 
     Args:
         chunk: A dict mapping node names to their state delta dicts.
@@ -470,6 +534,11 @@ def _map_updates_chunk(chunk: Any) -> list[dict] | None:
                     }
                     if is_middleware_node and getattr(msg, "status", None) == "error":
                         end_data["outcome"] = "rejected"
+                    # Precedence (intended): a ToolMessage written by the tool policy is "denied" even
+                    # though it comes from a middleware node, so it overrides the HITL "rejected" above.
+                    policy_meta = (getattr(msg, "response_metadata", None) or {}).get("mattin_tool_policy")
+                    if isinstance(policy_meta, dict) and policy_meta.get("outcome") == "denied":
+                        end_data["outcome"] = "denied"
                     events.append({"type": SSE_TOOL_END, "data": end_data})
                 except Exception:
                     logger.warning(
@@ -489,7 +558,8 @@ def _map_custom_chunk(chunk: Any) -> list[dict] | None:
 
     Custom events are arbitrary data emitted by the graph via
     ``dispatch_custom_event``.  Events with ``type == "code_output"`` are
-    forwarded as :data:`SSE_CODE_OUTPUT`; everything else becomes a
+    forwarded as :data:`SSE_CODE_OUTPUT`; ``tool_denied`` is reduced to its whitelisted keys
+    (:func:`sanitize_tool_denied`); everything else becomes a
     ``thinking`` event.
 
     Args:
@@ -498,6 +568,12 @@ def _map_custom_chunk(chunk: Any) -> list[dict] | None:
     Returns:
         A list containing one event dict.
     """
+    if isinstance(chunk, dict) and chunk.get("type") == SSE_TOOL_DENIED:
+        clean = sanitize_tool_denied(chunk.get("data"))
+        if not clean.get("tool_call_id") or not clean.get("tool"):
+            return None
+        return [{"type": SSE_TOOL_DENIED, "data": clean}]
+
     if isinstance(chunk, dict) and chunk.get("type") in {
         SSE_TOOL_START,
         SSE_TOOL_END,

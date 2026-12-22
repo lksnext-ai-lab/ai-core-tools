@@ -46,6 +46,7 @@ from tools.streaming_utils import (
     map_stream_event,
     SSE_TOKEN,
     SSE_HITL_INTERRUPT,
+    redact_tool_denied_for_public,
 )
 from services.agent_execution_context import TurnCompletedHook, is_chat_turn, notify_before_model, tracing_kwargs
 from services.agent_execution_service import (
@@ -146,6 +147,12 @@ async def _final_answer_message_id(agent_chain, config) -> "str | None":
     except Exception as exc:
         logger.warning("Could not read the final AI message id from the checkpoint: %s", exc)
         return None
+
+
+#: Channels whose users are guaranteed members of the App: they get the full ``tool_denied`` payload.
+#: Every other channel (public API, marketplace, platform chatbot -- login only, no membership check --,
+#: OpenAI-compatible, A2A, MCP, ...) gets it redacted.
+_MEMBER_POLICY_CHANNELS = frozenset({ApprovalChannel.PLAYGROUND, ApprovalChannel.INTERNAL_CHAT})
 
 
 class AgentStreamingService:
@@ -544,6 +551,12 @@ class AgentStreamingService:
                             events = map_stream_event(mode, chunk)
                             if events:
                                 for event in events:
+                                    if event["type"] == "tool_denied" and channel not in _MEMBER_POLICY_CHANNELS:
+                                        # Non-member channels: observe events dropped, enforced ones reduced (D-6)
+                                        redacted = redact_tool_denied_for_public("tool_denied", event["data"])
+                                        if redacted is None:
+                                            continue
+                                        event = {"type": "tool_denied", "data": redacted}
                                     if event["type"] == SSE_TOKEN:
                                         if first_token_at is None:
                                             first_token_at = datetime.utcnow()

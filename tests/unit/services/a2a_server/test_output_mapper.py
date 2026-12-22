@@ -767,3 +767,10 @@ def test_sanitize_error_tool_policy_kinds_use_fixed_messages_and_ignore_detail()
     assert sanitize_error({"error_kind": "tool_policy_unavailable", "detail": "secret"}) == (
         "The agent's tool permissions cannot be applied right now."
     )
+
+
+@pytest.mark.asyncio
+async def test_tool_denied_is_ignored_even_with_status_updates():
+    mapper = ResponseArtifactMapper(coalesce_ms=250, status_updates=True)
+    ev = AgentStreamEvent("tool_denied", {"tool_call_id": "c", "tool": "t", "ref": "r"})
+    assert await mapper.apply(ev, 1.0) == []

@@ -231,6 +231,7 @@ async def call_agent_stream(
     - **token**: Partial LLM text output
     - **tool_start**: A tool invocation has started
     - **tool_end**: A tool invocation has finished
+    - **tool_denied**: A tool call was blocked by a tool policy (only `tool_call_id`, `tool`, `ref`)
     - **thinking**: Human-readable status message
     - **hitl_interrupt**: The agent paused for human approval (approval_id, expires_at, actions)
     - **done**: Stream complete with full response and generated files; ``status`` is

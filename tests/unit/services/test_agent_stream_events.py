@@ -124,6 +124,7 @@ async def _run_events(
     create_agent_mock,
     finalize_return=None,
     extra_patches=None,
+    channel=None,
 ):
     """Drive ``stream_agent_events`` to completion and return
     (list_of_AgentStreamEvent, harness)."""
@@ -146,6 +147,7 @@ async def _run_events(
                 user_context={"user_id": "u1"},
                 conversation_id=297,
                 db=db,
+                **({"channel": channel} if channel is not None else {}),
             )
         ]
 
@@ -721,3 +723,40 @@ class TestAgentStreamEventsTyped:
         assert harness.recorded_kwargs["error_message"] == "Stream cancelled"
         service.execution_service._finalize_turn.assert_not_awaited()
         service.execution_service._finalize_turn.assert_not_awaited()
+
+
+class TestToolDeniedRedaction:
+    """``tool_denied`` is reduced / dropped on non-member channels inside the seam (D-6)."""
+
+    @staticmethod
+    def _chain():
+        full = {"tool_call_id": "c1", "tool": "t", "ref": "abcd1234", "code": "constraint_violation",
+                "field": "k", "mode": "enforce", "enforced": True}
+        observe = {**full, "tool_call_id": "c2", "mode": "observe", "enforced": False}
+        return _make_chain([
+            ("custom", {"type": "tool_denied", "data": full}),
+            ("custom", {"type": "tool_denied", "data": observe}),
+        ]), full
+
+    async def _denied(self, channel):
+        chain, full = self._chain()
+        create_agent = AsyncMock(return_value=(chain, None))
+        events, _ = await _run_events(ctx=_make_ctx(), create_agent_mock=create_agent, channel=channel)
+        return [e.data for e in events if e.type == "tool_denied"], full
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["PUBLIC_API", "MARKETPLACE", "PLATFORM_CHATBOT"])
+    async def test_non_member_channels_reduced(self, name):
+        from models.hitl_approval import ApprovalChannel
+
+        denied, _ = await self._denied(getattr(ApprovalChannel, name))
+        assert denied == [{"tool_call_id": "c1", "tool": "t", "ref": "abcd1234"}]
+
+    @pytest.mark.asyncio
+    async def test_playground_gets_full_payload_including_observe(self):
+        from models.hitl_approval import ApprovalChannel
+
+        denied, full = await self._denied(ApprovalChannel.PLAYGROUND)
+        assert len(denied) == 2
+        assert denied[0] == full
+        assert denied[1]["mode"] == "observe" and denied[1]["enforced"] is False

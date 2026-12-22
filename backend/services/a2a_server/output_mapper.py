@@ -440,6 +440,10 @@ class ResponseArtifactMapper:
                 return []
             return [StatusMessage(_status_text(event))]
 
+        if event.type == "tool_denied":
+            # Policy decisions are never surfaced to remote A2A clients.
+            return []
+
         if event.type == SSE_ERROR:
             return [Fail(sanitize_error(event.extra))]
 
