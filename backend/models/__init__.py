@@ -6,11 +6,11 @@ from .ai_service import AIService
 from .embedding_service import EmbeddingService
 from .sandbox_service import SandboxService
 from .output_parser import OutputParser
-from .mcp_config import MCPConfig
+from .mcp_config import MCPConfig, MCPToolProfile
 from .silo import Silo
 from .skill import Skill, SkillFile
 from .middleware import Middleware, AgentMiddleware
-from .agent import Agent
+from .agent import Agent, AgentMCPToolProfile
 from .agent_marketplace_profile import AgentMarketplaceProfile
 from .conversation_starter import ConversationStarter
 from .agent_marketplace_rating import AgentMarketplaceRating
@@ -54,6 +54,7 @@ __all__ = [
     'Agent', 'Skill', 'OCRAgent', 'Conversation', 'Repository', 'Resource', 'Folder', 'Domain',
     'Media',
     'MCPServer', 'MCPServerAgent',
+    'MCPToolProfile', 'AgentMCPToolProfile',
     'SystemSetting',
     'MarketplaceUsage',
     'Subscription', 'SubscriptionTier', 'BillingStatus',

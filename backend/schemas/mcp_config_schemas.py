@@ -1,6 +1,9 @@
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Optional, Literal
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from typing import Annotated, Optional, Literal
 from datetime import datetime
+
+from schemas.agent_schemas import McpToolRefSchema
+from tools.mcp_tool_policy import MAX_TOOLS_PER_LINK, normalize_tool_refs
 
 
 # ==================== MCP CONFIG SCHEMAS ====================
@@ -60,3 +63,23 @@ class MCPConfigCatalogSchema(BaseModel):
     status: Literal["complete", "empty", "partial", "failed", "unpublished"]
     servers: list[MCPCatalogServerSchema]
     published_at: datetime | None = None
+
+
+class CreateUpdateMCPToolProfileSchema(BaseModel):
+    """Full replacement of a named selection under a saved connection."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    tools: list[McpToolRefSchema] = Field(max_length=MAX_TOOLS_PER_LINK)
+
+    @field_validator('tools')
+    @classmethod
+    def _normalize_tools(cls, value: list[McpToolRefSchema]) -> list[McpToolRefSchema]:
+        refs = normalize_tool_refs(ref.model_dump() for ref in value)
+        return [McpToolRefSchema.model_validate(ref) for ref in refs]
+
+
+class MCPToolProfileDetailSchema(CreateUpdateMCPToolProfileSchema):
+    config_id: int
+    profile_id: int
+
+    model_config = ConfigDict(from_attributes=True)

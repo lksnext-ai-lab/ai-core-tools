@@ -1,7 +1,7 @@
 import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from typing import Literal, Optional, List, Dict, Any
+from typing import Annotated, Literal, Optional, List, Dict, Any
 from datetime import datetime
 from models.agent import DEFAULT_AGENT_TEMPERATURE, DEFAULT_MEMORY_SUMMARIZE_THRESHOLD
 from schemas.service_lifecycle_schemas import ServiceLifecycleWarningSchema
@@ -281,10 +281,17 @@ class McpToolRefSchema(BaseModel):
 
 
 class AgentMcpToolPolicySchema(BaseModel):
-    """Tool permission policy of one agent-MCP link."""
+    """Tool permission policy currently supported by the live agent API."""
     config_id: int
     mode: Literal['all', 'none', 'custom']
     tools: List[McpToolRefSchema] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_profile_ids(cls, value: Any) -> Any:
+        if isinstance(value, dict) and value.get('profile_ids', []) != []:
+            raise ValueError("profile_ids must be empty unless mode is 'profiles'")
+        return value
 
     @model_validator(mode="after")
     def _validate_tools_for_mode(self) -> "AgentMcpToolPolicySchema":
@@ -293,6 +300,27 @@ class AgentMcpToolPolicySchema(BaseModel):
         if len(self.tools) > _MCP_MAX_TOOLS_PER_LINK:
             raise ValueError(f"tools must not exceed {_MCP_MAX_TOOLS_PER_LINK} entries")
         return self
+
+
+class AgentMcpProfilesPolicySchema(BaseModel):
+    """Reserved profile selection contract. An empty selection grants no tools."""
+
+    config_id: int
+    mode: Literal['profiles']
+    profile_ids: list[Annotated[int, Field(strict=True, gt=0)]] = Field(default_factory=list)
+    tools: list[McpToolRefSchema] = Field(default_factory=list, max_length=0)
+
+    @field_validator('profile_ids')
+    @classmethod
+    def _validate_unique_profile_ids(cls, value: list[int]) -> list[int]:
+        if len(value) != len(set(value)):
+            raise ValueError("profile_ids must be unique")
+        return value
+
+
+AgentMcpProfileCapablePolicy = Annotated[
+    AgentMcpToolPolicySchema | AgentMcpProfilesPolicySchema, Field(discriminator='mode')
+]
 
 
 class AgentListItemSchema(BaseModel):

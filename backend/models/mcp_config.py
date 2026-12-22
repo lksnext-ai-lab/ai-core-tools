@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, JSON, Boolean
+from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, JSON, Boolean, UniqueConstraint
 from sqlalchemy.orm import relationship
 from db.database import Base
 from datetime import datetime
@@ -45,4 +45,23 @@ class MCPConfig(Base):
             return self.config
         elif isinstance(self.config, str):
             return json.loads(self.config)
-        return {} 
+        return {}
+
+
+class MCPToolProfile(Base):
+    """Named selection of exact tool references on a saved MCP connection."""
+
+    __tablename__ = 'mcp_tool_profiles'
+
+    profile_id = Column(Integer, primary_key=True)
+    config_id = Column(
+        Integer, ForeignKey('MCPConfig.config_id', name='fk_mcp_tool_profiles_config', ondelete='CASCADE'),
+        nullable=False,
+    )
+    name = Column(String(100), nullable=False)
+    tools = Column(JSON, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('config_id', 'name', name='uq_mcp_tool_profiles_config_name'),
+        UniqueConstraint('config_id', 'profile_id', name='uq_mcp_tool_profiles_config_profile'),
+    )

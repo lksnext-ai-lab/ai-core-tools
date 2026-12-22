@@ -2,7 +2,7 @@ import enum
 
 from sqlalchemy import (
     Column, Integer, String, Text, Boolean, ForeignKey, Table, DateTime, Float, Enum, JSON, text,
-    CheckConstraint, Index,
+    CheckConstraint, ForeignKeyConstraint, Index,
 )
 from sqlalchemy.orm import relationship
 from db.database import Base
@@ -48,6 +48,7 @@ class AgentSkill(Base):
 MCP_TOOLS_MODE_ALL = 'all'
 MCP_TOOLS_MODE_NONE = 'none'
 MCP_TOOLS_MODE_CUSTOM = 'custom'
+MCP_TOOLS_MODE_PROFILES = 'profiles'
 MCP_TOOLS_MODES = (MCP_TOOLS_MODE_ALL, MCP_TOOLS_MODE_NONE, MCP_TOOLS_MODE_CUSTOM)
 
 
@@ -62,6 +63,29 @@ class AgentMCP(Base):
 
     agent = relationship('Agent', foreign_keys=[agent_id], back_populates='mcp_associations')
     mcp = relationship('MCPConfig', foreign_keys=[config_id])
+
+
+class AgentMCPToolProfile(Base):
+    """Explicit membership; no ORM relationship can delete or load it implicitly."""
+
+    __tablename__ = 'agent_mcp_tool_profiles'
+
+    agent_id = Column(Integer, primary_key=True)
+    config_id = Column(Integer, primary_key=True)
+    profile_id = Column(Integer, primary_key=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ['agent_id', 'config_id'], ['agent_mcps.agent_id', 'agent_mcps.config_id'],
+            name='fk_agent_mcp_tool_profiles_link', ondelete='CASCADE',
+        ),
+        ForeignKeyConstraint(
+            ['config_id', 'profile_id'], ['mcp_tool_profiles.config_id', 'mcp_tool_profiles.profile_id'],
+            name='fk_agent_mcp_tool_profiles_profile', ondelete='RESTRICT',
+        ),
+        Index('ix_agent_mcp_tool_profiles_config_profile', 'config_id', 'profile_id'),
+    )
+
 
 class AgentTool(Base):
     __tablename__ = 'agent_tools'
