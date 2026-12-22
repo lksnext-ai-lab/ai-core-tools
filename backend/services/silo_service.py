@@ -1,7 +1,8 @@
-from typing import Optional, List, Dict, Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Optional, List, Dict, Any
 import os
 import re
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import uuid
 from models.media import Media
 from models.silo import Silo
@@ -30,6 +31,7 @@ from tools.vector_stores.vector_store_interface import VectorStoreInterface
 from models.silo import SiloType
 from services.output_parser_service import OutputParserService
 from langchain_core.vectorstores.base import VectorStoreRetriever
+from langchain_core.retrievers import BaseRetriever
 from utils.error_handlers import (
     handle_database_errors, NotFoundError, ValidationError,
     validate_required_fields
@@ -38,6 +40,7 @@ from utils.vector_db_immutability import assert_vector_db_type_immutable, assert
 from schemas.silo_schemas import SiloListItemSchema, SiloDetailSchema, CreateUpdateSiloSchema
 from schemas.indexing_schemas import IndexingOptionsSchema
 from repositories.silo_repository import SiloRepository
+from repositories.rerank_service_repository import RerankServiceRepository
 from services.folder_service import FolderService
 from services.service_health_service import ServiceHealthService
 from services.service_lifecycle_service import ServiceLifecycleService
@@ -49,6 +52,7 @@ from utils.service_lifecycle import (
     ServiceRetiredError,
     ensure_assignable,
     ensure_service_active,
+    get_service_call_context,
     service_call_context,
 )
 
@@ -88,6 +92,9 @@ CHUNK_OVERLAP = DEFAULT_CHUNK_OVERLAP
 
 logger = get_logger(__name__)
 
+if TYPE_CHECKING:
+    from tools.retrieval.rerank_transformer import RerankPlan
+
 def _resolve_vector_db_type(silo: Optional[Silo] = None, override: Optional[str] = None) -> str:
     """Determine the vector DB type for a silo, falling back to PGVECTOR."""
 
@@ -105,6 +112,160 @@ def _get_vector_store(silo: Optional[Silo] = None, vector_db_type: Optional[str]
 
     resolved_type = _resolve_vector_db_type(silo, vector_db_type)
     return VectorStoreFactory.get_vector_store(db_obj, resolved_type)
+
+
+def _as_name_list(value: Optional[Any]) -> List[str]:
+    """Normalize a search-method value to a list of names.
+
+    Accepts a bare string (legacy scalar callers, e.g. the Silo Playground),
+    a list (agent multiselect config), or ``None``/empty (-> ``[]``).
+    """
+    if not value:
+        return []
+    if isinstance(value, str):
+        return [value]
+    return list(value)
+
+
+def _build_pipeline_retriever(
+    vector_store: VectorStoreInterface,
+    collection_name: str,
+    embedding_service: Any,
+    merged_search_kwargs: dict,
+    use_async: bool = True,
+    rerank_plan: Optional["RerankPlan"] = None,
+) -> BaseRetriever:
+    """Build a retriever via the RetrievalPipeline (dense/bm25 + optional rerank stage).
+
+    Pops ``search_type`` and ``search_method`` out of ``merged_search_kwargs`` — the remainder
+    (``k``, ``filter``, ``score_threshold``, ``fetch_k``, ``lambda_mult``, ...)
+    is passed through as the search method's own ``search_kwargs``.
+
+    Args:
+        vector_store: The resolved vector store backend for the silo.
+        collection_name: The silo's collection name (e.g. ``silo_42``).
+        embedding_service: The silo's embedding service ORM object.
+        merged_search_kwargs: Search kwargs dict; MUTATED (keys popped) — pass a
+            dict the caller doesn't need intact afterwards.
+        use_async: Whether the dense search method should build its retriever on
+            the async psycopg engine. Must be ``True`` for callers that invoke the
+            retriever via ``.ainvoke()`` (e.g. the LangGraph agent path — the
+            default, unchanged) and ``False`` for callers that call ``.invoke()``
+            synchronously (e.g. the Silo Playground) — an async-mode retriever
+            raises "This method must be called without async_mode" when invoked
+            synchronously.
+
+        rerank_plan: Optional ``RerankPlan`` placed on the retrieval context.
+
+    Returns:
+        The final composed retriever.
+    """
+    retriever_search_type = merged_search_kwargs.pop("search_type", "similarity")
+    search_method_value = merged_search_kwargs.pop("search_method", None)
+
+    from tools.retrieval.retrieval_context import RetrievalContext
+    from tools.retrieval.retrieval_pipeline import RetrievalPipeline
+    from tools.retrieval.search_methods.search_method_factory import DEFAULT_SEARCH_METHOD
+
+    ctx = RetrievalContext(
+        vector_store=vector_store,
+        collection_name=collection_name,
+        embedding_service=embedding_service,
+        search_kwargs=merged_search_kwargs,
+        params={"search_type": retriever_search_type, "use_async": use_async},
+        rerank=rerank_plan,
+    )
+
+    search_method_names = _as_name_list(search_method_value) or [DEFAULT_SEARCH_METHOD]
+
+    return RetrievalPipeline.build(ctx, search_method_names)
+
+
+_RESOLUTION_SKIP_TO_PLAN = {"no_service_configured": "not_configured"}
+
+
+@dataclass(frozen=True)
+class RerankRequest:
+    """Rerank settings of one retrieval: stage on/off, explicit service (None = inherit) and top-N (None = default)."""
+
+    enabled: bool = False
+    service_id: Optional[int] = None
+    top_n: Optional[int] = None
+
+
+def _rerank_report(plan: Optional["RerankPlan"], requested: bool) -> Optional[Dict[str, Any]]:
+    """The ``rerank`` block of a search response; None when reranking was not requested."""
+    if not requested:
+        return None
+    if plan is None:
+        # Nothing was searched (e.g. the collection does not exist): report the stage as not applied.
+        return {
+            "requested": True, "applied": False, "service_id": None, "service_name": None,
+            "source": None, "skipped_reason": "no_candidates", "latency_ms": None,
+        }
+    out = plan.outcome
+    return {
+        "requested": True, "applied": out.applied, "service_id": out.service_id, "service_name": out.service_name,
+        "source": out.source, "skipped_reason": out.skipped_reason, "latency_ms": out.latency_ms,
+    }
+
+
+def _build_rerank_plan(
+    session: Session,
+    silo: Silo,
+    rerank_service_id: Optional[int],
+    rerank_top_n: Optional[int],
+    base_k: int,
+) -> "RerankPlan":
+    """Resolve the rerank service for the silo's app (AD-9) and build a single-use plan.
+
+    Candidate count is ``min(max(rag_k, top_n), AICT_RERANK_MAX_CANDIDATES)``. Resolution failures never fail the
+    search: the plan then carries no target (skip reason ``service_error``). A retired or unavailable explicit service yields a plan
+    without target (skip reason set), never a substitute service.
+
+    Args:
+        session: Open DB session used for the resolution query.
+        silo: The silo being searched (its ``app_id`` is the tenant).
+        rerank_service_id: Explicit service id (agent / playground) or None to inherit.
+        rerank_top_n: Number of documents to keep after reranking; None uses the runtime default.
+        base_k: First-stage k.
+    """
+    from services.rerank_health import DbRerankHealthRecorder
+    from services.rerank_resolution_service import RerankResolutionService
+    from tools.rerank import RerankTarget
+    from tools.retrieval.rerank_transformer import DEFAULT_RERANK_TOP_N, RerankPlan
+
+    import config as app_config
+
+    top_n = rerank_top_n if rerank_top_n else DEFAULT_RERANK_TOP_N
+    candidate_limit = min(max(base_k or 0, top_n), app_config.RERANK_MAX_CANDIDATES)
+    ctx = nullcontext() if get_service_call_context() else service_call_context(
+        channel="rerank_resolution", app_id=silo.app_id, resource_type="silo", resource_id=silo.silo_id,
+    )
+    target = None
+    source = None
+    skip_reason = None
+    try:
+        with ctx:
+            resolution = RerankResolutionService.resolve(session, silo.app_id, rerank_service_id)
+            target = RerankTarget.from_service(resolution.service) if resolution.service is not None else None
+        source = resolution.source
+        if target is None:
+            skip_reason = _RESOLUTION_SKIP_TO_PLAN.get(resolution.skip_reason, resolution.skip_reason)
+    except Exception as exc:  # never fail the search because the rerank service could not be resolved
+        logger.warning("Rerank resolution failed, searching without rerank: silo_id=%s app_id=%s error_class=%s",
+                       silo.silo_id, silo.app_id, type(exc).__name__)
+        target, source, skip_reason = None, None, "service_error"
+    return RerankPlan(
+        top_n=top_n,
+        candidate_limit=candidate_limit,
+        target=target,
+        source=source,
+        skip_reason=skip_reason,
+        skip_service_id=rerank_service_id,
+        app_id=silo.app_id,
+        health_recorder=DbRerankHealthRecorder(),
+    )
 
 
 # Patterns produced by PDF loaders when they encounter fonts with non-standard
@@ -225,7 +386,9 @@ def resolve_search_params(
 
     Returns ``(search_params, pinned_filter)`` where:
     - ``search_params``: tuning-only dict (no 'filter' key) — k, search_type,
-      score_threshold, fetch_k, lambda_mult.
+      score_threshold, fetch_k, lambda_mult, search_method, plus the agent's rerank settings
+      as one ``rerank`` :class:`RerankRequest` (taken from the agent only, any caller-supplied rerank key is
+      ignored).
     - ``pinned_filter``: backend-ready ``{field: {op: value}}`` dict — the AND
       combination of caller flat filter and ``agent.rag_fixed_filters``. The
       agent's fixed filters WIN on (field, op) conflict: they are an
@@ -237,8 +400,10 @@ def resolve_search_params(
     Args:
         agent: Agent ORM instance (or SimpleNamespace in tests).  Must expose
             ``rag_k``, ``rag_search_type``, ``rag_score_threshold``,
-            ``rag_fixed_filters``, ``rag_max_retrieval_calls`` and
-            optionally ``.silo`` (for metadata_definition + vector_db_type).
+            ``rag_fixed_filters``, ``rag_max_retrieval_calls``,
+            ``rag_search_method``, ``rag_rerank_enabled``, ``rag_rerank_service_id``,
+            ``rag_rerank_top_n`` and optionally ``.silo`` (for
+            metadata_definition + vector_db_type).
         caller_search_params: Optional search-param dict supplied by the call
             site (e.g. the public API chat endpoint).
     """
@@ -272,6 +437,23 @@ def resolve_search_params(
         resolved["fetch_k"] = caller["fetch_k"]
     if "lambda_mult" in caller:
         resolved["lambda_mult"] = caller["lambda_mult"]
+
+    # search_method: caller wins; fall back to agent column (server_default ["dense"]).
+    # Both may be a bare string (legacy/Playground) or a list (agent multiselect config);
+    # _build_pipeline_retriever normalizes either shape via _as_name_list.
+    from tools.retrieval.search_methods.search_method_factory import DEFAULT_SEARCH_METHOD
+
+    resolved["search_method"] = (
+        caller.get("search_method") or getattr(agent, "rag_search_method", None) or [DEFAULT_SEARCH_METHOD]
+    )
+
+    # Rerank (AD-10): agent-only. Caller-supplied rerank keys are ignored so a public API caller cannot
+    # turn reranking on/off or pick a service; the resolved service is chosen at retrieval time (AD-9).
+    resolved["rerank"] = RerankRequest(
+        enabled=bool(getattr(agent, "rag_rerank_enabled", False)),
+        service_id=getattr(agent, "rag_rerank_service_id", None),
+        top_n=getattr(agent, "rag_rerank_top_n", None),
+    )
 
     # Threshold search without a threshold silently degrades to plain similarity — normalize
     # and warn instead of a silent no-op (legacy agents, or a caller that cleared the value).
@@ -402,13 +584,18 @@ class SiloService:
             
             if search_params:
                 # Known retriever parameters that should not be wrapped in 'filter'
-                known_params = {'k', 'filter', 'score_threshold', 'fetch_k', 'lambda_mult', 'search_type'}
+                known_params = {
+                    'k', 'filter', 'score_threshold', 'fetch_k', 'lambda_mult', 'search_type',
+                    'search_method',
+                }
                 
                 # Separate known params from filter fields
                 filter_fields = {}
                 direct_params = {}
                 
                 for key, value in search_params.items():
+                    if key == 'rerank':
+                        continue  # RerankRequest, consumed below (never a filter field)
                     if key in known_params:
                         direct_params[key] = value
                     else:
@@ -429,18 +616,18 @@ class SiloService:
                 
                 logger.debug(f"Merged search_kwargs: {merged_search_kwargs}")
             
-            # Extract search_type before passing search_kwargs — it must be a top-level
-            # kwarg to `as_retriever`, not nested inside search_kwargs.
-            retriever_search_type = merged_search_kwargs.pop("search_type", "similarity")
+            rerank_req = (search_params or {}).get('rerank')
+            rerank_plan = None
+            if rerank_req is not None and rerank_req.enabled:
+                rerank_plan = _build_rerank_plan(
+                    session, silo, rerank_req.service_id, rerank_req.top_n, merged_search_kwargs.get('k', 30)
+                )
+                # First stage must supply max(rag_k, top_n) candidates.
+                merged_search_kwargs['k'] = rerank_plan.candidate_limit
 
-            # Use async engine with psycopg (not asyncpg) for async operations
-            # psycopg supports async natively and handles multiple SQL statements properly
-            return _get_vector_store(silo).get_retriever(
-                collection_name,
-                silo.embedding_service,
-                merged_search_kwargs,
-                use_async=True,  # Use async psycopg engine for LangGraph compatibility
-                search_type=retriever_search_type,
+            return _build_pipeline_retriever(
+                _get_vector_store(silo), collection_name, silo.embedding_service, merged_search_kwargs,
+                rerank_plan=rerank_plan,
             )
         except ServiceRetiredError:
             # Already logged once (WARNING) by ensure_service_active.
@@ -1768,6 +1955,105 @@ class SiloService:
         return updated
 
     @staticmethod
+    def _search_docs(
+        silo_id: int,
+        query: str,
+        filter_metadata: Optional[dict],
+        limit: Optional[int],
+        search_type: str,
+        score_threshold: Optional[float],
+        fetch_k: Optional[int],
+        lambda_mult: Optional[float],
+        min_content_length: Optional[int],
+        max_content_length: Optional[int],
+        db: Session,
+        search_method: Optional[str],
+        rerank: Optional[RerankRequest],
+    ) -> tuple[List[Document], List[Optional[float]], Optional["RerankPlan"]]:
+        """Run the search; return ``(docs, rerank_scores, plan)`` with the scores aligned to ``docs``.
+
+        ``rerank_scores`` holds one ``None`` per doc unless the rerank stage was applied. The content-length
+        filter is applied to (doc, score) pairs so the alignment survives it.
+        """
+        # Get silo within the session to ensure relationships are loaded
+        silo = SiloRepository.get_by_id(silo_id, db)
+        if not silo or not SiloService.check_silo_collection_exists(silo_id, db):
+            return [], [], None
+
+        collection_name = COLLECTION_PREFIX + str(silo_id)
+
+        # Get embedding service within the same session
+        embedding_service = None
+        if silo.embedding_service_id:
+            embedding_service = SiloRepository.get_embedding_service_by_id(silo.embedding_service_id, db)
+        _ensure_embedding_active(embedding_service)
+
+        results_limit = limit if limit and limit > 0 else DEFAULT_SEARCH_LIMIT
+        if results_limit > MAX_SEARCH_LIMIT:
+            results_limit = MAX_SEARCH_LIMIT
+
+        plan = None
+        rerank_on = rerank is not None and rerank.enabled
+        if rerank_on:
+            if rerank.service_id is not None and not RerankServiceRepository.get_visible_by_id(
+                db, rerank.service_id, silo.app_id
+            ):
+                raise ValidationError(f"Rerank service {rerank.service_id} not found")
+            # ``limit`` only sizes the first stage; an unset limit must not request the default 100 candidates.
+            plan = _build_rerank_plan(db, silo, rerank.service_id, rerank.top_n, limit if limit and limit > 0 else 0)
+
+        uses_pipeline = rerank_on or bool(search_method and search_method != "dense")
+        scores: List[Optional[float]]
+
+        if not uses_pipeline:
+            docs = _get_vector_store(silo).search_similar_documents(
+                collection_name,
+                query,
+                embedding_service=embedding_service,
+                filter_metadata=filter_metadata or {},
+                k=results_limit,
+                search_type=search_type,
+                score_threshold=score_threshold,
+                fetch_k=fetch_k,
+                lambda_mult=lambda_mult,
+            )
+            scores = [None] * len(docs)
+        else:
+            merged_kwargs: dict = {"k": results_limit, "filter": filter_metadata or {}, "search_type": search_type}
+            if plan is not None:
+                # First stage supplies max(rag_k, top_n) candidates to the reranker.
+                merged_kwargs["k"] = plan.candidate_limit
+            if score_threshold is not None:
+                merged_kwargs["score_threshold"] = score_threshold
+            if fetch_k is not None:
+                merged_kwargs["fetch_k"] = fetch_k
+            if lambda_mult is not None:
+                merged_kwargs["lambda_mult"] = lambda_mult
+            if search_method:
+                merged_kwargs["search_method"] = search_method
+
+            # use_async=False: this call site invokes the retriever synchronously
+            # (.invoke() below), unlike the LangGraph agent path.
+            retriever = _build_pipeline_retriever(
+                _get_vector_store(silo), collection_name, embedding_service, merged_kwargs,
+                use_async=False, rerank_plan=plan,
+            )
+            # With a rerank plan the result is the top N (``limit`` applies to the first stage only).
+            docs = retriever.invoke(query)[: (plan.top_n if plan is not None else results_limit)]
+            applied_scores = plan.outcome.scores if plan is not None and plan.outcome.applied else []
+            scores = [applied_scores[i] if i < len(applied_scores) else None for i in range(len(docs))]
+
+        if min_content_length is not None or max_content_length is not None:
+            pairs = [
+                (d, s) for d, s in zip(docs, scores)
+                if (min_content_length is None or len(d.page_content) >= min_content_length)
+                and (max_content_length is None or len(d.page_content) <= max_content_length)
+            ]
+            docs = [d for d, _ in pairs]
+            scores = [s for _, s in pairs]
+        return docs, scores, plan
+
+    @staticmethod
     def find_docs_in_collection(
         silo_id: int,
         query: str,
@@ -1780,41 +2066,31 @@ class SiloService:
         min_content_length: Optional[int] = None,
         max_content_length: Optional[int] = None,
         db: Session = None,
+        search_method: Optional[str] = None,
+        rerank: Optional[RerankRequest] = None,
     ) -> List[Document]:
-        # Get silo within the session to ensure relationships are loaded
-        silo = SiloRepository.get_by_id(silo_id, db)
-        if not silo or not SiloService.check_silo_collection_exists(silo_id, db):
-            return []
-        
-        collection_name = COLLECTION_PREFIX + str(silo_id)
-        
-        # Get embedding service within the same session
-        embedding_service = None
-        if silo.embedding_service_id:
-            embedding_service = SiloRepository.get_embedding_service_by_id(silo.embedding_service_id, db)
-        _ensure_embedding_active(embedding_service)
+        """Search a silo's collection for documents matching *query*.
 
-        results_limit = limit if limit and limit > 0 else DEFAULT_SEARCH_LIMIT
-        if results_limit > MAX_SEARCH_LIMIT:
-            results_limit = MAX_SEARCH_LIMIT
+        By default (``search_method`` is ``None``/``"dense"`` and ``rerank`` is not enabled) this uses the exact
+        same dense-similarity code path as before — ``vector_store.search_similar_documents`` — including the
+        ``_score`` it stamps into each ``Document.metadata``. Only when a non-dense ``search_method``
+        (e.g. ``"bm25"``) or an enabled ``rerank`` is requested does this route through the
+        ``RetrievalPipeline`` instead (no ``_score`` is set in that case).
 
-        docs = _get_vector_store(silo).search_similar_documents(
-            collection_name,
-            query,
-            embedding_service=embedding_service,
-            filter_metadata=filter_metadata or {},
-            k=results_limit,
-            search_type=search_type,
-            score_threshold=score_threshold,
-            fetch_k=fetch_k,
-            lambda_mult=lambda_mult,
+        Args:
+            filter_metadata: Backend-ready ``{field: {op: value}}`` filter dict
+                (same shape used for both code paths — never translated here).
+            rerank: Rerank the candidates (second stage) with the explicit service (must be visible to the silo's
+                app) or, when its ``service_id`` is None, the app / platform default. Failure falls back to the
+                first-stage order cut to the top N (``top_n``, runtime default when None).
+
+        Raises:
+            ValidationError: ``rerank.service_id`` does not exist or is not visible to the silo's app.
+        """
+        docs, _scores, _plan = SiloService._search_docs(
+            silo_id, query, filter_metadata, limit, search_type, score_threshold, fetch_k, lambda_mult,
+            min_content_length, max_content_length, db, search_method, rerank,
         )
-        if min_content_length is not None or max_content_length is not None:
-            docs = [
-                d for d in docs
-                if (min_content_length is None or len(d.page_content) >= min_content_length)
-                and (max_content_length is None or len(d.page_content) <= max_content_length)
-            ]
         return docs
 
     @staticmethod
@@ -1830,17 +2106,19 @@ class SiloService:
         min_content_length: Optional[int] = None,
         max_content_length: Optional[int] = None,
         db: Session = None,
+        search_method: Optional[str] = None,
+        rerank: Optional[RerankRequest] = None,
     ) -> List[Document]:
         """
         Search for documents in a silo using semantic search
-        
+
         Args:
             silo_id: ID of the silo to search in
             query: Search query text
             filter_metadata: Optional metadata filters
             limit: Maximum number of results to return
             db: Database session
-            
+
         Returns:
             List of Document objects with page_content and metadata
         """
@@ -1857,6 +2135,8 @@ class SiloService:
             min_content_length=min_content_length,
             max_content_length=max_content_length,
             db=db,
+            search_method=search_method,
+            rerank=rerank,
         )
 
     @staticmethod
@@ -2132,47 +2412,53 @@ class SiloService:
         min_content_length: Optional[int] = None,
         max_content_length: Optional[int] = None,
         db: Session = None,
+        search_method: Optional[str] = None,
+        rerank: bool = False,
+        rerank_service_id: Optional[int] = None,
+        rerank_top_n: Optional[int] = None,
     ) -> Optional[Dict[str, Any]]:
         """
-        Search for documents in a silo using semantic search with optional metadata filtering
+        Search for documents in a silo using semantic search with optional metadata filtering.
+
+        ``search_method``/``rerank``/``rerank_service_id``/``rerank_top_n`` route the search through the
+        RetrievalPipeline (dense/bm25 + optional rerank) when explicitly requested; the default dense-similarity
+        path (and its ``_score`` metadata) is unchanged when they are omitted. When reranking was requested
+        the response carries a ``rerank`` outcome and each result its ``rerank_score``.
         """
         # Get silo to validate it exists
         silo = SiloService.get_silo(silo_id, db)
         if not silo:
             return None
-        
+
         # Perform the search with metadata filtering
-        results = SiloService.find_docs_in_collection(
-            silo_id,
-            query,
-            filter_metadata=filter_metadata,
-            limit=limit,
-            search_type=search_type,
-            score_threshold=score_threshold,
-            fetch_k=fetch_k,
-            lambda_mult=lambda_mult,
-            min_content_length=min_content_length,
-            max_content_length=max_content_length,
-            db=db,
+        results, scores, plan = SiloService._search_docs(
+            silo_id, query, filter_metadata, limit, search_type, score_threshold, fetch_k, lambda_mult,
+            min_content_length, max_content_length, db, search_method,
+            RerankRequest(True, rerank_service_id, rerank_top_n) if rerank else None,
         )
-        
+
         # Convert results to response format
         response_results = []
-        for doc in results:
+        for doc, rerank_score in zip(results, scores):
             # Extract score from metadata if available
             score = doc.metadata.pop('_score', None) if '_score' in doc.metadata else None
             response_results.append({
                 "page_content": doc.page_content,
                 "metadata": doc.metadata,
-                "score": score
+                "score": score,
+                "rerank_score": rerank_score,
             })
-        
-        return {
+
+        response: Dict[str, Any] = {
             "query": query,
             "results": response_results,
             "total_results": len(response_results),
-            "filter_metadata": filter_metadata
+            "filter_metadata": filter_metadata,
         }
+        report = _rerank_report(plan, rerank)
+        if report is not None:
+            response["rerank"] = report
+        return response
 
     @staticmethod
     def get_neighboring_chunks(

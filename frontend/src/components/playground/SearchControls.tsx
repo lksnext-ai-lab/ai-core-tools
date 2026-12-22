@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FormSelect } from '../ui/FormField';
+import RerankSelector from '../services/RerankSelector';
+import type { RerankServiceOptions } from '../../types/services';
+import { RERANK_TOP_N_DEFAULT, clampRerankTopN } from '../../utils/rerankSelection';
 
 export interface SearchControlsValue {
   limit: number;
@@ -8,6 +11,12 @@ export interface SearchControlsValue {
   scoreThreshold: number;
   fetchK: number;
   lambdaMult: number;
+  searchMethod: 'dense' | 'bm25' | 'hybrid';
+  /** Optional rerank second stage (sends the query and candidate chunks to the rerank service). */
+  rerank: boolean;
+  /** null = inherit the app default, then the platform default. */
+  rerankServiceId: number | null;
+  rerankTopN: number;
 }
 
 export const DEFAULT_SEARCH_CONTROLS: SearchControlsValue = {
@@ -16,6 +25,10 @@ export const DEFAULT_SEARCH_CONTROLS: SearchControlsValue = {
   scoreThreshold: 0.7,
   fetchK: 100,
   lambdaMult: 0.5,
+  searchMethod: 'dense',
+  rerank: false,
+  rerankServiceId: null,
+  rerankTopN: RERANK_TOP_N_DEFAULT,
 };
 
 interface SearchControlsProps {
@@ -23,13 +36,25 @@ interface SearchControlsProps {
   value: SearchControlsValue;
   onChange: (v: SearchControlsValue) => void;
   disabled?: boolean;
+  /** Rerank services selectable in this app; null while loading or when loading failed. */
+  rerankOptions?: RerankServiceOptions | null;
 }
 
 function storageKey(siloId: string | number): string {
   return `silo-search-controls-${siloId}`;
 }
 
-export default function SearchControls({ siloId, value, onChange, disabled }: Readonly<SearchControlsProps>) {
+/** Keep only known keys: values saved by older versions (strategy, topN, ...) must not leak into the state. */
+export function sanitizeSearchControls(saved: Partial<SearchControlsValue>): SearchControlsValue {
+  const merged: SearchControlsValue = { ...DEFAULT_SEARCH_CONTROLS };
+  for (const key of Object.keys(DEFAULT_SEARCH_CONTROLS) as Array<keyof SearchControlsValue>) {
+    if (saved[key] !== undefined) (merged as unknown as Record<string, unknown>)[key] = saved[key];
+  }
+  merged.rerankTopN = clampRerankTopN(merged.rerankTopN);
+  return merged;
+}
+
+export default function SearchControls({ siloId, value, onChange, disabled, rerankOptions = null }: Readonly<SearchControlsProps>) {
   const { t } = useTranslation('common');
 
   // Load saved state on mount
@@ -38,7 +63,7 @@ export default function SearchControls({ siloId, value, onChange, disabled }: Re
       const raw = localStorage.getItem(storageKey(siloId));
       if (raw) {
         const saved = JSON.parse(raw) as Partial<SearchControlsValue>;
-        onChange({ ...DEFAULT_SEARCH_CONTROLS, ...saved });
+        onChange(sanitizeSearchControls(saved));
       }
     } catch {
       // ignore parse errors
@@ -96,22 +121,54 @@ export default function SearchControls({ siloId, value, onChange, disabled }: Re
         </div>
       </div>
 
-      {/* Search strategy */}
+      {/* Search method */}
       <FormSelect
-        label={t('searchControls.searchStrategy')}
-        id="search-type-select"
-        value={value.searchType}
+        label={t('searchControls.searchMethod')}
+        id="search-method-select"
+        value={value.searchMethod}
         disabled={disabled}
-        onChange={(e) => handleSearchTypeChange(e.target.value as SearchControlsValue['searchType'])}
+        onChange={(e) => handleChange({ searchMethod: e.target.value as SearchControlsValue['searchMethod'] })}
         options={[
-          { value: 'similarity', label: t('searchControls.searchTypes.similarity') },
-          { value: 'similarity_score_threshold', label: t('searchControls.searchTypes.scoreThreshold') },
-          { value: 'mmr', label: t('searchControls.searchTypes.mmr') },
+          { value: 'dense', label: t('searchControls.searchMethods.dense') },
+          { value: 'bm25', label: t('searchControls.searchMethods.bm25') },
+          { value: 'hybrid', label: t('searchControls.searchMethods.hybrid') },
         ]}
       />
 
+      {/* Search type only governs the dense method; BM25 ignores it, so it is hidden. */}
+      {value.searchMethod !== 'bm25' && (
+        <FormSelect
+          label={t('searchControls.searchStrategy')}
+          id="search-type-select"
+          value={value.searchType}
+          disabled={disabled}
+          onChange={(e) => handleSearchTypeChange(e.target.value as SearchControlsValue['searchType'])}
+          options={[
+            { value: 'similarity', label: t('searchControls.searchTypes.similarity') },
+            { value: 'similarity_score_threshold', label: t('searchControls.searchTypes.scoreThreshold') },
+            { value: 'mmr', label: t('searchControls.searchTypes.mmr') },
+          ]}
+        />
+      )}
+
+      {/* Optional rerank second stage: None / Rerank service, inherited default, Top N */}
+      <RerankSelector
+        idPrefix="rerank"
+        value={{ enabled: value.rerank, serviceId: value.rerankServiceId, topN: value.rerankTopN }}
+        options={rerankOptions}
+        disabled={disabled}
+        helpText={t('rerankControls.playgroundHelp')}
+        onChange={(patch) =>
+          handleChange({
+            ...(patch.enabled !== undefined ? { rerank: patch.enabled } : {}),
+            ...(patch.serviceId !== undefined ? { rerankServiceId: patch.serviceId } : {}),
+            ...(patch.topN !== undefined ? { rerankTopN: patch.topN } : {}),
+          })
+        }
+      />
+
       {/* Score threshold — only when similarity_score_threshold */}
-      {value.searchType === 'similarity_score_threshold' && (
+      {value.searchMethod !== 'bm25' && value.searchType === 'similarity_score_threshold' && (
         <div>
           <label htmlFor="score-threshold-range" className={labelClass}>
             <span>{t('searchControls.scoreThreshold')}</span>
@@ -139,7 +196,7 @@ export default function SearchControls({ siloId, value, onChange, disabled }: Re
       )}
 
       {/* Fetch K + Lambda — only when mmr */}
-      {value.searchType === 'mmr' && (
+      {value.searchMethod !== 'bm25' && value.searchType === 'mmr' && (
         <>
           <div>
             <label htmlFor="fetch-k-input" className={labelClass}>

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 from schemas.embedding_service_schemas import EmbeddingServiceOptionSchema
@@ -99,6 +99,11 @@ class SiloSearchSchema(BaseModel):
     `score_threshold` — float 0-1, only meaningful when search_type="similarity_score_threshold".
     `fetch_k` — candidate pool size for MMR, only meaningful when search_type="mmr".
     `lambda_mult` — diversity factor 0-1 for MMR (1=max relevance, 0=max diversity). Default 0.5.
+    `search_method` — one of SearchMethodFactory.IMPLEMENTED_SEARCH_METHODS ("dense", "bm25").
+        None/"dense" keeps the default similarity-search code path unchanged (same `_score`
+        in results); any other value routes the search through the RetrievalPipeline instead.
+    Reranking is not part of this schema (the public API never exposes it); the silo playground uses
+    `PlaygroundSiloSearchSchema`.
     """
     query: str
     limit: Optional[int] = None
@@ -109,6 +114,7 @@ class SiloSearchSchema(BaseModel):
     lambda_mult: Optional[float] = None
     min_content_length: Optional[int] = None   # inclusive lower bound on chunk character count
     max_content_length: Optional[int] = None   # inclusive upper bound on chunk character count
+    search_method: Optional[str] = None
 
     @field_validator("search_type")
     @classmethod
@@ -116,6 +122,16 @@ class SiloSearchSchema(BaseModel):
         allowed = {"similarity", "similarity_score_threshold", "mmr"}
         if v not in allowed:
             raise ValueError(f"search_type must be one of {sorted(allowed)}, got '{v}'")
+        return v
+
+    @field_validator("search_method")
+    @classmethod
+    def validate_search_method(cls, v: Optional[str]) -> Optional[str]:
+        from tools.retrieval.search_methods.search_method_factory import SearchMethodFactory
+        if v is not None and v not in SearchMethodFactory.IMPLEMENTED_SEARCH_METHODS:
+            raise ValueError(
+                f"search_method must be one of {sorted(SearchMethodFactory.IMPLEMENTED_SEARCH_METHODS)}"
+            )
         return v
 
     @model_validator(mode="after")
@@ -139,3 +155,63 @@ class SiloSearchSchema(BaseModel):
         ):
             raise ValueError("min_content_length must be <= max_content_length")
         return self
+
+class PlaygroundSiloSearchSchema(SiloSearchSchema):
+    """Silo playground search (internal API only): adds the optional rerank second stage.
+
+    `rerank` — rerank the first-stage candidates with a rerank service. The query and the candidate chunks
+        are sent to that service's endpoint (data egress), so it is opt-in per request.
+    `rerank_service_id` — explicit service (owned by the app or a platform service); None inherits the app
+        default, then the platform default.
+    `rerank_top_n` — documents kept after reranking (1-50); None uses the default (30).
+    With rerank on, `limit` only sizes the first stage (candidates = max(limit, top N), capped by the server);
+    the response holds up to `rerank_top_n` documents even when it is larger than `limit`.
+    """
+    rerank: bool = Field(
+        default=False,
+        description="Rerank the candidates as a second stage. Sends the query and candidate chunks to the "
+                    "rerank service endpoint (data egress).",
+    )
+    rerank_service_id: Optional[int] = Field(
+        default=None, description="Explicit rerank service; None inherits the app default, then the platform default."
+    )
+    rerank_top_n: Optional[int] = Field(
+        default=None, description="Documents kept after reranking (1-50); None uses the default (30). The response is cut to "
+                    "this value, not to 'limit', which only sizes the first stage when reranking."
+    )
+
+    @field_validator("rerank_top_n")
+    @classmethod
+    def validate_rerank_top_n(cls, v: Optional[int]) -> Optional[int]:
+        if v is not None and not (1 <= v <= 50):
+            raise ValueError("rerank_top_n must be between 1 and 50")
+        return v
+
+
+class RerankStatusSchema(BaseModel):
+    """Outcome of the rerank stage of one search."""
+    requested: bool = True
+    applied: bool = False
+    service_id: Optional[int] = None
+    service_name: Optional[str] = None
+    source: Optional[str] = None
+    skipped_reason: Optional[str] = None
+    latency_ms: Optional[int] = None
+
+
+class SiloSearchResultSchema(BaseModel):
+    """One search hit; `rerank_score` is set only when the rerank stage was applied."""
+    page_content: str
+    metadata: Dict[str, Any] = {}
+    score: Optional[float] = None
+    rerank_score: Optional[float] = None
+
+
+class SiloSearchResponseSchema(BaseModel):
+    """Internal (playground) search response; `rerank` is present only when reranking was requested."""
+    query: str
+    results: List[SiloSearchResultSchema]
+    total_results: int
+    filter_metadata: Optional[Dict[str, Any]] = None
+    rerank: Optional[RerankStatusSchema] = None
+

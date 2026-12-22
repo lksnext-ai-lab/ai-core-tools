@@ -21,6 +21,7 @@ class ComponentType(str, Enum):
 
     AI_SERVICE = "ai_service"
     EMBEDDING_SERVICE = "embedding_service"
+    RERANK_SERVICE = "rerank_service"
     OUTPUT_PARSER = "output_parser"
     MCP_CONFIG = "mcp_config"
     A2A_CONNECTION = "a2a_connection"
@@ -91,6 +92,7 @@ class ComponentSelectionSchema(BaseModel):
 
     import_ai_services: bool = True
     import_embedding_services: bool = True
+    import_rerank_services: bool = True
     import_output_parsers: bool = True
     import_mcp_configs: bool = True
     import_a2a_connections: bool = True
@@ -135,6 +137,8 @@ class ComponentPreviewItem(BaseModel):
     warnings: List[str] = []
     needs_api_key: bool = False
     provider: Optional[str] = None
+    # Normalized scheme+host+port+path (never credentials); set for embedding/rerank services only.
+    endpoint: Optional[str] = None
 
 
 class DependencyInfo(BaseModel):
@@ -175,6 +179,7 @@ class AppImportPreviewSchema(BaseModel):
     app_name: str
     ai_services: List[ComponentPreviewItem] = []
     embedding_services: List[ComponentPreviewItem] = []
+    rerank_services: List[ComponentPreviewItem] = []
     output_parsers: List[ComponentPreviewItem] = []
     mcp_configs: List[ComponentPreviewItem] = []
     a2a_connections: List[ComponentPreviewItem] = []

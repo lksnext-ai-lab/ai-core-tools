@@ -1,3 +1,4 @@
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, Form, HTTPException, status, UploadFile, File, Query
 from typing import List, Tuple, Optional, Annotated
 from sqlalchemy.orm import Session
@@ -37,6 +38,7 @@ from .ai_services import ai_services_router
 from .api_keys import api_keys_router
 from .domains import domains_router
 from .embedding_services import embedding_services_router
+from .rerank_services import rerank_services_router
 from .sandbox_services import sandbox_services_router
 from .mcp_configs import mcp_configs_router
 from .ocr import ocr_router
@@ -86,7 +88,12 @@ async def preview_import_app(
         import_service = FullAppImportService(db)
         user_id = int(auth_context.identity.id)
         return import_service.preview_import(export_data, user_id)
-    except (json.JSONDecodeError, ValidationError) as e:
+    except ValidationError as e:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Invalid export file: {e}",
+        )
+    except json.JSONDecodeError as e:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             f"Invalid export file: {e}",
@@ -153,7 +160,7 @@ async def import_full_app(
         )
     except ValidationError as e:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid export format: {str(e)}",
         )
 
@@ -183,7 +190,8 @@ async def import_full_app(
 
     service = FullAppImportService(db)
     try:
-        summary = service.import_full_app(
+        summary = await run_in_threadpool(
+            service.import_full_app,
             export_data=export_data,
             user_id=user_id,
             conflict_mode=conflict_mode,
@@ -495,6 +503,7 @@ apps_router.include_router(ai_services_router, prefix="/{app_id}/ai-services", t
 apps_router.include_router(api_keys_router, prefix="/{app_id}/api-keys", tags=["API Keys"])
 apps_router.include_router(domains_router, prefix="/{app_id}/domains", tags=["Domains"])
 apps_router.include_router(embedding_services_router, prefix="/{app_id}/embedding-services", tags=["Embedding Services"])
+apps_router.include_router(rerank_services_router, prefix="/{app_id}/rerank-services", tags=["Rerank Services"])
 apps_router.include_router(sandbox_services_router, prefix="/{app_id}/sandbox-services", tags=["Sandbox Services"])
 apps_router.include_router(a2a_connections_router, prefix="/{app_id}/a2a-connections", tags=["A2A Connections"])
 apps_router.include_router(mcp_configs_router, prefix="/{app_id}/mcp-configs", tags=["MCP Configs"])
@@ -671,11 +680,16 @@ async def get_app(
         onboarding_dismissed=app.onboarding_dismissed or False,
         default_sandbox_service_id=app.default_sandbox_service_id,
         default_embedding_service_id=app.default_embedding_service_id,
+        default_rerank_service_id=app.default_rerank_service_id,
         chat_code_interpreter_enabled=bool(app.chat_code_interpreter_enabled),
         image_updated_at=StoredImageService.app_images(db).get_updated_at(app.app_id),
         lifecycle_warnings=ServiceLifecycleService.warnings_for_app(
             ServiceLifecycleService.build_context(db, app_id)
-        ) if (app.default_embedding_service_id is not None or app.default_sandbox_service_id is not None) else [],
+        ) if (
+            app.default_embedding_service_id is not None
+            or app.default_sandbox_service_id is not None
+            or app.default_rerank_service_id is not None
+        ) else [],
         **counts
     )
 
@@ -746,6 +760,7 @@ async def create_app(
         agent_cors_origins=app.agent_cors_origins,
         default_sandbox_service_id=app.default_sandbox_service_id,
         default_embedding_service_id=app.default_embedding_service_id,
+        default_rerank_service_id=app.default_rerank_service_id,
         chat_code_interpreter_enabled=bool(app.chat_code_interpreter_enabled),
         image_updated_at=StoredImageService.app_images(db).get_updated_at(app.app_id),
     )
@@ -796,6 +811,11 @@ async def update_app(
             app_service.validate_default_embedding_service(
                 app_id, app_data.default_embedding_service_id, app.default_embedding_service_id
             )
+        set_rerank_default = "default_rerank_service_id" in app_data.model_fields_set
+        if set_rerank_default:
+            app_service.validate_default_rerank_service(
+                app_id, app_data.default_rerank_service_id, app.default_rerank_service_id
+            )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
 
@@ -811,6 +831,8 @@ async def update_app(
     }
     if set_embedding_default:
         update_dict['default_embedding_service_id'] = app_data.default_embedding_service_id
+    if set_rerank_default:
+        update_dict['default_rerank_service_id'] = app_data.default_rerank_service_id
     if "chat_code_interpreter_enabled" in app_data.model_fields_set:
         update_dict['chat_code_interpreter_enabled'] = app_data.chat_code_interpreter_enabled
 
@@ -839,6 +861,7 @@ async def update_app(
         enable_openai_api=updated_app.enable_openai_api,
         default_sandbox_service_id=updated_app.default_sandbox_service_id,
         default_embedding_service_id=updated_app.default_embedding_service_id,
+        default_rerank_service_id=updated_app.default_rerank_service_id,
         chat_code_interpreter_enabled=bool(updated_app.chat_code_interpreter_enabled),
         image_updated_at=StoredImageService.app_images(db).get_updated_at(updated_app.app_id),
     )

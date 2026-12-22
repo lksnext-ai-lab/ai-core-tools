@@ -144,6 +144,18 @@ class TestSiloSearchAuthorization:
         )
         assert response.status_code != 403
 
+    def test_search_with_rerank_accessible_by_viewer(
+        self, client, fake_app, fake_silo, viewer_headers, db
+    ):
+        """Whoever can search can rerank: rerank=true needs no role above viewer."""
+        db.flush()
+        response = client.post(
+            f"/internal/apps/{fake_app.app_id}/silos/{fake_silo.silo_id}/search",
+            json={"query": "test search", "limit": 5, "rerank": True},
+            headers=viewer_headers,
+        )
+        assert response.status_code != 403
+
 
 # ---------------------------------------------------------------------------
 # Test: require_min_role enforced on silo document deletion

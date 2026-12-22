@@ -49,6 +49,10 @@ def _make_agent(
     rag_score_threshold: float | None = None,
     rag_fixed_filters: list | None = None,
     rag_max_retrieval_calls: int | None = None,
+    rag_search_method: str = "dense",
+    rag_rerank_enabled: bool = False,
+    rag_rerank_service_id: int | None = None,
+    rag_rerank_top_n: int | None = None,
     silo: Any = None,
 ) -> Any:
     return types.SimpleNamespace(
@@ -57,6 +61,10 @@ def _make_agent(
         rag_score_threshold=rag_score_threshold,
         rag_fixed_filters=rag_fixed_filters,
         rag_max_retrieval_calls=rag_max_retrieval_calls,
+        rag_search_method=rag_search_method,
+        rag_rerank_enabled=rag_rerank_enabled,
+        rag_rerank_service_id=rag_rerank_service_id,
+        rag_rerank_top_n=rag_rerank_top_n,
         silo=silo,
     )
 
@@ -65,7 +73,7 @@ def _make_agent(
 # Import under test
 # ---------------------------------------------------------------------------
 
-from services.silo_service import resolve_search_params  # noqa: E402
+from services.silo_service import RerankRequest, resolve_search_params  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +182,84 @@ class TestAgentFallback:
         sp, _ = resolve_search_params(agent, {})
 
         assert "score_threshold" not in sp
+
+
+# ---------------------------------------------------------------------------
+# search_method — caller > agent >
+# system precedence (same style as k / search_type above).
+# ---------------------------------------------------------------------------
+
+class TestSearchMethodPrecedence:
+    def test_caller_search_method_overrides_agent(self):
+        silo = _make_silo()
+        agent = _make_agent(rag_search_method="dense", silo=silo)
+
+        sp, _ = resolve_search_params(agent, {"search_method": "bm25"})
+
+        assert sp["search_method"] == "bm25"
+
+    def test_agent_search_method_used_when_caller_omits(self):
+        silo = _make_silo()
+        agent = _make_agent(rag_search_method="bm25", silo=silo)
+
+        sp, _ = resolve_search_params(agent, {})
+
+        assert sp["search_method"] == "bm25"
+
+    def test_system_default_used_when_neither_caller_nor_agent_sets_it(self):
+        from tools.retrieval.search_methods.search_method_factory import DEFAULT_SEARCH_METHOD
+
+        silo = _make_silo()
+        agent = _make_agent(rag_search_method=None, silo=silo)
+
+        sp, _ = resolve_search_params(agent, {})
+
+        assert sp["search_method"] == [DEFAULT_SEARCH_METHOD]
+
+    def test_agent_multiselect_list_passed_through_unchanged(self):
+        """Post-multiselect-migration agent column is a JSON list; resolve_search_params
+        passes it through as-is (normalization to a pipeline name list happens later, in
+        _build_pipeline_retriever)."""
+        silo = _make_silo()
+        agent = _make_agent(rag_search_method=["dense", "bm25"], silo=silo)
+
+        sp, _ = resolve_search_params(agent, {})
+
+        assert sp["search_method"] == ["dense", "bm25"]
+
+
+class TestRerankFromAgentOnly:
+    """AD-10: rerank settings come from the agent only; callers cannot set them."""
+
+    def test_defaults_when_agent_has_no_rerank(self):
+        sp, _ = resolve_search_params(_make_agent(silo=_make_silo()), {})
+
+        assert sp["rerank"] == RerankRequest(False, None, None)
+
+    def test_agent_values_emitted(self):
+        agent = _make_agent(rag_rerank_enabled=True, rag_rerank_service_id=9, rag_rerank_top_n=5, silo=_make_silo())
+
+        sp, _ = resolve_search_params(agent, {})
+
+        assert sp["rerank"] == RerankRequest(True, 9, 5)
+
+    def test_caller_cannot_set_rerank_keys(self):
+        agent = _make_agent(rag_rerank_enabled=False, rag_rerank_service_id=None, rag_rerank_top_n=7, silo=_make_silo())
+
+        sp, _ = resolve_search_params(
+            agent, {"rerank_enabled": True, "rerank_service_id": 123, "rerank_top_n": 50}
+        )
+
+        assert sp["rerank"] == RerankRequest(False, None, 7)
+        assert "rerank_enabled" not in sp
+
+    def test_legacy_keys_are_not_emitted(self):
+        sp, _ = resolve_search_params(
+            _make_agent(silo=_make_silo()), {"strategy": "rerank", "top_n": 3, "similarity_threshold": 0.4}
+        )
+
+        for key in ("strategy", "top_n", "similarity_threshold"):
+            assert key not in sp
 
 
 class TestThresholdFallback:

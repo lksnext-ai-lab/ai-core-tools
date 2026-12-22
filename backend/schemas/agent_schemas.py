@@ -162,12 +162,20 @@ class RagConfigFieldsMixin(BaseModel):
     validation bounds are defined exactly once. Values are persisted on the Agent
     model; precedence (caller > agent > system) is resolved at execution time by
     ``resolve_search_params``.
+
+    Reranking is an optional second stage applied after the configured search method (dense, BM25 or hybrid)
+    to the rag_k candidates; the top N are kept. Leave rag_rerank_service_id empty to inherit the app default,
+    then the platform default.
     """
     rag_k: Optional[int] = None
     rag_search_type: Optional[str] = None
     rag_score_threshold: Optional[float] = None
     rag_max_retrieval_calls: Optional[int] = None
     rag_fixed_filters: Optional[List[dict]] = None
+    rag_search_method: Optional[List[str]] = None
+    rag_rerank_enabled: Optional[bool] = Field(default=None, description="Reranking is an optional second stage applied after the configured search method (dense, BM25 or hybrid) to the rag_k candidates; the top N are kept. Leave rag_rerank_service_id empty to inherit the app default, then the platform default.")
+    rag_rerank_service_id: Optional[int] = Field(default=None, description="Rerank service to use; empty inherits the app default, then the platform default.")
+    rag_rerank_top_n: Optional[int] = Field(default=None, description="Documents kept after reranking, 1..50; NULL means 30.")
 
     @field_validator("rag_k")
     @classmethod
@@ -209,6 +217,30 @@ class RagConfigFieldsMixin(BaseModel):
             validated.append(clause.model_dump())
         return validated
 
+    @field_validator("rag_search_method")
+    @classmethod
+    def validate_rag_search_method(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        from tools.retrieval.search_methods.search_method_factory import SearchMethodFactory
+        if v is None:
+            return v
+        if not v:
+            raise ValueError("rag_search_method must contain at least one search method")
+        deduped = list(dict.fromkeys(v))
+        unknown = [m for m in deduped if m not in SearchMethodFactory.MULTISELECT_SEARCH_METHODS]
+        if unknown:
+            raise ValueError(
+                f"rag_search_method must only contain {sorted(SearchMethodFactory.MULTISELECT_SEARCH_METHODS)}, "
+                f"got unknown value(s): {sorted(unknown)}"
+            )
+        return deduped
+
+    @field_validator("rag_rerank_top_n")
+    @classmethod
+    def validate_rag_rerank_top_n(cls, v: Optional[int]) -> Optional[int]:
+        if v is not None and not (1 <= v <= 50):
+            raise ValueError("rag_rerank_top_n must be between 1 and 50")
+        return v
+
 
 class ExposedChatFiltersMixin(BaseModel):
     """Shared ``exposed_chat_filters`` field + validator.
@@ -237,8 +269,12 @@ class RuntimeSearchParamsSchema(BaseModel):
 
     Acts as a validation gate only: a DoS guard so an API-key holder cannot force a
     huge retrieval (k/fetch_k) per turn. Tuning fields share the agent-config bounds;
-    `filter` values are whitelisted later in the retrieval pipeline. Unknown keys are
-    ignored here (they are dropped by ``resolve_search_params`` anyway).
+    `filter` values are whitelisted later in the retrieval pipeline. Fields not declared
+    here (e.g. search_method and the rerank settings, which are agent-config
+    -only and never caller-overridable) MUST be stripped by the caller of this schema
+    (see ``_validate_search_params`` in ``routers/public/v1/chat.py``, which rebuilds its
+    return value from ``model_dump(exclude_unset=True)`` rather than the raw input dict)
+    before reaching ``resolve_search_params``.
     """
     k: Optional[int] = None
     search_type: Optional[str] = None
@@ -353,6 +389,10 @@ class AgentDetailSchema(BaseModel):
     rag_score_threshold: Optional[float] = None
     rag_max_retrieval_calls: Optional[int] = None
     rag_fixed_filters: Optional[List[dict]] = None
+    rag_search_method: Optional[List[str]] = None
+    rag_rerank_enabled: Optional[bool] = None
+    rag_rerank_service_id: Optional[int] = None
+    rag_rerank_top_n: Optional[int] = None
     exposed_chat_filters: List[str] = []
     # A2A (Agent2Agent protocol) configuration (step_009, FR-3)
     a2a_enabled: bool = False
@@ -486,6 +526,10 @@ class PublicAgentDetailSchema(BaseModel):
     rag_score_threshold: Optional[float] = None
     rag_max_retrieval_calls: Optional[int] = None
     rag_fixed_filters: Optional[List[dict]] = None
+    rag_search_method: Optional[List[str]] = None
+    rag_rerank_enabled: Optional[bool] = None
+    rag_rerank_service_id: Optional[int] = None
+    rag_rerank_top_n: Optional[int] = None
 
 
 class CreateAgentRequestSchema(RagConfigFieldsMixin):

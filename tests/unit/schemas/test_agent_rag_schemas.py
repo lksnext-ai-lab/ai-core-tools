@@ -26,6 +26,10 @@ from pydantic import ValidationError
 
 _REQUIRED_CREATE_UPDATE = {
     "name": "test",
+    # CreateUpdateAgentSchema requires an embedding service for media/document
+    # processing (unrelated to RAG config) — supply a dummy id so these RAG
+    # field-validator tests don't fail on that unrelated required field.
+    "media_embedding_service_id": 1,
 }
 
 _REQUIRED_CREATE_PUBLIC = {
@@ -213,6 +217,87 @@ class TestRagFixedFilters:
 
 
 # ---------------------------------------------------------------------------
+# rag_search_method
+# ---------------------------------------------------------------------------
+
+class TestRagSearchMethod:
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    @pytest.mark.parametrize("valid_method", ["dense", "bm25"])
+    def test_valid_search_method_passes(self, schema_fn, valid_method):
+        schema_fn(rag_search_method=[valid_method])
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_valid_multiselect_combo_passes_and_dedupes(self, schema_fn):
+        obj = schema_fn(rag_search_method=["dense", "bm25", "dense"])
+        assert obj.rag_search_method == ["dense", "bm25"]
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_none_search_method_passes(self, schema_fn):
+        schema_fn(rag_search_method=None)
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_invalid_search_method_raises(self, schema_fn):
+        with pytest.raises(ValidationError, match="rag_search_method"):
+            schema_fn(rag_search_method=["sparse"])
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_hybrid_is_not_a_valid_list_element(self, schema_fn):
+        """'hybrid' is expressed by selecting both dense and bm25, not as its own value."""
+        with pytest.raises(ValidationError, match="rag_search_method"):
+            schema_fn(rag_search_method=["hybrid"])
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    @pytest.mark.parametrize("legacy", ["rerank", "cross_encoder_rerank"])
+    def test_retired_rerank_strategies_are_rejected(self, schema_fn, legacy):
+        """The old local-reranker strategy names are gone: rerank is now a service, not a search method."""
+        with pytest.raises(ValidationError, match="rag_search_method"):
+            schema_fn(rag_search_method=[legacy])
+        with pytest.raises(ValidationError, match="rag_search_method"):
+            schema_fn(rag_search_method=["dense", legacy])
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_empty_list_raises(self, schema_fn):
+        with pytest.raises(ValidationError, match="rag_search_method"):
+            schema_fn(rag_search_method=[])
+
+
+# ---------------------------------------------------------------------------
+# rag_strategy
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# rag_rerank_top_n
+# ---------------------------------------------------------------------------
+
+class TestRagRerankTopN:
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_valid_top_n_passes(self, schema_fn):
+        schema_fn(rag_rerank_top_n=1)
+        schema_fn(rag_rerank_top_n=5)
+        schema_fn(rag_rerank_top_n=50)
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_none_passes(self, schema_fn):
+        schema_fn(rag_rerank_top_n=None)
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_zero_raises(self, schema_fn):
+        with pytest.raises(ValidationError, match="rag_rerank_top_n"):
+            schema_fn(rag_rerank_top_n=0)
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_above_max_raises(self, schema_fn):
+        with pytest.raises(ValidationError, match="rag_rerank_top_n"):
+            schema_fn(rag_rerank_top_n=51)
+
+
+# ---------------------------------------------------------------------------
+# rag_rerank_similarity_threshold
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
 # RuntimeSearchParamsSchema — DoS guard for caller-supplied search params
 # ---------------------------------------------------------------------------
 
@@ -249,3 +334,40 @@ class TestRuntimeSearchParams:
     def test_out_of_range_score_threshold_raises(self, value):
         with pytest.raises(ValidationError):
             self._schema()(score_threshold=value)
+
+
+# ---------------------------------------------------------------------------
+# rerank fields (rerank-services, AC-10 backend)
+# ---------------------------------------------------------------------------
+
+class TestRagRerank:
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    @pytest.mark.parametrize("n", [1, 30, 50])
+    def test_top_n_in_range_passes(self, schema_fn, n):
+        assert schema_fn(rag_rerank_top_n=n).rag_rerank_top_n == n
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    @pytest.mark.parametrize("n", [0, 51])
+    def test_top_n_out_of_range_raises(self, schema_fn, n):
+        with pytest.raises(ValidationError, match="rag_rerank_top_n"):
+            schema_fn(rag_rerank_top_n=n)
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_enabled_and_service_id_accepted(self, schema_fn):
+        s = schema_fn(rag_rerank_enabled=True, rag_rerank_service_id=4)
+        assert s.rag_rerank_enabled is True and s.rag_rerank_service_id == 4
+        assert schema_fn().rag_rerank_service_id is None
+
+    @pytest.mark.parametrize("schema_fn", [_cu, _create, _update])
+    def test_removed_fields_are_gone(self, schema_fn):
+        fields = type(schema_fn()).model_fields
+        assert "rag_strategy" not in fields
+        assert "rag_rerank_similarity_threshold" not in fields
+
+
+def test_top_n_description_matches_the_default_constant():
+    from schemas.agent_schemas import CreateUpdateAgentSchema
+    from tools.retrieval.rerank_transformer import DEFAULT_RERANK_TOP_N
+
+    desc = CreateUpdateAgentSchema.model_fields["rag_rerank_top_n"].description
+    assert f"NULL means {DEFAULT_RERANK_TOP_N}" in desc
