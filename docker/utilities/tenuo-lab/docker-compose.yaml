@@ -1,0 +1,22 @@
+# Tenuo lab: a scripted OpenAI-compatible model + an MCP server with fake "dangerous" tools.
+# Joins the network of the running dev stack; see README.md.
+name: tenuo-lab
+services:
+  tenuo-lab:
+    # Reuses the backend image only because it already ships `mcp` + `uvicorn`.
+    image: ${LAB_IMAGE:-ghcr.io/lksnext-ai-lab/mattinai-backend:local-dev}
+    entrypoint: ["python", "/lab/lab_server.py"]
+    working_dir: /lab
+    volumes:
+      - ./lab_server.py:/lab/lab_server.py:ro
+    ports:
+      - "127.0.0.1:${LAB_PORT:-9099}:9000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:9000/calls')"]
+      interval: 5s
+      retries: 12
+    networks: [stack]
+networks:
+  stack:
+    external: true
+    name: ${LAB_NETWORK:-mattin-dev_mattin-network}
