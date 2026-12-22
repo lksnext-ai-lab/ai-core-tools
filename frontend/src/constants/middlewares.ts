@@ -11,6 +11,7 @@ export const MIDDLEWARE_TYPES: readonly MiddlewareType[] = [
   'guardrails',
   'pii',
   'human_in_the_loop',
+  'tool_authorization',
   'model_call_limit',
   'tool_call_limit',
   'summarization',
@@ -28,6 +29,10 @@ export const MIDDLEWARE_TYPE_INFO: Record<MiddlewareType, MiddlewareTypeInfo> = 
   human_in_the_loop: {
     label: 'Human approval',
     description: 'Pauses before the selected tools run so a person can approve, edit or reject the call.',
+  },
+  tool_authorization: {
+    label: 'Tool permissions',
+    description: 'Decides which tools the agent can call and with which arguments, with deterministic rules.',
   },
   model_call_limit: {
     label: 'Model call limit',

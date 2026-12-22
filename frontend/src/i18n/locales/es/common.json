@@ -591,6 +591,10 @@
         "label": "Aprobación humana",
         "description": "Pausa la ejecución antes de usar las herramientas seleccionadas para que una persona pueda aprobar, editar o rechazar la llamada."
       },
+      "tool_authorization": {
+        "label": "Permisos de tools",
+        "description": "Decide qué tools puede llamar el agente y con qué argumentos, mediante reglas deterministas."
+      },
       "model_call_limit": {
         "label": "Límite de llamadas al modelo",
         "description": "Detiene una ejecución al alcanzar el máximo de llamadas al LLM para evitar bucles y controlar los costes."
@@ -647,9 +651,108 @@
       "approvalTimeout": "El plazo para aprobar debe estar entre 1 minuto y 7 días.",
       "customRules": "Las reglas adicionales pueden tener como máximo 4.000 caracteres.",
       "nameRequired": "El nombre es obligatorio.",
-      "nameMaxLength": "El nombre puede tener como máximo 100 caracteres."
+      "nameMaxLength": "El nombre puede tener como máximo 100 caracteres.",
+      "toolAuthNoTools": "Selecciona al menos una tool o cambia a Solo observar: en modo Aplicar con las tools no listadas bloqueadas, no se podría llamar a ninguna tool.",
+      "toolAuthRules_one": "Corrige {{count}} campo de reglas.",
+      "toolAuthRules_other": "Corrige {{count}} campos de reglas."
     },
     "type": "Tipo",
+    "toolAuth": {
+      "info": "Control determinista de qué tools puede llamar el agente y con qué argumentos. Limita lo que el agente puede hacer; no lo aísla del sistema.",
+      "limits": {
+        "topLevel": "Las reglas se aplican solo a los argumentos de primer nivel.",
+        "subpath": "\"Ruta dentro de\" no resuelve enlaces simbólicos.",
+        "urlSafe": "\"URL segura\" no resuelve DNS: comprueba la dirección tal como está escrita.",
+        "shlex": "\"Comando de shell\" solo comprueba el nombre del comando, no sus argumentos."
+      },
+      "mode": {
+        "label": "Modo",
+        "enforce": "Aplicar",
+        "observe": "Solo observar",
+        "enforceHelp": "Las llamadas que incumplen las reglas se bloquean y las tools no permitidas se ocultan al modelo.",
+        "observeHelp": "No se bloquea nada: las llamadas se evalúan y se registran como \"se habría bloqueado\"."
+      },
+      "default": {
+        "label": "Tools no listadas",
+        "deny": "Bloquear",
+        "denyHelp": "Solo se puede llamar a las tools que selecciones.",
+        "allow": "Permitir sin restricciones",
+        "allowHelp": "Las tools no listadas se ejecutan sin límites; las seleccionadas siguen sus reglas."
+      },
+      "platformTools": "Tools de plataforma",
+      "pickerHelpDeny": "Selecciona las tools a las que el agente puede llamar.",
+      "pickerHelpAllow": "Selecciona las tools que quieres restringir con reglas de argumentos.",
+      "catalogFailed": "No se pudieron cargar las tools de plataforma. Aun así puedes añadirlas por su nombre exacto más abajo.",
+      "rules": {
+        "title": "Reglas de argumentos",
+        "none": "Sin reglas de argumentos: esta tool se permite con cualquier argumento.",
+        "columns": {
+          "arg": "Argumento",
+          "type": "Regla",
+          "value": "Valor",
+          "remove": "Quitar"
+        },
+        "add": "Añadir regla",
+        "addAria": "Añadir una regla a {{tool}}",
+        "chooseArg": "Elige un argumento",
+        "argPlaceholder": "Nombre del argumento",
+        "listPlaceholder": "Escribe un valor y pulsa Intro",
+        "anyHelp": "Se acepta cualquier valor.",
+        "min": "Mín.",
+        "max": "Máx.",
+        "allowUnknown": "Permitir otros argumentos",
+        "allowUnknownHelp": "Si está desactivado, se bloquea una llamada que envíe un argumento sin regla.",
+        "count_one": "{{count}} regla",
+        "count_other": "{{count}} reglas",
+        "errorsBadge_one": "{{count}} regla con errores",
+        "errorsBadge_other": "{{count}} reglas con errores",
+        "tableRegion": "Reglas de argumentos de {{tool}}",
+        "aria": {
+          "arg": "Argumento de la regla {{n}} de {{tool}}",
+          "type": "Tipo de la regla {{n}} de {{tool}}",
+          "value": "Valor de la regla {{n}} de {{tool}}",
+          "min": "Mínimo de la regla {{n}} de {{tool}}",
+          "max": "Máximo de la regla {{n}} de {{tool}}",
+          "remove": "Quitar la regla {{n}} de {{tool}}"
+        },
+        "types": {
+          "any": "Cualquier valor",
+          "exact": "Exactamente",
+          "one_of": "Uno de",
+          "not_one_of": "Ninguno de",
+          "pattern": "Patrón (glob)",
+          "regex": "Expresión regular",
+          "range": "Rango numérico",
+          "subpath": "Ruta dentro de",
+          "url_safe": "URL segura (dominios)",
+          "url_pattern": "Patrón de URL",
+          "cidr": "Rango de IP (CIDR)",
+          "shlex": "Comando de shell"
+        },
+        "placeholders": {
+          "pattern": "docs/*",
+          "regex": "^[a-z]+$",
+          "url_pattern": "https://example.com/*",
+          "subpath": "/workspace",
+          "cidr": "10.0.0.0/8"
+        }
+      },
+      "validation": {
+        "argRequired": "Indica el nombre del argumento.",
+        "argDuplicated": "Este argumento ya tiene una regla.",
+        "emptyList": "Añade al menos un valor.",
+        "emptyText": "Este valor es obligatorio.",
+        "rangeNeedsOne": "Indica un mínimo, un máximo o ambos.",
+        "rangeOrder": "El mínimo no puede ser mayor que el máximo."
+      },
+      "warnings": {
+        "observe": "El modo Solo observar no bloquea nada: las llamadas que incumplen las reglas se registran y se ejecutan con normalidad.",
+        "denyNoPlatform": "No hay ninguna tool de plataforma seleccionada: la búsqueda en la base de conocimiento, las skills y otras tools de plataforma quedarían bloqueadas.",
+        "denyEmptyObserve": "No hay ninguna tool seleccionada. En modo Aplicar esta política bloquearía todas las tools.",
+        "allowEmpty": "No hay tools listadas, así que esta política no tiene efecto.",
+        "regexInvalid": "Esta expresión regular puede no ser válida; el servidor la comprobará al guardar."
+      }
+    },
     "whatShouldItDo": "¿Qué debe hacer?",
     "name": "Nombre",
     "description": "Descripción",
@@ -720,7 +823,9 @@
         "edit": "Editar argumentos",
         "reject": "Rechazar"
       },
-      "decisionAria": "{{decision}} {{tool}}"
+      "decisionAria": "{{decision}} {{tool}}",
+      "showToolsOf": "Mostrar herramientas de {{name}}",
+      "loadingToolsOf": "Cargando herramientas de {{name}}"
     },
     "guardrails": {
       "rulesTitle": "Reglas que se añaden a cada llamada al modelo",
@@ -4262,6 +4367,10 @@
       "timeouts_other": "{{formattedCount}} tiempos de espera agotados",
       "failed_one": "{{formattedCount}} error",
       "failed_other": "{{formattedCount}} errores",
+      "blocked_one": "{{formattedCount}} bloqueada",
+      "blocked_other": "{{formattedCount}} bloqueadas",
+      "wouldBlock_one": "{{formattedCount}} se bloquearía",
+      "wouldBlock_other": "{{formattedCount}} se bloquearían",
       "latencyP95": "Latencia p95",
       "latencyMedianHint": "p50 {{value}}",
       "timeToFirstToken": "Tiempo hasta el primer token",
@@ -4347,6 +4456,22 @@
       "calls": "Llamadas",
       "average": "Media",
       "noCalls": "No hay llamadas a herramientas en este período.",
+      "denied": "Bloqueadas",
+      "wouldDeny": "Se habrían bloqueado",
+      "details": "Mostrar desglose por motivo",
+      "deniedDetails": "Mostrar desglose por motivo de las llamadas bloqueadas de {{tool}} ({{count}})",
+      "wouldDenyDetails": "Mostrar desglose por motivo de las llamadas de {{tool}} que se bloquearían ({{count}})",
+      "byReason": "Por motivo",
+      "reasons": {
+        "tool_not_allowed": "Tool no permitida",
+        "constraint_violation": "Argumento fuera de los valores permitidos",
+        "missing_argument": "Falta un argumento obligatorio",
+        "expired": "Permiso caducado",
+        "invalid_arguments": "Argumentos no válidos",
+        "evaluation_error": "Error de evaluación",
+        "policy_denied": "Denegada por la política",
+        "unknown": "Motivo desconocido"
+      },
       "types": {
         "subAgent": "Subagente",
         "knowledgeBase": "Base de conocimiento",
@@ -4499,7 +4624,38 @@
       "executionOrder": "Orden de ejecución",
       "executionOrderHelp": "Los middlewares se ejecutan de arriba abajo en cada llamada al modelo (el resumen siempre se ejecuta primero).",
       "moveUp": "Mover {{name}} arriba",
-      "moveDown": "Mover {{name}} abajo"
+      "moveDown": "Mover {{name}} abajo",
+      "toolPolicy": {
+        "observeBadge": "Modo observación",
+        "alwaysLast": "Siempre al final",
+        "pinnedHelp": "Se evalúa siempre al final, sobre los argumentos definitivos, después de las aprobaciones y la protección de datos. No se puede mover.",
+        "notices": {
+          "title": "Revisa los permisos de tools",
+          "savedNote": "Muestra el agente tal como se guardó por última vez, sin tus cambios sin guardar.",
+          "saveToRefresh": "Guarda el agente para actualizar estos avisos: solo reflejan los últimos permisos de tools guardados.",
+          "loadFailed": "No se ha podido comprobar ahora el efecto de los permisos de tools.",
+          "invalidTitle": "Permisos de tools no válidos",
+          "invalid": "Los permisos de tools de este agente no son válidos: el agente no se ejecutará hasta que un administrador los corrija.",
+          "unavailableTitle": "Permisos de tools no disponibles temporalmente",
+          "unavailable": "El motor de permisos no está disponible temporalmente: el agente no se ejecutará hasta que vuelva. Inténtalo de nuevo más tarde.",
+          "deniedEnforce_one": "{{count}} tool de este agente está bloqueada por los permisos: {{names}}",
+          "deniedEnforce_other": "{{count}} tools de este agente están bloqueadas por los permisos: {{names}}",
+          "deniedObserve_one": "{{count}} tool de este agente se habría bloqueado por los permisos (modo observación): {{names}}",
+          "deniedObserve_other": "{{count}} tools de este agente se habrían bloqueado por los permisos (modo observación): {{names}}",
+          "hitlEnforce_one": "{{count}} tool requiere aprobación, pero los permisos la bloquean: {{names}}",
+          "hitlEnforce_other": "{{count}} tools requieren aprobación, pero los permisos las bloquean: {{names}}",
+          "hitlObserve_one": "{{count}} tool requiere aprobación y los permisos la habrían bloqueado (modo observación): {{names}}",
+          "hitlObserve_other": "{{count}} tools requieren aprobación y los permisos las habrían bloqueado (modo observación): {{names}}",
+          "orphan_one": "{{count}} regla no corresponde a ninguna tool del agente: {{names}}",
+          "orphan_other": "{{count}} reglas no corresponden a ninguna tool del agente: {{names}}",
+          "reserved_one": "{{count}} regla apunta al nombre de una tool de plataforma que este agente no tiene activada: {{names}}",
+          "reserved_other": "{{count}} reglas apuntan a nombres de tools de plataforma que este agente no tiene activadas: {{names}}",
+          "mcp": "Las tools MCP no se verifican aquí: sus reglas se comprueban cuando el agente se ejecuta.",
+          "unverified_one": "{{count}} regla no se ha podido comprobar contra las tools MCP: {{names}}",
+          "unverified_other": "{{count}} reglas no se han podido comprobar contra las tools MCP: {{names}}",
+          "more": "(+{{count}})"
+        }
+      }
     },
     "validation": {
       "nameRequired": "El nombre del agente es obligatorio.",
@@ -4998,6 +5154,10 @@
     "running": "en ejecución",
     "awaitingApproval": "esperando aprobación",
     "rejected": "rechazado",
+    "denied": "Bloqueada por permisos de tools",
+    "wouldBeDenied": "Se habría bloqueado",
+    "deniedArgument": "argumento {{field}}",
+    "deniedRef": "ref {{ref}}",
     "notRun": "{{status}} · no ejecutado",
     "status": {
       "expired": "caducado",
@@ -5561,7 +5721,17 @@
       "serviceRetired": "El modelo seleccionado ha llegado a su fin de servicio. Elige otro modelo e inténtalo de nuevo.",
       "conversationBusy": "Esta conversación sigue respondiendo a un mensaje anterior. Espera a que termine e inténtalo de nuevo. Tu mensaje se ha conservado en el cuadro de texto.",
       "stepLimitReached": "El asistente se quedó sin pasos antes de terminar. Tu conversación y los archivos creados hasta ahora se han conservado: escribe «continúa» para que siga.",
-      "tooManyFiles": "Demasiados archivos en un mensaje. Envía menos archivos cada vez."
+      "tooManyFiles": "Demasiados archivos en un mensaje. Envía menos archivos cada vez.",
+      "toolPolicyInvalid": "Los permisos de tools de este agente no son válidos. Un administrador debe revisarlos antes de que el agente pueda ejecutarse.",
+      "toolPolicyUnavailable": "Los permisos de tools de este agente no se pueden aplicar ahora mismo. Inténtalo de nuevo en unos segundos; si persiste, contacta con un administrador."
     }
+  },
+  "tagInput": {
+    "maxReached": "máximo alcanzado",
+    "pressEnter": "pulsa Intro para añadir",
+    "removeTag": "Quitar etiqueta {{tag}}",
+    "removed": "Etiqueta {{tag}} quitada",
+    "placeholder": "Escribe y pulsa Intro",
+    "count": "{{count}}/{{max}} etiquetas"
   }
 }

@@ -102,19 +102,24 @@ export interface ChatTransport {
 // Agent playground
 // ---------------------------------------------------------------------------
 
+const TOOL_POLICY_STREAM_CODES = ['tool_policy_invalid', 'tool_policy_unavailable'] as const;
+
 /** Wraps exactly the `api.ts` calls `ChatInterface` made before the transport existed. */
 export function createAgentPlaygroundTransport(appId: number, agentId: number): ChatTransport {
   return {
     capabilities: { agentMedia: true, exposedFilters: true, approvals: true },
 
     streamMessage(message, options) {
-      if (options.resume) {
-        return apiService.decideApprovalStream(options.resume.approvalId, options.resume.decisions, {
-          onEvent: options.onEvent,
-          signal: options.signal,
-        });
-      }
-      return apiService.chatWithAgentStream(appId, agentId, message, options);
+      const { resume } = options;
+      // Both a new turn and the resume of an approval can be refused by the tool permissions.
+      return explainStreamFailures(
+        (onEvent) => (resume
+          ? apiService.decideApprovalStream(resume.approvalId, resume.decisions, { onEvent, signal: options.signal })
+          : apiService.chatWithAgentStream(appId, agentId, message, { ...options, onEvent })),
+        options.onEvent,
+        TOOL_POLICY_STREAM_CODES,
+        (error) => mapToolPolicyError(error) ?? error,
+      );
     },
 
     async loadHistory(conversationId) {
@@ -181,6 +186,10 @@ export type ChatTransportErrorCode =
   | 'conversationBusy'
   /** 422 `STEP_LIMIT_REACHED` / SSE `step_limit_reached`: the agent ran out of steps; the conversation is kept. */
   | 'stepLimitReached'
+  /** 409 `TOOL_POLICY_INVALID` / SSE `tool_policy_invalid`: the agent's tool permissions are not valid. */
+  | 'toolPolicyInvalid'
+  /** 503 `TOOL_POLICY_UNAVAILABLE` / SSE `tool_policy_unavailable`: the permissions engine is temporarily down. */
+  | 'toolPolicyUnavailable'
   /** 422 `TOO_MANY_FILES`: one message carries more files than the per-message cap. */
   | 'tooManyFiles';
 
@@ -220,6 +229,15 @@ export interface AppChatTransportOptions {
   readonly getContextToken?: () => unknown;
 }
 
+/** 409 / 503 refusals of an agent whose tool permissions cannot be applied; `undefined` for anything else. */
+export function mapToolPolicyError(error: unknown): ChatTransportError | undefined {
+  if (typeof error !== 'object' || error === null || (error as { name?: unknown }).name !== 'ApiError') return undefined;
+  const { status, errorCode } = error as { status?: number; errorCode?: string };
+  if (status === 409 && errorCode === 'TOOL_POLICY_INVALID') return new ChatTransportError('toolPolicyInvalid');
+  if (status === 503 && errorCode === 'TOOL_POLICY_UNAVAILABLE') return new ChatTransportError('toolPolicyUnavailable');
+  return undefined;
+}
+
 /**
  * Maps the HTTP rejection of a turn (raised by `api.ts` as an `ApiError`, recognised by shape so this module
  * stays free of the class) to a `ChatTransportError`; anything else is returned unchanged.
@@ -231,6 +249,8 @@ export function mapTurnError(error: unknown): unknown {
   if (status === 409 && errorCode === 'CONVERSATION_BUSY') return new ChatTransportError('conversationBusy');
   if (status === 422 && errorCode === 'TOO_MANY_FILES') return new ChatTransportError('tooManyFiles');
   if (status === 422 && errorCode === 'STEP_LIMIT_REACHED') return new ChatTransportError('stepLimitReached');
+  const policyError = mapToolPolicyError(error);
+  if (policyError) return policyError;
   if (status === 403) return new ChatTransportError('forbidden');
   if (status === 404) return new ChatTransportError('notFound');
   return error;
@@ -241,7 +261,37 @@ const STREAM_ERROR_CODES: Readonly<Record<string, ChatTransportErrorCode>> = {
   service_retired: 'serviceRetired',
   conversation_busy: 'conversationBusy',
   step_limit_reached: 'stepLimitReached',
+  tool_policy_invalid: 'toolPolicyInvalid',
+  tool_policy_unavailable: 'toolPolicyUnavailable',
 };
+
+/**
+ * Runs a streamed turn and turns the failures the UI explains into a coded `ChatTransportError`: an SSE `error`
+ * event whose code is in `codes` (a subset of `STREAM_ERROR_CODES`), and the HTTP rejection via `mapHttpError`.
+ * Anything else passes through. The coded SSE error is thrown after the stream ends, like its HTTP twin.
+ */
+async function explainStreamFailures(
+  run: (onEvent: (event: StreamEvent) => void) => Promise<void>,
+  onEvent: (event: StreamEvent) => void,
+  codes: readonly string[],
+  mapHttpError: (error: unknown) => unknown,
+): Promise<void> {
+  let streamErrorCode: ChatTransportErrorCode | null = null;
+  try {
+    await run((event) => {
+      if (event.type === 'error') {
+        const code = (event.data as { code?: unknown }).code;
+        if (typeof code === 'string' && codes.includes(code) && Object.hasOwn(STREAM_ERROR_CODES, code)) {
+          streamErrorCode = STREAM_ERROR_CODES[code];
+        }
+      }
+      onEvent(event);
+    });
+  } catch (error) {
+    throw mapHttpError(error);
+  }
+  if (streamErrorCode) throw new ChatTransportError(streamErrorCode);
+}
 
 function observeTurnEvents(
   onEvent: (event: StreamEvent) => void,
@@ -308,34 +358,29 @@ export function createAppChatTransport(
             if (isCurrent()) options.onTurnEvent?.(event);
           }
         : undefined;
-      // The backend reports some failures as an SSE `error` event with a code, after the stream started.
-      let streamErrorCode: ChatTransportErrorCode | null = null;
       const observed = observeTurnEvents(streamOptions.onEvent, onTurnEvent);
-      const onEvent = (event: StreamEvent): void => {
-        if (event.type === 'error') {
-          const code = (event.data as { code?: unknown }).code;
-          if (typeof code === 'string' && code in STREAM_ERROR_CODES) streamErrorCode = STREAM_ERROR_CODES[code];
-        }
-        observed(event);
-      };
       try {
-        await apiService.streamAppChatMessage(
-          appId,
-          {
-            message,
-            selection,
-            conversationId: streamOptions.conversationId,
-            files: streamOptions.files,
-            searchParams: streamOptions.searchParams,
-          },
-          { onEvent, signal: streamOptions.signal },
+        // The backend reports some failures as an SSE `error` event with a code, after the stream started.
+        await explainStreamFailures(
+          (onEvent) => apiService.streamAppChatMessage(
+            appId,
+            {
+              message,
+              selection,
+              conversationId: streamOptions.conversationId,
+              files: streamOptions.files,
+              searchParams: streamOptions.searchParams,
+            },
+            { onEvent, signal: streamOptions.signal },
+          ),
+          observed,
+          Object.keys(STREAM_ERROR_CODES),
+          mapTurnError,
         );
-        // A coded SSE error becomes the same coded error as its HTTP twin, so the UI translates it.
-        if (streamErrorCode) throw new ChatTransportError(streamErrorCode);
       } catch (error) {
-        const mapped = mapTurnError(error);
-        if (mapped instanceof ChatTransportError && isCurrent()) options.onTransportError?.(mapped.code);
-        throw mapped;
+        // `explainStreamFailures` already mapped HTTP errors; a coded SSE error arrives as a `ChatTransportError`.
+        if (error instanceof ChatTransportError && isCurrent()) options.onTransportError?.(error.code);
+        throw error;
       }
     },
 

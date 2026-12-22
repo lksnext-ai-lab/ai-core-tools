@@ -87,6 +87,8 @@ import type {
   Middleware,
   MiddlewarePayload,
   MiddlewareType,
+  EffectiveToolsResponse,
+  ToolCatalogResponse,
 } from '../core/types';
 import type {
   ImportResponse,
@@ -1849,6 +1851,16 @@ class ApiService {
       method: 'POST',
       body: JSON.stringify(data),
     });
+  }
+
+  /** Platform and provider tools a tool policy can name (platform tools of the App's silos included). */
+  async getToolCatalog(appId: number): Promise<ToolCatalogResponse> {
+    return this.request(`/internal/apps/${appId}/tool-catalog`);
+  }
+
+  /** Tools an agent is built with and their status against its tool policy. Load on demand, never per list item. */
+  async getAgentEffectiveTools(appId: number, agentId: number): Promise<EffectiveToolsResponse> {
+    return this.request(`/internal/apps/${appId}/agents/${agentId}/effective-tools`);
   }
 
   async deleteMiddleware(appId: number, middlewareId: number) {

@@ -591,6 +591,10 @@
         "label": "Giza onarpena",
         "description": "Hautatutako tresnak exekutatu aurretik gelditzen da, pertsona batek deia onar, edita edo baztertu dezan."
       },
+      "tool_authorization": {
+        "label": "Tresnen baimenak",
+        "description": "Agenteak zein tresna dei ditzakeen eta zein argumenturekin erabakitzen du, arau deterministen bidez."
+      },
       "model_call_limit": {
         "label": "Eredu-deien muga",
         "description": "Exekuzio bat gelditzen du LLM dei kopuru maximo baten ondoren, begiztak saihesteko eta kostua kontrolatzeko."
@@ -647,9 +651,108 @@
       "approvalTimeout": "Onarpenaren denbora-mugak minutu 1 eta 7 egun artean egon behar du.",
       "customRules": "Arau gehigarriek gehienez 4.000 karaktere izan behar dituzte.",
       "nameRequired": "Izena derrigorrezkoa da.",
-      "nameMaxLength": "Izenak gehienez 100 karaktere izan behar ditu."
+      "nameMaxLength": "Izenak gehienez 100 karaktere izan behar ditu.",
+      "toolAuthNoTools": "Hautatu tresna bat gutxienez, edo aldatu \"Behatu soilik\" modura: \"Aplikatu\" moduan eta zerrendatu gabeko tresnak blokeatuta, ezin izango litzateke tresnarik deitu.",
+      "toolAuthRules_one": "Zuzendu arauen {{count}} eremu.",
+      "toolAuthRules_other": "Zuzendu arauen {{count}} eremu."
     },
     "type": "Mota",
+    "toolAuth": {
+      "info": "Agenteak zein tresna dei ditzakeen eta zein argumenturekin kontrolatzen du, modu deterministan. Agenteak egin dezakeena mugatzen du; ez du sistematik isolatzen.",
+      "limits": {
+        "topLevel": "Arauak lehen mailako argumentuei bakarrik aplikatzen zaizkie.",
+        "subpath": "\"Barruko bidea\" arauak ez ditu esteka sinbolikoak ebazten.",
+        "urlSafe": "\"URL segurua\" arauak ez du DNSrik ebazten: helbidea idatzita dagoen bezala egiaztatzen du.",
+        "shlex": "\"Shell komandoa\" arauak komandoaren izena bakarrik egiaztatzen du, ez bere argumentuak."
+      },
+      "mode": {
+        "label": "Modua",
+        "enforce": "Aplikatu",
+        "observe": "Behatu soilik",
+        "enforceHelp": "Arauak urratzen dituzten deiak blokeatzen dira, eta baimenik gabeko tresnak ezkutatu egiten zaizkio ereduari.",
+        "observeHelp": "Ez da ezer blokeatzen: deiak ebaluatu eta \"blokeatuko zen\" gisa erregistratzen dira."
+      },
+      "default": {
+        "label": "Behean zerrendatu gabeko tresnak",
+        "deny": "Blokeatu",
+        "denyHelp": "Hautatzen dituzun tresnak bakarrik dei daitezke.",
+        "allow": "Murrizketarik gabe baimendu",
+        "allowHelp": "Zerrendatu gabeko tresnak mugarik gabe exekutatzen dira; hautatutakoek beren arauak jarraitzen dituzte."
+      },
+      "platformTools": "Plataformako tresnak",
+      "pickerHelpDeny": "Hautatu agenteak dei ditzakeen tresnak.",
+      "pickerHelpAllow": "Hautatu argumentu-arauekin murriztu nahi dituzun tresnak.",
+      "catalogFailed": "Ezin izan dira plataformako tresnak kargatu. Hala ere, beheko eremuan izen zehatzaren bidez gehi ditzakezu.",
+      "rules": {
+        "title": "Argumentu-arauak",
+        "none": "Argumentu-arauik ez: tresna hau edozein argumenturekin baimenduta dago.",
+        "columns": {
+          "arg": "Argumentua",
+          "type": "Araua",
+          "value": "Balioa",
+          "remove": "Kendu"
+        },
+        "add": "Gehitu araua",
+        "addAria": "Gehitu arau bat {{tool}} tresnari",
+        "chooseArg": "Aukeratu argumentu bat",
+        "argPlaceholder": "Argumentuaren izena",
+        "listPlaceholder": "Idatzi balio bat eta sakatu Sartu",
+        "anyHelp": "Edozein balio onartzen da.",
+        "min": "Gutx.",
+        "max": "Gehi.",
+        "allowUnknown": "Baimendu beste argumentu batzuk",
+        "allowUnknownHelp": "Desaktibatuta badago, araurik gabeko argumentu bat bidaltzen duen deia blokeatzen da.",
+        "count_one": "Arau {{count}}",
+        "count_other": "{{count}} arau",
+        "errorsBadge_one": "Akatsak dituen {{count}} arau",
+        "errorsBadge_other": "Akatsak dituzten {{count}} arau",
+        "tableRegion": "{{tool}}(r)en argumentu-arauak",
+        "aria": {
+          "arg": "{{tool}} tresnaren {{n}}. arauaren argumentua",
+          "type": "{{tool}} tresnaren {{n}}. arauaren mota",
+          "value": "{{tool}} tresnaren {{n}}. arauaren balioa",
+          "min": "{{tool}} tresnaren {{n}}. arauaren gutxienekoa",
+          "max": "{{tool}} tresnaren {{n}}. arauaren gehienekoa",
+          "remove": "Kendu {{tool}} tresnaren {{n}}. araua"
+        },
+        "types": {
+          "any": "Edozein balio",
+          "exact": "Zehazki",
+          "one_of": "Hauetako bat",
+          "not_one_of": "Hauetako bat ere ez",
+          "pattern": "Eredua (glob)",
+          "regex": "Adierazpen erregularra",
+          "range": "Zenbaki-tartea",
+          "subpath": "Barruko bidea",
+          "url_safe": "URL segurua (domeinuak)",
+          "url_pattern": "URL eredua",
+          "cidr": "IP tartea (CIDR)",
+          "shlex": "Shell komandoa"
+        },
+        "placeholders": {
+          "pattern": "docs/*",
+          "regex": "^[a-z]+$",
+          "url_pattern": "https://example.com/*",
+          "subpath": "/workspace",
+          "cidr": "10.0.0.0/8"
+        }
+      },
+      "validation": {
+        "argRequired": "Idatzi argumentuaren izena.",
+        "argDuplicated": "Argumentu honek badu jada arau bat.",
+        "emptyList": "Gehitu balio bat gutxienez.",
+        "emptyText": "Balio hau derrigorrezkoa da.",
+        "rangeNeedsOne": "Zehaztu gutxienekoa, gehienekoa edo biak.",
+        "rangeOrder": "Gutxienekoa ezin da gehienekoa baino handiagoa izan."
+      },
+      "warnings": {
+        "observe": "\"Behatu soilik\" moduak ez du ezer blokeatzen: arauak urratzen dituzten deiak erregistratu egiten dira eta ohi bezala exekutatzen dira.",
+        "denyNoPlatform": "Ez dago plataformako tresnarik hautatuta: ezagutza-baseko bilaketa, skill-ak eta plataformako beste tresna batzuk blokeatuta geratuko lirateke.",
+        "denyEmptyObserve": "Ez dago tresnarik hautatuta. \"Aplikatu\" moduan politika honek tresna guztiak blokeatuko lituzke.",
+        "allowEmpty": "Ez dago tresnarik zerrendatuta, beraz politika honek ez du eraginik.",
+        "regexInvalid": "Adierazpen erregular hau baliogabea izan daiteke; zerbitzariak gordetzean egiaztatuko du."
+      }
+    },
     "whatShouldItDo": "Zer egin behar du?",
     "name": "Izena",
     "description": "Deskribapena",
@@ -732,7 +835,9 @@
         "edit": "Editatu argumentuak",
         "reject": "Baztertu"
       },
-      "decisionAria": "{{decision}} {{tool}}"
+      "decisionAria": "{{decision}} {{tool}}",
+      "showToolsOf": "Erakutsi {{name}} zerbitzariaren tresnak",
+      "loadingToolsOf": "{{name}} zerbitzariaren tresnak kargatzen"
     },
     "guardrails": {
       "rulesTitle": "Eredu-dei bakoitzari gehitutako arauak",
@@ -4286,6 +4391,10 @@
       "timeouts_other": "{{formattedCount}} denbora-muga gainditu",
       "failed_one": "{{formattedCount}} huts egin du",
       "failed_other": "{{formattedCount}} huts egin dute",
+      "blocked_one": "{{formattedCount}} blokeatu da",
+      "blocked_other": "{{formattedCount}} blokeatu dira",
+      "wouldBlock_one": "{{formattedCount}} blokeatuko litzateke",
+      "wouldBlock_other": "{{formattedCount}} blokeatuko lirateke",
       "latencyP95": "Latentzia p95",
       "latencyMedianHint": "p50 {{value}}",
       "timeToFirstToken": "Lehen tokenerako denbora",
@@ -4371,6 +4480,22 @@
       "calls": "Deiak",
       "average": "Bat.-bes.",
       "noCalls": "Ez dago tresna-deirik aldi honetan.",
+      "denied": "Blokeatuak",
+      "wouldDeny": "Blokeatuko ziratekeen",
+      "details": "Erakutsi arrazoien araberako banaketa",
+      "deniedDetails": "Erakutsi {{tool}}(r)en blokeatutako deien arrazoien araberako banaketa ({{count}})",
+      "wouldDenyDetails": "Erakutsi {{tool}}(r)en blokeatuko liratekeen deien arrazoien araberako banaketa ({{count}})",
+      "byReason": "Arrazoiaren arabera",
+      "reasons": {
+        "tool_not_allowed": "Tresna ez dago baimenduta",
+        "constraint_violation": "Argumentua baimendutako balioetatik kanpo dago",
+        "missing_argument": "Derrigorrezko argumentu bat falta da",
+        "expired": "Baimena iraungi da",
+        "invalid_arguments": "Argumentu baliogabeak",
+        "evaluation_error": "Ebaluazio-errorea",
+        "policy_denied": "Politikak ukatu du",
+        "unknown": "Arrazoi ezezaguna"
+      },
       "types": {
         "subAgent": "Azpi-agentea",
         "knowledgeBase": "Ezagutza-basea",
@@ -4523,7 +4648,38 @@
       "executionOrder": "Exekuzio-ordena",
       "executionOrderHelp": "Middleware-ak goitik behera exekutatzen dira eredu-dei bakoitzaren inguruan (laburpena beti lehenengo exekutatzen da).",
       "moveUp": "Mugitu {{name}} gora",
-      "moveDown": "Mugitu {{name}} behera"
+      "moveDown": "Mugitu {{name}} behera",
+      "toolPolicy": {
+        "observeBadge": "Behaketa modua",
+        "alwaysLast": "Beti azkena",
+        "pinnedHelp": "Beti amaieran ebaluatzen da, azken argumentuen gainean, onespenen eta datuen babesaren ondoren. Ezin da mugitu.",
+        "notices": {
+          "title": "Berrikusi tool-en baimenak",
+          "savedNote": "Agentea azken aldiz gordetako moduan erakusten du, gorde gabeko aldaketak kontuan hartu gabe.",
+          "saveToRefresh": "Gorde agentea abisu hauek eguneratzeko: azken aldiz gordetako tool-en baimenak soilik islatzen dituzte.",
+          "loadFailed": "Orain ezin izan da egiaztatu tool-en baimenen eragina.",
+          "invalidTitle": "Tool-en baimen baliogabeak",
+          "invalid": "Agente honen tool-en baimenak baliogabeak dira: agentea ez da exekutatuko administratzaile batek zuzendu arte.",
+          "unavailableTitle": "Tool-en baimenak ez daude erabilgarri une honetan",
+          "unavailable": "Baimenen motorra ez dago erabilgarri une honetan: agentea ez da exekutatuko berriro erabilgarri egon arte. Saiatu berriro geroago.",
+          "deniedEnforce_one": "Agente honen {{count}} tool blokeatuta dago baimenengatik: {{names}}",
+          "deniedEnforce_other": "Agente honen {{count}} tool blokeatuta daude baimenengatik: {{names}}",
+          "deniedObserve_one": "Agente honen {{count}} tool blokeatuko zen baimenengatik (behaketa modua): {{names}}",
+          "deniedObserve_other": "Agente honen {{count}} tool blokeatuko ziren baimenengatik (behaketa modua): {{names}}",
+          "hitlEnforce_one": "{{count}} tool-k onespena behar du, baina baimenek blokeatzen dute: {{names}}",
+          "hitlEnforce_other": "{{count}} tool-k onespena behar dute, baina baimenek blokeatzen dituzte: {{names}}",
+          "hitlObserve_one": "{{count}} tool-k onespena behar du eta baimenek blokeatuko lukete (behaketa modua): {{names}}",
+          "hitlObserve_other": "{{count}} tool-k onespena behar dute eta baimenek blokeatuko lituzkete (behaketa modua): {{names}}",
+          "orphan_one": "{{count}} arauk ez dator bat agentearen inongo tool-ekin: {{names}}",
+          "orphan_other": "{{count}} arauk ez datoz bat agentearen inongo tool-ekin: {{names}}",
+          "reserved_one": "{{count}} arauk agente honek aktibatuta ez duen plataformako tool baten izena du helburu: {{names}}",
+          "reserved_other": "{{count}} arauk agente honek aktibatuta ez dituen plataformako tool-en izenak dituzte helburu: {{names}}",
+          "mcp": "MCP tool-ak ez dira hemen egiaztatzen: haien arauak agentea exekutatzen denean egiaztatzen dira.",
+          "unverified_one": "{{count}} arau ezin izan da MCP tool-ekin egiaztatu: {{names}}",
+          "unverified_other": "{{count}} arau ezin izan dira MCP tool-ekin egiaztatu: {{names}}",
+          "more": "(+{{count}})"
+        }
+      }
     },
     "validation": {
       "nameRequired": "Agentearen izena derrigorrezkoa da.",
@@ -5022,6 +5178,10 @@
     "running": "exekutatzen",
     "awaitingApproval": "onarpenaren zain",
     "rejected": "baztertuta",
+    "denied": "Tool-baimenek blokeatu dute",
+    "wouldBeDenied": "Blokeatua izango zen",
+    "deniedArgument": "{{field}} argumentua",
+    "deniedRef": "ref {{ref}}",
     "notRun": "{{status}} · ez da exekutatu",
     "status": {
       "expired": "iraungita",
@@ -5590,7 +5750,17 @@
       "serviceRetired": "Hautatutako ereduaren zerbitzua amaitu da. Aukeratu beste eredu bat eta saiatu berriro.",
       "conversationBusy": "Elkarrizketa hau aurreko mezu bati erantzuten ari da oraindik. Itxaron amaitu arte eta saiatu berriro. Zure mezua koadroan gorde da.",
       "stepLimitReached": "Laguntzaileak urratsak agortu ditu amaitu aurretik. Zure elkarrizketa eta orain arte sortutako fitxategiak gorde dira: idatzi \"jarraitu\" jarrai dezan.",
-      "tooManyFiles": "Fitxategi gehiegi mezu bakarrean. Bidali fitxategi gutxiago aldi bakoitzean."
+      "tooManyFiles": "Fitxategi gehiegi mezu bakarrean. Bidali fitxategi gutxiago aldi bakoitzean.",
+      "toolPolicyInvalid": "Agente honen tool-baimenak ez dira baliozkoak. Administratzaile batek berrikusi behar ditu agentea exekutatu aurretik.",
+      "toolPolicyUnavailable": "Agente honen tool-baimenak ezin dira aplikatu une honetan. Saiatu berriro segundo batzuk barru; mantentzen bada, jarri harremanetan administratzaile batekin."
     }
+  },
+  "tagInput": {
+    "maxReached": "gehienezkoa lortu da",
+    "pressEnter": "sakatu Sartu gehitzeko",
+    "removeTag": "Kendu {{tag}} etiketa",
+    "removed": "{{tag}} etiketa kendu da",
+    "placeholder": "Idatzi eta sakatu Sartu",
+    "count": "{{count}}/{{max}} etiketa"
   }
 }

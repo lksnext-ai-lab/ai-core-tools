@@ -81,6 +81,16 @@ test('playground transport wraps exactly the api.ts calls ChatInterface made bef
   await t.filters.list();
   await t.filters.searchValues('field', 'q', 50);
 
+  // The playground wraps `onEvent` to spot tool-permission errors; every other option is passed through as is.
+  const streamCall = calls[0];
+  assert.equal(typeof streamCall[4].onEvent, 'function');
+  assert.deepEqual({ ...streamCall[4], onEvent: null }, { ...opts, onEvent: null });
+  calls[0] = [...streamCall.slice(0, 4), opts];
+  // The resume goes through the same wrapper.
+  assert.equal(typeof calls[1][3].onEvent, 'function');
+  assert.equal(calls[1][3].signal, undefined);
+  calls[1] = [calls[1][0], calls[1][1], calls[1][2], { onEvent: opts.onEvent, signal: undefined }];
+
   require('node:assert').deepEqual(calls.map((c) => c.map((a) => (a === file ? '<file>' : a))), [
     ['chatWithAgentStream', 3, 5, 'hello', opts],
     ['decideApprovalStream', 'ap', resume.decisions, { onEvent: opts.onEvent, signal: undefined }],
@@ -449,4 +459,39 @@ test('an SSE error without a known code is left to the generic handling (no code
   });
   const t = mod.createAppChatTransport(3, () => selectionA);
   await t.streamMessage('hi', { onEvent() {} }); // resolves: the stream consumer decides what the event means
+});
+
+test('resuming an approval explains tool-permission failures like a new turn does (SSE error and HTTP)', async () => {
+  const resume = { approvalId: 'ap', decisions: [{ action_id: 'x', type: 'approve' }] };
+  const apiError = (status, errorCode) => Object.assign(new Error('x'), { name: 'ApiError', status, errorCode });
+  const seen = [];
+
+  // SSE `error` event with a policy code: coded error after the stream ends, event still delivered.
+  const sse = loadTransport({
+    decideApprovalStream: async (_id, _decisions, { onEvent }) => {
+      onEvent({ type: 'error', data: { code: 'tool_policy_unavailable' } });
+    },
+  });
+  await assert.rejects(
+    sse.mod.createAgentPlaygroundTransport(3, 5).streamMessage('', { onEvent: (e) => seen.push(e.type), resume }),
+    (error) => error.code === 'toolPolicyUnavailable',
+  );
+  assert.deepEqual(seen, ['error']);
+
+  // An SSE code outside the tool-policy subset is not turned into a coded error here.
+  const other = loadTransport({
+    decideApprovalStream: async (_id, _decisions, { onEvent }) => {
+      onEvent({ type: 'error', data: { code: 'conversation_busy' } });
+    },
+  });
+  await other.mod.createAgentPlaygroundTransport(3, 5).streamMessage('', { onEvent() {}, resume });
+
+  // HTTP refusal.
+  const http = loadTransport({
+    decideApprovalStream: async () => { throw apiError(409, 'TOOL_POLICY_INVALID'); },
+  });
+  await assert.rejects(
+    http.mod.createAgentPlaygroundTransport(3, 5).streamMessage('', { onEvent() {}, resume }),
+    (error) => error.code === 'toolPolicyInvalid',
+  );
 });

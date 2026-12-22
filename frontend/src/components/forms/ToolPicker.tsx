@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiService } from '../../services/api';
 import type { MCPConfig } from '../../core/types';
@@ -53,6 +53,7 @@ function ToolPickerImpl({
   const [mcpTools, setMcpTools] = useState<Record<number, ToolOption[] | string>>({});
   const [loadingMcp, setLoadingMcp] = useState<number | null>(null);
   const [customTool, setCustomTool] = useState('');
+  const groupBaseId = useId();
 
   const appIdRef = useRef(appId);
   appIdRef.current = appId;
@@ -134,14 +135,14 @@ function ToolPickerImpl({
       <fieldset className="space-y-2">
         <legend className={labelClass}>{t('middlewareForm.approval.agentsAsTools')}</legend>
         {agentTools.length === 0 && (
-          <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noAgents')}</p>
+          <p className="text-xs text-fg-secondary dark:text-fg-secondary-dark">{t('middlewareForm.approval.noAgents')}</p>
         )}
         {agentTools.map((tool) => (
           <div key={tool.name}>
             <FormField
               id={`mw-agent-tool-${tool.name}`}
               type="checkbox"
-              label={<>{tool.label} <code className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{tool.name}</code></>}
+              label={<>{tool.label} <code className="text-xs text-fg-secondary dark:text-fg-secondary-dark">{tool.name}</code></>}
               checked={isSelected(tool.name)}
               onChange={() => onToggle(tool.name)}
               disabled={disabled}
@@ -154,14 +155,14 @@ function ToolPickerImpl({
       <fieldset className="space-y-2">
         <legend className={labelClass}>{t('middlewareForm.approval.a2aTools')}</legend>
         {a2aTools.length === 0 && (
-          <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noA2a')}</p>
+          <p className="text-xs text-fg-secondary dark:text-fg-secondary-dark">{t('middlewareForm.approval.noA2a')}</p>
         )}
         {a2aTools.map((tool) => (
           <div key={tool.name}>
             <FormField
               id={`mw-a2a-tool-${tool.name}`}
               type="checkbox"
-              label={<>{tool.label} <code className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{tool.name}</code></>}
+              label={<>{tool.label} <code className="text-xs text-fg-secondary dark:text-fg-secondary-dark">{tool.name}</code></>}
               checked={isSelected(tool.name)}
               onChange={() => onToggle(tool.name)}
               disabled={disabled}
@@ -174,26 +175,33 @@ function ToolPickerImpl({
       <fieldset className="space-y-2">
         <legend className={labelClass}>{t('middlewareForm.approval.mcpTools')}</legend>
         {mcpConfigs.length === 0 && (
-          <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noMcpServers')}</p>
+          <p className="text-xs text-fg-secondary dark:text-fg-secondary-dark">{t('middlewareForm.approval.noMcpServers')}</p>
         )}
+        <p role="status" className="sr-only">
+          {loadingMcp === null ? '' : t('middlewareForm.approval.loadingToolsOf', { name: mcpConfigs.find((c) => c.config_id === loadingMcp)?.name ?? '' })}
+        </p>
         {mcpConfigs.map((cfg) => {
           const tools = mcpTools[cfg.config_id];
           return (
-            <div key={cfg.config_id} className="rounded-lg border border-line p-3 dark:border-line-dark">
+            <div key={cfg.config_id} role="group" aria-labelledby={`${groupBaseId}-mcp-${cfg.config_id}`}
+              className="rounded-lg border border-line p-3 dark:border-line-dark">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-fg truncate dark:text-fg-dark">{cfg.name}</span>
+                <span id={`${groupBaseId}-mcp-${cfg.config_id}`} className="text-sm font-medium text-fg truncate dark:text-fg-dark">{cfg.name}</span>
                 {!Array.isArray(tools) && (
                   <button type="button" onClick={() => void loadMcpTools(cfg)} disabled={loadingMcp !== null}
-                    className="shrink-0 text-xs px-2 py-1 rounded border border-line-strong text-fg-secondary hover:bg-surface-hover disabled:opacity-50 dark:border-line-strong-dark dark:text-fg-secondary-dark dark:hover:bg-surface-hover-dark">
+                    aria-label={loadingMcp === cfg.config_id
+                      ? `${t('middlewareForm.approval.loadingTools')} ${cfg.name}`
+                      : t('middlewareForm.approval.showToolsOf', { name: cfg.name })}
+                    className="shrink-0 text-xs px-2 py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent border border-line-strong text-fg-secondary hover:bg-surface-hover disabled:opacity-50 dark:border-line-strong-dark dark:text-fg-secondary-dark dark:hover:bg-surface-hover-dark">
                     {loadingMcp === cfg.config_id
                       ? t('middlewareForm.approval.loadingTools')
                       : t('middlewareForm.approval.showTools')}
                   </button>
                 )}
               </div>
-              {typeof tools === 'string' && <p className="mt-1 text-xs text-error dark:text-error-dark">{tools}</p>}
+              {typeof tools === 'string' && <p role="alert" className="mt-1 text-xs text-error dark:text-error-dark">{tools}</p>}
               {Array.isArray(tools) && tools.length === 0 && (
-                <p className="mt-1 text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{t('middlewareForm.approval.noTools')}</p>
+                <p className="mt-1 text-xs text-fg-secondary dark:text-fg-secondary-dark">{t('middlewareForm.approval.noTools')}</p>
               )}
               {Array.isArray(tools) && tools.map((tool) => (
                 <div key={tool.name}>
@@ -222,7 +230,7 @@ function ToolPickerImpl({
                 id={`mw-${group.id}-tool-${tool.name}`}
                 type="checkbox"
                 label={<>{tool.name}{tool.description && (
-                  <span className="ml-1 text-xs text-fg-tertiary dark:text-fg-tertiary-dark">{tool.description}</span>
+                  <span className="ml-1 text-xs text-fg-secondary dark:text-fg-secondary-dark">{tool.description}</span>
                 )}</>}
                 checked={isSelected(tool.name)}
                 onChange={() => onToggle(tool.name)}

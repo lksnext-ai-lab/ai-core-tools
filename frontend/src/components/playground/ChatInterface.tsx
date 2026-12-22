@@ -32,8 +32,14 @@ import type { VideoTimestamp } from './VideoPlayer';
 import { LoadingState } from '../ui/LoadingState';
 import ButtonApp from '../ui/ButtonApp';
 import { SegmentedTabs } from '../ui/SegmentedTabs';
-import { ChatTransportError, createAgentPlaygroundTransport } from './chatTransport';
+import { ChatTransportError, createAgentPlaygroundTransport, type ChatTransportErrorCode } from './chatTransport';
+
 import type { ChatMessageModel, ChatTransport, TransportFile } from './chatTransport';
+
+/** Transport errors that mean the backend refused the message before any turn started. */
+const REJECTED_BEFORE_START: ReadonlySet<ChatTransportErrorCode> = new Set([
+  'conversationBusy', 'tooManyFiles', 'toolPolicyInvalid', 'toolPolicyUnavailable',
+]);
 
 type Message = ChatMessageModel;
 
@@ -587,11 +593,11 @@ function ChatInterface({
     setExpiredApprovalId(pendingApproval.approval_id);
   }, [pendingApproval, settleAwaitingTools]);
 
-  /** The backend refused the message before starting a turn (busy conversation, too many files): nothing ran. */
+  /** The backend refused the message before starting a turn (busy conversation, too many files, tool permissions): nothing ran. */
   const isRejectedBeforeStart = (error: unknown): boolean => {
     const cause = error instanceof Error ? error.cause : undefined;
     return [error, cause].some(
-      (e) => e instanceof ChatTransportError && (e.code === 'conversationBusy' || e.code === 'tooManyFiles'),
+      (e) => e instanceof ChatTransportError && REJECTED_BEFORE_START.has(e.code),
     );
   };
 

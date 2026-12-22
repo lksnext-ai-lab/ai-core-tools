@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Ban, ChevronDown, ChevronUp, Clock, Pencil, Terminal, Trash2 } from 'lucide-react';
-import type { ToolExecutionRecord } from '../../hooks/useStreamingChat';
+import type { TFunction } from 'i18next';
+import { Ban, ChevronDown, ChevronUp, Clock, Pencil, ShieldAlert, ShieldX, Terminal, Trash2 } from 'lucide-react';
+import type { ToolDenialInfo, ToolExecutionRecord } from '../../hooks/useStreamingChat';
 import { formatDuration } from '../../utils/duration';
 
 function isCodeTool(toolName: string): boolean {
@@ -19,6 +20,14 @@ function prettyJson(raw: string): string {
 
 function formatToolName(toolName: string): string {
   return toolName.replaceAll('_', ' ');
+}
+
+/** `<label> · argument <field> · ref <ref>`; argument and ref are left out when the backend did not send them. */
+function describeDenial(label: string, info: ToolDenialInfo | undefined, t: TFunction): string {
+  const parts = [label];
+  if (info?.field) parts.push(t('toolHistory.deniedArgument', { field: info.field }));
+  if (info?.ref) parts.push(t('toolHistory.deniedRef', { ref: info.ref }));
+  return parts.join(' · ');
 }
 
 function getHistoryGroupKey(record: ToolExecutionRecord): string {
@@ -160,14 +169,14 @@ function ToolEntryRow({
             {isCode && <Terminal className="h-3.5 w-3.5 shrink-0 text-fg-tertiary dark:text-fg-tertiary-dark" aria-hidden="true" />}
             <span className="truncate">{displayName}</span>
           </span>
-          <span className="flex flex-wrap items-center gap-x-1 text-[11.5px] text-fg-tertiary dark:text-fg-tertiary-dark">
+          <span className="flex flex-wrap items-center gap-x-1 text-[11.5px] text-fg-secondary dark:text-fg-secondary-dark">
             {elapsed && <span className="tabular-nums">{elapsed} ·</span>}
             {record.status === 'complete' && (
               <span className="text-success-strong dark:text-success-strong-dark">{t('toolHistory.completed')}</span>
             )}
             {record.status === 'running' && (
               <span className="inline-flex items-center gap-1 text-info dark:text-info-dark">
-                <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+                <span className="inline-block h-1.5 w-1.5 motion-safe:animate-pulse rounded-full bg-current" />
                 {t('toolHistory.running')}
               </span>
             )}
@@ -175,6 +184,18 @@ function ToolEntryRow({
               <span className="inline-flex items-center gap-1 text-bronze dark:text-bronze-dark">
                 <Clock className="h-3 w-3" aria-hidden="true" />
                 {t('toolHistory.awaitingApproval')}
+              </span>
+            )}
+            {record.status === 'complete' && record.wouldBeDenied && (
+              <span className="inline-flex items-center gap-1 text-bronze dark:text-bronze-dark">
+                <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                {describeDenial(t('toolHistory.wouldBeDenied'), record.wouldBeDenied, t)}
+              </span>
+            )}
+            {record.status === 'denied' && (
+              <span className="inline-flex items-center gap-1 text-error dark:text-error-dark">
+                <ShieldX className="h-3 w-3" aria-hidden="true" />
+                {describeDenial(t('toolHistory.denied'), record.denial, t)}
               </span>
             )}
             {(record.status === 'rejected' || record.status === 'expired' || record.status === 'cancelled') && (
@@ -233,7 +254,7 @@ function ToolEntryRow({
           {/* Output / result */}
           {outputDisplay && (
             <CodeBlock
-              label={record.status === 'rejected' ? t('toolHistory.labels.reason') : t('toolHistory.labels.output')}
+              label={record.status === 'rejected' || record.status === 'denied' ? t('toolHistory.labels.reason') : t('toolHistory.labels.output')}
               text={outputDisplay}
             />
           )}
@@ -291,7 +312,7 @@ export default function ToolHistoryPanel({ history, onClear }: Readonly<ToolHist
         <span className="flex flex-none items-center gap-1">
           {anyRunning ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-info-bg px-2 py-0.5 text-[11px] text-info dark:bg-info-bg-dark dark:text-info-dark">
-              <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+              <span className="inline-block h-1.5 w-1.5 motion-safe:animate-pulse rounded-full bg-current" />
               {runningCount}
             </span>
           ) : (

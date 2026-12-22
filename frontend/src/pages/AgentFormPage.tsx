@@ -101,6 +101,8 @@ interface Agent {
   mcp_configs: Array<{ config_id: number; name: string }>;
   skills: Array<{ skill_id: number; name: string; description?: string; is_enabled?: boolean; is_system?: boolean }>;
   middlewares?: AgentMiddlewareOption[];
+  /** Middleware ids of the agent as last saved (the form edits a copy in `formData`). */
+  middleware_ids?: number[];
 }
 
 interface AgentFormData {
@@ -1660,6 +1662,9 @@ function AgentFormPage() {
                   onChange={(ids) => setFormData((prev) => ({ ...prev, middleware_ids: ids }))}
                   onRequireMemory={() => setFormData((prev) => ({ ...prev, has_memory: true }))}
                   onManage={() => navigate(`/apps/${appId}/middlewares`)}
+                  appId={appId ? Number(appId) : undefined}
+                  agentId={agentId ? Number(agentId) : undefined}
+                  savedSelectedIds={agent.middleware_ids ?? []}
                 />
               )}
 

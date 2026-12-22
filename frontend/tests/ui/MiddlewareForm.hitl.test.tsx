@@ -58,7 +58,7 @@ const timeoutField = () => screen.getByLabelText(/Time to answer \(minutes\)/) a
 /** Sets the minutes field in one change event (user.type into the controlled number field drops/reorders characters, so a single change event is used). */
 const setMinutes = (value: string) => fireEvent.change(timeoutField(), { target: { value } });
 const showFirstServerTools = (user: UserEvent) =>
-  user.click(screen.getAllByRole('button', { name: tr('middlewareForm.approval.showTools') })[0]);
+  user.click(screen.getAllByRole('button', { name: new RegExp(tr('middlewareForm.approval.showTools')) })[0]);
 const customInput = () => screen.getByLabelText(tr('middlewareForm.approval.otherTool')) as HTMLInputElement;
 
 async function addCustom(user: UserEvent, name: string) {
@@ -135,7 +135,7 @@ describe('MiddlewareForm human approval - loading', () => {
 describe('MiddlewareForm human approval - MCP tools', () => {
   it('lists MCP servers with a lazy "show tools" button and does not call the server up front', async () => {
     await renderHitl();
-    expect(screen.getAllByRole('button', { name: tr('middlewareForm.approval.showTools') })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: new RegExp(tr('middlewareForm.approval.showTools')) })).toHaveLength(2);
     expect(apiMock.testMCPConnection).not.toHaveBeenCalled();
   });
 
@@ -150,7 +150,7 @@ describe('MiddlewareForm human approval - MCP tools', () => {
     expect(await screen.findByRole('checkbox', { name: 'create_ticket' })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'close_ticket' })).toBeInTheDocument();
     // The button of the loaded server is gone; the other server keeps its own.
-    expect(screen.getAllByRole('button', { name: tr('middlewareForm.approval.showTools') })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: new RegExp(tr('middlewareForm.approval.showTools')) })).toHaveLength(1);
 
     await user.click(screen.getByRole('checkbox', { name: 'create_ticket' }));
     expect(screen.getByRole('checkbox', { name: 'create_ticket' })).toBeChecked();
@@ -162,8 +162,8 @@ describe('MiddlewareForm human approval - MCP tools', () => {
     apiMock.testMCPConnection.mockReturnValue(pending.promise as never);
     const { user } = await renderHitl();
     await showFirstServerTools(user);
-    expect(await screen.findByRole('button', { name: tr('middlewareForm.approval.loadingTools') })).toBeDisabled();
-    expect(screen.getByRole('button', { name: tr('middlewareForm.approval.showTools') })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: new RegExp(`^${tr('middlewareForm.approval.loadingTools')}`) })).toBeDisabled();
+    expect(screen.getByRole('button', { name: new RegExp(tr('middlewareForm.approval.showTools')) })).toBeDisabled();
     pending.resolve({ status: 'success', tools: [] });
     expect(await screen.findByText(tr('middlewareForm.approval.noTools'))).toBeInTheDocument();
   });
@@ -173,7 +173,7 @@ describe('MiddlewareForm human approval - MCP tools', () => {
     const { user } = await renderHitl();
     await showFirstServerTools(user);
     expect(await screen.findByText('Bad credentials')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: tr('middlewareForm.approval.showTools') })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: new RegExp(tr('middlewareForm.approval.showTools')) })).toHaveLength(2);
   });
 
   it('falls back to the generic message when a failed test has no message', async () => {
@@ -309,7 +309,7 @@ describe('MiddlewareForm human approval - custom tools', () => {
     await showFirstServerTools(user);
     // Wait for the load to finish (the first server's button is gone), then the tool lives in the server group.
     await waitFor(() =>
-      expect(screen.getAllByRole('button', { name: tr('middlewareForm.approval.showTools') })).toHaveLength(1));
+      expect(screen.getAllByRole('button', { name: new RegExp(tr('middlewareForm.approval.showTools')) })).toHaveLength(1));
     const serverGroup = screen.getByText('Tickets').parentElement?.parentElement as HTMLElement;
     const inServer = within(serverGroup).getByRole('checkbox', { name: 'create_ticket' });
     expect(inServer).toBeChecked();

@@ -591,6 +591,10 @@
         "label": "Human approval",
         "description": "Pauses before selected tools run so a person can approve, edit or reject the call."
       },
+      "tool_authorization": {
+        "label": "Tool permissions",
+        "description": "Decides which tools the agent can call and with which arguments, using deterministic rules."
+      },
       "model_call_limit": {
         "label": "Model call limit",
         "description": "Stops a run after a maximum number of LLM calls to prevent loops and control cost."
@@ -647,9 +651,108 @@
       "approvalTimeout": "The approval time limit must be between 1 minute and 7 days.",
       "customRules": "Additional rules must be at most 4,000 characters.",
       "nameRequired": "Name is required.",
-      "nameMaxLength": "Name must be at most 100 characters."
+      "nameMaxLength": "Name must be at most 100 characters.",
+      "toolAuthNoTools": "Select at least one tool, or switch to Observe only: in Enforce mode with unlisted tools blocked, no tool could be called.",
+      "toolAuthRules_one": "Fix {{count}} rule field.",
+      "toolAuthRules_other": "Fix {{count}} rule fields."
     },
     "type": "Type",
+    "toolAuth": {
+      "info": "Deterministic control over which tools the agent can call and with which arguments. It limits what the agent can do; it does not isolate it from the system.",
+      "limits": {
+        "topLevel": "Rules apply to top-level arguments only.",
+        "subpath": "\"Path inside\" does not resolve symbolic links.",
+        "urlSafe": "\"Safe URL\" does not resolve DNS: it checks the address as written.",
+        "shlex": "\"Shell command\" only checks the command name, not its arguments."
+      },
+      "mode": {
+        "label": "Mode",
+        "enforce": "Enforce",
+        "observe": "Observe only",
+        "enforceHelp": "Calls that break the rules are blocked, and tools that are not allowed are hidden from the model.",
+        "observeHelp": "Nothing is blocked: calls are evaluated and recorded as \"would have been blocked\"."
+      },
+      "default": {
+        "label": "Tools not listed below",
+        "deny": "Block",
+        "denyHelp": "Only the tools you select can be called.",
+        "allow": "Allow without restrictions",
+        "allowHelp": "Unlisted tools run freely; the selected tools follow their rules."
+      },
+      "platformTools": "Platform tools",
+      "pickerHelpDeny": "Select the tools the agent is allowed to call.",
+      "pickerHelpAllow": "Select the tools you want to restrict with argument rules.",
+      "catalogFailed": "Platform tools could not be loaded. You can still add them by exact name below.",
+      "rules": {
+        "title": "Argument rules",
+        "none": "No argument rules: this tool is allowed with any arguments.",
+        "columns": {
+          "arg": "Argument",
+          "type": "Rule",
+          "value": "Value",
+          "remove": "Remove"
+        },
+        "add": "Add rule",
+        "addAria": "Add a rule to {{tool}}",
+        "chooseArg": "Choose an argument",
+        "argPlaceholder": "Argument name",
+        "listPlaceholder": "Type a value and press Enter",
+        "anyHelp": "Any value is accepted.",
+        "min": "Min",
+        "max": "Max",
+        "allowUnknown": "Allow other arguments",
+        "allowUnknownHelp": "When off, a call that sends an argument without a rule is blocked.",
+        "count_one": "{{count}} rule",
+        "count_other": "{{count}} rules",
+        "errorsBadge_one": "{{count}} rule with errors",
+        "errorsBadge_other": "{{count}} rules with errors",
+        "tableRegion": "Argument rules of {{tool}}",
+        "aria": {
+          "arg": "Argument of rule {{n}} for {{tool}}",
+          "type": "Rule type of rule {{n}} for {{tool}}",
+          "value": "Value of rule {{n}} for {{tool}}",
+          "min": "Minimum of rule {{n}} for {{tool}}",
+          "max": "Maximum of rule {{n}} for {{tool}}",
+          "remove": "Remove rule {{n}} from {{tool}}"
+        },
+        "types": {
+          "any": "Any value",
+          "exact": "Exactly",
+          "one_of": "One of",
+          "not_one_of": "None of",
+          "pattern": "Pattern (glob)",
+          "regex": "Regular expression",
+          "range": "Number range",
+          "subpath": "Path inside",
+          "url_safe": "Safe URL (domains)",
+          "url_pattern": "URL pattern",
+          "cidr": "IP range (CIDR)",
+          "shlex": "Shell command"
+        },
+        "placeholders": {
+          "pattern": "docs/*",
+          "regex": "^[a-z]+$",
+          "url_pattern": "https://example.com/*",
+          "subpath": "/workspace",
+          "cidr": "10.0.0.0/8"
+        }
+      },
+      "validation": {
+        "argRequired": "Enter the argument name.",
+        "argDuplicated": "This argument already has a rule.",
+        "emptyList": "Add at least one value.",
+        "emptyText": "This value is required.",
+        "rangeNeedsOne": "Set a minimum, a maximum or both.",
+        "rangeOrder": "The minimum cannot be greater than the maximum."
+      },
+      "warnings": {
+        "observe": "Observe only mode does not block anything: calls that break the rules are recorded and run normally.",
+        "denyNoPlatform": "No platform tool is selected: the knowledge base search, skills and other platform tools would be blocked.",
+        "denyEmptyObserve": "No tools are selected. In Enforce mode this policy would block every tool.",
+        "allowEmpty": "No tools are listed, so this policy has no effect.",
+        "regexInvalid": "This regular expression may not be valid; the server checks it when saving."
+      }
+    },
     "whatShouldItDo": "What should it do?",
     "name": "Name",
     "description": "Description",
@@ -720,7 +823,9 @@
         "edit": "Edit arguments",
         "reject": "Reject"
       },
-      "decisionAria": "{{decision}} {{tool}}"
+      "decisionAria": "{{decision}} {{tool}}",
+      "showToolsOf": "Show tools of {{name}}",
+      "loadingToolsOf": "Loading tools of {{name}}"
     },
     "guardrails": {
       "rulesTitle": "Rules added to every model call",
@@ -4262,6 +4367,10 @@
       "timeouts_other": "{{formattedCount}} timeouts",
       "failed_one": "{{formattedCount}} failed",
       "failed_other": "{{formattedCount}} failed",
+      "blocked_one": "{{formattedCount}} blocked",
+      "blocked_other": "{{formattedCount}} blocked",
+      "wouldBlock_one": "{{formattedCount}} would be blocked",
+      "wouldBlock_other": "{{formattedCount}} would be blocked",
       "latencyP95": "Latency p95",
       "latencyMedianHint": "p50 {{value}}",
       "timeToFirstToken": "Time to first token",
@@ -4347,6 +4456,22 @@
       "calls": "Calls",
       "average": "Avg",
       "noCalls": "No tool calls in this period.",
+      "denied": "Blocked",
+      "wouldDeny": "Would be blocked",
+      "details": "Show breakdown by reason",
+      "deniedDetails": "Show breakdown by reason of blocked calls of {{tool}} ({{count}})",
+      "wouldDenyDetails": "Show breakdown by reason of calls of {{tool}} that would be blocked ({{count}})",
+      "byReason": "By reason",
+      "reasons": {
+        "tool_not_allowed": "Tool not allowed",
+        "constraint_violation": "Argument outside the allowed values",
+        "missing_argument": "Required argument missing",
+        "expired": "Permission expired",
+        "invalid_arguments": "Invalid arguments",
+        "evaluation_error": "Evaluation error",
+        "policy_denied": "Denied by policy",
+        "unknown": "Unknown reason"
+      },
       "types": {
         "subAgent": "Sub-agent",
         "knowledgeBase": "Knowledge base",
@@ -4499,7 +4624,38 @@
       "executionOrder": "Execution order",
       "executionOrderHelp": "Middlewares run top to bottom around each model call (summarization always runs first).",
       "moveUp": "Move {{name}} up",
-      "moveDown": "Move {{name}} down"
+      "moveDown": "Move {{name}} down",
+      "toolPolicy": {
+        "observeBadge": "Observation mode",
+        "alwaysLast": "Always last",
+        "pinnedHelp": "Always evaluated last, on the final arguments, after approvals and data protection. It cannot be moved.",
+        "notices": {
+          "title": "Check the tool permissions",
+          "savedNote": "Shows the agent as last saved, not your unsaved changes.",
+          "saveToRefresh": "Save the agent to refresh these warnings: they only reflect the last saved tool permissions.",
+          "loadFailed": "The effect of the tool permissions could not be checked right now.",
+          "invalidTitle": "Invalid tool permissions",
+          "invalid": "The tool permissions of this agent are invalid: the agent will not run until an administrator fixes them.",
+          "unavailableTitle": "Tool permissions temporarily unavailable",
+          "unavailable": "The permissions engine is temporarily unavailable: the agent will not run until it is back. Try again later.",
+          "deniedEnforce_one": "{{count}} tool of this agent is blocked by the permissions: {{names}}",
+          "deniedEnforce_other": "{{count}} tools of this agent are blocked by the permissions: {{names}}",
+          "deniedObserve_one": "{{count}} tool of this agent would be blocked by the permissions (observation mode): {{names}}",
+          "deniedObserve_other": "{{count}} tools of this agent would be blocked by the permissions (observation mode): {{names}}",
+          "hitlEnforce_one": "{{count}} tool requires approval but the permissions block it: {{names}}",
+          "hitlEnforce_other": "{{count}} tools require approval but the permissions block them: {{names}}",
+          "hitlObserve_one": "{{count}} tool requires approval and the permissions would block it (observation mode): {{names}}",
+          "hitlObserve_other": "{{count}} tools require approval and the permissions would block them (observation mode): {{names}}",
+          "orphan_one": "{{count}} rule does not match any tool of this agent: {{names}}",
+          "orphan_other": "{{count}} rules do not match any tool of this agent: {{names}}",
+          "reserved_one": "{{count}} rule targets a platform tool name that this agent does not have enabled: {{names}}",
+          "reserved_other": "{{count}} rules target platform tool names that this agent does not have enabled: {{names}}",
+          "mcp": "MCP tools are not verified here: their rules are checked when the agent runs.",
+          "unverified_one": "{{count}} rule could not be checked against the MCP tools: {{names}}",
+          "unverified_other": "{{count}} rules could not be checked against the MCP tools: {{names}}",
+          "more": "(+{{count}})"
+        }
+      }
     },
     "validation": {
       "nameRequired": "The agent name is required.",
@@ -4998,6 +5154,10 @@
     "running": "running",
     "awaitingApproval": "awaiting approval",
     "rejected": "rejected",
+    "denied": "Blocked by tool permissions",
+    "wouldBeDenied": "Would have been blocked",
+    "deniedArgument": "argument {{field}}",
+    "deniedRef": "ref {{ref}}",
     "notRun": "{{status}} · not run",
     "status": {
       "expired": "expired",
@@ -5561,7 +5721,17 @@
       "serviceRetired": "The selected model has reached end of service. Choose another model and try again.",
       "conversationBusy": "This conversation is still answering a previous message. Wait for it to finish and try again. Your message was kept in the box.",
       "stepLimitReached": "The assistant ran out of steps before finishing. Your conversation and any files created so far were kept: write \"continue\" to let it carry on.",
-      "tooManyFiles": "Too many files in one message. Send fewer files at a time."
+      "tooManyFiles": "Too many files in one message. Send fewer files at a time.",
+      "toolPolicyInvalid": "This agent's tool permissions are not valid. An administrator must review them before the agent can run.",
+      "toolPolicyUnavailable": "This agent's tool permissions cannot be applied right now. Try again in a few seconds; if it persists, contact an administrator."
     }
+  },
+  "tagInput": {
+    "maxReached": "maximum reached",
+    "pressEnter": "press Enter to add",
+    "removeTag": "Remove tag {{tag}}",
+    "removed": "Removed tag {{tag}}",
+    "placeholder": "Type and press Enter",
+    "count": "{{count}}/{{max}} tags"
   }
 }

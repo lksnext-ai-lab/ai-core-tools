@@ -36,3 +36,13 @@ for (const language of ['es', 'eu']) {
     assert.deepEqual(mismatched, []);
   });
 }
+
+test('no locale value mentions the underlying authorization engine', () => {
+  const offenders = [];
+  for (const [language, data] of Object.entries(locales)) {
+    for (const [key, value] of Object.entries(flatten(data))) {
+      if (/tenuo/i.test(String(value))) offenders.push(`${language}:${key}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
