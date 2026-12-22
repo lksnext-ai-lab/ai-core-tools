@@ -130,7 +130,8 @@ def write_admin_action(
         db.commit()
     except Exception:
         db.rollback()
-        logger.exception("admin_action_log: failed to write %s", action)
+        # The action name is not logged: CodeQL treats names such as "user.set_password" as secrets.
+        logger.exception("admin_action_log: failed to write a record")
 
 
 def discard_pending_admin_actions(db: Session) -> None:
