@@ -5,12 +5,13 @@ import pytest
 from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 
-from models.agent import AgentMCP
+from models.agent import AgentMCP, AgentMCPToolProfile
 from models.app_collaborator import CollaborationRole
 from models.mcp_config import MCPConfig, MCPToolProfile
 from services import mcp_config_service
-from tests.factories import AppFactory, configure_factories
+from tests.factories import AgentFactory, AppFactory, configure_factories
 from tests.integration.routers.internal._eos_helpers import member_headers
+from tools.agentTools import _links_from_agent
 
 
 def _save_config(db, app_id, connections, name="catalog config"):
@@ -23,6 +24,52 @@ def _save_config(db, app_id, connections, name="catalog config"):
 def _catalog_url(app_id, config_id):
     return f"/internal/apps/{app_id}/mcp-configs/{config_id}/tools-catalog"
 
+
+def test_runtime_profile_snapshot_reads_only_current_link_and_app(db, fake_app, fake_agent):
+    configure_factories(db)
+    other_app = AppFactory()
+    other_agent = AgentFactory(app=fake_app)
+    connections = {"main": {"transport": "http", "url": "https://saved.test/mcp"}}
+    current = _save_config(db, fake_app.app_id, connections)
+    independent = _save_config(db, fake_app.app_id, connections, "independent")
+    unselected = _save_config(db, fake_app.app_id, connections, "unselected")
+    foreign = _save_config(db, other_app.app_id, connections)
+
+    def add_profile(agent, config, name, *tool_names):
+        profile = MCPToolProfile(
+            config_id=config.config_id, name=name,
+            tools=[{"server": "main", "tool": tool_name} for tool_name in tool_names],
+        )
+        db.add(profile)
+        db.flush()
+        db.add(AgentMCPToolProfile(
+            agent_id=agent.agent_id, config_id=config.config_id, profile_id=profile.profile_id,
+        ))
+        return profile
+
+    db.add_all(AgentMCP(agent_id=agent.agent_id, config_id=config.config_id, tools_mode="profiles")
+               for agent, config in ((fake_agent, current), (other_agent, current),
+                                     (fake_agent, independent),
+                                     (fake_agent, unselected), (fake_agent, foreign)))
+    db.flush()
+    edited = add_profile(fake_agent, current, "shared", "read", "edit")
+    add_profile(fake_agent, current, "overlap", "read")
+    add_profile(other_agent, current, "other agent", "not_selected")
+    add_profile(fake_agent, independent, "other connection", "independent")
+    add_profile(fake_agent, foreign, "wrong App", "foreign")
+    db.flush()
+
+    original = {policy.config_id: policy.allowed for _, policy in _links_from_agent(fake_agent)}
+    assert original == {
+        current.config_id: {("main", "read"), ("main", "edit")},
+        independent.config_id: {("main", "independent")},
+    }
+
+    edited.tools = [{"server": "main", "tool": "new"}]
+    db.flush()
+    fresh = {policy.config_id: policy.allowed for _, policy in _links_from_agent(fake_agent)}
+    assert fresh == {**original, current.config_id: {("main", "read"), ("main", "new")}}
+    assert original[current.config_id] == {("main", "read"), ("main", "edit")}
 
 @pytest.fixture
 def contacted_servers(monkeypatch):

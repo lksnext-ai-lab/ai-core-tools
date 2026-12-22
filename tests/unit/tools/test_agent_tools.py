@@ -568,14 +568,27 @@ def simulated_mcp(monkeypatch, mocker):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("builder", ["normal", "iact", "ocr"])
-async def test_mcp_builders_register_only_permitted_tools_and_recheck_calls(builder, simulated_mcp):
+@pytest.mark.parametrize("mode", ["custom", "profiles"])
+async def test_mcp_builders_register_only_permitted_tools_and_recheck_calls(builder, mode, simulated_mcp, mocker):
     mcp = simulated_mcp
     mcp.catalogs.update({"1/main": ["read", "write"], "2/off": ["hidden"]})
     agent = _make_ocr_agent() if builder == "ocr" else _make_agent()
     agent.mcp_associations = [
-        _mcp_link(1, "custom", ["main"], ("main", "read")),
+        _mcp_link(1, mode, ["main"], ("main", "read")),
         _mcp_link(2, "none", ["off"]),
     ]
+    if mode == "profiles":
+        agent.agent_id, agent.app_id = 17, 5
+        link = agent.mcp_associations[0]
+        link.agent_id = 17
+        link.mcp.app_id = 5
+        link.allowed_tools = [{"server": "main", "tool": "write"}]
+        db = mocker.sentinel.db
+        mocker.patch.object(agentTools, "object_session", return_value=db)
+        read_profiles = mocker.patch.object(
+            agentTools.AgentRepository, "get_mcp_profile_tools",
+            return_value=[[{"server": "main", "tool": "read"}]],
+        )
     build = {
         "normal": agentTools.create_agent,
         "iact": agentTools.IACTTool.create,
@@ -584,6 +597,8 @@ async def test_mcp_builders_register_only_permitted_tools_and_recheck_calls(buil
 
     await build(agent)
 
+    if mode == "profiles":
+        read_profiles.assert_called_once_with(db, 5, 17, 1)
     mcp.graph.assert_called_once()
     registered = {tool.name: tool for tool in mcp.graph.call_args.kwargs["tools"]}
     assert set(registered) & {"read", "write", "hidden"} == {"read"}

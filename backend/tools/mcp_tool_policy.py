@@ -17,6 +17,7 @@ MAX_NAME_LENGTH = 200
 _MODE_ALL = "all"
 _MODE_NONE = "none"
 _MODE_CUSTOM = "custom"
+_MODE_PROFILES = "profiles"
 _KNOWN_MODES = (_MODE_ALL, _MODE_NONE, _MODE_CUSTOM)
 
 
@@ -49,10 +50,33 @@ def _parse_allowed(raw: Any) -> frozenset[ToolKey] | None:
     return frozenset(keys)
 
 
-def policy_from_association(assoc: Any) -> McpToolPolicy:
+def _parse_profile_union(profile_tools: Iterable[object] | None) -> frozenset[ToolKey] | None:
+    if profile_tools is None:
+        return None
+    keys: set[ToolKey] = set()
+    for refs in profile_tools:
+        if not isinstance(refs, list):
+            return None
+        try:
+            keys.update((ref["server"], ref["tool"]) for ref in normalize_tool_refs(refs))
+        except ValueError:
+            return None
+    return frozenset(keys)
+
+
+def policy_from_association(
+    assoc: Any, *, profile_tools: Iterable[object] | None = None,
+) -> McpToolPolicy:
     """Build the policy from an AgentMCP-like object (already-loaded attributes only)."""
     config_id = assoc.config_id
     mode = assoc.tools_mode
+    if mode == _MODE_PROFILES:
+        allowed = _parse_profile_union(profile_tools)
+        if allowed:
+            return McpToolPolicy(config_id=config_id, mode=_MODE_CUSTOM, allowed=allowed)
+        if allowed is None:
+            logger.warning("MCP link config_id=%s has unresolved or invalid profiles; denying all tools", config_id)
+        return McpToolPolicy(config_id=config_id, mode=_MODE_NONE, allowed=frozenset())
     if mode not in _KNOWN_MODES:
         logger.warning("MCP link config_id=%s has unknown tools_mode; denying all tools", config_id)
         return McpToolPolicy(config_id=config_id, mode=_MODE_NONE, allowed=frozenset())

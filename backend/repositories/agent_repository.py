@@ -1,5 +1,5 @@
 from typing import Optional, List, Dict, Any, Set
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from models.agent import (
@@ -12,7 +12,7 @@ from models.ai_service import AIService
 from models.sandbox_service import SandboxService
 from models.silo import Silo
 from models.output_parser import OutputParser
-from models.mcp_config import MCPConfig
+from models.mcp_config import MCPConfig, MCPToolProfile
 from models.skill import Skill
 from repositories.ai_service_repository import AIServiceRepository
 from repositories.sandbox_service_repository import SandboxServiceRepository
@@ -222,6 +222,23 @@ class AgentRepository:
         for config_id, profile_id in db.execute(stmt):
             result.setdefault(config_id, []).append(profile_id)
         return result
+
+    @staticmethod
+    def get_mcp_profile_tools(db: Session, app_id: int, agent_id: int, config_id: int) -> list[object]:
+        """Read fresh tool lists for one link, retaining None for an unresolved membership."""
+        stmt = (
+            select(MCPToolProfile.tools)
+            .select_from(AgentMCPToolProfile)
+            .join(Agent, Agent.agent_id == AgentMCPToolProfile.agent_id)
+            .join(MCPConfig, MCPConfig.config_id == AgentMCPToolProfile.config_id)
+            .outerjoin(MCPToolProfile, and_(
+                MCPToolProfile.config_id == AgentMCPToolProfile.config_id,
+                MCPToolProfile.profile_id == AgentMCPToolProfile.profile_id,
+            ))
+            .where(AgentMCPToolProfile.agent_id == agent_id, AgentMCPToolProfile.config_id == config_id,
+                   Agent.app_id == app_id, MCPConfig.app_id == app_id)
+        )
+        return list(db.scalars(stmt))
 
     @staticmethod
     def replace_mcp_profile_ids(db: Session, agent_id: int, config_id: int, profile_ids: list[int]) -> None:

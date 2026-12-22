@@ -480,6 +480,92 @@ async def test_empty_override_returns_none_without_warning():
     warn.assert_not_called()
 
 
+def _profile_mcp_link(config_id, *, app_id=1, agent_id=7, mode="profiles"):
+    config = SimpleNamespace(
+        config_id=config_id, app_id=app_id, name=f"config-{config_id}", ssl_verify=True,
+        to_connection_dict=lambda: {
+            "saved": {"url": f"https://config-{config_id}/mcp"},
+            "other": {"url": f"https://config-{config_id}/other"},
+        },
+    )
+    return SimpleNamespace(agent_id=agent_id, config_id=config_id, tools_mode=mode, mcp=config)
+
+
+@pytest.mark.asyncio
+async def test_mcp_profile_union_is_frozen_for_discovery_and_invocation():
+    shared = {"server": "saved", "tool": "shared"}
+    profiles = [[shared, {"server": "saved", "tool": "first"}],
+                [shared.copy(), {"server": "other", "tool": "second"}]]
+    db = object()
+    discovered_servers = []
+
+    class FakeClient:
+        def __init__(self, connections, *, tool_interceptors):
+            self.enforce, = tool_interceptors
+
+        async def get_tools(self, *, server_name):
+            discovered_servers.append(server_name)
+            return [_tool(name) for name in ("shared", "first", "second", "new")]
+
+    agent = _agent(mcp_associations=[_profile_mcp_link(42)])
+    with patch.object(agentTools, "MultiServerMCPClient", FakeClient), \
+         patch.object(agentTools, "object_session", return_value=db), \
+         patch.object(agentTools.AgentRepository, "get_mcp_profile_tools", return_value=profiles) as read:
+        original = await MCPClientManager().get_client(agent)
+        shared["tool"] = "new"
+        profiles[:] = [[shared]]
+        fresh = await MCPClientManager().get_client(agent)
+
+    assert read.call_count == 2
+    read.assert_called_with(db, 1, 7, 42)
+    assert {tool.name for tool in await original.get_tools()} == {"shared", "first", "second"}
+    assert set(discovered_servers) == {"saved", "other"}
+    discovered_servers.clear()
+    assert [tool.name for tool in await fresh.get_tools()] == ["new"]
+    assert discovered_servers == ["saved"]
+
+    check = AsyncMock(return_value="called")
+    old_enforce = original._links[0].client.enforce
+    new_enforce = fresh._links[0].client.enforce
+    shared_request = SimpleNamespace(server_name="saved", name="shared")
+    assert await old_enforce(shared_request, check) == "called"
+    with pytest.raises(agentTools.McpToolNotPermittedError):
+        await old_enforce(SimpleNamespace(server_name="other", name="shared"), check)
+    with pytest.raises(agentTools.McpToolNotPermittedError):
+        await new_enforce(shared_request, check)
+    check.assert_awaited_once_with(shared_request)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profiles", [[], [[], []], [None], [{"server": "saved"}],
+                                      [[{"server": "saved", "tool": " "}]]])
+async def test_empty_or_invalid_mcp_profiles_do_not_create_a_client(profiles):
+    agent = _agent(mcp_associations=[_profile_mcp_link(42)])
+    with patch.object(agentTools, "MultiServerMCPClient") as create_client, \
+         patch.object(agentTools, "object_session", return_value=object()), \
+         patch.object(agentTools.AgentRepository, "get_mcp_profile_tools", return_value=profiles):
+        assert await MCPClientManager().get_client(agent) is None
+    create_client.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_invalid_profile_link_does_not_affect_independent_links_or_chat_override():
+    agent = _agent(mcp_associations=[
+        _profile_mcp_link(42), _profile_mcp_link(43, app_id=2),
+        _profile_mcp_link(44, agent_id=8), _profile_mcp_link(45, mode="all"),
+    ])
+    profiles = [[{"server": "saved", "tool": "allowed"}], None]
+    db = object()
+    with patch.object(agentTools, "MultiServerMCPClient") as create_client, \
+         patch.object(agentTools, "object_session", return_value=db), \
+         patch.object(agentTools.AgentRepository, "get_mcp_profile_tools", return_value=profiles) as read:
+        assert await MCPClientManager().get_client(agent) is not None
+        create_client.assert_called_once()
+        assert create_client.call_args.kwargs["connections"]["saved"]["url"] == "https://config-45/mcp"
+        assert await MCPClientManager().get_client(agent, connections_override=()) is None
+        read.assert_called_once_with(db, 1, 7, 42)
+
+
 def test_mcp_log_view_has_only_names_and_transports():
     view = agentTools._summarize_mcp_connections(
         {"s": {"url": "https://x/?api_key=SECRET", "transport": "sse", "headers": {"A": "SECRET"}}})

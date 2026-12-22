@@ -3,11 +3,15 @@ from langchain.agents import create_agent as create_langchain_agent, AgentState
 from utils.schema_utils import sanitize_identifier, ensure_json_schema_types
 from models.agent import (
     Agent,
+    AgentMCP,
     DEFAULT_AGENT_TEMPERATURE,
     DEFAULT_MEMORY_SUMMARIZE_THRESHOLD,
     MCP_TOOLS_MODE_ALL,
     MCP_TOOLS_MODE_NONE,
+    MCP_TOOLS_MODE_PROFILES,
 )
+from repositories.agent_repository import AgentRepository
+from sqlalchemy.orm import object_session
 from tools.mcp_tool_policy import McpToolPolicy, policy_from_association
 from models.silo import Silo
 from langchain.tools import BaseTool, tool
@@ -161,6 +165,22 @@ def _sandbox_id_for_log(sandbox_handle: Any) -> str:
     return getattr(sandbox_handle, "sandbox_id", "<unknown>")
 
 
+def _stored_link_policy(agent: Agent, mcp_assoc: AgentMCP) -> McpToolPolicy | None:
+    if mcp_assoc.tools_mode != MCP_TOOLS_MODE_PROFILES:
+        return policy_from_association(mcp_assoc)
+
+    if (mcp_assoc.agent_id != agent.agent_id or agent.app_id is None
+            or mcp_assoc.mcp.app_id != agent.app_id):
+        logger.warning("MCP profile link has inconsistent ownership; denying all its tools")
+        return None
+
+    db = object_session(agent)
+    profile_tools = None if db is None else AgentRepository.get_mcp_profile_tools(
+        db, agent.app_id, agent.agent_id, mcp_assoc.config_id,
+    )
+    return policy_from_association(mcp_assoc, profile_tools=profile_tools)
+
+
 def _links_from_agent(agent: Agent) -> List[Tuple[McpConnectionSpec, McpToolPolicy]]:
     """Build (connection spec, tool policy) pairs from ``agent.mcp_associations`` (the non-override path).
 
@@ -170,15 +190,15 @@ def _links_from_agent(agent: Agent) -> List[Tuple[McpConnectionSpec, McpToolPoli
     specs: List[Tuple[McpConnectionSpec, McpToolPolicy]] = []
     for mcp_assoc in agent.mcp_associations:
         mcp_config = mcp_assoc.mcp
+        if mcp_config is None or mcp_assoc.config_id != mcp_config.config_id:
+            logger.warning("MCP link does not match its config; denying all its tools")
+            continue
         try:
-            policy = policy_from_association(mcp_assoc)
+            policy = _stored_link_policy(agent, mcp_assoc)
         except AttributeError:
             logger.warning("MCP link has no readable tool policy; denying all its tools")
             continue
-        if policy.config_id != mcp_config.config_id:
-            logger.warning("MCP link policy does not match its config; denying all its tools")
-            continue
-        if policy.mode == MCP_TOOLS_MODE_NONE:
+        if policy is None or policy.mode == MCP_TOOLS_MODE_NONE:
             continue
         try:
             connection_config = mcp_config.to_connection_dict()
