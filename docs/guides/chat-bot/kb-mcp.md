@@ -37,8 +37,9 @@ Each selected MCP Config has its own policy on that agent. Choose one of these m
 | **All** | Register every discovered tool, including tools the server adds later. |
 | **None** | Keep the connection linked but expose no tools. The agent does not open an MCP connection for this link during execution. |
 | **Custom** | Allow only the checked tools, identified by their server entry and original MCP tool name. Checking every tool currently listed still saves **Custom**; tools added later are not automatically included. |
+| **Profiles** | Allow the deduplicated union of tools in the selected reusable profiles for this connection. Selecting no profiles allows no tools. |
 
-To configure **Custom**, select that mode and load the catalog. Tools are grouped by server. Check the exact tools the agent needs, then save the agent. Loading or retrying the catalog does not change the saved selection. Removing the MCP Config from the agent removes its policy too.
+To configure **Custom**, select that mode and load the catalog. Tools are grouped by server. Check the exact tools the agent needs, then save the agent. For **Profiles**, select one or more profiles from the list; the editor shows the combined tool references, with overlapping tools listed once. Removing the MCP Config from the agent removes its policy and profile assignments too.
 
 The catalog uses the saved MCP Config; the agent editor does not submit connection URLs, commands, headers or credentials. An **Editor** can request a live catalog for HTTP/SSE connections. `stdio` and other transports that are not safe to start from the editor use a snapshot published by an **Administrator**; only an Administrator can refresh and publish that snapshot. Catalog results distinguish empty, failed, partial and not-yet-published states. In a partial result, tools from healthy servers remain available. A failed, empty or unpublished catalog never changes a restricted policy to **All**.
 
@@ -46,7 +47,11 @@ If a selected custom tool is no longer in the catalog, it remains visible under 
 
 Existing links migrated from before tool policies default to **All** for compatibility. A newly added link defaults to **None**. When an older client updates an agent without sending policy fields, policies on retained links are preserved; an explicitly empty custom selection means no tools, not **All**.
 
-Reusable named profiles are **not implemented**; they are planned for **delivery 2** as a convenience for editors to reuse selections. They are not administrative caps or limits: an editor can still choose **All** where available.
+**Profiles are managed on the MCP Config.** An **Administrator** creates, edits, or deletes profiles and edits the MCP connection. An **Editor** can list and assign profiles while editing an agent in **Advanced → MCP Servers**. An Editor cannot change the saved connection or manage profile definitions.
+
+A profile stores exact references by server entry key and original MCP tool name. When a profile is saved, every tool it lists must appear in the connection's current catalog, either a complete live listing of that server or the snapshot published by an Administrator; otherwise the save is rejected. Profile edits are picked up by future executions of every agent assigned to that profile; an execution already in progress keeps its resolved tool set. The profile detail API includes a usage count for agent assignments. Before saving changes to an existing profile, the editor shows how many agents it affects and asks for confirmation. Deletion is rejected while any agent is assigned to it; remove those assignments first.
+
+Profiles are an editor convenience for reusing selections, not an administrative cap. They do not limit **All** mode: an agent can still be set to **All** and receive all discovered tools, including tools added later.
 
 > Tool filtering limits which MCP tools the agent can see and invoke. It does not isolate credentials configured on the shared MCP Config, restrict what an authorized tool does internally, or remove prompt-injection risks in tool results and other content. Only link trusted MCP connections and authorize tools whose actions are appropriate.
 

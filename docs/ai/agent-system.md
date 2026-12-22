@@ -67,9 +67,9 @@ class Agent(Base):
 
 ### MCP tool policies
 
-An agent's MCP permissions belong to each `AgentMCP` link to an `MCPConfig`. The link can allow **All**, **None**, or an exact **Custom** set keyed by the server entry in that saved connection and the original MCP tool name. The runtime filters tools before registering them with LangGraph and checks the same identity and policy again immediately before invocation. This applies to regular agents and agents used as tools; aliases shown to the model are not permission identities.
+An agent's MCP permissions belong to each `AgentMCP` link to an `MCPConfig`. The link can allow **All**, **None**, an exact **Custom** set, or **Profiles**. Custom selections and profile definitions use the server entry in the saved connection and the original MCP tool name as identity. Profiles are named selections scoped to one MCP Config; in Profiles mode the runtime uses the deduplicated union of selected profile definitions, and an empty selection allows no tools. The runtime filters tools before registering them with LangGraph and checks the same identity and policy again immediately before invocation. This applies to regular agents and agents used as tools; aliases shown to the model are not permission identities.
 
-Existing links migrated to the policy fields default to All for compatibility. A newly added link defaults to None. Updates from clients that omit policy fields preserve policies on links they retain. See the [MCP guide](../guides/chat-bot/kb-mcp.md#choosing-tools-for-an-agent) for Advanced selection, catalog transport and role behavior, and limitations.
+Existing links migrated to the policy fields default to All for compatibility. A newly added link defaults to None. Updates from clients that omit policy fields preserve policies on links they retain. Editors assign profiles while editing an agent; Administrators manage profile definitions and MCP connection settings. Editing a profile affects later executions using it, not the policy snapshot of an execution already in progress. Profiles are editor conveniences and do not constrain **All** mode. See the [MCP guide](../guides/chat-bot/kb-mcp.md#choosing-tools-for-an-agent) for Advanced selection, catalog transport and role behavior, and limitations.
 
 ### Creating an Agent
 

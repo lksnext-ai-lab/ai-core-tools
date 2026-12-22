@@ -307,7 +307,15 @@ Each `AgentMCP` association stores a policy for one agent-to-`MCPConfig` link. P
 
 Runtime filters tools before registration and checks authorization again immediately before invocation. Unknown or malformed policies fail closed, and None does not open a client for that link. Discovery failures do not broaden policy or affect healthy server results. A custom reference that disappears remains unlisted in the editor and is not registered unless its exact identity is available again.
 
-Catalog reads use the saved, App-scoped MCPConfig. Editors can discover supported HTTP/SSE connections live; `stdio` and other transports that are unsafe to start from the editor use administrator-published snapshots, which only Administrators can refresh. Empty, failed, partial and unpublished states remain distinct, and catalog activity does not modify the agent's selection. Reusable profiles are not implemented; they are planned for delivery 2 as an editor convenience, not an administrative cap.
+Catalog reads use the saved, App-scoped MCPConfig. Editors can discover supported HTTP/SSE connections live; `stdio` and other transports that are unsafe to start from the editor use administrator-published snapshots, which only Administrators can refresh. Empty, failed, partial and unpublished states remain distinct, and catalog activity does not modify the agent's selection.
+
+### Reusable tool profiles
+
+An MCP tool profile is a named, connection-scoped list of exact tool references (`server` entry key plus original MCP tool name). Administrators create, edit, and delete profiles while editing an MCP Config. Saving a profile validates each tool reference against the connection's current catalog (a complete live listing of the server or the administrator-published snapshot) and returns `400` if any reference is not listed. Editors can list profiles and assign one or more profiles to an agent's MCP link in **Advanced → MCP Servers**; saving the agent requires the Editor role. Editing the connection itself remains Administrator-only.
+
+In **Profiles** mode, the agent receives the deduplicated union of the selected profiles' tool references. Selecting no profiles allows no tools. The runtime resolves profile definitions for each execution; changes to a profile therefore affect future executions of agents assigned to it, while a run already in progress keeps the tool set it resolved when that run was built. The profile detail API returns `usage_count` (the number of agent assignments); the editor shows that count and asks for confirmation before saving changes to an existing profile. A profile assigned to an agent cannot be deleted until it is unassigned.
+
+Profiles are reusable editor conveniences, not an administrative ceiling. They do not cap **All** mode: an agent link can still be set to **All** and receive every discovered tool, including tools added later.
 
 See [Choosing tools for an agent](../guides/chat-bot/kb-mcp.md#choosing-tools-for-an-agent) for the Advanced workflow and security limitations.
 
