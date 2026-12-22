@@ -173,6 +173,16 @@ class KillShellArgs(BaseModel):
     shell_id: str = Field(description="The ID of the background shell to kill")
 
 
+# Input model of each built-in tool, in the order ``create_sandbox_builtin_tools`` creates them. The names are the
+# tool names (guarded against drift by ``tests/unit/tools/test_tool_catalog_drift.py``).
+SANDBOX_BUILTIN_ARGS: dict[str, type[BaseModel]] = {
+    "SandboxInfo": SandboxInfoArgs, "PWD": PWDArgs, "Read": ReadArgs, "Write": WriteArgs, "Edit": EditArgs,
+    "LS": LSArgs, "Glob": GlobArgs, "Grep": GrepArgs, "Stat": StatArgs, "Bash": BashArgs,
+    "BashOutput": BashOutputArgs, "KillShell": KillShellArgs,
+}
+SANDBOX_BUILTIN_TOOL_NAMES: tuple[str, ...] = tuple(SANDBOX_BUILTIN_ARGS)
+
+
 def _supports_bash(provider: SandboxProvider) -> bool:
     try:
         return "bash" in provider.get_supported_languages()

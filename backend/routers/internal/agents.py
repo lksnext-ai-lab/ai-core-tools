@@ -8,6 +8,8 @@ import json
 
 from services.a2a_client.errors import A2AClientAppError, safe_message
 from services.agent_service import AgentService
+from services.tool_catalog_service import ToolCatalogService
+from schemas.tool_catalog_schemas import EffectiveToolsResponse
 from services.agent_export_service import AgentExportService
 from services.agent_import_service import AgentImportService
 from services.mcp_server_service import MCPServerService
@@ -547,6 +549,21 @@ async def get_agent_mcp_usage(
         "mcp_servers": servers,
         "used_in_mcp_servers": len(servers) > 0
     }
+
+
+@agents_router.get("/{agent_id}/effective-tools",
+                   response_model=EffectiveToolsResponse,
+                   summary="Tools the agent is built with and their tool-policy status",
+                   tags=["Agents"])
+def get_agent_effective_tools(
+    app_id: int,
+    agent_id: int,
+    auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
+    role: Annotated[AppRole, Depends(require_min_role("viewer"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> EffectiveToolsResponse:
+    """Effective tool list of the agent (MCP tools are not enumerated), policy status and unmatched rules."""
+    return ToolCatalogService.effective_tools(db, app_id, agent_id)
 
 
 @agents_router.get("/{agent_id}/available-chat-filter-fields",

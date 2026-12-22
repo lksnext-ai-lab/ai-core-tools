@@ -7,6 +7,7 @@ warrant is minted.
 """
 from __future__ import annotations
 
+import functools
 import re
 from typing import Any, Iterable, Optional
 
@@ -22,25 +23,24 @@ A2A_PREFIX = "a2a_"
 _MAX_NAME_LEN = 128
 _MAX_LOGGED_NAMES = 10
 
-# Builders that create these tools: ai/workspaceTools.py, repository_file_tools.py, skill_tools.py,
-# ai/fileTools.py, sandbox/builtin_tools.py. ``tests/unit/tools/tool_authorization/test_construction_paths.py``
-# checks the sandbox, skill and repository names against the real builders (drift guard).
-_STATIC_PLATFORM_TOOL_NAMES = frozenset({
-    "download_url_to_workspace",
-    "get_repository_file",
-    "load_skill",
-    "read_skill_file",
-    "fetch_file_in_base64",
-    # sandbox builtins (create_sandbox_builtin_tools)
-    "SandboxInfo", "PWD", "Read", "Write", "Edit", "Glob", "LS", "Grep", "Stat", "Bash", "BashOutput", "KillShell",
-})
-
-
+@functools.lru_cache(maxsize=1)
 def platform_tool_names() -> frozenset[str]:
-    """Every tool name the platform builders can create (static names + the sandbox REPL names)."""
-    from tools.sandbox.tool_factory import _LANGUAGE_META  # noqa: PLC0415 - heavy module
+    """Every tool name the platform builders can create: the workspace, repository-file, skill and sandbox built-in
+    tools, plus the REPL tool of each known sandbox language. Taken from the builders' own constants (the single
+    source; ``tests/unit/tools/test_tool_catalog_drift.py`` checks them against the real builders)."""
+    from tools.ai.fileTools import FETCH_FILE_TOOL_NAME  # noqa: PLC0415 - heavy modules
+    from tools.ai.workspaceTools import DOWNLOAD_URL_TOOL_NAME  # noqa: PLC0415
+    from tools.repository_file_tools import TOOL_NAME as REPOSITORY_FILE_TOOL_NAME  # noqa: PLC0415
+    from tools.sandbox.builtin_tools import SANDBOX_BUILTIN_TOOL_NAMES  # noqa: PLC0415
+    from tools.sandbox.tool_factory import KNOWN_REPL_LANGUAGES, repl_tool_name  # noqa: PLC0415
+    from tools.skill_tools import LOAD_SKILL_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME  # noqa: PLC0415
 
-    return _STATIC_PLATFORM_TOOL_NAMES | {meta["tool_name"] for meta in _LANGUAGE_META.values()}
+    return frozenset({
+        DOWNLOAD_URL_TOOL_NAME, FETCH_FILE_TOOL_NAME, REPOSITORY_FILE_TOOL_NAME,
+        LOAD_SKILL_TOOL_NAME, READ_SKILL_FILE_TOOL_NAME,
+        *SANDBOX_BUILTIN_TOOL_NAMES,
+        *(repl_tool_name(lang) for lang in KNOWN_REPL_LANGUAGES),
+    })
 
 
 def is_reserved_platform_name(name: str) -> bool:
@@ -107,3 +107,30 @@ def drop_policy_unsafe_mcp_tools(
                        agent_id, len(dropped), names)
         return kept
     return mcp_tools
+
+
+def sub_agent_tool_names(tool_associations: Iterable[Any]) -> list[str]:
+    """Tool names of the sub-agents of an agent, in order: ``sanitize_identifier(sub_agent.name)`` (the name
+    ``IACTTool`` / ``IACTOCRTool`` give themselves). The hidden internal chat agent is never built as a tool."""
+    from utils.schema_utils import sanitize_identifier  # noqa: PLC0415
+
+    names = []
+    for assoc in tool_associations or []:
+        sub_agent = getattr(assoc, "tool", None)
+        if sub_agent is not None and not getattr(sub_agent, "is_internal_chat", False):
+            names.append(sanitize_identifier(sub_agent.name))
+    return names
+
+
+def reserved_names_for(agent: Any, tool_associations: Iterable[Any], a2a_base_names: Iterable[str]) -> set[str]:
+    """Names an MCP tool must never take in an agent with a tool policy: every platform tool name, the retriever of
+    the agent's silo, its sub-agent names and the (base) names of its A2A tools, present this turn or not."""
+    from tools.retriever_tool_builder import build_retriever_tool_name  # noqa: PLC0415
+
+    names = set(platform_tool_names())
+    names.update(sub_agent_tool_names(tool_associations))
+    names.update(a2a_base_names)
+    silo = getattr(agent, "silo", None)
+    if silo is not None:
+        names.add(build_retriever_tool_name(silo))
+    return names

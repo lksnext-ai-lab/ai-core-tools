@@ -1,9 +1,14 @@
 from datetime import datetime
 from typing import Optional
 from sqlalchemy import func, update
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 from models.middleware import AgentMiddleware
 from models.agent import Agent, AgentTool, AgentSkill, AgentMCP
+from models.a2a_connection import A2AConnection, AgentA2AConnection
+from models.ai_service import AIService
+from models.mcp_config import MCPConfig
+from models.repository import Repository
+from models.skill import Skill
 from models.ocr_agent import OCRAgent
 from models.silo import Silo
 from models.output_parser import OutputParser
@@ -53,6 +58,36 @@ class AgentExecutionRepository:
         
         return agent
     
+    @staticmethod
+    def get_agent_for_tool_catalog(db: Session, app_id: int, agent_id: int) -> Optional[Agent]:
+        """The visible agent of ``app_id`` with everything its effective tool list needs (no execution).
+
+        ``None`` when it does not exist, belongs to another App or is the hidden internal chat agent. One main
+        query (joined: silo + repository, AI service, MCP configs) plus one SELECT IN per collection (skills,
+        middlewares, sub-agents, A2A links with their connection).
+        """
+        return db.query(Agent).options(
+            load_only(Agent.agent_id, Agent.app_id, Agent.name, Agent.kind, Agent.type, Agent.silo_id,
+                      Agent.service_id, Agent.server_tools, Agent.enable_code_interpreter, Agent.is_tool),
+            joinedload(Agent.silo).load_only(Silo.silo_id, Silo.name).selectinload(Silo.repository)
+            .load_only(Repository.repository_id),
+            joinedload(Agent.ai_service).load_only(AIService.service_id, AIService.provider),
+            selectinload(Agent.mcp_associations).joinedload(AgentMCP.mcp)
+            .load_only(MCPConfig.config_id, MCPConfig.name),
+            selectinload(Agent.skill_associations).joinedload(AgentSkill.skill)
+            .load_only(Skill.skill_id, Skill.name, Skill.app_id, Skill.is_enabled),
+            selectinload(Agent.middleware_associations).joinedload(AgentMiddleware.middleware),
+            selectinload(Agent.tool_associations).joinedload(AgentTool.tool)
+            .load_only(Agent.agent_id, Agent.name, Agent.kind, Agent.type),
+            # usability_of_row needs the card snapshot, the RPC target and the credentials' presence; the rest stays out.
+            selectinload(Agent.a2a_associations).joinedload(AgentA2AConnection.connection).load_only(
+                A2AConnection.id, A2AConnection.app_id, A2AConnection.name, A2AConnection.tool_name,
+                A2AConnection.card_snapshot, A2AConnection.rpc_url, A2AConnection.rpc_binding,
+                A2AConnection.auth_config, A2AConnection.card_fetched_at),
+        ).filter(
+            Agent.agent_id == agent_id, Agent.app_id == app_id, Agent.visible_clause()
+        ).first()
+
     @staticmethod
     def get_ocr_agent_with_relationships(db: Session, agent_id: int) -> Optional[OCRAgent]:
         """Get OCR agent with all necessary relationships for execution"""

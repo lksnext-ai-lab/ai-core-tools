@@ -314,7 +314,8 @@ def _middleware_row(agent, mw_type: MiddlewareType):
     return None
 
 
-def _tool_authorization_row(agent):
+def tool_authorization_row(agent):
+    """The agent's tool-authorization Middleware row, if any (public accessor for the tool catalog)."""
     return _middleware_row(agent, MiddlewareType.TOOL_AUTHORIZATION)
 
 
@@ -340,7 +341,7 @@ async def _prepare_tool_authorization(agent) -> None:
     """Warm the policy engine OFF the event loop (first ``import tenuo`` ~0.3 s, a cache-missing compile ~50 ms)
     when the agent carries a tool policy. ``ToolPolicyError`` (engine unavailable) propagates: the same fail-closed
     outcome the build would give."""
-    mw = _tool_authorization_row(agent)
+    mw = tool_authorization_row(agent)
     if mw is not None:
         raw = dict(mw.config) if isinstance(mw.config, dict) else mw.config
         await awarm_policy_engine(raw)
@@ -367,23 +368,32 @@ def build_tool_authorization_middlewares(agent) -> List[Any]:
     """Only the tool-authorization middleware (``[mw]`` or ``[]``), for agents that take no other middleware (OCR).
 
     Same fail-closed semantics as ``build_agent_middlewares``."""
-    mw = _tool_authorization_row(agent)
+    mw = tool_authorization_row(agent)
     if mw is None:
         return []
     cfg = _parse_tool_authorization(agent, mw)
     return [ToolAuthorizationMiddleware(cfg.compiled, agent_id=agent.agent_id, app_id=getattr(agent, "app_id", None))]
 
 
+def tool_authorization_status(agent) -> tuple[Optional[ToolAuthorizationConfig], str]:
+    """``(config, status)`` of the agent's tool policy; status is ``none`` | ``valid`` | ``invalid`` |
+    ``unavailable`` (the config is stored but the policy engine cannot load, so it cannot be validated).
+    ``config`` is set only for ``valid``. Never raises."""
+    mw = tool_authorization_row(agent)
+    if mw is None:
+        return None, "none"
+    try:
+        return parse_middleware_config(MiddlewareType.TOOL_AUTHORIZATION, mw.config), "valid"
+    except ValidationError:
+        return None, "invalid"
+    except ToolPolicyError as exc:
+        return None, "unavailable" if exc.error_kind == "tool_policy_unavailable" else "invalid"
+
+
 def tool_authorization_config(agent) -> Optional[ToolAuthorizationConfig]:
     """The validated tool-authorization config attached to the agent, or None (absent, invalid or the policy
     engine cannot load)."""
-    mw = _tool_authorization_row(agent)
-    if mw is None:
-        return None
-    try:
-        return parse_middleware_config(MiddlewareType.TOOL_AUTHORIZATION, mw.config)
-    except (ValidationError, ToolPolicyError):
-        return None
+    return tool_authorization_status(agent)[0]
 
 
 def _bind_tool_authorization(
@@ -436,7 +446,7 @@ def build_agent_middlewares(
     summary input even for models without a profile. Regular agents keep a fixed model and the
     approval-recovery path, so they get neither.
     """
-    if chat_turn and _tool_authorization_row(agent) is not None:
+    if chat_turn and tool_authorization_row(agent) is not None:
         # Must not happen (a chat turn ignores the agent's middlewares): never silently drop a security control.
         raise ToolPolicyError(agent_id=agent.agent_id, reason="invalid_config")
     configured: list[tuple[MiddlewareType, Any]] = []

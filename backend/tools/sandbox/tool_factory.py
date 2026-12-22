@@ -110,6 +110,15 @@ _LANGUAGE_META: dict[str, dict[str, str]] = {
     },
 }
 
+# Union of the languages any registered provider can offer (providers pick a subset via their env var). The tool
+# catalog lists the REPL tool of each, so it may include languages a given provider does not support.
+KNOWN_REPL_LANGUAGES: tuple[str, ...] = tuple(_LANGUAGE_META)
+
+
+def repl_tool_name(language: str) -> str:
+    """Name of the REPL tool of ``language`` (same lookup and fallback as ``create_sandbox_repl_tool``)."""
+    return _get_language_meta(language)["tool_name"]
+
 # Fallback metadata for any language not listed above.
 _DEFAULT_LANGUAGE_META: dict[str, str] = {
     "display": "{language}",

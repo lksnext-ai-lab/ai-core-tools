@@ -1,5 +1,5 @@
 from typing import Optional, List
-from sqlalchemy import exists, select
+from sqlalchemy import Row, exists, select
 from sqlalchemy.orm import Session
 from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
 from models.silo import Silo
@@ -56,6 +56,14 @@ class SiloRepository:
         """
         return db.query(Silo).filter(Silo.app_id == app_id, SiloRepository.visible_clause()).all()
     
+    @staticmethod
+    def get_visible_id_names(app_id: int, db: Session) -> List[Row]:
+        """``(silo_id, name)`` rows of the user-visible silos of an app: one light query, no entities."""
+        return list(db.execute(
+            select(Silo.silo_id, Silo.name).where(Silo.app_id == app_id, SiloRepository.visible_clause())
+            .order_by(Silo.silo_id)
+        ).all())
+
     @staticmethod
     def create(silo: Silo, db: Session) -> Silo:
         """

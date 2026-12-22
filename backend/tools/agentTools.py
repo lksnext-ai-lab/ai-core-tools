@@ -8,7 +8,7 @@ from tools.outputParserTools import get_parser_model_by_id
 from tools.aiServiceTools import get_llm, get_output_parser
 from utils.service_lifecycle import ServiceRetiredError
 from utils.tool_policy_errors import ToolPolicyError
-from tools.server_tools import SERVER_TOOL_FORMATS, server_tool_key, server_tool_policy_name
+from tools.server_tools import SERVER_TOOL_FORMATS, server_tool_key, server_tool_names_for, server_tool_policy_name
 from tools.ai.fileTools import fetch_file_in_base64
 from tools.ai.workspaceTools import create_download_url_tool
 from typing import Any, Optional, Dict, List, Sequence, Tuple, Type
@@ -687,9 +687,10 @@ async def create_agent(
     server_tool_keys: Dict[str, str] = {}
     provider_name = surface.ai_service.provider if surface.ai_service else None
     provider_map = SERVER_TOOL_FORMATS.get(provider_name, {})
+    supported_server_tools = server_tool_names_for(provider_name, surface.server_tools)
     for tool_name in surface.server_tools:
-        tool_def = provider_map.get(tool_name)
-        if tool_def:
+        if tool_name in supported_server_tools:
+            tool_def = provider_map[tool_name]
             tools.append(dict(tool_def))  # a copy: SERVER_TOOL_FORMATS is shared module state
             server_tool_keys[server_tool_key(tool_def)] = server_tool_policy_name(tool_name)
             logger.info("Server-side tool '%s' injected for provider %s", tool_name, provider_name)
@@ -1218,25 +1219,14 @@ async def _release_after_failed_build(mcp_client: Any, sandbox_provider: Any, sa
 
 
 def _planned_tool_names(agent: Any, tool_associations: Sequence[Any], a2a_specs: Sequence[Any]) -> set:
-    """Names an MCP tool must never take in an agent with a tool policy: every platform tool the builders can
-    create, the retriever tool, and the names of the agent's sub-agent / A2A tools, whether or not each exists
-    this turn (a policy that allows the name would otherwise also allow the remote tool)."""
+    """Names an MCP tool must never take in an agent with a tool policy (see ``reserved_names_for``); the A2A names
+    are those of the loaded specs."""
     from services.a2a_client.tool_naming import tool_name_for
-    from tools.reserved_tool_names import platform_tool_names
-    from tools.retriever_tool_builder import build_retriever_tool_name
+    from tools.reserved_tool_names import reserved_names_for
 
-    names = set(platform_tool_names())
-    for assoc in tool_associations:
-        sub_agent = getattr(assoc, "tool", None)
-        # Mirrors the builders, which never build an internal-chat agent used as a tool.
-        if sub_agent is not None and not getattr(sub_agent, "is_internal_chat", False):
-            names.add(sanitize_identifier(sub_agent.name))
-    for spec in a2a_specs:
-        names.add(getattr(spec, "tool_name", None) or tool_name_for(spec.name))
-    silo = getattr(agent, "silo", None)
-    if silo is not None:
-        names.add(build_retriever_tool_name(silo))
-    return names
+    return reserved_names_for(
+        agent, tool_associations,
+        [getattr(spec, "tool_name", None) or tool_name_for(spec.name) for spec in a2a_specs])
 
 
 def _policy_safe_mcp_tools(mcp_tools: List[Any], agent: Any, tools: List[Any], tool_associations: Sequence[Any],

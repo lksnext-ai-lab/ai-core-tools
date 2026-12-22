@@ -48,6 +48,7 @@ from .mcp_servers import mcp_servers_router
 from .skills import skills_router
 from .middlewares import middlewares_router
 from .internal_chat import internal_chat_router
+from .tool_catalog import tool_catalog_router
 
 from utils.logger import get_logger
 
@@ -509,6 +510,7 @@ apps_router.include_router(mcp_servers_router, prefix="/{app_id}/mcp-servers", t
 apps_router.include_router(skills_router, prefix="/{app_id}/skills", tags=["Skills"])
 apps_router.include_router(middlewares_router, prefix="/{app_id}/middlewares", tags=["Middlewares"])
 apps_router.include_router(internal_chat_router, prefix="/{app_id}/chat", tags=["App Chat"])
+apps_router.include_router(tool_catalog_router, prefix="/{app_id}/tool-catalog", tags=["Tool Catalog"])
 
 def get_services(db: Session) -> Tuple[AppService, AppCollaborationService]:
     """Return initialised AppService and AppCollaborationService."""

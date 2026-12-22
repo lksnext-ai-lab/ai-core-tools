@@ -57,6 +57,9 @@ def _validate_url_host(url: str) -> str | None:
     return f"[Error] {result.message}"
 
 
+DOWNLOAD_URL_TOOL_NAME = "download_url_to_workspace"
+
+
 def create_download_url_tool(working_dir: str):
     """
     Create a download_url_to_workspace LangChain tool bound to a specific working directory.
@@ -66,7 +69,7 @@ def create_download_url_tool(working_dir: str):
     images, PDFs, or any other artefact returned as a URL by another tool or the LLM.
     """
 
-    @tool
+    @tool(DOWNLOAD_URL_TOOL_NAME)
     def download_url_to_workspace(url: str, filename: str) -> str:
         """Download a file from a URL and save it to output/.
 
