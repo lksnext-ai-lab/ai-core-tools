@@ -151,6 +151,9 @@ export interface App {
   image_updated_at?: string | null;
   /** True when a platform admin blocked the App; members still see it but cannot open it. */
   is_admin_blocked?: boolean;
+  /** Why and since when the App is blocked (set only while blocked). */
+  block_reason?: string | null;
+  blocked_at?: string | null;
 }
 
 /** Answer of the picture uploads (user avatar, App image). */

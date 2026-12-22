@@ -209,7 +209,7 @@ Every table with a foreign key to `User.user_id` belongs to exactly one class.
 | **A — Owned internal data** | Lifecycle tied to the user; no external side effects | DB `ON DELETE CASCADE` + ORM `passive_deletes=True` | `user_credentials`, `refresh_tokens`, `subscriptions`, `usage_records`, `MarketplaceUsage`, `AgentMarketplaceRating` |
 | **B — Aggregate roots with external side effects** | Apps that own agents, silos and vector-store collections | `AppService.delete_app()` or ownership transfer; never a DB cascade | `App` (via `App.owner_id`) |
 | **C — Access grants** | Memberships and API keys held in apps the user does not own | Explicit `db.delete()` before `db.delete(user)` | `AppCollaborator` rows where `user_id == target`; `APIKey` rows owned by target in non-owned apps |
-| **D — Audit / attribution** | Rows recording who acted; the row survives with the actor anonymised | DB `ON DELETE SET NULL` (migration `userdel001`) | `AppCollaborator.invited_by`, `Conversation.user_id`, `crawl_job.triggered_by_user_id` |
+| **D — Audit / attribution** | Rows recording who acted; the row survives with the actor anonymised | DB `ON DELETE SET NULL` (migrations `userdel001`, `admlog001`) | `admin_action_log.actor_user_id` / `target_user_id` / `related_user_id` (emails kept), `App.blocked_by_user_id`, `AppCollaborator.invited_by`, `Conversation.user_id`, `crawl_job.triggered_by_user_id` |
 
 ### Guardrails
 
@@ -237,11 +237,17 @@ PATCH /internal/admin/apps/{app_id}/block
 Content-Type: application/json
 
 {
-  "is_admin_blocked": true
+  "is_admin_blocked": true,
+  "block_reason": "Abuse report #12"
 }
 ```
 
 Blocking removes app access for its members and disables the API keys active at block time. Unblocking restores only the keys disabled by that block.
+
+- `block_reason` is **required** when blocking (1-500 characters after trimming; 422 otherwise) and ignored when unblocking.
+- The app stores who blocked it, when and why (`App.blocked_by_user_id`, `blocked_at`, `block_reason`, migration `admlog001`). Unblocking clears them; the [history](#admin-action-history) keeps them. Apps blocked before the migration have no details.
+- The owner and members see the reason and the date, but not who blocked it: in the `APP_ADMIN_BLOCKED` 403 (`detail.block_reason`, `detail.blocked_at`) and on the blocked card in My apps. Admins see the actor in the history.
+- Anyone allowed to block the app can unblock it, whoever blocked it. Blocking an app that is already blocked changes nothing.
 
 ### API key management
 
@@ -254,6 +260,36 @@ DELETE /internal/admin/apps/{app_id}
 ```
 
 Performs the cascade removal of the app and its resources. If deletion fails, the app stays blocked; retry the request.
+
+---
+
+## Admin Action History
+
+Administrative actions are recorded in `admin_action_log` (migration `admlog001`) and shown in the **History** tab of the admin user detail page (`/admin/users/{id}?tab=history`), loaded when the tab is opened.
+
+```http
+GET /internal/admin/users/{user_id}/history?limit=20&offset=0
+```
+
+Platform admins and omniadmins only. Returns `{items, total}`, newest first: the actions the user did, the actions done to them, and the actions on their apps (for example, a block of an app they own).
+
+| Action | Recorded when |
+|--------|---------------|
+| `app.block`, `app.unblock` | An admin blocks or unblocks an app (the reason is in `details.reason`) |
+| `app.delete` | An admin deletes an app |
+| `app.transfer` | An admin transfers an app directly (`target` = new owner, `related` = previous owner) |
+| `app.ownership_offer`, `app.ownership_offer_cancel`, `app.ownership_accept`, `app.ownership_decline` | The owner offers or cancels, the recipient accepts or declines |
+| `app_access.grant`, `app_access.change`, `app_access.remove` | An admin grants, changes or removes app access (`details.from` / `details.to` roles) |
+| `api_key.enable`, `api_key.disable` | An admin enables or disables a user's API key |
+| `user.activate`, `user.deactivate`, `user.delete`, `user.platform_role` | An admin acts on a user account (`user.delete` keeps the mode and the owned apps) |
+| `user.marketplace_quota_reset`, `user.create_local`, `user.set_password`, `user.reset_link`, `user.revoke_sessions` | The matching admin endpoint succeeds (LOCAL mode for the last four) |
+
+Rules:
+
+- A record is saved in the same commit as its action, so it never describes a change that did not happen. An action that fails or changes nothing (same role, already blocked) records nothing. Deleting a user or an app commits several times, so those two are recorded after they succeed.
+- Emails and the app name are copied into the record. When the people or the app are deleted, their ids become NULL (`ON DELETE SET NULL`) and the saved values stay. The record of a deletion keeps the deleted id in `details`.
+- Passwords, tokens and reset links are never stored, only the fact that the action happened.
+- Records are not deleted automatically.
 
 ---
 

@@ -73,6 +73,9 @@ def resolve_user_app_role(
                         "This app has been blocked by an administrator. "
                         "Please contact the administrator for more information."
                     ),
+                    # Shown to the app's owner and members; who blocked it is kept for admins.
+                    "block_reason": app.block_reason,
+                    "blocked_at": app.blocked_at.isoformat() if app.blocked_at else None,
                 },
             )
         return None

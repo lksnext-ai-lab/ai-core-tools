@@ -21,6 +21,8 @@ class OwnedAppDetailRecord:
     name: Optional[str]
     is_frozen: bool
     is_admin_blocked: bool
+    blocked_at: Optional[datetime] = None
+    block_reason: Optional[str] = None
 
 
 @dataclass
@@ -86,7 +88,7 @@ class AdminUserDetailRepository:
     def get_owned_apps(self, user_id: int) -> List[OwnedAppDetailRecord]:
         """Return apps owned by the requested user."""
         rows = self.db.execute(
-            select(App.app_id, App.name, App.is_frozen, App.is_admin_blocked)
+            select(App.app_id, App.name, App.is_frozen, App.is_admin_blocked, App.blocked_at, App.block_reason)
             .where(App.owner_id == user_id)
             .order_by(App.app_id)
         ).all()

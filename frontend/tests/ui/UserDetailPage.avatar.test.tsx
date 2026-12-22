@@ -6,15 +6,16 @@ import type { UserDetail } from '../../src/services/admin';
 import UserDetailPage from '../../src/pages/admin/UserDetailPage';
 import { renderWithProviders } from './testUtils';
 
-const { getUser, getApps, getUserAvatar } = vi.hoisted(() => ({
+const { getUser, getApps, getUserHistory, getUserAvatar } = vi.hoisted(() => ({
   getUser: vi.fn(),
   getApps: vi.fn(),
+  getUserHistory: vi.fn(),
   getUserAvatar: vi.fn(),
 }));
 
 vi.mock('../../src/services/admin', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/services/admin')>();
-  return { ...actual, adminService: { ...actual.adminService, getUser, getApps } };
+  return { ...actual, adminService: { ...actual.adminService, getUser, getApps, getUserHistory } };
 });
 
 vi.mock('../../src/services/api', async (importOriginal) => {
@@ -61,6 +62,7 @@ function renderPage() {
 
 beforeEach(() => {
   getApps.mockResolvedValue([]);
+  getUserHistory.mockResolvedValue({ items: [], total: 0 });
   getUserAvatar.mockReset();
   URL.createObjectURL = vi.fn(() => 'blob:avatar-42');
   URL.revokeObjectURL = vi.fn();

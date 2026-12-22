@@ -58,6 +58,11 @@ class App(Base):
     onboarding_dismissed = Column(Boolean, default=False, nullable=False, server_default='false')
     is_frozen = Column(Boolean, default=False, nullable=False)
     is_admin_blocked = Column(Boolean, default=False, nullable=False, server_default='false')
+    # The current administrative block (NULL when unblocked, or blocked before migration admlog001).
+    # No relationship: deleting the blocking admin leaves this to ON DELETE SET NULL.
+    blocked_by_user_id = Column(Integer, ForeignKey('User.user_id', ondelete='SET NULL'), nullable=True)
+    blocked_at = Column(DateTime(timezone=True), nullable=True)
+    block_reason = Column(String(500), nullable=True)
     enable_openai_api = Column(Boolean, default=False, nullable=False, server_default='false')
 
     # Sandbox configuration.

@@ -619,6 +619,8 @@ async def list_apps(
             max_file_size_mb=app.max_file_size_mb or DEFAULT_MAX_FILE_SIZE_MB,
             agent_cors_origins=app.agent_cors_origins,
             is_admin_blocked=bool(app.is_admin_blocked),
+            block_reason=app.block_reason if app.is_admin_blocked else None,
+            blocked_at=app.blocked_at if app.is_admin_blocked else None,
             image_updated_at=image_versions.get(app.app_id),
             **counts
         )

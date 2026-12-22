@@ -35,6 +35,8 @@ interface App {
   collaborator_count: number;
   image_updated_at?: string | null;
   is_admin_blocked?: boolean;
+  block_reason?: string | null;
+  blocked_at?: string | null;
 }
 
 /** The card's tile: the App image when it has one (cached per version), else its initials. */
@@ -294,6 +296,12 @@ function AppsPage() {
                   variant={app.langsmith_configured ? 'success' : 'warning'}
                 />
               </div>
+              {blocked && (app.block_reason || app.blocked_at) && (
+                <div className="mb-3 space-y-0.5 text-[12px] leading-[1.45] text-bronze-strong dark:text-bronze-strong-dark">
+                  {app.blocked_at && <p>{t('appsPage.blockedSince', { date: formatYmd(app.blocked_at) })}</p>}
+                  {app.block_reason && <p className="[overflow-wrap:anywhere]">{t('appsPage.blockedReason', { reason: app.block_reason })}</p>}
+                </div>
+              )}
               <dl className="pointer-events-none relative z-0 mt-auto grid grid-cols-5 gap-x-2 gap-y-2.5 border-t border-line pt-3 dark:border-line-dark">
                 {[
                   { label: t('appsPage.stats.agents'), value: app.agent_count },

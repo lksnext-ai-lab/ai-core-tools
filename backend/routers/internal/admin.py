@@ -11,10 +11,12 @@ from db.database import get_db
 from models.agent import Agent
 from models.api_key import APIKey
 from models.app import App
-from models.app_collaborator import CollaborationRole
+from models.app_collaborator import CollaborationRole, CollaborationStatus
 from routers.internal.auth_utils import get_current_user_oauth
 from routers.internal.stored_image_endpoints import IMAGE_GET_RESPONSES, image_response
 from schemas.admin_schemas import (
+    AdminActionLogEntry,
+    AdminActionLogPage,
     AdminAppOption,
     AdminAppBlockRequest,
     AdminAppManagementResponse,
@@ -43,7 +45,9 @@ from schemas.admin_schemas import (
 )
 from schemas.system_setting_schemas import SystemSettingRead, SystemSettingUpdate
 from services.admin_user_detail_service import AdminUserDetailService
+from repositories.admin_user_detail_repository import AdminUserDetailRepository
 from repositories.api_key_repository import APIKeyRepository
+from repositories.app_collaboration_repository import AppCollaborationRepository
 from services.admin_user_policy import AppPolicyFlags
 from services.marketplace_quota_service import MarketplaceQuotaService
 from services.admin_app_management_service import AdminAppManagementService
@@ -51,6 +55,8 @@ from services.api_key_service import APIKeyService
 from services.app_collaboration_service import AppCollaborationService
 from schemas.service_lifecycle_schemas import ServiceUsageSchema
 from services.service_lifecycle_service import ServiceLifecycleService
+from services import admin_action_log_service as action_log
+from services.admin_action_log_service import AdminActionLogService, app_ref, user_ref
 from services.stored_image_service import StoredImageService
 from services.system_settings_service import SystemSettingsService
 from utils.service_lifecycle import SERVICE_KIND_AI, SERVICE_KIND_EMBEDDING
@@ -78,6 +84,42 @@ def _app_permissions(flags: AppPolicyFlags) -> UserDetailAppPermissions:
         can_revoke=flags.can_revoke,
         can_delete_app=flags.can_delete_app,
         can_transfer=flags.can_transfer,
+    )
+
+
+def _record_app_access_change(
+    db: Session, actor_user_id: int, user_id: int, app_id: int, new_role: Optional[str]
+) -> None:
+    """Attach the history record of an app access grant / change / removal (``new_role`` None).
+
+    Written by the action's commit; nothing is recorded when the role does not change.
+    """
+    rows = AppCollaborationRepository(db).get_collaborations_by_app_and_user(app_id, user_id)
+    current = next(
+        (
+            row for row in rows
+            if row.role is not CollaborationRole.OWNER and row.status is CollaborationStatus.ACCEPTED
+        ),
+        None,
+    )
+    current_role = current.role.value if current is not None else None
+    if new_role is None:
+        if not rows:
+            return
+        action, details = action_log.APP_ACCESS_REMOVE, {"from": current_role}
+    elif current_role is None:
+        action, details = action_log.APP_ACCESS_GRANT, {"to": new_role.lower()}
+    elif current_role == new_role.lower():
+        return
+    else:
+        action, details = action_log.APP_ACCESS_CHANGE, {"from": current_role, "to": new_role.lower()}
+    action_log.record_admin_action(
+        db,
+        action,
+        actor=user_ref(db, actor_user_id),
+        target=user_ref(db, user_id),
+        app=app_ref(db, app_id),
+        details=details,
     )
 
 
@@ -175,6 +217,8 @@ async def get_user(
                 name=app.name,
                 is_frozen=app.is_frozen,
                 is_admin_blocked=app.is_admin_blocked,
+                blocked_at=app.blocked_at,
+                block_reason=app.block_reason,
                 permissions=_app_permissions(detail.owned_app_flags[app.app_id]),
             )
             for app in detail.owned_apps
@@ -247,9 +291,12 @@ async def set_admin_app_blocked(
     if not await run_in_threadpool(app_service.can_block_app, int(auth_context.identity.id), app_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to block this app")
     app = await run_in_threadpool(
-        app_service.set_blocked,
-        app_id,
-        body.is_admin_blocked,
+        lambda: app_service.set_blocked(
+            app_id,
+            body.is_admin_blocked,
+            actor_user_id=int(auth_context.identity.id),
+            reason=body.block_reason,
+        )
     )
     if app is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
@@ -263,6 +310,8 @@ async def set_admin_app_blocked(
         message="App blocked." if body.is_admin_blocked else "App unblocked.",
         app_id=app_id,
         is_admin_blocked=app.is_admin_blocked,
+        blocked_at=app.blocked_at,
+        block_reason=app.block_reason,
     )
 
 
@@ -280,6 +329,10 @@ async def delete_admin_app(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
     if not await run_in_threadpool(app_service.can_delete_app, int(auth_context.identity.id), app_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to delete this app")
+    # Snapshot before the app (and its name) is gone; the deletion commits several times. The record
+    # is written afterwards, so it keeps only the name (app_id would break the foreign key).
+    deleted_app = app_ref(db, app_id)
+    app_owner = user_ref(db, app_service.app_repository.get_by_id(app_id).owner_id)
     deleted = await run_in_threadpool(app_service.delete_app, app_id)
     if deleted is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
@@ -289,7 +342,37 @@ async def delete_admin_app(
             detail="App deletion failed. The app remains blocked; retry the deletion.",
         )
     logger.info("admin:delete_app app_id=%s actor=%s", app_id, auth_context.identity.email)
+    action_log.write_admin_action(
+        db,
+        action_log.APP_DELETE,
+        actor=user_ref(db, int(auth_context.identity.id)),
+        related=app_owner,
+        app=action_log.AppRef(app_id=None, name=deleted_app.name if deleted_app else None),
+        details={"app_id": app_id},
+    )
     return UserAppAccessResponse(message="App deleted.", app_id=app_id)
+
+
+@router.get(
+    "/users/{user_id}/history",
+    response_model=AdminActionLogPage,
+    summary="Admin action history of a user",
+    description="Actions done by, to, or involving the user (e.g. as owner of a blocked app), newest first.",
+    responses={404: {"description": "User not found"}},
+)
+async def get_user_history(
+    user_id: int,
+    auth_context: Annotated[AuthContext, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> AdminActionLogPage:
+    if await run_in_threadpool(UserService.get_user_by_id, db, user_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND)
+    items, total = await run_in_threadpool(
+        lambda: AdminActionLogService.list_for_user(db, user_id, limit=limit, offset=offset)
+    )
+    return AdminActionLogPage(items=[AdminActionLogEntry.model_validate(item) for item in items], total=total)
 
 
 @router.get(
@@ -345,6 +428,7 @@ async def set_user_app_role(
         CollaborationRole(body.role),
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to change this app access")
+    _record_app_access_change(db, int(auth_context.identity.id), user_id, app_id, body.role)
     try:
         collaboration = await run_in_threadpool(
             lambda: AppCollaborationService(db).grant_access_directly(
@@ -400,6 +484,7 @@ async def remove_user_app_access(
         None,
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to change this app access")
+    _record_app_access_change(db, int(auth_context.identity.id), user_id, app_id, None)
     try:
         removed = await run_in_threadpool(
             lambda: AppCollaborationService(db).remove_user_access_directly(
@@ -449,6 +534,15 @@ async def set_user_api_key_status(
         api_key.app_id,
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to manage this API key")
+    if bool(api_key.is_active) != body.is_active:
+        action_log.record_admin_action(
+            db,
+            action_log.API_KEY_ENABLE if body.is_active else action_log.API_KEY_DISABLE,
+            actor=user_ref(db, int(auth_context.identity.id)),
+            target=user_ref(db, user_id),
+            app=app_ref(db, api_key.app_id),
+            details={"key_id": key_id, "key_name": api_key.name},
+        )
     try:
         is_active = await run_in_threadpool(
             lambda: APIKeyService().set_status_for_user(
@@ -536,6 +630,14 @@ async def delete_user(
     actor_user_id: int = int(auth_context.identity.id)
     # Self-deletion keeps its 400 (SelfDeletionError) from the service.
     await _ensure_can_act_on_user(db, user_id, actor_user_id, "delete")
+    # Snapshot before the user and their apps are gone; the deletion commits several times. The
+    # record is written afterwards, so it keeps only the email (user_id would break the foreign key).
+    deleted_user = user_ref(db, user_id)
+    owned_apps = [
+        {"app_id": app.app_id, "name": app.name}
+        for app in await run_in_threadpool(AdminUserDetailRepository(db).get_owned_apps, user_id)
+    ]
+    transfer_recipient = user_ref(db, effective_transfer_to) if effective_mode == "transfer_apps" else None
 
     try:
         UserService.delete_user(
@@ -596,6 +698,14 @@ async def delete_user(
         effective_mode,
         auth_context.identity.email,
     )
+    action_log.write_admin_action(
+        db,
+        action_log.USER_DELETE,
+        actor=user_ref(db, actor_user_id),
+        target=action_log.UserRef(user_id=None, email=deleted_user.email if deleted_user else None),
+        related=transfer_recipient,
+        details={"user_id": user_id, "mode": effective_mode, **({"owned_apps": owned_apps} if owned_apps else {})},
+    )
     return {"message": f"User {user_id} and all associated data have been deleted successfully"}
 
 
@@ -635,6 +745,15 @@ async def transfer_app_ownership(
     if not await run_in_threadpool(app_service.can_transfer_app, actor_user_id, app_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to transfer this app")
 
+    current_owner_id = (await run_in_threadpool(app_service.app_repository.get_by_id, app_id)).owner_id
+    action_log.record_admin_action(
+        db,
+        action_log.APP_TRANSFER,
+        actor=user_ref(db, actor_user_id),
+        target=user_ref(db, body.new_owner_id),
+        related=user_ref(db, current_owner_id),
+        app=app_ref(db, app_id),
+    )
     try:
         app, previous_owner_id = AppOwnershipService.transfer_direct(
             db,
@@ -707,6 +826,14 @@ async def activate_user(
 ):
     """Activate a user account"""
     await _ensure_can_act_on_user(db, user_id, int(auth_context.identity.id), "activate")
+    target = UserService.get_user_by_id(db, user_id)
+    if target is not None and bool(target.is_active) != True:
+        action_log.record_admin_action(
+            db,
+            action_log.USER_ACTIVATE,
+            actor=user_ref(db, int(auth_context.identity.id)),
+            target=user_ref(db, user_id),
+        )
     try:
         user = UserService.activate_user(db, user_id, auth_context.identity.email)
         logger.info(f"User {user.email} activated by admin {auth_context.identity.email}")
@@ -739,6 +866,14 @@ async def deactivate_user(
     """Deactivate a user account"""
     # Self-deactivation keeps its 400 from the service.
     await _ensure_can_act_on_user(db, user_id, int(auth_context.identity.id), "deactivate")
+    target = UserService.get_user_by_id(db, user_id)
+    if target is not None and bool(target.is_active) != False:
+        action_log.record_admin_action(
+            db,
+            action_log.USER_DEACTIVATE,
+            actor=user_ref(db, int(auth_context.identity.id)),
+            target=user_ref(db, user_id),
+        )
     try:
         user = UserService.deactivate_user(db, user_id, auth_context.identity.email)
         logger.info(f"User {user.email} deactivated by admin {auth_context.identity.email}")
@@ -783,6 +918,15 @@ async def set_user_platform_role(
     if not flags.can_change_platform_role:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to change this user's platform role")
 
+    target = UserService.get_user_by_id(db, user_id)
+    if target is not None and target.platform_role != body.role:
+        action_log.record_admin_action(
+            db,
+            action_log.USER_PLATFORM_ROLE,
+            actor=user_ref(db, actor_user_id),
+            target=user_ref(db, user_id),
+            details={"from": target.platform_role, "to": body.role},
+        )
     try:
         result = UserService.set_platform_role(db, user_id, body.role, auth_context.identity.email)
         user = result["user"]
@@ -823,6 +967,14 @@ async def reset_user_marketplace_quota(
             raise HTTPException(status_code=404, detail=USER_NOT_FOUND)
         
         previous_count = MarketplaceQuotaService.get_current_month_usage(user_id, db)
+        if previous_count:
+            action_log.record_admin_action(
+                db,
+                action_log.USER_MARKETPLACE_QUOTA_RESET,
+                actor=user_ref(db, int(auth_context.identity.id)),
+                target=user_ref(db, user_id),
+                details={"previous_count": previous_count},
+            )
         try:
             MarketplaceQuotaService.reset_user_current_month_usage(user_id, db)
         except ValueError:
@@ -2042,6 +2194,12 @@ async def create_local_user(
         user.email,
         auth_context.identity.email,
     )
+    action_log.write_admin_action(
+        db,
+        action_log.USER_CREATE_LOCAL,
+        actor=user_ref(db, int(auth_context.identity.id)),
+        target=user_ref(db, user.user_id),
+    )
 
     return _LocalUserCreatedResponse(
         user_id=user.user_id,
@@ -2089,6 +2247,12 @@ async def admin_set_user_password(
         user_id,
         auth_context.identity.email,
     )
+    action_log.write_admin_action(
+        db,
+        action_log.USER_SET_PASSWORD,
+        actor=user_ref(db, int(auth_context.identity.id)),
+        target=user_ref(db, user_id),
+    )
     return _PasswordUpdatedResponse(message="Password updated.")
 
 
@@ -2126,6 +2290,12 @@ async def issue_reset_link(
         user_id,
         auth_context.identity.email,
     )
+    action_log.write_admin_action(
+        db,
+        action_log.USER_RESET_LINK,
+        actor=user_ref(db, int(auth_context.identity.id)),
+        target=user_ref(db, user_id),
+    )
 
     return _ResetLinkResponse(set_password_token=token, expires_at=_set_password_token_expires_at())
 
@@ -2157,6 +2327,12 @@ async def admin_revoke_sessions(
         "admin:revoke_sessions user_id=%s by=%s",
         user_id,
         auth_context.identity.email,
+    )
+    action_log.write_admin_action(
+        db,
+        action_log.USER_REVOKE_SESSIONS,
+        actor=user_ref(db, int(auth_context.identity.id)),
+        target=user_ref(db, user_id),
     )
     return _SessionsRevokedResponse(message=f"All sessions revoked for user {user_id}.")
 

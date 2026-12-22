@@ -32,6 +32,7 @@ import { LoadingState } from '../components/ui/LoadingState';
 import { Skeleton } from '../components/ui/Skeleton';
 import Speedometer from '../components/ui/Speedometer';
 import { useTranslation } from 'react-i18next';
+import { formatDate as formatYmd } from '../utils/dateFormat';
 
 interface App {
   app_id: number;
@@ -68,6 +69,14 @@ interface FeatureCard {
 
 const EDITOR_ROLES = new Set(['owner', 'administrator', 'editor']);
 
+/** Reason and date of an administrative block, from the `APP_ADMIN_BLOCKED` 403 detail. */
+function readBlockInfo(detail: unknown): { readonly reason: string | null; readonly since: string | null } {
+  const record = typeof detail === 'object' && detail !== null ? (detail as Record<string, unknown>) : {};
+  const reason = typeof record.block_reason === 'string' && record.block_reason ? record.block_reason : null;
+  const since = typeof record.blocked_at === 'string' && record.blocked_at ? record.blocked_at : null;
+  return { reason, since };
+}
+
 function getUsageStressLevel(usage: AgentRateLimitUsage): 'low' | 'moderate' | 'high' | 'critical' {
   if (usage.is_over_limit || usage.usage_percentage >= 95) return 'critical';
   if (usage.usage_percentage >= 80) return 'high';
@@ -83,6 +92,7 @@ function AppDashboard() {
   const [currentApp, setCurrentApp] = useState<App | null>(null);
   const [loading, setLoading] = useState(true);
   const [appBlocked, setAppBlocked] = useState(false);
+  const [blockInfo, setBlockInfo] = useState<{ readonly reason: string | null; readonly since: string | null }>({ reason: null, since: null });
 
   const [agentUsageStats, setAgentUsageStats] = useState<AgentRateLimitUsage[] | null>(null);
   const [usageLoading, setUsageLoading] = useState(true);
@@ -99,7 +109,9 @@ function AppDashboard() {
       setCurrentApp(app || null);
     } catch (error) {
       console.error('Failed to load app data:', error);
-      setAppBlocked(error instanceof ApiError && error.errorCode === 'APP_ADMIN_BLOCKED');
+      const blocked = error instanceof ApiError && error.errorCode === 'APP_ADMIN_BLOCKED';
+      setAppBlocked(blocked);
+      setBlockInfo(blocked ? readBlockInfo(error.detail) : { reason: null, since: null });
       setCurrentApp(null);
     } finally {
       setLoading(false);
@@ -168,6 +180,12 @@ function AppDashboard() {
             {appBlocked
               ? t('appDashboard.appBlockedMessage')
               : t('appDashboard.requestedAppNotFound')}
+            {appBlocked && blockInfo.since && (
+              <span className="mt-2 block">{t('appDashboard.appBlockedSince', { date: formatYmd(blockInfo.since) })}</span>
+            )}
+            {appBlocked && blockInfo.reason && (
+              <span className="mt-1 block [overflow-wrap:anywhere]">{t('appDashboard.appBlockedReason', { reason: blockInfo.reason })}</span>
+            )}
             <Link to="/apps" className="mt-2 block underline">
               {t('appDashboard.backToApps')}
             </Link>

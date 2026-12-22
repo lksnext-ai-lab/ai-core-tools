@@ -310,7 +310,9 @@
       "domains": "Domains",
       "silos": "Silos",
       "collaborators": "Collabs"
-    }
+    },
+    "blockedReason": "Reason: {{reason}}",
+    "blockedSince": "Blocked since {{date}}"
   },
   "appForm": {
     "name": "App Name",
@@ -1837,7 +1839,9 @@
       "calls_other": "{{usage}}/{{limit}} calls",
       "resetsIn": "Resets in {{time}}",
       "overLimit": "Over limit!"
-    }
+    },
+    "appBlockedReason": "Reason: {{reason}}",
+    "appBlockedSince": "Blocked since {{date}}."
   },
   "compactServiceEditor": {
     "panelLabel": "Service",
@@ -4244,7 +4248,11 @@
     "transferConfirmTitle": "Transfer app?",
     "transferConfirmMessage": "Transfer {{app}} to {{user}}? You will no longer be its owner.",
     "transferring": "Transferring app...",
-    "transferSuccess": "App ownership transferred."
+    "transferSuccess": "App ownership transferred.",
+    "blockReasonLabel": "Reason for the block",
+    "blockReasonHelp": "The app's owner and members will see this reason and the date of the block.",
+    "blockedReason": "Reason: {{reason}}",
+    "blockedSince": "Blocked since {{date}}"
   },
   "deleteUserDialog": {
     "title": "Delete user: {{name}}",
@@ -5594,6 +5602,9 @@
     }
   },
   "userDetailPage": {
+    "tabs": {
+      "details": "Details"
+    },
     "defaultDisplayName": "User",
     "unavailable": "Unavailable",
     "appFallback": "app {{id}}",
@@ -5768,6 +5779,42 @@
       "deactivateKeyTitle": "Deactivate API key?",
       "deactivateKeyMessage": "Deactivate \"{{name}}\"? Applications using it will no longer be able to authenticate.",
       "deactivateKey": "Deactivate key"
+    },
+    "history": {
+      "title": "History",
+      "description": "Administrative actions done by this user, to this user or on their apps, newest first.",
+      "empty": "No administrative actions recorded yet.",
+      "loading": "Loading history...",
+      "error": "Could not load the history.",
+      "loadMore": "Show more",
+      "deletedUser": "a deleted user",
+      "deletedApp": "a deleted app",
+      "noRole": "no role",
+      "reason": "Reason: {{reason}}",
+      "actions": {
+        "app_block": "{{actor}} blocked {{app}}",
+        "app_unblock": "{{actor}} unblocked {{app}}",
+        "app_delete": "{{actor}} deleted the app {{app}} of {{related}}",
+        "app_transfer": "{{actor}} transferred {{app}} from {{related}} to {{target}}",
+        "app_ownership_offer": "{{actor}} offered the ownership of {{app}} to {{target}}",
+        "app_ownership_offer_cancel": "{{actor}} cancelled the ownership offer of {{app}} to {{target}}",
+        "app_ownership_accept": "{{target}} accepted the ownership of {{app}} from {{related}}",
+        "app_ownership_decline": "{{target}} declined the ownership offer of {{app}} from {{related}}",
+        "app_access_grant": "{{actor}} gave {{target}} access to {{app}} as {{to}}",
+        "app_access_change": "{{actor}} changed the role of {{target}} in {{app}} from {{from}} to {{to}}",
+        "app_access_remove": "{{actor}} removed the access of {{target}} to {{app}}",
+        "api_key_enable": "{{actor}} enabled the API key {{key}} of {{target}} in {{app}}",
+        "api_key_disable": "{{actor}} disabled the API key {{key}} of {{target}} in {{app}}",
+        "user_activate": "{{actor}} activated the account of {{target}}",
+        "user_deactivate": "{{actor}} deactivated the account of {{target}}",
+        "user_delete": "{{actor}} deleted the user {{target}}",
+        "user_platform_role": "{{actor}} changed the platform role of {{target}} from {{from}} to {{to}}",
+        "user_marketplace_quota_reset": "{{actor}} reset the marketplace quota of {{target}} ({{calls}} calls this month)",
+        "user_create_local": "{{actor}} created the account {{target}}",
+        "user_set_password": "{{actor}} set a new password for {{target}}",
+        "user_reset_link": "{{actor}} issued a password reset link for {{target}}",
+        "user_revoke_sessions": "{{actor}} signed {{target}} out of all sessions"
+      }
     }
   }
 }

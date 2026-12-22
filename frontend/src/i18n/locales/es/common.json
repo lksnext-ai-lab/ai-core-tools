@@ -310,7 +310,9 @@
       "domains": "Dominios",
       "silos": "Silos",
       "collaborators": "Colabs"
-    }
+    },
+    "blockedReason": "Motivo: {{reason}}",
+    "blockedSince": "Bloqueada desde el {{date}}"
   },
   "appForm": {
     "name": "Nombre de la aplicación",
@@ -1837,7 +1839,9 @@
       "calls_other": "{{usage}}/{{limit}} llamadas",
       "resetsIn": "Se restablece en {{time}}",
       "overLimit": "¡Límite superado!"
-    }
+    },
+    "appBlockedReason": "Motivo: {{reason}}",
+    "appBlockedSince": "Bloqueada desde el {{date}}."
   },
   "compactServiceEditor": {
     "panelLabel": "Servicio",
@@ -4244,7 +4248,11 @@
     "transferConfirmTitle": "¿Transferir aplicación?",
     "transferConfirmMessage": "¿Transferir {{app}} a {{user}}? Dejarás de ser su propietario.",
     "transferring": "Transfiriendo aplicación...",
-    "transferSuccess": "Propiedad de la aplicación transferida."
+    "transferSuccess": "Propiedad de la aplicación transferida.",
+    "blockReasonLabel": "Motivo del bloqueo",
+    "blockReasonHelp": "El propietario y los miembros de la aplicación verán este motivo y la fecha del bloqueo.",
+    "blockedReason": "Motivo: {{reason}}",
+    "blockedSince": "Bloqueada desde el {{date}}"
   },
   "deleteUserDialog": {
     "title": "Eliminar usuario: {{name}}",
@@ -5594,6 +5602,9 @@
     }
   },
   "userDetailPage": {
+    "tabs": {
+      "details": "Detalles"
+    },
     "defaultDisplayName": "Usuario",
     "unavailable": "No disponible",
     "appFallback": "app {{id}}",
@@ -5768,6 +5779,42 @@
       "deactivateKeyTitle": "¿Desactivar clave API?",
       "deactivateKeyMessage": "¿Desactivar \"{{name}}\"? Las aplicaciones que la usan ya no podrán autenticarse.",
       "deactivateKey": "Desactivar clave"
+    },
+    "history": {
+      "title": "Historial",
+      "description": "Acciones administrativas hechas por este usuario, sobre él o sobre sus aplicaciones, de la más reciente a la más antigua.",
+      "empty": "Todavía no hay acciones administrativas registradas.",
+      "loading": "Cargando historial...",
+      "error": "No se ha podido cargar el historial.",
+      "loadMore": "Mostrar más",
+      "deletedUser": "un usuario eliminado",
+      "deletedApp": "una aplicación eliminada",
+      "noRole": "sin rol",
+      "reason": "Motivo: {{reason}}",
+      "actions": {
+        "app_block": "{{actor}} bloqueó {{app}}",
+        "app_unblock": "{{actor}} desbloqueó {{app}}",
+        "app_delete": "{{actor}} eliminó la aplicación {{app}} de {{related}}",
+        "app_transfer": "{{actor}} transfirió {{app}} de {{related}} a {{target}}",
+        "app_ownership_offer": "{{actor}} ofreció la propiedad de {{app}} a {{target}}",
+        "app_ownership_offer_cancel": "{{actor}} canceló la oferta de propiedad de {{app}} a {{target}}",
+        "app_ownership_accept": "{{target}} aceptó la propiedad de {{app}} de {{related}}",
+        "app_ownership_decline": "{{target}} rechazó la oferta de propiedad de {{app}} de {{related}}",
+        "app_access_grant": "{{actor}} dio acceso a {{target}} a {{app}} como {{to}}",
+        "app_access_change": "{{actor}} cambió el rol de {{target}} en {{app}} de {{from}} a {{to}}",
+        "app_access_remove": "{{actor}} retiró el acceso de {{target}} a {{app}}",
+        "api_key_enable": "{{actor}} activó la clave API {{key}} de {{target}} en {{app}}",
+        "api_key_disable": "{{actor}} desactivó la clave API {{key}} de {{target}} en {{app}}",
+        "user_activate": "{{actor}} activó la cuenta de {{target}}",
+        "user_deactivate": "{{actor}} desactivó la cuenta de {{target}}",
+        "user_delete": "{{actor}} eliminó al usuario {{target}}",
+        "user_platform_role": "{{actor}} cambió el rol de plataforma de {{target}} de {{from}} a {{to}}",
+        "user_marketplace_quota_reset": "{{actor}} restableció la cuota del marketplace de {{target}} ({{calls}} llamadas este mes)",
+        "user_create_local": "{{actor}} creó la cuenta {{target}}",
+        "user_set_password": "{{actor}} estableció una nueva contraseña para {{target}}",
+        "user_reset_link": "{{actor}} generó un enlace de restablecimiento de contraseña para {{target}}",
+        "user_revoke_sessions": "{{actor}} cerró todas las sesiones de {{target}}"
+      }
     }
   }
 }

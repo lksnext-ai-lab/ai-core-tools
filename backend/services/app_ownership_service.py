@@ -12,6 +12,17 @@ from models.app import App
 from models.user import User
 from models.app_collaborator import AppCollaborator, CollaborationRole, CollaborationStatus
 from repositories.app_collaboration_repository import AppCollaborationRepository
+from services.admin_action_log_service import (
+    APP_OWNERSHIP_ACCEPT,
+    APP_OWNERSHIP_DECLINE,
+    APP_OWNERSHIP_OFFER,
+    APP_OWNERSHIP_OFFER_CANCEL,
+    AppRef,
+    UserRef,
+    discard_pending_admin_actions,
+    record_admin_action,
+    user_ref,
+)
 from services.app_ownership_errors import (
     AppNotFoundError,
     NotOfferRecipientError,
@@ -252,6 +263,14 @@ class AppOwnershipService:
                 f"User {new_owner_id} is already the owner of app {app_id}."
             )
 
+        record_admin_action(
+            db,
+            APP_OWNERSHIP_OFFER,
+            actor=user_ref(db, actor_user_id),
+            target=UserRef(user_id=recipient.user_id, email=recipient.email),
+            app=AppRef(app_id=app.app_id, name=app.name),
+        )
+
         try:
             # Load all pending OWNER offers under a lock. Refresh the one for this
             # recipient (idempotent); delete any offer for a different recipient so
@@ -309,6 +328,7 @@ class AppOwnershipService:
                 )
         except Exception:
             db.rollback()
+            discard_pending_admin_actions(db)
             logger.error(
                 f"offer: rollback app_id={app_id} new_owner_id={new_owner_id} "
                 f"actor_user_id={actor_user_id}",
@@ -377,6 +397,14 @@ class AppOwnershipService:
             raise OwnershipOfferNotFoundError(collaboration_id=collaboration_id)
 
         previous_owner_id: int = app.owner_id
+        record_admin_action(
+            db,
+            APP_OWNERSHIP_ACCEPT,
+            actor=user_ref(db, actor_user_id),
+            target=user_ref(db, recipient_id),
+            related=user_ref(db, previous_owner_id),
+            app=AppRef(app_id=app.app_id, name=app.name),
+        )
 
         try:
             # _reassign_owner's collaborator-hygiene step will find and db.delete()
@@ -425,6 +453,7 @@ class AppOwnershipService:
             db.refresh(app)
         except Exception:
             db.rollback()
+            discard_pending_admin_actions(db)
             logger.error(
                 f"accept: rollback collaboration_id={collaboration_id} "
                 f"actor_user_id={actor_user_id}",
@@ -472,12 +501,23 @@ class AppOwnershipService:
         if int(offer.user_id) != int(actor_user_id):
             raise NotOfferRecipientError(actor_user_id, collaboration_id)
 
+        app = db.get(App, offer.app_id)
+        record_admin_action(
+            db,
+            APP_OWNERSHIP_DECLINE,
+            actor=user_ref(db, actor_user_id),
+            target=user_ref(db, actor_user_id),
+            related=user_ref(db, offer.invited_by),
+            app=AppRef(app_id=offer.app_id, name=app.name if app else None),
+        )
+
         try:
             offer.status = CollaborationStatus.DECLINED
             db.add(offer)
             db.commit()
         except Exception:
             db.rollback()
+            discard_pending_admin_actions(db)
             logger.error(
                 f"decline: rollback collaboration_id={collaboration_id} "
                 f"actor_user_id={actor_user_id}",
@@ -522,12 +562,23 @@ class AppOwnershipService:
         if not offers:
             raise OwnershipOfferNotFoundError(app_id=app_id)
 
+        app = db.get(App, app_id)
+        for off in offers:
+            record_admin_action(
+                db,
+                APP_OWNERSHIP_OFFER_CANCEL,
+                actor=user_ref(db, actor_user_id),
+                target=user_ref(db, off.user_id),
+                app=AppRef(app_id=app_id, name=app.name if app else None),
+            )
+
         try:
             for off in offers:
                 db.delete(off)
             db.commit()
         except Exception:
             db.rollback()
+            discard_pending_admin_actions(db)
             logger.error(
                 f"cancel: rollback app_id={app_id} actor_user_id={actor_user_id}",
                 exc_info=True,

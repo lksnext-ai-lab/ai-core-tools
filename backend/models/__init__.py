@@ -38,6 +38,7 @@ from .usage_record import UsageRecord
 from .user_credential import UserCredential
 from .user_avatar import UserAvatar
 from .app_image import AppImage
+from .admin_action_log import AdminActionLog
 from .refresh_token import RefreshToken
 from .scheduled_task import ScheduledTask, ScheduledTaskRun
 from .a2a_context_link import A2AContextLink
@@ -63,6 +64,7 @@ __all__ = [
     'UserCredential',
     'UserAvatar',
     'AppImage',
+    'AdminActionLog',
     'RefreshToken',
     'SandboxService',
     'ScheduledTask', 'ScheduledTaskRun',

@@ -310,7 +310,9 @@
       "domains": "Domeinuak",
       "silos": "Silo-ak",
       "collaborators": "Lankideak"
-    }
+    },
+    "blockedReason": "Arrazoia: {{reason}}",
+    "blockedSince": "Blokeatze-data: {{date}}"
   },
   "appForm": {
     "name": "Aplikazioaren izena",
@@ -1861,7 +1863,9 @@
       "calls_other": "{{usage}}/{{limit}} dei",
       "resetsIn": "Berrezartzen da {{time}} barru",
       "overLimit": "Muga gainditu da!"
-    }
+    },
+    "appBlockedReason": "Arrazoia: {{reason}}",
+    "appBlockedSince": "Blokeatze-data: {{date}}."
   },
   "compactServiceEditor": {
     "panelLabel": "Zerbitzua",
@@ -4268,7 +4272,11 @@
     "transferConfirmTitle": "Aplikazioa eskualdatu?",
     "transferConfirmMessage": "{{app}} {{user}} erabiltzaileari eskualdatu? Ez zara haren jabea izango.",
     "transferring": "Aplikazioa eskualdatzen...",
-    "transferSuccess": "Aplikazioaren jabetza eskualdatu da."
+    "transferSuccess": "Aplikazioaren jabetza eskualdatu da.",
+    "blockReasonLabel": "Blokeatzeko arrazoia",
+    "blockReasonHelp": "Aplikazioaren jabeak eta kideek arrazoi hau eta blokeoaren data ikusiko dituzte.",
+    "blockedReason": "Arrazoia: {{reason}}",
+    "blockedSince": "Blokeatze-data: {{date}}"
   },
   "deleteUserDialog": {
     "title": "Ezabatu erabiltzailea: {{name}}",
@@ -5623,6 +5631,9 @@
     }
   },
   "userDetailPage": {
+    "tabs": {
+      "details": "Xehetasunak"
+    },
     "defaultDisplayName": "Erabiltzailea",
     "unavailable": "Ez dago erabilgarri",
     "appFallback": "{{id}} app",
@@ -5797,6 +5808,42 @@
       "deactivateKeyTitle": "Desaktibatu API gakoa?",
       "deactivateKeyMessage": "Desaktibatu \"{{name}}\"? Erabiltzen duten aplikazioak ezin izango dira autentifikatu.",
       "deactivateKey": "Desaktibatu gakoa"
+    },
+    "history": {
+      "title": "Historia",
+      "description": "Erabiltzaile honek egindako ekintza administratiboak, berari buruzkoak edo bere aplikazioei buruzkoak, berrienetik hasita.",
+      "empty": "Oraindik ez dago ekintza administratiborik erregistratuta.",
+      "loading": "Historia kargatzen...",
+      "error": "Ezin izan da historia kargatu.",
+      "loadMore": "Erakutsi gehiago",
+      "deletedUser": "[ezabatua]",
+      "deletedApp": "[ezabatua]",
+      "noRole": "rolik gabe",
+      "reason": "Arrazoia: {{reason}}",
+      "actions": {
+        "app_block": "{{actor}} erabiltzaileak {{app}} aplikazioa blokeatu zuen",
+        "app_unblock": "{{actor}} erabiltzaileak {{app}} aplikazioa desblokeatu zuen",
+        "app_delete": "{{actor}} erabiltzaileak {{related}} erabiltzailearen {{app}} aplikazioa ezabatu zuen",
+        "app_transfer": "{{actor}} erabiltzaileak {{app}} aplikazioa {{related}} erabiltzailearengandik {{target}} erabiltzaileari eskualdatu zion",
+        "app_ownership_offer": "{{actor}} erabiltzaileak {{app}} aplikazioaren jabetza eskaini zion {{target}} erabiltzaileari",
+        "app_ownership_offer_cancel": "{{actor}} erabiltzaileak {{target}} erabiltzaileari egindako {{app}} aplikazioaren jabetza-eskaintza bertan behera utzi zuen",
+        "app_ownership_accept": "{{target}} erabiltzaileak {{related}} erabiltzailearen {{app}} aplikazioaren jabetza onartu zuen",
+        "app_ownership_decline": "{{target}} erabiltzaileak {{related}} erabiltzailearen {{app}} aplikazioaren jabetza-eskaintza baztertu zuen",
+        "app_access_grant": "{{actor}} erabiltzaileak {{app}} aplikaziorako sarbidea eman zion {{target}} erabiltzaileari, rol honekin: {{to}}",
+        "app_access_change": "{{actor}} erabiltzaileak {{target}} erabiltzailearen rola aldatu zuen {{app}} aplikazioan: {{from}} → {{to}}",
+        "app_access_remove": "{{actor}} erabiltzaileak {{target}} erabiltzailearen sarbidea kendu zuen {{app}} aplikaziotik",
+        "api_key_enable": "{{actor}} erabiltzaileak {{target}} erabiltzailearen {{key}} API gakoa aktibatu zuen {{app}} aplikazioan",
+        "api_key_disable": "{{actor}} erabiltzaileak {{target}} erabiltzailearen {{key}} API gakoa desaktibatu zuen {{app}} aplikazioan",
+        "user_activate": "{{actor}} erabiltzaileak {{target}} erabiltzailearen kontua aktibatu zuen",
+        "user_deactivate": "{{actor}} erabiltzaileak {{target}} erabiltzailearen kontua desaktibatu zuen",
+        "user_delete": "{{actor}} erabiltzaileak {{target}} erabiltzailea ezabatu zuen",
+        "user_platform_role": "{{actor}} erabiltzaileak {{target}} erabiltzailearen plataformako rola aldatu zuen: {{from}} → {{to}}",
+        "user_marketplace_quota_reset": "{{actor}} erabiltzaileak {{target}} erabiltzailearen marketplace kuota berrezarri zuen (hilabete honetan {{calls}} dei)",
+        "user_create_local": "{{actor}} erabiltzaileak {{target}} kontua sortu zuen",
+        "user_set_password": "{{actor}} erabiltzaileak pasahitz berria ezarri zion {{target}} erabiltzaileari",
+        "user_reset_link": "{{actor}} erabiltzaileak pasahitza berrezartzeko esteka bat sortu zuen {{target}} erabiltzailearentzat",
+        "user_revoke_sessions": "{{actor}} erabiltzaileak {{target}} erabiltzailearen saio guztiak itxi zituen"
+      }
     }
   }
 }

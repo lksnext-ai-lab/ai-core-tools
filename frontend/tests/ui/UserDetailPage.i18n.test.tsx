@@ -7,11 +7,11 @@ import type { UserDetail } from '../../src/services/admin';
 import UserDetailPage from '../../src/pages/admin/UserDetailPage';
 import { renderWithProviders, tr } from './testUtils';
 
-const { getUser, getApps } = vi.hoisted(() => ({ getUser: vi.fn(), getApps: vi.fn() }));
+const { getUser, getApps, getUserHistory } = vi.hoisted(() => ({ getUser: vi.fn(), getApps: vi.fn(), getUserHistory: vi.fn() }));
 
 vi.mock('../../src/services/admin', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/services/admin')>();
-  return { ...actual, adminService: { ...actual.adminService, getUser, getApps } };
+  return { ...actual, adminService: { ...actual.adminService, getUser, getApps, getUserHistory } };
 });
 
 vi.mock('../../src/contexts/UserContext', () => ({
@@ -75,6 +75,7 @@ function renderPage() {
 beforeEach(() => {
   getUser.mockResolvedValue(DETAIL);
   getApps.mockResolvedValue([]);
+  getUserHistory.mockResolvedValue({ items: [], total: 0 });
 });
 
 describe('User detail page: translations', () => {

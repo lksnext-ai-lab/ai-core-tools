@@ -1,6 +1,6 @@
 """Platform-admin operations for blocking and deleting apps."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -12,6 +12,14 @@ from models.app_collaborator import CollaborationRole
 from repositories.admin_user_detail_repository import AdminUserDetailRepository
 from repositories.api_key_repository import APIKeyRepository
 from repositories.app_repository import AppRepository
+from services.admin_action_log_service import (
+    APP_BLOCK,
+    APP_UNBLOCK,
+    AppRef,
+    discard_pending_admin_actions,
+    record_admin_action,
+    user_ref,
+)
 from services.admin_user_policy import (
     AppPolicyContext,
     PlatformRank,
@@ -142,8 +150,20 @@ class AdminAppManagementService:
         revoking = new_role is None or current_role is CollaborationRole.ADMINISTRATOR
         return flags.can_revoke if revoking else flags.can_grant
 
-    def set_blocked(self, app_id: int, blocked: bool) -> Optional[App]:
-        """Block/unblock app access and disable/restore its API keys atomically."""
+    def set_blocked(
+        self,
+        app_id: int,
+        blocked: bool,
+        *,
+        actor_user_id: Optional[int] = None,
+        reason: Optional[str] = None,
+    ) -> Optional[App]:
+        """Block/unblock app access and disable/restore its API keys atomically.
+
+        Blocking stores who, when and why (``reason`` is shown to the app's owner and members);
+        unblocking clears them. With an ``actor_user_id`` the change goes to the admin action
+        history in the same commit. Blocking an already blocked app changes nothing.
+        """
         app = self.app_repository.get_by_id(app_id)
         if app is None:
             return None
@@ -155,11 +175,24 @@ class AdminAppManagementService:
             _set_api_keys_blocked(api_keys, blocked)
 
             app.is_admin_blocked = blocked
+            app.blocked_by_user_id = actor_user_id if blocked else None
+            app.blocked_at = datetime.now(timezone.utc) if blocked else None
+            app.block_reason = reason if blocked else None
+            if actor_user_id is not None:
+                record_admin_action(
+                    self.db,
+                    APP_BLOCK if blocked else APP_UNBLOCK,
+                    actor=user_ref(self.db, actor_user_id),
+                    related=user_ref(self.db, app.owner_id),
+                    app=AppRef(app_id=app.app_id, name=app.name),
+                    details={"reason": reason} if blocked and reason else None,
+                )
             self.db.add(app)
             self.db.commit()
             self.db.refresh(app)
         except Exception:
             self.db.rollback()
+            discard_pending_admin_actions(self.db)
             logger.exception("Failed to change admin block status for app %s", app_id)
             raise
 

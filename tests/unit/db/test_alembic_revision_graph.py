@@ -10,4 +10,4 @@ def test_database_revision_is_resolvable_and_graph_has_single_head():
     script_directory = ScriptDirectory.from_config(config)
 
     assert script_directory.get_revision("permmatrix001").down_revision == "appadmin001"
-    assert script_directory.get_heads() == ["merge002_permmatrix_a2a"]
+    assert script_directory.get_heads() == ["admlog001"]

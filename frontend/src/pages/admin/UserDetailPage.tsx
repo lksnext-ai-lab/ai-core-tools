@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, SubmitEvent } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Ban,
@@ -23,7 +23,9 @@ import CardApp from '../../components/ui/CardApp';
 import Modal from '../../components/ui/Modal';
 import { Title } from '../../components/ui/Title';
 import { MetricsDashboard } from '../../components/metrics/MetricsDashboard';
+import BlockAppDialog from '../../components/admin/BlockAppDialog';
 import DeleteUserDialog from '../../components/admin/DeleteUserDialog';
+import UserActionHistory from '../../components/admin/UserActionHistory';
 import OneTimeLinkModal from '../../components/ui/OneTimeLinkModal';
 import UserAvatar from '../../components/ui/UserAvatar';
 import UserPicker from '../../components/ui/UserPicker';
@@ -33,8 +35,10 @@ import { useUser } from '../../contexts/UserContext';
 import { errorMessage } from '../../constants/messages';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { useAuthenticatedImage } from '../../hooks/useAuthenticatedImage';
+import { appRoleLabel, platformRoleLabel } from '../../utils/roleLabels';
 import { FormSelect } from '../../components/ui/FormField';
 import { LoadingState } from '../../components/ui/LoadingState';
+import Tabs from '../../components/ui/Tabs';
 import { ApiError, apiService } from '../../services/api';
 import { adminService, OwnedAppsError } from '../../services/admin';
 import type { AdminAppOption, AppAccessRole, User, UserDetail } from '../../services/admin';
@@ -93,21 +97,8 @@ function withEllipsis(label: string): string {
   return `${stripEllipsis(label)}…`;
 }
 
-function appRoleLabel(role: string, t: CommonT): string {
-  return t(`collaborationPage.roles.${role.toLowerCase()}`, { defaultValue: role });
-}
-
 function collaborationStatusLabel(status: string, t: CommonT): string {
   return t(`collaborationPage.status.${status.toLowerCase()}`, { defaultValue: status });
-}
-
-function platformRoleLabel(role: string, t: CommonT): string {
-  const keys: Record<string, string> = {
-    viewer: 'userManagement.roleViewer',
-    editor: 'userManagement.roleEditor',
-    admin: 'userManagement.roleAdmin',
-  };
-  return keys[role] ? t(keys[role]) : role;
 }
 
 const ADMIN_CHANGE_REVERSIBLE_MS = 24 * 60 * 60 * 1000;
@@ -427,9 +418,11 @@ function OwnedAppsSection({
                 </div>
               </dl>
               {app.is_admin_blocked && (
-                <p className="mt-3 text-xs leading-5 text-bronze-strong dark:text-bronze-strong-dark">
-                  {t('adminAppManagement.blockedDescription')}
-                </p>
+                <div className="mt-3 space-y-1 text-xs leading-5 text-bronze-strong dark:text-bronze-strong-dark">
+                  {app.block_reason && <p className="break-words">{t('adminAppManagement.blockedReason', { reason: app.block_reason })}</p>}
+                  {app.blocked_at && <p>{t('adminAppManagement.blockedSince', { date: formatDate(app.blocked_at, t) })}</p>}
+                  <p>{t('adminAppManagement.blockedDescription')}</p>
+                </div>
               )}
               {app.is_frozen && (
                 <p className="mt-3 text-xs leading-5 text-bronze-strong dark:text-bronze-strong-dark">
@@ -1054,6 +1047,14 @@ function buildDeleteDialogUser(identity: DetailIdentity, source: UserDetail, t: 
   };
 }
 
+type UserDetailTab = 'details' | 'history';
+
+// DOM ids of the tab buttons (Tabs uses the tab id as the element id), unique on the page.
+const USER_DETAIL_TAB_IDS: Record<UserDetailTab, string> = {
+  details: 'user-detail-tab-details',
+  history: 'user-detail-tab-history',
+};
+
 function UserDetailPage() {
   const { userId: routeUserId } = useParams<{ userId: string }>();
   const { t } = useTranslation('common');
@@ -1073,6 +1074,10 @@ function UserDetailPage() {
   const [resetLinkState, setResetLinkState] = useState<ResetLinkState | null>(null);
   const [deleteDialogUser, setDeleteDialogUser] = useState<User | null>(null);
   const [transferApp, setTransferApp] = useState<{ readonly id: number; readonly name: string | null } | null>(null);
+  const [blockApp, setBlockApp] = useState<{ readonly id: number; readonly name: string | null } | null>(null);
+  // Tab in the URL (?tab=history) so a reload or a shared link opens the same tab.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pageTab: UserDetailTab = searchParams.get('tab') === 'history' ? 'history' : 'details';
   const [transferRecipient, setTransferRecipient] = useState<User | null>(null);
   const [adminApps, setAdminApps] = useState<AdminAppOption[]>([]);
   const [adminAppsError, setAdminAppsError] = useState<string | null>(null);
@@ -1296,18 +1301,28 @@ function UserDetailPage() {
     blocked: boolean,
   ): Promise<void> {
     if (!identity) return;
-    const targetApp = appLabel(appName, appId, t);
+    if (blocked) {
+      // Blocking needs a reason: the dialog asks for it, then handleConfirmBlockApp runs the block.
+      setBlockApp({ id: appId, name: appName });
+      return;
+    }
     await runMutation(
       identity.user_id,
-      t(blocked ? 'adminAppManagement.blocking' : 'adminAppManagement.unblocking'),
-      () => adminService.setAppBlocked(appId, blocked),
-      t(blocked ? 'adminAppManagement.blockedSuccess' : 'adminAppManagement.unblockedSuccess'),
-      blocked ? {
-        title: t('adminAppManagement.blockConfirmTitle'),
-        message: t('adminAppManagement.blockConfirmMessage', { app: targetApp }),
-        variant: 'warning',
-        confirmLabel: t('adminAppManagement.block'),
-      } : undefined,
+      t('adminAppManagement.unblocking'),
+      () => adminService.setAppBlocked(appId, false),
+      t('adminAppManagement.unblockedSuccess'),
+    );
+  }
+
+  async function handleConfirmBlockApp(reason: string): Promise<void> {
+    if (!identity || !blockApp) return;
+    const appId = blockApp.id;
+    setBlockApp(null);
+    await runMutation(
+      identity.user_id,
+      t('adminAppManagement.blocking'),
+      () => adminService.setAppBlocked(appId, true, reason),
+      t('adminAppManagement.blockedSuccess'),
     );
   }
 
@@ -1531,95 +1546,125 @@ function UserDetailPage() {
         />
       )}
 
-      <IdentitySection identity={identity} />
-
-      <OwnedAppsSection
-        apps={detail.owned_apps}
-        pendingAction={pendingAction}
-        onOpenMetrics={openAppMetrics}
-        onToggleBlock={(appId, appName, blocked) => { void handleToggleAppBlock(appId, appName, blocked); }}
-        onDelete={(appId, appName) => { void handleDeleteApp(appId, appName); }}
-        onTransfer={handleOpenTransferApp}
+      <Tabs
+        tabs={[
+          { id: USER_DETAIL_TAB_IDS.details, label: t('userDetailPage.tabs.details') },
+          { id: USER_DETAIL_TAB_IDS.history, label: t('userDetailPage.history.title') },
+        ]}
+        activeTab={USER_DETAIL_TAB_IDS[pageTab]}
+        onChange={(id) => {
+          setSearchParams((current) => {
+            const next = new URLSearchParams(current);
+            if (id === USER_DETAIL_TAB_IDS.history) next.set('tab', 'history');
+            else next.delete('tab');
+            return next;
+          }, { replace: true });
+        }}
       />
 
-      <Modal
-        isOpen={transferApp !== null}
-        onClose={() => { setTransferApp(null); setTransferRecipient(null); }}
-        title={t('adminAppManagement.transferModalTitle')}
-        size="medium"
-      >
-        <div className="space-y-4">
-          <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
-            {t('adminAppManagement.transferModalDescription', { app: appLabel(transferApp?.name ?? null, transferApp?.id ?? 0, t) })}
-          </p>
-          <UserPicker
-            inputId="app-transfer-user-picker"
-            label={t('adminAppManagement.transferRecipientLabel')}
-            value={transferRecipient}
-            onSelect={setTransferRecipient}
-            onClear={() => setTransferRecipient(null)}
-            excludeUserId={identity.user_id}
-          />
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => { setTransferApp(null); setTransferRecipient(null); }}
-              className="px-4 py-2 text-sm rounded-md border border-line dark:border-line-dark text-fg dark:text-fg-dark"
-            >
-              {t('cancel')}
-            </button>
-            <button
-              type="button"
-              onClick={() => { void handleConfirmTransferApp(); }}
-              disabled={!transferRecipient}
-              className="px-4 py-2 text-sm rounded-md bg-accent text-ink-on disabled:opacity-50"
-            >
-              {t('adminAppManagement.transferApp')}
-            </button>
-          </div>
+      {pageTab === 'history' ? (
+        <div role="tabpanel" id={`${USER_DETAIL_TAB_IDS.history}-panel`} aria-labelledby={USER_DETAIL_TAB_IDS.history}>
+          <UserActionHistory userId={identity.user_id} reloadKey={detail} />
         </div>
-      </Modal>
+      ) : (
+        <div role="tabpanel" id={`${USER_DETAIL_TAB_IDS.details}-panel`} aria-labelledby={USER_DETAIL_TAB_IDS.details} className="space-y-6">
+          <IdentitySection identity={identity} />
 
-      <AppMembershipsSection
-        identity={identity}
-        onOpenMetrics={openAppMetrics}
-        collaborations={detail.collaborations}
-        pendingAction={pendingAction}
-        adminAppsError={adminAppsError}
-        adminAppsCount={adminApps.length}
-        selectableApps={access.selectableApps}
-        allowedAppRoles={allowedAppRoles}
-        selectedAppId={selectedAppId}
-        selectedGrantRole={selectedGrantRole}
-        onSelectedAppIdChange={setSelectedAppId}
-        onSelectedAppRoleChange={setSelectedAppRole}
-        onGrantAccess={handleGrantAppAccess}
-        onSetAppRole={handleSetAppRole}
-        onRemoveAppAccess={handleRemoveAppAccess}
-        onToggleBlock={(appId, appName, blocked) => { void handleToggleAppBlock(appId, appName, blocked); }}
-        onDeleteApp={(appId, appName) => { void handleDeleteApp(appId, appName); }}
-      />
+          <OwnedAppsSection
+            apps={detail.owned_apps}
+            pendingAction={pendingAction}
+            onOpenMetrics={openAppMetrics}
+            onToggleBlock={(appId, appName, blocked) => { void handleToggleAppBlock(appId, appName, blocked); }}
+            onDelete={(appId, appName) => { void handleDeleteApp(appId, appName); }}
+            onTransfer={handleOpenTransferApp}
+          />
 
-      <ApiKeysSection
-        apiKeys={detail.api_keys}
-        pendingAction={pendingAction}
-        onSetAPIKeyStatus={handleSetAPIKeyStatus}
-      />
+          <BlockAppDialog
+            appLabel={blockApp ? appLabel(blockApp.name, blockApp.id, t) : null}
+            onCancel={() => setBlockApp(null)}
+            onConfirm={(reason) => { void handleConfirmBlockApp(reason); }}
+          />
 
-      <EditAccountSection
-        identity={identity}
-        isProtected={isProtected}
-        isLocalMode={isLocalMode}
-        canResetQuota={Boolean(currentUser?.is_omniadmin)}
-        ownedAppCount={ownedAppCount}
-        pendingAction={pendingAction}
-        onSetPlatformRole={handleSetPlatformRole}
-        onDeactivate={handleDeactivate}
-        onActivate={handleActivate}
-        onResetLink={handleResetLink}
-        onResetQuota={handleResetQuota}
-        onDelete={handleDelete}
-      />
+          <Modal
+            isOpen={transferApp !== null}
+            onClose={() => { setTransferApp(null); setTransferRecipient(null); }}
+            title={t('adminAppManagement.transferModalTitle')}
+            size="medium"
+          >
+            <div className="space-y-4">
+              <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
+                {t('adminAppManagement.transferModalDescription', { app: appLabel(transferApp?.name ?? null, transferApp?.id ?? 0, t) })}
+              </p>
+              <UserPicker
+                inputId="app-transfer-user-picker"
+                label={t('adminAppManagement.transferRecipientLabel')}
+                value={transferRecipient}
+                onSelect={setTransferRecipient}
+                onClear={() => setTransferRecipient(null)}
+                excludeUserId={identity.user_id}
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setTransferApp(null); setTransferRecipient(null); }}
+                  className="px-4 py-2 text-sm rounded-md border border-line dark:border-line-dark text-fg dark:text-fg-dark"
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { void handleConfirmTransferApp(); }}
+                  disabled={!transferRecipient}
+                  className="px-4 py-2 text-sm rounded-md bg-accent text-ink-on disabled:opacity-50"
+                >
+                  {t('adminAppManagement.transferApp')}
+                </button>
+              </div>
+            </div>
+          </Modal>
+
+          <AppMembershipsSection
+            identity={identity}
+            onOpenMetrics={openAppMetrics}
+            collaborations={detail.collaborations}
+            pendingAction={pendingAction}
+            adminAppsError={adminAppsError}
+            adminAppsCount={adminApps.length}
+            selectableApps={access.selectableApps}
+            allowedAppRoles={allowedAppRoles}
+            selectedAppId={selectedAppId}
+            selectedGrantRole={selectedGrantRole}
+            onSelectedAppIdChange={setSelectedAppId}
+            onSelectedAppRoleChange={setSelectedAppRole}
+            onGrantAccess={handleGrantAppAccess}
+            onSetAppRole={handleSetAppRole}
+            onRemoveAppAccess={handleRemoveAppAccess}
+            onToggleBlock={(appId, appName, blocked) => { void handleToggleAppBlock(appId, appName, blocked); }}
+            onDeleteApp={(appId, appName) => { void handleDeleteApp(appId, appName); }}
+          />
+
+          <ApiKeysSection
+            apiKeys={detail.api_keys}
+            pendingAction={pendingAction}
+            onSetAPIKeyStatus={handleSetAPIKeyStatus}
+          />
+
+          <EditAccountSection
+            identity={identity}
+            isProtected={isProtected}
+            isLocalMode={isLocalMode}
+            canResetQuota={Boolean(currentUser?.is_omniadmin)}
+            ownedAppCount={ownedAppCount}
+            pendingAction={pendingAction}
+            onSetPlatformRole={handleSetPlatformRole}
+            onDeactivate={handleDeactivate}
+            onActivate={handleActivate}
+            onResetLink={handleResetLink}
+            onResetQuota={handleResetQuota}
+            onDelete={handleDelete}
+          />
+        </div>
+      )}
 
       {resetLinkState && (
         <OneTimeLinkModal

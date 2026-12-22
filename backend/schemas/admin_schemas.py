@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class UserListResponse(BaseModel):
@@ -64,6 +64,8 @@ class UserDetailOwnedApp(BaseModel):
     name: Optional[str] = None
     is_frozen: bool
     is_admin_blocked: bool
+    blocked_at: Optional[datetime] = None
+    block_reason: Optional[str] = None
     permissions: UserDetailAppPermissions
 
     model_config = ConfigDict(from_attributes=True)
@@ -140,14 +142,29 @@ class SetUserAPIKeyStatusRequest(BaseModel):
     is_active: bool
 
 
+BLOCK_REASON_MAX_LENGTH = 500
+
+
 class AdminAppBlockRequest(BaseModel):
     is_admin_blocked: bool
+    # Required when blocking (shown to the app's owner and members); ignored when unblocking.
+    block_reason: Optional[str] = Field(default=None, max_length=BLOCK_REASON_MAX_LENGTH)
+
+    @model_validator(mode="after")
+    def _reason_required_when_blocking(self) -> "AdminAppBlockRequest":
+        reason = (self.block_reason or "").strip()
+        if self.is_admin_blocked and not reason:
+            raise ValueError("block_reason is required when blocking an app")
+        self.block_reason = reason or None
+        return self
 
 
 class AdminAppManagementResponse(BaseModel):
     message: str
     app_id: int
     is_admin_blocked: bool
+    blocked_at: Optional[datetime] = None
+    block_reason: Optional[str] = None
 
 
 class UserAPIKeyStatusResponse(BaseModel):
@@ -244,3 +261,27 @@ class OwnedAppsConflictResponse(BaseModel):
 
     detail: str
     owned_apps: List[OwnedAppConflictItem]
+
+
+class AdminActionLogEntry(BaseModel):
+    """One row of a user's admin action history (see services/admin_action_log_service.py)."""
+
+    id: int
+    created_at: datetime
+    action: str
+    actor_user_id: Optional[int] = None
+    actor_email: Optional[str] = None
+    target_user_id: Optional[int] = None
+    target_email: Optional[str] = None
+    related_user_id: Optional[int] = None
+    related_email: Optional[str] = None
+    app_id: Optional[int] = None
+    app_name: Optional[str] = None
+    details: Optional[dict] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdminActionLogPage(BaseModel):
+    items: List[AdminActionLogEntry]
+    total: int

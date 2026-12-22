@@ -54,11 +54,34 @@ export interface UserDetailAppPermissions {
   readonly can_transfer: boolean;
 }
 
+/** One row of a user's admin action history; `action` is e.g. `app.block` (see the backend service). */
+export interface AdminActionLogEntry {
+  readonly id: number;
+  readonly created_at: string;
+  readonly action: string;
+  readonly actor_user_id: number | null;
+  readonly actor_email: string | null;
+  readonly target_user_id: number | null;
+  readonly target_email: string | null;
+  readonly related_user_id: number | null;
+  readonly related_email: string | null;
+  readonly app_id: number | null;
+  readonly app_name: string | null;
+  readonly details: Readonly<Record<string, unknown>> | null;
+}
+
+export interface AdminActionLogPage {
+  readonly items: readonly AdminActionLogEntry[];
+  readonly total: number;
+}
+
 export interface UserDetailOwnedApp {
   readonly app_id: number;
   readonly name: string | null;
   readonly is_frozen: boolean;
   readonly is_admin_blocked: boolean;
+  readonly blocked_at?: string | null;
+  readonly block_reason?: string | null;
   readonly permissions: UserDetailAppPermissions;
 }
 
@@ -205,11 +228,17 @@ class AdminService {
     return await apiService.request(`${this.baseUrl}/apps`);
   }
 
-  async setAppBlocked(appId: number, isAdminBlocked: boolean): Promise<AdminAppManagementResult> {
+  /** Blocking needs a `blockReason` (shown to the app's owner and members); unblocking ignores it. */
+  async setAppBlocked(appId: number, isAdminBlocked: boolean, blockReason?: string): Promise<AdminAppManagementResult> {
     return await apiService.request(`${this.baseUrl}/apps/${appId}/block`, {
       method: 'PATCH',
-      body: JSON.stringify({ is_admin_blocked: isAdminBlocked }),
+      body: JSON.stringify({ is_admin_blocked: isAdminBlocked, block_reason: blockReason ?? null }),
     });
+  }
+
+  /** Admin actions done by, to, or involving the user, newest first. */
+  async getUserHistory(userId: number, limit: number, offset: number): Promise<AdminActionLogPage> {
+    return await apiService.request(`${this.baseUrl}/users/${userId}/history?limit=${limit}&offset=${offset}`);
   }
 
   async deleteApp(appId: number): Promise<{ message: string; app_id: number }> {
