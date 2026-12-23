@@ -16,10 +16,10 @@ You are the tech lead. Take a GitHub issue from triage to an open PR, choosing t
 
 2. **Route on scope:**
    - **Large / architectural / schema change / multi-area** → run `/spec` with the issue + Issue Analysis to produce a spec & plan, then `/implement <slug>`.
-   - **Small / single-area feature** → skip the formal spec; build a short inline step list and run the `/implement` per-step loop (expert → review board → fix → gated commit) directly.
+   - **Small / single-area feature** → skip the formal spec; make a short step list and implement it directly, using an expert only for larger parts.
    - **Bug** → run `/fix` with the issue context (reproduce-first).
 
-3. **Execute** the chosen path. Always apply the review-board self-correction loop on each change (per the `review-board` skill).
+3. **Execute** the chosen path. Review the result per the `review-board` skill.
 
 4. **Verify** the acceptance criteria are met (run tests; for UI, suggest `/verify` or a manual check).
 

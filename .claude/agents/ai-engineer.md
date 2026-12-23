@@ -3,6 +3,7 @@ name: ai-engineer
 description: LangChain/LangGraph/RAG engineer for Mattin AI. Use for agent execution, chains, tools, RAG/vector stores, checkpointer memory, MCP integration, and LangSmith tracing. Targets LangChain 1.x / LangGraph 1.x. Does not run git.
 tools: [Read, Write, Edit, Glob, Grep, Bash, Skill, mcp__claude_ai_Context7__resolve-library-id, mcp__claude_ai_Context7__query-docs]
 model: sonnet
+effort: high
 color: green
 ---
 

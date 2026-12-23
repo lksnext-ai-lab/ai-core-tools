@@ -1,30 +1,16 @@
 ---
-description: Run the multi-auditor review board on the current diff and produce a prioritized report; with --fix, apply corrections and re-audit.
+description: Review the current diff with code-reviewer plus the specialist its main risk calls for; with --fix, fix the serious findings and re-check once.
 argument-hint: "[--fix] [base-ref]"
 allowed-tools: [Agent, Read, Glob, Grep, Bash, Edit, Skill]
 ---
 
-# /review — Multi-auditor review of the current diff
+# /review — Review the current diff
 
-Args: **$ARGUMENTS**  (optional `--fix`; optional base ref, default `develop`)
+Args: **$ARGUMENTS** (optional `--fix`; optional base ref, default `develop`)
 
-You are the tech lead. Audit the working changes with the specialist review board and report.
+1. **Scope.** Take the changes since the base (`git diff <base>...HEAD`) plus uncommitted and untracked files.
+2. **Review.** Choose and run the auditors per the `review-board` skill.
+3. **Report.** Merge duplicates, check the serious findings against the code, and give one list sorted by severity with `file:line`, problem and fix. Name the auditors you ran.
+4. **With `--fix`:** follow the skill's fix loop for CRITICAL/HIGH findings. Leave the rest as follow-ups unless the user asks.
 
-## Steps
-
-1. **Scope the diff.** Determine changed files: `git diff --name-status <base-ref>...HEAD` plus uncommitted changes (`git status --porcelain`, `git diff`). Default base `develop`.
-
-2. **Select & run auditors.** Per the `review-board` skill, pick the auditors matching the touched files and run them **in parallel** (single message, multiple Agent calls) on the diff:
-   - backend → `code-reviewer` + `security-auditor` + `performance-auditor` + `architecture-reviewer`
-   - frontend → `code-reviewer` + `accessibility-auditor` + `performance-auditor`
-   - models/migrations → `architecture-reviewer` + `performance-auditor`
-   - AI/LangChain → `code-reviewer` + `security-auditor` + `architecture-reviewer`
-   - dependency manifests → `dependency-auditor` + `security-auditor`
-
-3. **Synthesize.** Deduplicate overlapping findings (same `file:line`), sort by severity, and present one consolidated report: CRITICAL → HIGH → MEDIUM → LOW, each with `file:line`, problem, and concrete fix.
-
-4. **If `--fix`:** for CRITICAL/HIGH findings, invoke the appropriate expert(s) to apply the fixes, then re-audit only the changed files (self-correction loop, max 3 rounds). Leave MEDIUM/LOW as listed follow-ups unless the user asks. Do **not** commit — report what changed and let the user decide (or run `/implement`'s gate).
-
-## Finish
-
-Report the consolidated findings and, if `--fix` was used, what was fixed and what remains. This command does not commit or push.
+This command never commits or pushes.

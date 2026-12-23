@@ -3,6 +3,7 @@ name: docs-engineer
 description: Documentation engineer for Mattin AI. Use to write and maintain docs under docs/ — API docs, guides, architecture, index/TOC, and cross-reference integrity. Does not run git.
 tools: [Read, Write, Edit, Glob, Grep]
 model: sonnet
+effort: medium
 color: yellow
 ---
 

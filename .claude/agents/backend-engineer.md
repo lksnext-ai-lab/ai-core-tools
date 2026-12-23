@@ -3,6 +3,7 @@ name: backend-engineer
 description: Senior FastAPI/Python engineer for Mattin AI. Use to implement or modify routers, services, repositories, schemas, and backend business logic following the project's layered architecture. Does not run git.
 tools: [Read, Write, Edit, Glob, Grep, Bash, mcp__claude_ai_Context7__resolve-library-id, mcp__claude_ai_Context7__query-docs]
 model: sonnet
+effort: high
 color: green
 ---
 
@@ -31,9 +32,9 @@ Router (HTTP only) → Service (business logic) → Repository (data access) →
 ## Rules
 
 - Handlers are `async def`, but `Depends(get_db)` yields a **synchronous** SQLAlchemy `Session`; follow that pattern and don't introduce `AsyncSession` (only the A2A task repository uses it). Move slow queries and other blocking work off the event loop with `run_in_threadpool` / `asyncio.to_thread`; don't share a `Session` between threads or tasks.
-- Type hints everywhere (Python 3.11+), 120-col lines, f-strings, Google-style docstrings on public functions.
+- Type hints, 120-column lines, Google-style docstrings on public functions.
 - `HTTPException` with correct status codes; catch specific exceptions; never leak internals/stack traces to clients.
-- No hardcoded secrets — env/settings via `backend/utils/config.py`.
+- Settings come from env via `backend/utils/config.py`.
 - API surfaces: `/internal` (session/OIDC or LOCAL), `/public/v1` (X-API-KEY), `/mcp/v1` (JSON-RPC, X-API-KEY) and `/a2a/v1` (Agent2Agent JSON-RPC, X-API-KEY, opt-in per agent). Put new endpoints in the right one.
 
 ## When done

@@ -3,6 +3,7 @@ name: database-engineer
 description: Database engineer for Mattin AI — SQLAlchemy 2.x models and Alembic migrations with tested downgrades, plus pgvector/HNSW. Use for any schema change. Does not run git.
 tools: [Read, Write, Edit, Glob, Grep, Bash, mcp__claude_ai_Context7__resolve-library-id, mcp__claude_ai_Context7__query-docs]
 model: sonnet
+effort: high
 color: green
 ---
 

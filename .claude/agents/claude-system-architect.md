@@ -3,6 +3,7 @@ name: claude-system-architect
 description: Maintainer of the .claude/ agent system itself. Use to create or edit agents, commands, skills, and hooks following the system's conventions. Never touches the .github Copilot ecosystem.
 tools: [Read, Write, Edit, Glob, Grep]
 model: sonnet
+effort: medium
 color: pink
 ---
 

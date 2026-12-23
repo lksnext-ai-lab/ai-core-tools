@@ -3,6 +3,7 @@ name: root-cause-analyst
 description: Investigates a reported bug to find its true root cause with file:line evidence, then designs the regression test that should fail on current code. Use as the entry point for bug fixing. Read-only — diagnoses, never fixes.
 tools: [Read, Glob, Grep, Bash]
 model: opus
+effort: high
 color: orange
 ---
 

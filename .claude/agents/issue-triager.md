@@ -3,6 +3,7 @@ name: issue-triager
 description: Reads a GitHub issue, investigates the relevant code, and emits a structured Issue Analysis (scope, candidate FR/AC, affected areas, suggested branch, recommended path). Use as the entry point for issue-driven work. Read-only.
 tools: [Read, Glob, Grep, Bash]
 model: sonnet
+effort: medium
 color: blue
 ---
 

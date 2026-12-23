@@ -3,6 +3,7 @@ name: product-analyst
 description: Turns a feature request or issue into a formal spec.md (context, FR, NFR, testable AC, edge cases, risks, open questions) under .claude/specs/<slug>/. Use proactively at the start of spec-driven feature work.
 tools: [Read, Glob, Grep, Write, Edit]
 model: opus
+effort: high
 color: purple
 skills: [spec-driven]
 ---
