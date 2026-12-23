@@ -5,7 +5,7 @@ timestamps, and receive the allowed-action flags. Rules follow
 docs/guides/permissions-matrix.md.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import IntEnum
 from typing import Optional
@@ -100,7 +100,13 @@ _FULL_APP_ACTIONS = AppPolicyFlags(True, True, True, True, True)
 def app_policy_flags(ctx: AppPolicyContext) -> AppPolicyFlags:
     flags = _app_action_flags(ctx)
     # Transfer depends only on the actor and owner ranks, so it applies on every branch.
-    return replace(flags, can_transfer=app_transfer_allowed(ctx.actor_rank, ctx.owner_rank))
+    return AppPolicyFlags(
+        can_block=flags.can_block,
+        can_grant=flags.can_grant,
+        can_revoke=flags.can_revoke,
+        can_delete_app=flags.can_delete_app,
+        can_transfer=app_transfer_allowed(ctx.actor_rank, ctx.owner_rank),
+    )
 
 
 def _app_action_flags(ctx: AppPolicyContext) -> AppPolicyFlags:

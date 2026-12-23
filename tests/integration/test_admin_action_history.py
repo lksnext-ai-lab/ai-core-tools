@@ -260,7 +260,8 @@ def test_deleting_the_admin_who_blocked_an_app_keeps_the_block_and_its_records(c
 
     db.expire_all()
     app = db.get(App, app.app_id)
-    assert app.is_admin_blocked is True and app.block_reason == "r"
+    assert app.is_admin_blocked is True
+    assert app.block_reason == "r"
     assert app.blocked_by_user_id is None  # ON DELETE SET NULL
     monkeypatch.setenv("AICT_OMNIADMINS", deleter.email)
     block = _history(client, _headers_for(deleter), owner.user_id)["items"][0]

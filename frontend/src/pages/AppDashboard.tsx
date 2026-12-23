@@ -69,8 +69,10 @@ interface FeatureCard {
 
 const EDITOR_ROLES = new Set(['owner', 'administrator', 'editor']);
 
+type BlockInfo = { readonly reason: string | null; readonly since: string | null };
+
 /** Reason and date of an administrative block, from the `APP_ADMIN_BLOCKED` 403 detail. */
-function readBlockInfo(detail: unknown): { readonly reason: string | null; readonly since: string | null } {
+function readBlockInfo(detail: unknown): BlockInfo {
   const record = typeof detail === 'object' && detail !== null ? (detail as Record<string, unknown>) : {};
   const reason = typeof record.block_reason === 'string' && record.block_reason ? record.block_reason : null;
   const since = typeof record.blocked_at === 'string' && record.blocked_at ? record.blocked_at : null;
@@ -84,6 +86,31 @@ function getUsageStressLevel(usage: AgentRateLimitUsage): 'low' | 'moderate' | '
   return 'low';
 }
 
+/** Shown when the app cannot be loaded: not found, or blocked by an administrator (`blockInfo` set). */
+function AppUnavailableAlert({ blockInfo }: { readonly blockInfo: BlockInfo | null }) {
+  const { t } = useTranslation('common');
+  return (
+    <Alert
+      type="error"
+      title={blockInfo ? t('appDashboard.appBlockedTitle') : t('appDashboard.appNotFound')}
+      message={(
+        <>
+          {blockInfo ? t('appDashboard.appBlockedMessage') : t('appDashboard.requestedAppNotFound')}
+          {blockInfo?.since && (
+            <span className="mt-2 block">{t('appDashboard.appBlockedSince', { date: formatYmd(blockInfo.since) })}</span>
+          )}
+          {blockInfo?.reason && (
+            <span className="mt-1 block [overflow-wrap:anywhere]">{t('appDashboard.appBlockedReason', { reason: blockInfo.reason })}</span>
+          )}
+          <Link to="/apps" className="mt-2 block underline">
+            {t('appDashboard.backToApps')}
+          </Link>
+        </>
+      )}
+    />
+  );
+}
+
 function AppDashboard() {
   const { appId } = useParams();
   const navigate = useNavigate();
@@ -92,7 +119,7 @@ function AppDashboard() {
   const [currentApp, setCurrentApp] = useState<App | null>(null);
   const [loading, setLoading] = useState(true);
   const [appBlocked, setAppBlocked] = useState(false);
-  const [blockInfo, setBlockInfo] = useState<{ readonly reason: string | null; readonly since: string | null }>({ reason: null, since: null });
+  const [blockInfo, setBlockInfo] = useState<BlockInfo>({ reason: null, since: null });
 
   const [agentUsageStats, setAgentUsageStats] = useState<AgentRateLimitUsage[] | null>(null);
   const [usageLoading, setUsageLoading] = useState(true);
@@ -171,28 +198,7 @@ function AppDashboard() {
   }
 
   if (!currentApp) {
-    return (
-      <Alert
-        type="error"
-        title={appBlocked ? t('appDashboard.appBlockedTitle') : t('appDashboard.appNotFound')}
-        message={(
-          <>
-            {appBlocked
-              ? t('appDashboard.appBlockedMessage')
-              : t('appDashboard.requestedAppNotFound')}
-            {appBlocked && blockInfo.since && (
-              <span className="mt-2 block">{t('appDashboard.appBlockedSince', { date: formatYmd(blockInfo.since) })}</span>
-            )}
-            {appBlocked && blockInfo.reason && (
-              <span className="mt-1 block [overflow-wrap:anywhere]">{t('appDashboard.appBlockedReason', { reason: blockInfo.reason })}</span>
-            )}
-            <Link to="/apps" className="mt-2 block underline">
-              {t('appDashboard.backToApps')}
-            </Link>
-          </>
-        )}
-      />
-    );
+    return <AppUnavailableAlert blockInfo={appBlocked ? blockInfo : null} />;
   }
 
   const cards: FeatureCard[] = [

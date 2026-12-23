@@ -67,19 +67,7 @@ class AppCollaborationService:
             existing_collab = self.repo.get_membership_by_app_and_user(app_id, user.user_id)
 
             if existing_collab:
-                if existing_collab.status == CollaborationStatus.PENDING:
-                    raise ValueError(f"User {user_email} already has a pending invitation")
-                elif existing_collab.status == CollaborationStatus.ACCEPTED:
-                    raise ValueError(f"User {user_email} is already a collaborator")
-                else:  # DECLINED - allow re-invitation
-                    update_data = {
-                        'status': CollaborationStatus.PENDING,
-                        'role': CollaborationRole(role.lower()),
-                        'invited_by': invited_by_user_id,
-                        'invited_at': datetime.now(),
-                        'accepted_at': None
-                    }
-                    return self.repo.update_collaboration(existing_collab, update_data)
+                return self._reinvite(existing_collab, user_email, role, invited_by_user_id)
 
             from services.tier_enforcement_service import TierEnforcementService
             TierEnforcementService.check_resource_limit(self.db, app_id, 'collaborators')
@@ -99,17 +87,7 @@ class AppCollaborationService:
                 existing_collab = self.repo.get_membership_by_app_and_user(app_id, user.user_id)
                 if existing_collab is None:
                     raise
-                if existing_collab.status == CollaborationStatus.PENDING:
-                    raise ValueError(f"User {user_email} already has a pending invitation")
-                if existing_collab.status == CollaborationStatus.ACCEPTED:
-                    raise ValueError(f"User {user_email} is already a collaborator")
-                return self.repo.update_collaboration(existing_collab, {
-                    'status': CollaborationStatus.PENDING,
-                    'role': CollaborationRole(role.lower()),
-                    'invited_by': invited_by_user_id,
-                    'invited_at': datetime.now(),
-                    'accepted_at': None,
-                })
+                return self._reinvite(existing_collab, user_email, role, invited_by_user_id)
 
             logger.info(f"Invited user {user_email} to app {app_id} with role {role}")
             return collaboration
@@ -117,6 +95,22 @@ class AppCollaborationService:
         except Exception as e:
             logger.error(f"Error inviting user {user_email} to app {app_id}: {str(e)}")
             raise
+
+    def _reinvite(
+        self, existing_collab: AppCollaborator, user_email: str, role: str, invited_by_user_id: int
+    ) -> AppCollaborator:
+        """Re-invite over an existing membership row: refused while pending or accepted, allowed once declined."""
+        if existing_collab.status == CollaborationStatus.PENDING:
+            raise ValueError(f"User {user_email} already has a pending invitation")
+        if existing_collab.status == CollaborationStatus.ACCEPTED:
+            raise ValueError(f"User {user_email} is already a collaborator")
+        return self.repo.update_collaboration(existing_collab, {
+            'status': CollaborationStatus.PENDING,
+            'role': CollaborationRole(role.lower()),
+            'invited_by': invited_by_user_id,
+            'invited_at': datetime.now(),
+            'accepted_at': None,
+        })
 
     def update_collaborator_role(self, app_id: int, user_id: int, new_role: str, updated_by_user_id: int) -> bool:
         """Update a collaborator's role."""

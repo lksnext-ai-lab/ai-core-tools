@@ -69,6 +69,7 @@ logger = get_logger(__name__)
 router = APIRouter(tags=["admin"])
 
 USER_NOT_FOUND = "User not found"
+APP_NOT_FOUND = "App not found"
 SYSTEM_AI_SERVICE_NOT_FOUND = "System AI service not found"
 SYSTEM_EMBEDDING_SERVICE_NOT_FOUND = "System embedding service not found"
 SYSTEM_SANDBOX_SERVICE_NOT_FOUND = "System sandbox service not found"
@@ -173,7 +174,7 @@ async def list_users(
     "/users/{user_id}",
     response_model=UserDetailResponse,
     responses={
-        404: {"description": "User not found"},
+        404: {"description": USER_NOT_FOUND},
         500: {"description": "Internal server error"},
     },
 )
@@ -277,7 +278,7 @@ async def list_admin_apps(
 
 @router.patch(
     "/apps/{app_id}/block",
-    responses={404: {"description": "App not found"}},
+    responses={404: {"description": APP_NOT_FOUND}},
 )
 async def set_admin_app_blocked(
     app_id: int,
@@ -287,7 +288,7 @@ async def set_admin_app_blocked(
 ) -> AdminAppManagementResponse:
     app_service = AdminAppManagementService(db)
     if await run_in_threadpool(app_service.app_repository.get_by_id, app_id) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=APP_NOT_FOUND)
     if not await run_in_threadpool(app_service.can_block_app, int(auth_context.identity.id), app_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to block this app")
     app = await run_in_threadpool(
@@ -299,7 +300,7 @@ async def set_admin_app_blocked(
         )
     )
     if app is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=APP_NOT_FOUND)
     logger.info(
         "admin:set_app_blocked app_id=%s blocked=%s actor=%s",
         app_id,
@@ -317,7 +318,7 @@ async def set_admin_app_blocked(
 
 @router.delete(
     "/apps/{app_id}",
-    responses={404: {"description": "App not found"}, 500: {"description": "App deletion failed"}},
+    responses={404: {"description": APP_NOT_FOUND}, 500: {"description": "App deletion failed"}},
 )
 async def delete_admin_app(
     app_id: int,
@@ -326,7 +327,7 @@ async def delete_admin_app(
 ) -> UserAppAccessResponse:
     app_service = AdminAppManagementService(db)
     if await run_in_threadpool(app_service.app_repository.get_by_id, app_id) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=APP_NOT_FOUND)
     if not await run_in_threadpool(app_service.can_delete_app, int(auth_context.identity.id), app_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to delete this app")
     # Snapshot before the app (and its name) is gone; the deletion commits several times. The record
@@ -335,7 +336,7 @@ async def delete_admin_app(
     app_owner = user_ref(db, app_service.app_repository.get_by_id(app_id).owner_id)
     deleted = await run_in_threadpool(app_service.delete_app, app_id)
     if deleted is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=APP_NOT_FOUND)
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -355,10 +356,9 @@ async def delete_admin_app(
 
 @router.get(
     "/users/{user_id}/history",
-    response_model=AdminActionLogPage,
     summary="Admin action history of a user",
     description="Actions done by, to, or involving the user (e.g. as owner of a blocked app), newest first.",
-    responses={404: {"description": "User not found"}},
+    responses={404: {"description": USER_NOT_FOUND}},
 )
 async def get_user_history(
     user_id: int,
@@ -567,13 +567,41 @@ async def set_user_api_key_status(
     )
 
 
+_VALID_DELETE_MODES = {"block", "cascade_apps", "transfer_apps"}
+
+
+def _resolve_delete_mode(
+    body: Optional[DeleteUserRequest],
+    mode: Optional[str],
+    transfer_to_user_id: Optional[int],
+) -> tuple[str, Optional[int]]:
+    """Deletion mode and transfer recipient: the body wins over the query-param fallback; default ``block``."""
+    if body is not None:
+        return body.mode, body.transfer_to_user_id
+    if mode is None:
+        return "block", None
+    if mode not in _VALID_DELETE_MODES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid mode '{mode}'. Must be one of: {sorted(_VALID_DELETE_MODES)}.",
+        )
+    return mode, transfer_to_user_id
+
+
+def _user_delete_details(user_id: int, mode: str, owned_apps: list[dict]) -> dict:
+    details: dict = {"user_id": user_id, "mode": mode}
+    if owned_apps:
+        details["owned_apps"] = owned_apps
+    return details
+
+
 @router.delete(
     "/users/{user_id}",
     status_code=status.HTTP_200_OK,
     responses={
         400: {"description": "Bad request — self-deletion or invalid transfer recipient"},
         403: {"description": "Forbidden — target user is an omniadmin"},
-        404: {"description": "User not found"},
+        404: {"description": USER_NOT_FOUND},
         409: {
             "description": "Conflict — user owns apps (mode=block) or tier limit exceeded",
             "model": OwnedAppsConflictResponse,
@@ -612,21 +640,7 @@ async def delete_user(
         TransferRecipientInvalidError,
     )
 
-    _VALID_MODES = {"block", "cascade_apps", "transfer_apps"}
-    effective_mode: str = "block"
-    effective_transfer_to: Optional[int] = None
-
-    if body is not None:
-        effective_mode = body.mode
-        effective_transfer_to = body.transfer_to_user_id
-    elif mode is not None:
-        if mode not in _VALID_MODES:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid mode '{mode}'. Must be one of: {sorted(_VALID_MODES)}.",
-            )
-        effective_mode = mode
-        effective_transfer_to = transfer_to_user_id
+    effective_mode, effective_transfer_to = _resolve_delete_mode(body, mode, transfer_to_user_id)
     actor_user_id: int = int(auth_context.identity.id)
     # Self-deletion keeps its 400 (SelfDeletionError) from the service.
     await _ensure_can_act_on_user(db, user_id, actor_user_id, "delete")
@@ -704,7 +718,7 @@ async def delete_user(
         actor=user_ref(db, actor_user_id),
         target=action_log.UserRef(user_id=None, email=deleted_user.email if deleted_user else None),
         related=transfer_recipient,
-        details={"user_id": user_id, "mode": effective_mode, **({"owned_apps": owned_apps} if owned_apps else {})},
+        details=_user_delete_details(user_id, effective_mode, owned_apps),
     )
     return {"message": f"User {user_id} and all associated data have been deleted successfully"}
 
@@ -714,7 +728,7 @@ async def delete_user(
     status_code=status.HTTP_200_OK,
     responses={
         400: {"description": "Recipient user is invalid (inactive, same as current owner, or does not exist)"},
-        404: {"description": "App not found"},
+        404: {"description": APP_NOT_FOUND},
         409: {"description": "Transfer would exceed the recipient's SaaS app-count limit"},
         500: {"description": "Internal server error"},
     },
@@ -741,7 +755,7 @@ async def transfer_app_ownership(
     actor_user_id: int = int(auth_context.identity.id)
     app_service = AdminAppManagementService(db)
     if await run_in_threadpool(app_service.app_repository.get_by_id, app_id) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="App not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=APP_NOT_FOUND)
     if not await run_in_threadpool(app_service.can_transfer_app, actor_user_id, app_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to transfer this app")
 
@@ -805,7 +819,7 @@ async def _ensure_can_act_on_user(db: Session, user_id: int, actor_user_id: int,
 
     flags = await run_in_threadpool(AdminUserDetailService.get_user_flags, db, user_id, actor_user_id)
     if flags is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND)
     if actor_user_id != user_id and not flags.can_delete_user:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Not allowed to {action} this user")
 
@@ -815,7 +829,7 @@ async def _ensure_can_act_on_user(db: Session, user_id: int, actor_user_id: int,
     responses={
         400: {"description": "Bad request"},
         403: {"description": "The user policy does not allow this action on the target"},
-        404: {"description": "User not found"},
+        404: {"description": USER_NOT_FOUND},
         500: {"description": "Internal server error"},
     },
 )
@@ -854,7 +868,7 @@ async def activate_user(
     responses={
         400: {"description": "Bad request"},
         403: {"description": "The user policy does not allow this action on the target"},
-        404: {"description": "User not found"},
+        404: {"description": USER_NOT_FOUND},
         500: {"description": "Internal server error"},
     },
 )
@@ -894,7 +908,7 @@ async def deactivate_user(
     responses={
         400: {"description": "Bad request — invalid role value or self-change attempt"},
         403: {"description": "Forbidden — cannot modify an omniadmin"},
-        404: {"description": "User not found"},
+        404: {"description": USER_NOT_FOUND},
         500: {"description": "Internal server error"},
     },
 )
@@ -914,7 +928,7 @@ async def set_user_platform_role(
     actor_user_id: int = int(auth_context.identity.id)
     flags = await run_in_threadpool(AdminUserDetailService.get_user_flags, db, user_id, actor_user_id)
     if flags is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=USER_NOT_FOUND)
     if not flags.can_change_platform_role:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed to change this user's platform role")
 
@@ -951,7 +965,7 @@ async def set_user_platform_role(
     "/users/{user_id}/reset-marketplace-quota",
     response_model=MarketplaceQuotaResetResponse,
     responses={
-        404: {"description": "User not found"},
+        404: {"description": USER_NOT_FOUND},
         500: {"description": "Internal server error"},
     },
 )

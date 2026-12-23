@@ -271,7 +271,8 @@ async def test_invoke_agent_returns_terminal_failure_when_the_app_is_blocked_mid
         result = await module._invoke_agent(11, {"message": "hi"}, 99, {"user_id": "scheduled_task_7"})
 
     assert result["error_code"] == "APP_ADMIN_BLOCKED"
-    assert result["response"] is None and result["files"] == []
+    assert result["response"] is None
+    assert result["files"] == []
     db.close.assert_called_once()
 
 

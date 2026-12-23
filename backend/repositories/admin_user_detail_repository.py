@@ -134,7 +134,7 @@ class AdminUserDetailRepository:
                 AppCollaborator.app_id.in_(app_id_list),
             )
         ).all()
-        roles: Dict[int, CollaborationRole] = {app_id: role for app_id, role in accepted}
+        roles: Dict[int, CollaborationRole] = dict(accepted)
         roles.update({app_id: CollaborationRole.OWNER for app_id in owned_ids})
         return roles
 

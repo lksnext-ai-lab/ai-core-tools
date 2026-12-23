@@ -33,6 +33,39 @@ ROLE_HIERARCHY = [
 def get_role_level(role: AppRole) -> int:
     return ROLE_HIERARCHY.index(role)
 
+def _app_blocked_error(app: App) -> HTTPException:
+    """The 403 an owner or member of an administratively blocked app gets."""
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "code": "APP_ADMIN_BLOCKED",
+            "message": (
+                "This app has been blocked by an administrator. "
+                "Please contact the administrator for more information."
+            ),
+            # Shown to the app's owner and members; who blocked it is kept for admins.
+            "block_reason": app.block_reason,
+            "blocked_at": app.blocked_at.isoformat() if app.blocked_at else None,
+        },
+    )
+
+def _collaboration_app_role(role: CollaborationRole) -> AppRole:
+    """Map a collaboration role to the app role it grants."""
+    try:
+        # Direct mapping if names match
+        return AppRole(role.value)
+    except ValueError:
+        # Fallback or specific mapping if needed
+        if role == CollaborationRole.ADMINISTRATOR:
+            return AppRole.ADMINISTRATOR
+        elif role == CollaborationRole.EDITOR:
+            return AppRole.EDITOR
+        elif role == CollaborationRole.OWNER:
+            return AppRole.OWNER
+
+        logger.warning(f"Unknown collaboration role: {role}")
+        return AppRole.USER
+
 def resolve_user_app_role(
     db: Session,
     app_id: int,
@@ -65,19 +98,7 @@ def resolve_user_app_role(
 
     if app.is_admin_blocked:
         if is_owner or collaboration is not None:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "code": "APP_ADMIN_BLOCKED",
-                    "message": (
-                        "This app has been blocked by an administrator. "
-                        "Please contact the administrator for more information."
-                    ),
-                    # Shown to the app's owner and members; who blocked it is kept for admins.
-                    "block_reason": app.block_reason,
-                    "blocked_at": app.blocked_at.isoformat() if app.blocked_at else None,
-                },
-            )
+            raise _app_blocked_error(app)
         return None
 
     # 2. Check Ownership
@@ -86,21 +107,7 @@ def resolve_user_app_role(
 
     # 3. Check Collaboration
     if collaboration:
-        # Map CollaborationRole to AppRole
-        try:
-            # Direct mapping if names match
-            return AppRole(collaboration.role.value)
-        except ValueError:
-            # Fallback or specific mapping if needed
-            if collaboration.role == CollaborationRole.ADMINISTRATOR:
-                return AppRole.ADMINISTRATOR
-            elif collaboration.role == CollaborationRole.EDITOR:
-                return AppRole.EDITOR
-            elif collaboration.role == CollaborationRole.OWNER:
-                return AppRole.OWNER
-
-            logger.warning(f"Unknown collaboration role: {collaboration.role}")
-            return AppRole.USER
+        return _collaboration_app_role(collaboration.role)
 
     # 4. Authenticated but no affiliation
     return AppRole.USER

@@ -51,10 +51,12 @@ def test_is_app_blocked_only_on_an_explicit_true(flag, expected):
 
 
 def test_ensure_app_not_blocked_raises_403_with_the_shared_code():
+    db = _db_returning(True)
     with pytest.raises(AppAdminBlockedError) as exc_info:
-        ensure_app_not_blocked(_db_returning(True), 3)
+        ensure_app_not_blocked(db, 3)
     assert exc_info.value.status_code == 403
-    assert exc_info.value.detail["code"] == APP_ADMIN_BLOCKED_CODE == "APP_ADMIN_BLOCKED"
+    assert exc_info.value.detail["code"] == APP_ADMIN_BLOCKED_CODE
+    assert APP_ADMIN_BLOCKED_CODE == "APP_ADMIN_BLOCKED"
 
 
 def test_ensure_app_not_blocked_passes_for_an_active_app():

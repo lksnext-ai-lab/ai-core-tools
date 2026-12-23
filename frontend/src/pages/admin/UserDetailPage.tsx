@@ -588,9 +588,9 @@ function AppMembershipsSection({
                 </p>
               )}
               {membership.role === 'administrator' && reversibleUntil(membership.role_granted_at) && (
-                <p role="status" className="mt-3 rounded-md border border-bronze-border bg-bronze-bg p-2 text-sm text-bronze dark:border-bronze-border-dark dark:bg-bronze-bg-dark dark:text-bronze-dark">
+                <output className="mt-3 block rounded-md border border-bronze-border bg-bronze-bg p-2 text-sm text-bronze dark:border-bronze-border-dark dark:bg-bronze-bg-dark dark:text-bronze-dark">
                   {t('adminAppManagement.adminPromotionNotice', { until: reversibleUntil(membership.role_granted_at) })}
-                </p>
+                </output>
               )}
                 <AppAdminActions
                   appId={membership.app_id}
@@ -603,7 +603,6 @@ function AppMembershipsSection({
                   onDelete={onDeleteApp}
                 />
               {(membership.permissions.can_grant || membership.permissions.can_revoke) && (
-              <>
                 <div className="relative z-20 mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3 dark:border-line-dark">
                   {membership.permissions.can_grant && (
                   <label className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
@@ -639,7 +638,6 @@ function AppMembershipsSection({
                   />
                   )}
                 </div>
-                </>
               )}
             </li>
           ))}
@@ -735,9 +733,9 @@ function PlatformRoleControl({
           {t('userDetailPage.account.platformRole.current')} <span className="font-medium text-fg dark:text-fg-dark">{identity.platform_role ? platformRoleLabel(identity.platform_role, t) : t('userDetailPage.unavailable')}</span>
         </p>
         {platformReversibleUntil && (
-          <p role="status" className="rounded-md border border-bronze-border bg-bronze-bg p-2 text-sm text-bronze dark:border-bronze-border-dark dark:bg-bronze-bg-dark dark:text-bronze-dark">
+          <output className="block rounded-md border border-bronze-border bg-bronze-bg p-2 text-sm text-bronze dark:border-bronze-border-dark dark:bg-bronze-bg-dark dark:text-bronze-dark">
             {t('adminAppManagement.adminPromotionNotice', { until: platformReversibleUntil })}
-          </p>
+          </output>
         )}
         <p className="text-sm leading-5 text-fg-secondary dark:text-fg-secondary-dark">
           {t('userDetailPage.account.platformRole.help')}
