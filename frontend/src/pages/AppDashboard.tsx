@@ -138,6 +138,83 @@ function RateLimitBadge({ limit, perAgent }: { readonly limit: number; readonly 
   );
 }
 
+/** The rate limit card: no limit, loading, no data, or the busiest agent's usage. */
+function RateLimitPanel({
+  rateLimit,
+  loading,
+  usageStats,
+  agents,
+}: {
+  readonly rateLimit: number;
+  readonly loading: boolean;
+  readonly usageStats: AgentRateLimitUsage[] | null;
+  readonly agents: Agent[];
+}) {
+  const { t } = useTranslation('common');
+  const highestAgentUsage = [...(usageStats ?? [])]
+    .sort((a, b) => b.usage_percentage - a.usage_percentage)[0] ?? null;
+  const highestUsageAgent = highestAgentUsage
+    ? agents.find((agent) => agent.agent_id === highestAgentUsage.agent_id)
+    : undefined;
+  const rateLimitSummary = highestAgentUsage
+    ? {
+        usage_percentage: Math.max(0, Math.min(highestAgentUsage.usage_percentage, 100)),
+        stress_level: getUsageStressLevel(highestAgentUsage),
+        current_usage: highestAgentUsage.current_usage,
+        limit: highestAgentUsage.limit,
+        remaining: highestAgentUsage.remaining,
+        reset_in_seconds: highestAgentUsage.reset_in_seconds,
+        is_over_limit: highestAgentUsage.is_over_limit,
+      }
+    : null;
+
+  if (rateLimit === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-6 gap-3">
+        <BackgroundImage icon={InfinityIcon} size={64} iconSize={32} />        
+        <p className="text-sm font-medium text-fg-secondary dark:text-fg-secondary-dark">
+          {t('appDashboard.noLimitConfigured')}
+        </p>
+        <p className="text-center text-xs text-fg-secondary dark:text-fg-secondary-dark">
+          {t('appDashboard.unlimitedRequestCapacity')}
+        </p>
+      </div>
+    );
+  }
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 py-6">
+        <Skeleton shape="round" className="h-16 w-16" />
+        <Skeleton className="h-3 w-24" />
+        <Skeleton className="h-3 w-32" />
+      </div>
+    );
+  }
+  if (!usageStats || !rateLimitSummary) {
+    return (
+      <p className="py-6 text-center text-xs text-fg-secondary dark:text-fg-secondary-dark">
+        {t('appDashboard.usageDataUnavailable')}
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col items-center gap-4">
+      <Speedometer usageStats={rateLimitSummary} size="lg" showDetails />
+      <div className="w-full border-t border-line dark:border-line-dark pt-2">
+        <p className="mb-2 text-center text-xs text-fg-secondary dark:text-fg-secondary-dark">
+          {t('appDashboard.highestAgentUsage', {
+            name: highestUsageAgent?.name ?? t('appDashboard.unknownAgent'),
+          })}
+        </p>
+        <div className="flex justify-between gap-2 text-xs text-fg-secondary dark:text-fg-secondary-dark">
+          <span>{t('appDashboard.limitRequestsPerMinute', { limit: rateLimitSummary.limit })}</span>
+          <span>{t('appDashboard.remaining', { count: rateLimitSummary.remaining })}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AppDashboard() {
   const { appId } = useParams();
   const navigate = useNavigate();
@@ -305,22 +382,6 @@ function AppDashboard() {
   const showChecklist = !currentApp.onboarding_dismissed && !allComplete;
 
   // --- Most-called agents ---
-  const highestAgentUsage = [...(agentUsageStats ?? [])]
-    .sort((a, b) => b.usage_percentage - a.usage_percentage)[0] ?? null;
-  const highestUsageAgent = highestAgentUsage
-    ? agents.find((agent) => agent.agent_id === highestAgentUsage.agent_id)
-    : undefined;
-  const rateLimitSummary = highestAgentUsage
-    ? {
-        usage_percentage: Math.max(0, Math.min(highestAgentUsage.usage_percentage, 100)),
-        stress_level: getUsageStressLevel(highestAgentUsage),
-        current_usage: highestAgentUsage.current_usage,
-        limit: highestAgentUsage.limit,
-        remaining: highestAgentUsage.remaining,
-        reset_in_seconds: highestAgentUsage.reset_in_seconds,
-        is_over_limit: highestAgentUsage.is_over_limit,
-      }
-    : null;
   const topAgents = [...agents]
     .sort((a, b) => (b.request_count ?? 0) - (a.request_count ?? 0))
     .slice(0, 5);
@@ -329,52 +390,6 @@ function AppDashboard() {
     0,
   );
   const canEdit = EDITOR_ROLES.has(currentApp.user_role ?? '');
-
-  let rateLimitContent: React.ReactNode;
-  if (currentApp.agent_rate_limit === 0) {
-    rateLimitContent = (
-      <div className="flex flex-col items-center justify-center py-6 gap-3">
-        <BackgroundImage icon={InfinityIcon} size={64} iconSize={32} />        
-        <p className="text-sm font-medium text-fg-secondary dark:text-fg-secondary-dark">
-          {t('appDashboard.noLimitConfigured')}
-        </p>
-        <p className="text-center text-xs text-fg-secondary dark:text-fg-secondary-dark">
-          {t('appDashboard.unlimitedRequestCapacity')}
-        </p>
-      </div>
-    );
-  } else if (usageLoading) {
-    rateLimitContent = (
-      <div className="flex flex-col items-center justify-center gap-3 py-6">
-        <Skeleton shape="round" className="h-16 w-16" />
-        <Skeleton className="h-3 w-24" />
-        <Skeleton className="h-3 w-32" />
-      </div>
-    );
-  } else if (!agentUsageStats || !rateLimitSummary) {
-    rateLimitContent = (
-      <p className="py-6 text-center text-xs text-fg-secondary dark:text-fg-secondary-dark">
-        {t('appDashboard.usageDataUnavailable')}
-      </p>
-    );
-  } else {
-    rateLimitContent = (
-      <div className="flex flex-col items-center gap-4">
-        <Speedometer usageStats={rateLimitSummary} size="lg" showDetails />
-        <div className="w-full border-t border-line dark:border-line-dark pt-2">
-          <p className="mb-2 text-center text-xs text-fg-secondary dark:text-fg-secondary-dark">
-            {t('appDashboard.highestAgentUsage', {
-              name: highestUsageAgent?.name ?? t('appDashboard.unknownAgent'),
-            })}
-          </p>
-          <div className="flex justify-between gap-2 text-xs text-fg-secondary dark:text-fg-secondary-dark">
-            <span>{t('appDashboard.limitRequestsPerMinute', { limit: rateLimitSummary.limit })}</span>
-            <span>{t('appDashboard.remaining', { count: rateLimitSummary.remaining })}</span>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   let agentsContent: React.ReactNode;
   if (agentsLoading) {
@@ -573,7 +588,12 @@ function AppDashboard() {
           <p className="-mt-2 mb-3 text-xs text-fg-secondary dark:text-fg-secondary-dark">
             {t('appDashboard.rateLimitPeakDescription')}
           </p>
-          {rateLimitContent}
+          <RateLimitPanel
+            rateLimit={currentApp.agent_rate_limit}
+            loading={usageLoading}
+            usageStats={agentUsageStats}
+            agents={agents}
+          />
         </CardApp>
 
         <CardApp className="p-5" icon={Trophy} titulo={t('appDashboard.topAgentsByUsage')}>
