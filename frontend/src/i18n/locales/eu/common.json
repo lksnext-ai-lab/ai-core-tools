@@ -2789,7 +2789,8 @@
       "catalogMismatch": "Hautatutako tresna batzuk ez daude uneko katalogoan. Kargatu berriro katalogoa eta berrikusi hautapena.",
       "saveFailed": "Ezin izan da MCP tresnen profila gorde.",
       "deleteFailed": "Ezin izan da MCP tresnen profila ezabatu.",
-      "inUse": "Ezin da profila ezabatu, agente bati esleituta dagoelako."
+      "inUse": "Ezin da profila ezabatu, agente bati esleituta dagoelako.",
+      "toolsRequired": "Hautatu tresna bat gutxienez profila gordetzeko."
     },
     "title": "MCP konfigurazioak",
     "subtitle": "Kudeatu Model Context Protocol zerbitzarien konfigurazioak",
@@ -4233,7 +4234,8 @@
       "summaryTitle_other": "Egiaztatu {{count}} eremu",
       "promptTemplateQuestion": "Prompt-txantiloiak {question} izan behar du gorde aurretik.",
       "scoreThresholdRequired": "Puntuazio-atalasea beharrezkoa da antzekotasun-puntuazioaren atalaseko bilaketa erabiltzean.",
-      "mediaEmbeddingRequired": "Elkarrizketa-agenteek multimedia embedding zerbitzu bat behar dute Multimedia prozesamenduan."
+      "mediaEmbeddingRequired": "Elkarrizketa-agenteek multimedia embedding zerbitzu bat behar dute Multimedia prozesamenduan.",
+      "mcpPolicyRequired": "Aukeratu tresna bat gutxienez {{name}} MCP zerbitzariarentzat."
     },
     "noAiServices": {
       "title": "Ez dago AA zerbitzurik konfiguratuta",
@@ -4351,7 +4353,7 @@
         "profileNoTools": "Hautapen honek ez du tresnarik erabiltzeko baimenik ematen.",
         "label": "{{name}} konfigurazioaren tresnetarako sarbidea",
         "all": "Guztiak (etorkizunekoak barne)",
-        "none": "Bat ere ez",
+        "choose": "Aukeratu zein tresna baimendu",
         "custom": "Pertsonalizatua",
         "load": "Kargatu tresnen katalogoa",
         "reload": "Kargatu berriro tresnen katalogoa",
@@ -4367,7 +4369,10 @@
           "empty": "Ez da tresnarik aurkitu zerbitzari honetan.",
           "failed": "Ezin izan dira zerbitzari honetako tresnak zerrendatu.",
           "unpublished": "Zerbitzari honek ez du tresnen katalogorik argitaratuta."
-        }
+        },
+        "modeRequired": "Aukeratu MCP zerbitzari honek zein tresna ematen dituen, edo kendu agentetik.",
+        "toolsRequired": "Hautatu tresna bat gutxienez.",
+        "profilesRequired": "Hautatu profil bat gutxienez."
       },
       "noMcpServers": "Ez dago MCP zerbitzaririk erabilgarri",
       "noMcpServersDescription": "Oraindik ez duzu MCP zerbitzaririk konfiguratu. Sortu MCP konfigurazioak ezarpenetan kanpoko tresnetarako sarbidea gaitzeko.",

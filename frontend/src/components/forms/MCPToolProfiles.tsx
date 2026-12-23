@@ -23,6 +23,7 @@ export function MCPToolProfiles({ appId, configId }: MCPToolProfilesProps) {
   const text = (key: string) => t(`mcpConfigsPage.profiles.${key}`);
   const headingId = useId();
   const nameId = useId();
+  const toolsHintId = useId();
   const nameLabel = text('name');
   const nameInput = useRef<HTMLInputElement>(null);
   const buttons = useRef(new Map<ProfileButton, HTMLButtonElement>());
@@ -194,9 +195,16 @@ export function MCPToolProfiles({ appId, configId }: MCPToolProfilesProps) {
               onChange={event => setDraft({ ...draft, name: event.target.value })} />
             <McpCatalogToolPicker appId={appId} configId={configId} tools={draft.tools}
               onChange={tools => setDraft({ ...draft, tools })} />
+            {!draft.tools.length && (
+              <p id={toolsHintId} className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
+                {text('toolsRequired')}
+              </p>
+            )}
           </fieldset>
           <div className="flex flex-wrap gap-2">
-            <ButtonApp type="submit" size="small" label={text('save')} loading={busy} disabled={busy || !draft.name.trim()} />
+            <ButtonApp type="submit" size="small" label={text('save')} loading={busy}
+              disabled={busy || !draft.name.trim() || !draft.tools.length}
+              ariaDescribedBy={draft.tools.length ? undefined : toolsHintId} />
             <ButtonApp type="button" variant="secondary" size="small" label={t('cancel')} disabled={busy}
               onClick={() => {
                 returnFocus.current = draft.profileId === undefined ? 'add' : `edit-${draft.profileId}`;

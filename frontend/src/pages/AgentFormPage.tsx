@@ -9,6 +9,7 @@ import { DEFAULT_AGENT_TEMPERATURE, DEFAULT_PROMPT_TEMPLATE } from '../constants
 import Alert from '../components/ui/Alert';
 import AgentMiddlewaresCard, { type AgentMiddlewareOption } from '../components/forms/AgentMiddlewaresCard';
 import { AgentMcpToolPolicyEditor } from '../components/forms/AgentMcpToolPolicyEditor.tsx';
+import { mcpToolPolicyIssue, type McpToolPolicyIssue } from '../components/forms/mcpToolPolicy';
 import { Badge,ProviderBadge } from '../components/ui/Badge';
 import { TagInput } from '../components/ui/TagInput';
 import { Tabs } from '../components/ui/Tabs';
@@ -250,6 +251,7 @@ const AGENT_FIELDS = {
   service_id: { tab: 'configuration', id: 'ai_service' },
   rag_score_threshold: { tab: 'configuration', id: 'rag_score_threshold' },
   media_embedding_service_id: { tab: 'configuration', id: 'media_embedding_service' },
+  mcp_tool_policies: { tab: 'advanced', id: 'mcp_tool_policies' },
 } as const;
 type AgentFieldKey = keyof typeof AGENT_FIELDS;
 /** Field -> message. Insertion order follows tab order, then visual order within the tab. */
@@ -567,7 +569,8 @@ function AgentFormPage() {
         mcp_config_ids: linked
           ? prev.mcp_config_ids.filter(id => id !== configId)
           : [...prev.mcp_config_ids, configId],
-        mcp_tool_policies: linked ? otherPolicies : [...otherPolicies, { config_id: configId, mode: 'none', tools: [] }],
+        // A new link has no policy until the editor chooses one (validated before saving).
+        mcp_tool_policies: otherPolicies,
       };
     });
   };
@@ -666,6 +669,19 @@ function AgentFormPage() {
     });
   }, [appId, agentId, marketplaceProfile, mutate, t]);
 
+  /**
+   * config_id -> why that linked MCP connection cannot be saved yet. A saved link whose policy
+   * was not returned keeps it on the server; a new link, or a policy that grants no tools, does not.
+   */
+  const mcpPolicyIssues = new Map<number, McpToolPolicyIssue>();
+  for (const configId of formData.mcp_config_ids) {
+    const policy = formData.mcp_tool_policies.find(item => item.config_id === configId);
+    const keepsSavedPolicy = !policy && (agent?.mcp_config_ids ?? []).includes(configId);
+    const issue = keepsSavedPolicy ? null : mcpToolPolicyIssue(policy);
+    if (issue) mcpPolicyIssues.set(configId, issue);
+  }
+  const firstInvalidMcpId = agent?.mcp_configs.find(mcp => mcpPolicyIssues.has(mcp.config_id))?.config_id;
+
   /** All field errors at once, each on its field (tab order). */
   const validateAgent = (): AgentFieldErrors => {
     const errors: AgentFieldErrors = {};
@@ -687,6 +703,11 @@ function AgentFormPage() {
     // per-conversation temp silo, which needs an embedding service.
     if (formData.has_memory && !formData.media_embedding_service_id) {
       errors.media_embedding_service_id = t('agentFormPage.validation.mediaEmbeddingRequired');
+    }
+    // Mirror the backend invariant: every linked MCP connection grants at least one tool.
+    const invalidMcp = agent?.mcp_configs.find(mcp => mcp.config_id === firstInvalidMcpId);
+    if (invalidMcp) {
+      errors.mcp_tool_policies = t('agentFormPage.validation.mcpPolicyRequired', { name: invalidMcp.name });
     }
     return errors;
   };
@@ -859,7 +880,7 @@ function AgentFormPage() {
     { id: 'basic', label: tabLabel('basic', t('agentFormPage.tabs.basic')) },
     { id: 'prompts', label: tabLabel('prompts', t('agentFormPage.tabs.prompts')) },
     { id: 'configuration', label: tabLabel('configuration', t('agentFormPage.tabs.configuration')) },
-    { id: 'advanced', label: t('agentFormPage.tabs.advanced') },
+    { id: 'advanced', label: tabLabel('advanced', t('agentFormPage.tabs.advanced')) },
     { id: 'marketplace', label: t('agentFormPage.tabs.marketplace') },
     {
       id: 'a2a',
@@ -1614,6 +1635,10 @@ function AgentFormPage() {
                             name={mcp.name}
                             policy={formData.mcp_tool_policies.find(policy => policy.config_id === mcp.config_id)}
                             onChange={handleMcpPolicyChange}
+                            selectId={mcp.config_id === firstInvalidMcpId ? AGENT_FIELDS.mcp_tool_policies.id : undefined}
+                            error={submitAttempted && mcpPolicyIssues.has(mcp.config_id)
+                              ? t(`agentFormPage.advanced.mcpPolicy.${mcpPolicyIssues.get(mcp.config_id)}`)
+                              : undefined}
                           />
                         ))}
                       </div>

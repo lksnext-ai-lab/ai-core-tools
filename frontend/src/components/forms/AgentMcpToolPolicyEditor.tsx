@@ -5,8 +5,8 @@ import { apiService, type AgentMcpToolPolicy, type McpToolCatalog, type McpToolP
 import Alert from '../ui/Alert';
 import ButtonApp from '../ui/ButtonApp';
 import { FormCheckbox, FormSelect } from '../ui/FormField';
+import { MCP_TOOL_POLICY_MODES, isMcpToolPolicyMode } from './mcpToolPolicy';
 
-const modes = ['all', 'none', 'custom', 'profiles'] as const;
 const toolKey = ({ server, tool }: McpToolRef) => JSON.stringify([server, tool]);
 
 type CatalogState =
@@ -19,22 +19,33 @@ export interface AgentMcpToolPolicyEditorProps {
   readonly name: string;
   readonly policy?: AgentMcpToolPolicy;
   readonly onChange: (policy: AgentMcpToolPolicy) => void;
+  /** Overrides the generated id of the mode select (used to focus the first invalid link). */
+  readonly selectId?: string;
+  /** Validation message shown on the mode select. */
+  readonly error?: string;
 }
 
-export function AgentMcpToolPolicyEditor({ appId, configId, name, policy, onChange }: AgentMcpToolPolicyEditorProps) {
+export function AgentMcpToolPolicyEditor({
+  appId, configId, name, policy, onChange, selectId, error,
+}: AgentMcpToolPolicyEditorProps) {
   const { t } = useTranslation('common', { keyPrefix: 'agentFormPage.advanced.mcpPolicy' });
-  const id = useId();
-  const mode = policy?.mode ?? 'none';
+  const generatedId = useId();
+  // No preselected mode: a new link (or a legacy one that grants no tools) needs an explicit choice.
+  const mode = policy && isMcpToolPolicyMode(policy.mode) ? policy.mode : '';
 
   return (
     <div className="min-w-0 space-y-3 border-t border-line pt-4 dark:border-line-dark">
       <FormSelect
-        id={id}
+        id={selectId ?? generatedId}
         label={t('label', { name })}
         value={mode}
-        options={modes.map(value => ({ value, label: t(value) }))}
+        error={error}
+        options={[
+          { value: '', label: t('choose') },
+          ...MCP_TOOL_POLICY_MODES.map(value => ({ value, label: t(value) })),
+        ]}
         onChange={event => {
-          const nextMode = modes.find(option => option === event.target.value);
+          const nextMode = MCP_TOOL_POLICY_MODES.find(option => option === event.target.value);
           if (!nextMode || nextMode === mode) return;
           onChange(nextMode === 'profiles'
             ? { config_id: configId, mode: nextMode, profile_ids: [] }

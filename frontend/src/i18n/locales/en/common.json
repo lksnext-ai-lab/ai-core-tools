@@ -2765,7 +2765,8 @@
       "catalogMismatch": "Some selected tools are not in the current catalog. Reload the catalog and review the selection.",
       "saveFailed": "Could not save the MCP tool profile.",
       "deleteFailed": "Could not delete the MCP tool profile.",
-      "inUse": "The profile cannot be deleted because it is assigned to an agent."
+      "inUse": "The profile cannot be deleted because it is assigned to an agent.",
+      "toolsRequired": "Select at least one tool to save the profile."
     },
     "title": "MCP Configs",
     "subtitle": "Manage Model Context Protocol server configurations",
@@ -4209,7 +4210,8 @@
       "summaryTitle_other": "Check {{count}} fields",
       "promptTemplateQuestion": "The Prompt Template must include {question} before saving.",
       "scoreThresholdRequired": "A score threshold is required when using similarity score threshold search.",
-      "mediaEmbeddingRequired": "Conversational agents require a media embedding service in Media Processing."
+      "mediaEmbeddingRequired": "Conversational agents require a media embedding service in Media Processing.",
+      "mcpPolicyRequired": "Choose at least one tool for the MCP server {{name}}."
     },
     "noAiServices": {
       "title": "No AI Services Configured",
@@ -4327,7 +4329,7 @@
         "profileNoTools": "No tools granted by this selection.",
         "label": "Tool access for {{name}}",
         "all": "All (including future tools)",
-        "none": "None",
+        "choose": "Choose which tools to allow",
         "custom": "Custom",
         "load": "Load tool catalog",
         "reload": "Reload tool catalog",
@@ -4343,7 +4345,10 @@
           "empty": "No tools found on this server.",
           "failed": "Could not list tools on this server.",
           "unpublished": "This server does not have a published tool catalog."
-        }
+        },
+        "modeRequired": "Choose which tools this MCP server grants, or remove it from the agent.",
+        "toolsRequired": "Select at least one tool.",
+        "profilesRequired": "Select at least one profile."
       },
       "noMcpServers": "No MCP Servers Available",
       "noMcpServersDescription": "You haven't configured any MCP servers yet. Create MCP configurations in the settings to enable external tool access.",

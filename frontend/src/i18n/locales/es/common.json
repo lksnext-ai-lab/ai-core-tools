@@ -2765,7 +2765,8 @@
       "catalogMismatch": "Algunas herramientas seleccionadas no están en el catálogo actual. Vuelve a cargarlo y revisa la selección.",
       "saveFailed": "No se pudo guardar el perfil de herramientas MCP.",
       "deleteFailed": "No se pudo eliminar el perfil de herramientas MCP.",
-      "inUse": "No se puede eliminar el perfil porque está asignado a un agente."
+      "inUse": "No se puede eliminar el perfil porque está asignado a un agente.",
+      "toolsRequired": "Selecciona al menos una herramienta para guardar el perfil."
     },
     "title": "Configuraciones MCP",
     "subtitle": "Administra las configuraciones de servidores del Model Context Protocol",
@@ -4209,7 +4210,8 @@
       "summaryTitle_other": "Revisa {{count}} campos",
       "promptTemplateQuestion": "La plantilla del prompt debe incluir {question} antes de guardar.",
       "scoreThresholdRequired": "Se requiere un umbral de puntuación al usar la búsqueda por umbral de similitud.",
-      "mediaEmbeddingRequired": "Los agentes conversacionales requieren un servicio de embeddings de medios en Procesamiento multimedia."
+      "mediaEmbeddingRequired": "Los agentes conversacionales requieren un servicio de embeddings de medios en Procesamiento multimedia.",
+      "mcpPolicyRequired": "Elige al menos una herramienta para el servidor MCP {{name}}."
     },
     "noAiServices": {
       "title": "No hay servicios de IA configurados",
@@ -4327,7 +4329,7 @@
         "profileNoTools": "Esta selección no concede acceso a ninguna herramienta.",
         "label": "Acceso a herramientas de {{name}}",
         "all": "Todas (incluidas las futuras)",
-        "none": "Ninguna",
+        "choose": "Elige qué herramientas permitir",
         "custom": "Personalizado",
         "load": "Cargar catálogo de herramientas",
         "reload": "Volver a cargar el catálogo de herramientas",
@@ -4343,7 +4345,10 @@
           "empty": "No se encontraron herramientas en este servidor.",
           "failed": "No se pudieron listar las herramientas de este servidor.",
           "unpublished": "Este servidor no tiene un catálogo de herramientas publicado."
-        }
+        },
+        "modeRequired": "Elige qué herramientas concede este servidor MCP o quítalo del agente.",
+        "toolsRequired": "Selecciona al menos una herramienta.",
+        "profilesRequired": "Selecciona al menos un perfil."
       },
       "noMcpServers": "No hay servidores MCP disponibles",
       "noMcpServersDescription": "Aún no has configurado servidores MCP. Crea configuraciones MCP en los ajustes para habilitar el acceso a herramientas externas.",

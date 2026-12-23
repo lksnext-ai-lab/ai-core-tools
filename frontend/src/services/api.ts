@@ -158,6 +158,7 @@ export interface McpToolRef {
 
 interface AgentMcpExplicitPolicy {
   readonly config_id: number;
+  // 'none' is only read back for a legacy link that grants no tools; it is never saved.
   readonly mode: 'all' | 'none' | 'custom';
   readonly tools: readonly McpToolRef[];
   readonly profile_ids?: readonly [];

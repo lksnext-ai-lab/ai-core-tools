@@ -90,19 +90,25 @@ const mode = (name = 'Research') => screen.getByRole('combobox', { name: policyT
 const catalogAction = (action: 'load' | 'reload' | 'retry') => screen.getByRole('button', { name: policyText(action) });
 const link = (name: string) => screen.getByRole('checkbox', { name });
 
+/** Clicks save while an MCP link grants no tools; callers assert that nothing was sent. */
+async function submitInvalid(user: { click: (element: Element) => Promise<void> }, label: string) {
+  await user.click(screen.getByRole('button', { name: label }));
+}
+
 async function catalogTool(ref: typeof searchTool) {
   const group = await screen.findByRole('group', { name: ref.server });
   return within(group).getByRole('checkbox', { name: ref.tool });
 }
 
 describe('MCP tool permissions in Advanced', () => {
-  it('creates a new link as None and saves all visible tools as an exact Custom policy', async () => {
+  it('requires an explicit mode for new links and saves all visible tools as an exact Custom policy', async () => {
     apiMock.getMCPToolsCatalog.mockResolvedValue(catalog('complete', completeServer(searchTool), completeServer(mirroredTool)) as never);
     const { user, save } = await openForm(0);
     await user.click(link('Research'));
     await user.click(link('Tickets'));
-    expect(mode()).toHaveValue('none');
-    expect(mode('Tickets')).toHaveValue('none');
+    expect(mode()).toHaveValue('');
+    expect(mode('Tickets')).toHaveValue('');
+    expect(within(mode()).queryByRole('option', { name: 'None' })).not.toBeInTheDocument();
     await user.selectOptions(mode(), 'custom');
     expect(apiMock.getMCPToolsCatalog).not.toHaveBeenCalled();
 
@@ -119,13 +125,30 @@ describe('MCP tool permissions in Advanced', () => {
     expect(apiMock.getMCPToolsCatalog).toHaveBeenCalledTimes(1);
     expect(apiMock.getMCPToolsCatalog).toHaveBeenCalledWith(7, 30);
 
+    await submitInvalid(user, tr('agentFormPage.saving.create'));
+    expect(mode('Tickets')).toHaveAccessibleDescription(policyText('modeRequired'));
+    expect(apiMock.createAgent).not.toHaveBeenCalled();
+    await user.selectOptions(mode('Tickets'), 'all');
     await save();
     expect(apiMock.createAgent).toHaveBeenCalledWith(7, 0, expect.objectContaining({
       mcp_config_ids: [30, 31],
       mcp_tool_policies: expect.arrayContaining([
         { config_id: 30, mode: 'custom', tools: [searchTool, mirroredTool] },
-        { config_id: 31, mode: 'none', tools: [] },
+        { config_id: 31, mode: 'all', tools: [] },
       ]),
+    }));
+  });
+
+  it('asks for a mode on a legacy link that grants no tools before saving', async () => {
+    const { user, save } = await openForm(12, [{ config_id: 30, mode: 'none', tools: [] }]);
+    expect(mode()).toHaveValue('');
+    await submitInvalid(user, tr('agentFormPage.saving.saveChanges'));
+    expect(mode()).toHaveAccessibleDescription(policyText('modeRequired'));
+    expect(apiMock.updateAgent).not.toHaveBeenCalled();
+    await user.selectOptions(mode(), 'all');
+    await save();
+    expect(apiMock.updateAgent).toHaveBeenCalledWith(7, 12, expect.objectContaining({
+      mcp_tool_policies: [{ config_id: 30, mode: 'all', tools: [] }],
     }));
   });
 
@@ -224,7 +247,7 @@ describe('MCP tool permissions in Advanced', () => {
     expect(screen.getByRole('checkbox', { name: 'Mirrored tools' })).toBeChecked();
   });
 
-  it('retains references across load failure and retry and saves an explicit empty Profiles policy', async () => {
+  it('retains references across load failure and retry and requires at least one profile', async () => {
     apiMock.getMCPToolProfiles.mockRejectedValueOnce(new Error('private server details')).mockResolvedValueOnce([
       { config_id: 30, profile_id: 1, name: 'Empty profile', tools: [], usage_count: 1 },
     ]);
@@ -249,9 +272,13 @@ describe('MCP tool permissions in Advanced', () => {
     await user.click(missing(99));
     expect(screen.getByText(policyText('profileNoTools'))).toBeVisible();
     await user.click(empty);
+    await submitInvalid(user, saveLabel);
+    expect(mode()).toHaveAccessibleDescription(policyText('profilesRequired'));
+    expect(apiMock.updateAgent).toHaveBeenCalledTimes(1);
+    await user.click(empty);
     await save();
-    expect(apiMock.updateAgent).toHaveBeenCalledWith(7, 12, expect.objectContaining({
-      mcp_tool_policies: [{ config_id: 30, mode: 'profiles', profile_ids: [] }],
+    expect(apiMock.updateAgent).toHaveBeenLastCalledWith(7, 12, expect.objectContaining({
+      mcp_tool_policies: [{ config_id: 30, mode: 'profiles', profile_ids: [1] }],
     }));
   });
 });

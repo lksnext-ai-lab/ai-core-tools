@@ -47,10 +47,14 @@ describe('MCP connection profile management', () => {
     expect(name).toBeRequired();
     await waitFor(() => expect(name).toHaveFocus());
     await user.keyboard(' Research ');
+    expect(screen.getByRole('button', { name: text('save') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: text('save') })).toHaveAccessibleDescription(text('toolsRequired'));
     await user.click(screen.getByRole('button', { name: policyText('load') }));
     const checkbox = within(await screen.findByRole('group', { name: tool.server })).getByRole('checkbox', { name: tool.tool });
     checkbox.focus();
     await user.keyboard(' ');
+    expect(screen.getByRole('button', { name: text('save') })).toBeEnabled();
+    expect(screen.queryByText(text('toolsRequired'))).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: text('save') }));
     const edit = await screen.findByRole('button', { name: text('editNamed', { name: profile.name }) });
     await waitFor(() => expect(edit).toHaveFocus());
