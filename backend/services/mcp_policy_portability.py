@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, urlsplit
 from sqlalchemy.orm import Session
 
 from core.export_constants import CURRENT_EXPORT_VERSION, MCP_POLICY_EXPORT_VERSION, MCP_PROFILE_EXPORT_VERSION
-from models.agent import AgentMCP, MCP_TOOLS_MODE_PROFILES
+from models.agent import AgentMCP, MCP_TOOLS_MODE_NONE, MCP_TOOLS_MODE_PROFILES
 from models.mcp_config import MCPConfig
 from repositories.agent_repository import AgentRepository
 from repositories.mcp_config_repository import MCPConfigRepository
@@ -82,6 +82,8 @@ def _validate_profile_link(ref: ExportAgentMCPRefSchema, version: str | None) ->
     if (ref.tools_mode != MCP_TOOLS_MODE_PROFILES or ref.profile_refs is None
             or ref.allowed_tools is not None or not ref.connection_fingerprint):
         raise MCPPortabilityError("Profiles mode requires explicit profile_refs, a connection identity, and no allowed_tools")
+    if not ref.profile_refs:
+        raise MCPPortabilityError("Profiles mode requires at least one profile")
     if len({profile.name for profile in ref.profile_refs}) != len(ref.profile_refs):
         raise MCPPortabilityError("A profile is referenced more than once")
 
@@ -99,11 +101,14 @@ def _read_policy(ref: ExportAgentMCPRefSchema, version: str | None) -> tuple[str
             raise MCPPortabilityError("allowed_tools must be null or omitted outside custom mode")
         return ref.tools_mode, None
     if ref.allowed_tools is None:
-        raise MCPPortabilityError("Custom mode requires an explicit allowed_tools list (which can be empty)")
+        raise MCPPortabilityError("Custom mode requires an explicit allowed_tools list")
     try:
-        return ref.tools_mode, normalize_tool_refs(tool.model_dump() for tool in ref.allowed_tools)
+        tools = normalize_tool_refs(tool.model_dump() for tool in ref.allowed_tools)
     except ValueError as exc:
         raise MCPPortabilityError(str(exc)) from exc
+    if not tools:
+        raise MCPPortabilityError("Custom mode requires at least one tool")
+    return ref.tools_mode, tools
 
 
 def _validate_server_keys(servers: dict, tools: list[dict[str, str]] | None) -> None:
@@ -149,6 +154,8 @@ def read_profile_definitions(config: ExportMCPConfigSchema, version: str | None)
         if not profile.name.strip() or profile.name in definitions:
             raise MCPPortabilityError(f"Invalid or duplicate MCP profile name on connection '{config.name}'")
         tools = _profile_tools([tool.model_dump() for tool in profile.tools])
+        if not tools:
+            raise MCPPortabilityError(f"MCP profile '{profile.name}' on connection '{config.name}' has no tools")
         _validate_server_keys(servers, tools)
         definitions[profile.name] = tools
     return definitions
@@ -322,6 +329,11 @@ def _plan_agent(
             if name in seen:
                 raise MCPPortabilityError("Connection is referenced more than once")
             seen.add(name)
+            if ref.tools_mode == MCP_TOOLS_MODE_NONE and version in (MCP_POLICY_EXPORT_VERSION, MCP_PROFILE_EXPORT_VERSION):
+                # The retired None mode granted no tools: the equivalent today is not linking the connection.
+                if ref.allowed_tools is not None or ref.profile_refs is not None:
+                    raise MCPPortabilityError("A link without tools cannot carry a tool selection")
+                continue
             bindings.append(_plan_binding(ref, bundled, version, find_existing, db))
         except MCPPortabilityError as exc:
             raise MCPPortabilityError(f"Agent '{agent.name}', MCP connection '{name}': {exc}") from exc

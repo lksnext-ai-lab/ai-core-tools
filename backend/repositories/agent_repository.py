@@ -296,12 +296,15 @@ class AgentRepository:
         agent_id: int,
         config_id: int,
         description: Optional[str] = None,
-        tools_mode: str = 'none',
+        *,
+        tools_mode: str,
         allowed_tools: Optional[List[Dict[str, str]]] = None,
     ) -> AgentMCP:
-        """Create a new agent MCP association (no tools allowed unless ``tools_mode`` says otherwise)."""
+        """Create a new agent MCP association. The caller must give an explicit mode that grants tools."""
         if tools_mode not in (*MCP_TOOLS_MODES, MCP_TOOLS_MODE_PROFILES):
             raise ValueError("Invalid MCP tools mode")
+        if tools_mode == MCP_TOOLS_MODE_CUSTOM and not allowed_tools:
+            raise ValueError("Custom mode requires at least one MCP tool")
         association = AgentMCP(
             agent_id=agent_id,
             config_id=config_id,

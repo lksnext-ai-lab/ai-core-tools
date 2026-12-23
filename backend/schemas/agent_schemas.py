@@ -281,9 +281,9 @@ class McpToolRefSchema(BaseModel):
 
 
 class AgentMcpToolPolicySchema(BaseModel):
-    """Tool permission policy currently supported by the live agent API."""
+    """Tool permission policy for one MCP link. A link always grants at least one tool."""
     config_id: int
-    mode: Literal['all', 'none', 'custom']
+    mode: Literal['all', 'custom']
     tools: List[McpToolRefSchema] = []
 
     @model_validator(mode="before")
@@ -297,17 +297,19 @@ class AgentMcpToolPolicySchema(BaseModel):
     def _validate_tools_for_mode(self) -> "AgentMcpToolPolicySchema":
         if self.mode != 'custom' and self.tools:
             raise ValueError("tools must be empty unless mode is 'custom'")
+        if self.mode == 'custom' and not self.tools:
+            raise ValueError("custom mode requires at least one tool")
         if len(self.tools) > _MCP_MAX_TOOLS_PER_LINK:
             raise ValueError(f"tools must not exceed {_MCP_MAX_TOOLS_PER_LINK} entries")
         return self
 
 
 class AgentMcpProfilesPolicySchema(BaseModel):
-    """A profile selection. An empty selection grants no tools."""
+    """A selection of one or more profiles of the same connection."""
 
     config_id: int
     mode: Literal['profiles']
-    profile_ids: list[Annotated[int, Field(strict=True, gt=0)]] = Field(default_factory=list)
+    profile_ids: list[Annotated[int, Field(strict=True, gt=0)]] = Field(..., min_length=1)
     tools: list[McpToolRefSchema] = Field(default_factory=list, max_length=0)
 
     @field_validator('profile_ids')
@@ -321,6 +323,18 @@ class AgentMcpProfilesPolicySchema(BaseModel):
 AgentMcpProfileCapablePolicy = Annotated[
     AgentMcpToolPolicySchema | AgentMcpProfilesPolicySchema, Field(discriminator='mode')
 ]
+
+
+class AgentMcpToolPolicyDetailSchema(BaseModel):
+    """Stored policy as read back for the editor (tolerant: never fails on legacy data).
+
+    ``none`` means the stored link is unreadable, unknown or legacy and is denied at runtime;
+    the editor must ask for a valid mode before the agent can be saved again.
+    """
+    config_id: int
+    mode: Literal['all', 'none', 'custom', 'profiles']
+    tools: List[McpToolRefSchema] = []
+    profile_ids: List[int] = []
 
 
 class AgentListItemSchema(BaseModel):
@@ -394,7 +408,7 @@ class AgentDetailSchema(BaseModel):
     output_parsers: List[Dict[str, Any]]
     tools: List[Dict[str, Any]]
     mcp_configs: List[Dict[str, Any]]
-    mcp_tool_policies: List[AgentMcpProfileCapablePolicy] = []
+    mcp_tool_policies: List[AgentMcpToolPolicyDetailSchema] = []
     skills: List[Dict[str, Any]]
     middlewares: List[Dict[str, Any]] = []
     marketplace_visibility: Optional[str] = None

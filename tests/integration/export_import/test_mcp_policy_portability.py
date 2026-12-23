@@ -67,7 +67,7 @@ def profiled_connection(db, fake_agent, connection, monkeypatch):
     profiles = [
         MCPToolProfile(config_id=connection.config_id, name="Read only", tools=ALLOWED),
         MCPToolProfile(config_id=connection.config_id, name="Store", tools=[*ALLOWED, {"server": "retail", "tool": "Read.Stock"}]),
-        MCPToolProfile(config_id=connection.config_id, name="Empty", tools=[]),
+        MCPToolProfile(config_id=connection.config_id, name="Retail", tools=[{"server": "retail", "tool": "Read.Stock"}]),
         MCPToolProfile(config_id=connection.config_id, name="Unassigned", tools=[{"server": "warehouse", "tool": "Write.Stock"}]),
     ]
     link = get_link(db, fake_agent.agent_id)
@@ -79,7 +79,7 @@ def profiled_connection(db, fake_agent, connection, monkeypatch):
     return connection
 
 
-@pytest.mark.parametrize(("mode", "tools"), [("custom", ALLOWED), ("custom", []), ("none", None), ("all", None)])
+@pytest.mark.parametrize(("mode", "tools"), [("custom", ALLOWED), ("all", None)])
 def test_agent_copy_round_trip_remaps_renamed_connection(db, fake_agent, connection, mode, tools):
     original = get_link(db, fake_agent.agent_id)
     original.tools_mode, original.allowed_tools = mode, tools
@@ -104,7 +104,7 @@ def test_bundle_remaps_tool_agent_policy(db, fake_agent, connection):
     db.flush()
     db.add_all([
         AgentTool(agent_id=fake_agent.agent_id, tool_id=child.agent_id),
-        AgentMCP(agent_id=child.agent_id, config_id=connection.config_id, tools_mode="none"),
+        AgentMCP(agent_id=child.agent_id, config_id=connection.config_id, tools_mode="all"),
     ])
     db.flush()
     exported = AgentExportService(db).export_agent(fake_agent.agent_id, fake_agent.app_id, include_ai_service=False)
@@ -117,7 +117,7 @@ def test_bundle_remaps_tool_agent_policy(db, fake_agent, connection):
     child_link = get_link(db, tool.tool_id)
     assert tool.tool_id != child.agent_id
     assert child_link.config_id == parent_link.config_id != connection.config_id
-    assert (child_link.tools_mode, child_link.allowed_tools) == ("none", None)
+    assert (child_link.tools_mode, child_link.allowed_tools) == ("all", None)
     assert (parent_link.tools_mode, parent_link.allowed_tools) == ("custom", ALLOWED)
 
 
@@ -146,12 +146,12 @@ def test_old_policy_file_cannot_override_profile_link(db, fake_agent, connection
 
 
 @pytest.mark.parametrize("copy_kind", ["bundled_agent", "unbundled_agent", "app"])
-@pytest.mark.parametrize("selection", ["overlapping", "empty_profile", "no_profiles"])
+@pytest.mark.parametrize("selection", ["overlapping", "single_profile"])
 def test_profile_round_trip_preserves_effective_permissions(db, fake_agent, profiled_connection, copy_kind, selection):
     connection = profiled_connection
     ids = AgentRepository.get_mcp_profile_ids(db, fake_agent.agent_id)[connection.config_id]
     if selection != "overlapping":
-        ids = ids[-1:] if selection == "empty_profile" else []
+        ids = ids[-1:]
         AgentRepository.replace_mcp_profile_ids(db, fake_agent.agent_id, connection.config_id, ids)
     if copy_kind == "app":
         exported = FullAppExportService(db).export_full_app(fake_agent.app_id, fake_agent.app.owner_id)
@@ -186,7 +186,7 @@ def test_profile_round_trip_preserves_effective_permissions(db, fake_agent, prof
         assert link.mcp.app_id == agent.app_id
     tools = AgentRepository.get_mcp_profile_tools(db, agent.app_id, agent.agent_id, link.config_id)
     policy = policy_from_association(link, profile_tools=tools)
-    expected = {("warehouse", "Read.Stock"), ("retail", "Read.Stock")} if selection == "overlapping" else set()
+    expected = {("warehouse", "Read.Stock"), ("retail", "Read.Stock")} if selection == "overlapping" else {("retail", "Read.Stock")}
     assert policy.allowed == expected
     assert not policy.permits("warehouse", "Write.Stock")
 
@@ -230,7 +230,7 @@ def test_connection_override_reuses_exact_profiles_and_rejects_conflicts(db, fak
     importer.import_mcp_config(MCPConfigExportFileSchema.model_validate(payload), fake_agent.app_id, ConflictMode.OVERRIDE)
     assert row_counts(db) == before
     payload["mcp_config"]["description"] = "Should not be written"
-    payload["mcp_config"]["tool_profiles"][0]["tools"] = []
+    payload["mcp_config"]["tool_profiles"][0]["tools"] = [{"server": "warehouse", "tool": "Write.Stock"}]
     parsed = MCPConfigExportFileSchema.model_validate(payload)
     with pytest.raises(MCPPortabilityError, match="Conflicting MCP profile"):
         importer.import_mcp_config(parsed, fake_agent.app_id, ConflictMode.OVERRIDE)
@@ -244,10 +244,10 @@ def test_full_app_rejects_conflicting_profile_bundle_atomically(db, fake_app, pr
     payload = exported.model_dump()
     definitions = payload["mcp_configs"][0]["tool_profiles"]
     if issue == "duplicate_definition":
-        definitions.append({**definitions[0], "tools": []})
+        definitions.append({**definitions[0], "tools": [{"server": "warehouse", "tool": "Write.Stock"}]})
         message = "duplicate MCP profile name"
     else:
-        definitions[0]["tools"] = []
+        definitions[0]["tools"] = [{"server": "warehouse", "tool": "Write.Stock"}]
         message = "unavailable or incompatible"
     parsed = AppExportFileSchema.model_validate(payload)
     importer = FullAppImportService(db)
@@ -374,3 +374,37 @@ def test_mcp_import_failure_rolls_back_committed_dependencies(db, fake_app, fake
         import_copy()
     assert row_counts(db) == before
     assert "profiles" == get_link(db, fake_agent.agent_id).tools_mode
+
+@pytest.mark.parametrize("issue", ["empty_custom", "no_profiles", "empty_profile_definition"])
+def test_import_rejects_links_and_profiles_that_grant_no_tools(db, fake_agent, profiled_connection, issue):
+    exported = AgentExportService(db).export_agent(fake_agent.agent_id, fake_agent.app_id)
+    payload = exported.model_dump()
+    ref = payload["agent"]["agent_mcp_refs"][0]
+    if issue == "empty_custom":
+        ref.update(tools_mode="custom", allowed_tools=[], profile_refs=None)
+        message = "Custom mode requires at least one tool"
+    elif issue == "no_profiles":
+        ref["profile_refs"] = []
+        message = "Profiles mode requires at least one profile"
+    else:
+        payload["mcp_configs"][0]["tool_profiles"][0]["tools"] = []
+        message = "has no tools"
+    before = row_counts(db)
+    parsed = AgentExportFileSchema.model_validate(payload)
+    with pytest.raises(MCPPortabilityError, match=message):
+        AgentImportService(db).import_agent(parsed, fake_agent.app_id, conflict_mode=ConflictMode.RENAME)
+    assert row_counts(db) == before
+
+
+def test_import_omits_a_legacy_none_link(db, fake_agent, connection):
+    link = get_link(db, fake_agent.agent_id)
+    link.tools_mode, link.allowed_tools = "none", None
+    db.flush()
+    exported = AgentExportService(db).export_agent(fake_agent.agent_id, fake_agent.app_id, include_ai_service=False)
+    assert exported.agent.agent_mcp_refs[0].tools_mode == "none"
+    parsed = AgentExportFileSchema.model_validate_json(exported.model_dump_json())
+    result = AgentImportService(db).import_agent(
+        parsed, fake_agent.app_id, conflict_mode=ConflictMode.RENAME, new_name="Copied agent",
+        selected_ai_service_id=fake_agent.service_id,
+    )
+    assert db.scalars(select(AgentMCP).where(AgentMCP.agent_id == result.component_id)).all() == []

@@ -302,8 +302,33 @@ class TestMcpConfigIdsScoping:
 
         response = client.post(
             f"/internal/apps/{fake_app.app_id}/agents/0",
-            json=_create_payload(mcp_config_ids=[same_app_mcp.config_id]),
+            json=_create_payload(
+                mcp_config_ids=[same_app_mcp.config_id],
+                mcp_tool_policies=[{"config_id": same_app_mcp.config_id, "mode": "all"}],
+            ),
             headers=headers,
         )
         assert response.status_code in (200, 201)
         assert same_app_mcp.config_id in response.json()["mcp_config_ids"]
+
+    def test_rejects_a_new_mcp_link_without_an_explicit_policy(
+        self, client, fake_app, fake_user, owner_headers, db
+    ):
+        from models.mcp_config import MCPConfig
+
+        headers = _editor_headers(fake_user, owner_headers)
+        same_app_mcp = MCPConfig(
+            name="Same app's MCP",
+            config={"transport": "stdio", "command": "echo"},
+            app_id=fake_app.app_id,
+        )
+        db.add(same_app_mcp)
+        db.flush()
+
+        response = client.post(
+            f"/internal/apps/{fake_app.app_id}/agents/0",
+            json=_create_payload(mcp_config_ids=[same_app_mcp.config_id]),
+            headers=headers,
+        )
+        assert response.status_code == 400
+        assert "newly linked MCP" in response.json()["detail"]

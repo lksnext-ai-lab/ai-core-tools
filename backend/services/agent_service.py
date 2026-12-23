@@ -2,7 +2,7 @@ from typing import Union, List, Dict, Any, Optional, Set, Tuple
 from sqlalchemy.orm import Session
 from models.agent import (
     Agent, DEFAULT_AGENT_TEMPERATURE, DEFAULT_MEMORY_SUMMARIZE_THRESHOLD, DEFAULT_PROMPT_TEMPLATE,
-    MCP_TOOLS_MODES, MCP_TOOLS_MODE_CUSTOM, MCP_TOOLS_MODE_NONE, MCP_TOOLS_MODE_PROFILES,
+    MCP_TOOLS_MODES, MCP_TOOLS_MODE_CUSTOM, MCP_TOOLS_MODE_PROFILES,
 )
 from models.ocr_agent import OCRAgent
 from schemas.agent_schemas import AgentListItemSchema, AgentDetailSchema, AgentMcpProfileCapablePolicy
@@ -1047,7 +1047,11 @@ class AgentService:
         if not selected_ids.issubset(locked):
             raise ValueError("An MCP configuration does not exist in this app")
         selected = sorted(selected_ids)
-        return selected, AgentService.validate_mcp_tool_policies(db, app_id, selected, policies)
+        overrides = AgentService.validate_mcp_tool_policies(db, app_id, selected, policies)
+        # A link must grant at least one tool, so a new link has no default policy: it needs an explicit one.
+        if any(config_id not in existing_ids and config_id not in overrides for config_id in selected):
+            raise ValueError("Choose which tools a newly linked MCP configuration grants (all, custom or profiles)")
+        return selected, overrides
 
     @staticmethod
     def validate_mcp_tool_policies(
@@ -1055,11 +1059,12 @@ class AgentService:
     ) -> MCPPolicyOverrides:
         """Validate per-link MCP tool policies and return mode, tool refs and profile IDs.
 
-        ``allowed_tools`` is the normalized ref list for ``custom`` (``[]`` = no tools) and None otherwise.
+        ``allowed_tools`` is the normalized, non-empty ref list for ``custom`` and None otherwise.
         None / empty ``policies`` yields ``{}`` (links keep their current policy).
 
         Raises ValueError (message safe to return to the client) on a repeated config_id, a config that is
-        not among the selected ones or not in this app, an unknown mode, or invalid tool refs.
+        not among the selected ones or not in this app, an unknown mode, invalid tool refs, or a policy that
+        grants no tools (empty custom list or no profiles).
         """
         if not policies:
             return {}
@@ -1083,13 +1088,18 @@ class AgentService:
         mode = policy.mode
         if mode == MCP_TOOLS_MODE_PROFILES:
             ids = policy.profile_ids
-            if ids and len(MCPConfigRepository.tool_profiles(db, app_id, policy.config_id, ids)) != len(ids):
+            if not ids:
+                raise ValueError("Profiles mode requires at least one MCP tool profile")
+            if len(MCPConfigRepository.tool_profiles(db, app_id, policy.config_id, ids)) != len(ids):
                 raise ValueError("An MCP tool profile does not belong to the selected connection")
             return mode, None, ids
         if mode not in MCP_TOOLS_MODES:
             raise ValueError("Invalid MCP tool permission mode")
         if mode == MCP_TOOLS_MODE_CUSTOM:
-            return mode, normalize_tool_refs(ref.model_dump() for ref in policy.tools), []
+            tools = normalize_tool_refs(ref.model_dump() for ref in policy.tools)
+            if not tools:
+                raise ValueError("Custom mode requires at least one MCP tool")
+            return mode, tools, []
         if policy.tools:
             raise ValueError("MCP tools are only allowed in 'custom' mode")
         return mode, None, []
@@ -1105,8 +1115,8 @@ class AgentService:
         """Update agent MCP associations.
 
         ``policies`` is the output of ``validate_mcp_tool_policies``. Kept links without an entry retain
-        their tool policy; new links without an entry start as ``none``. Entries for ids that are not
-        attached (invalid or cross-tenant) are ignored.
+        their tool policy; a new link must have an entry (ValueError otherwise, raised before any write).
+        Entries for ids that are not attached (invalid or cross-tenant) are ignored.
         """
         policies = policies or {}
         # Get the agent
@@ -1129,6 +1139,9 @@ class AgentService:
             MCPConfigRepository.get_valid_config_ids_for_app(db, requested_mcp_ids, agent.app_id)
         )
         
+        if any(mcp_id not in existing_mcps and mcp_id not in policies for mcp_id in valid_mcp_ids):
+            raise ValueError("A newly linked MCP configuration requires an explicit tool policy")
+
         # Remove associations that are no longer needed
         for mcp_id in existing_mcps.keys() - valid_mcp_ids:
             AgentRepository.delete_agent_mcp_association(db, existing_mcps[mcp_id])
@@ -1138,7 +1151,9 @@ class AgentService:
             override = policies.get(mcp_id)
             assoc = existing_mcps.get(mcp_id)
             if assoc is None:
-                assoc = AgentRepository.create_agent_mcp_association(db, agent_id, mcp_id, tools_mode=MCP_TOOLS_MODE_NONE)
+                assoc = AgentRepository.create_agent_mcp_association(
+                    db, agent_id, mcp_id, tools_mode=override[0], allowed_tools=override[1],
+                )
             if form_data and f'mcp_description_{mcp_id}' in form_data:
                 assoc.description = form_data[f'mcp_description_{mcp_id}']
             if override is not None:

@@ -1352,11 +1352,37 @@ class TestUpdateAgentMCPs:
             return_value=[2, 3],
         )
         mock_create = mocker.patch('services.agent_service.AgentRepository.create_agent_mcp_association')
+        mocker.patch('services.agent_service.AgentRepository.replace_mcp_profile_ids')
+        tools = [{'server': 'remote', 'tool': 'lookup'}]
 
-        service.update_agent_mcps(db, agent_id=1, mcp_ids=[2, 3])
+        service.update_agent_mcps(
+            db, agent_id=1, mcp_ids=[2, 3], policies={2: ('all', None, []), 3: ('custom', tools, [])},
+        )
 
-        # Should create an association per valid MCP id
+        # Should create an association per valid MCP id, with its explicit policy
         assert mock_create.call_count == 2
+        modes = {call.args[2]: (call.kwargs['tools_mode'], call.kwargs['allowed_tools']) for call in mock_create.call_args_list}
+        assert modes == {2: ('all', None), 3: ('custom', tools)}
+
+    def test_rejects_a_new_link_without_a_policy_before_writing(self, mocker):
+        """A link must grant tools, so a new link without an explicit policy is never created."""
+        db = MagicMock()
+        service = AgentService()
+        agent = make_agent(agent_id=1, app_id=1)
+
+        mocker.patch('services.agent_service.AgentRepository.get_by_id', return_value=agent)
+        mocker.patch('services.agent_service.AgentRepository.get_agent_mcp_associations', return_value=[])
+        mocker.patch(
+            'repositories.mcp_config_repository.MCPConfigRepository.get_valid_config_ids_for_app',
+            return_value=[2],
+        )
+        mock_create = mocker.patch('services.agent_service.AgentRepository.create_agent_mcp_association')
+
+        with pytest.raises(ValueError, match="explicit tool policy"):
+            service.update_agent_mcps(db, agent_id=1, mcp_ids=[2])
+
+        mock_create.assert_not_called()
+        db.commit.assert_not_called()
 
     def test_drops_mcp_ids_from_a_different_app(self, mocker):
         """MCP ids that don't belong to the agent's app are silently dropped (IDOR guard)."""

@@ -185,6 +185,7 @@ def test_profiles_require_current_exact_catalog_and_scoped_permissions(client, d
     assert client.post(foreign_url, json=data, headers=administrator).status_code == 404
     assert contacted_servers == []
 
+    assert client.post(url, json={**data, "tools": []}, headers=administrator).status_code == 422
     for invalid in ({"server": "other", "tool": "lookup"}, {"server": "remote", "tool": "Lookup"}):
         response = client.post(url, json={**data, "tools": [invalid]}, headers=administrator)
         assert response.status_code == 400
@@ -204,18 +205,19 @@ def test_profiles_require_current_exact_catalog_and_scoped_permissions(client, d
     assert blocked.status_code == 409
     assert "private-value" not in blocked.text
     profile_url = f"{url}/{created.json()['profile_id']}"
-    assert client.put(profile_url, json={**data, "tools": []}, headers=administrator).status_code == 200
+    assert client.put(profile_url, json={**data, "tools": []}, headers=administrator).status_code == 422
+    assert client.delete(profile_url, headers=administrator).status_code == 204
     assert client.post(connection_url, json=replacement, headers=administrator).status_code == 200
 
 
 def test_agent_profile_assignment_is_atomic_and_blocks_deletion(client, db, fake_app, fake_agent, contacted_servers):
     config = _save_config(db, fake_app.app_id, {"remote": {"transport": "http", "url": "https://saved.test/mcp"}})
-    other = _save_config(db, fake_app.app_id, {}, "other")
+    other = _save_config(db, fake_app.app_id, {"remote": {"transport": "http", "url": "https://other.test/mcp"}}, "other")
     administrator = member_headers(db, fake_app, CollaborationRole.ADMINISTRATOR)
     editor = member_headers(db, fake_app, CollaborationRole.EDITOR)
     url = _profiles_url(fake_app.app_id, config.config_id)
     other_url = _profiles_url(fake_app.app_id, other.config_id)
-    data = {"name": "Empty", "tools": []}
+    data = {"name": "Lookup", "tools": [{"server": "remote", "tool": "lookup"}]}
     first = client.post(url, json=data, headers=administrator).json()["profile_id"]
     second = client.post(url, json={**data, "name": "Second"}, headers=administrator).json()["profile_id"]
     wrong = client.post(other_url, json=data, headers=administrator).json()["profile_id"]
@@ -245,13 +247,30 @@ def test_agent_profile_assignment_is_atomic_and_blocks_deletion(client, db, fake
     assert edited.status_code == 200, edited.text
     assert edited.json()["usage_count"] == 1
     assert edited.json()["tools"] == tools
-    assert [server for server, _ in contacted_servers] == ["remote"]
+    assert {server for server, _ in contacted_servers} == {"remote"}
 
     retained = client.post(agent_url, json=agent_data, headers=editor).json()
     assert retained["mcp_tool_policies"][0]["profile_ids"] == [first, second]
-    cleared = assign([])
-    assert cleared.status_code == 200, cleared.text
-    assert cleared.json()["mcp_tool_policies"] == [
-        {"config_id": config.config_id, "mode": "profiles", "profile_ids": [], "tools": []},
-    ]
+    assert assign([]).status_code == 422
+    kept = client.get(agent_url, headers=editor).json()
+    assert kept["mcp_tool_policies"][0]["profile_ids"] == [first, second]
+    unlinked = client.post(agent_url, json={**agent_data, "mcp_config_ids": []}, headers=editor)
+    assert unlinked.status_code == 200, unlinked.text
     assert client.delete(profile_url, headers=administrator).status_code == 204
+
+def test_agent_detail_reads_legacy_links_that_grant_no_tools(client, db, fake_app, fake_agent):
+    legacy_none = _save_config(db, fake_app.app_id, {"remote": {"transport": "http", "url": "https://a.test/mcp"}}, "a")
+    legacy_empty = _save_config(db, fake_app.app_id, {"remote": {"transport": "http", "url": "https://b.test/mcp"}}, "b")
+    db.add_all([
+        AgentMCP(agent_id=fake_agent.agent_id, config_id=legacy_none.config_id, tools_mode="none"),
+        AgentMCP(agent_id=fake_agent.agent_id, config_id=legacy_empty.config_id, tools_mode="custom", allowed_tools=[]),
+    ])
+    db.flush()
+    editor = member_headers(db, fake_app, CollaborationRole.EDITOR)
+
+    response = client.get(f"/internal/apps/{fake_app.app_id}/agents/{fake_agent.agent_id}", headers=editor)
+
+    assert response.status_code == 200, response.text
+    policies = {policy["config_id"]: policy for policy in response.json()["mcp_tool_policies"]}
+    assert (policies[legacy_none.config_id]["mode"], policies[legacy_none.config_id]["tools"]) == ("none", [])
+    assert (policies[legacy_empty.config_id]["mode"], policies[legacy_empty.config_id]["tools"]) == ("custom", [])

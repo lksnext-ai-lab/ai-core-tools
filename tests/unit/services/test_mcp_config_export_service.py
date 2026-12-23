@@ -54,8 +54,12 @@ def test_profile_bundle_validates_version_and_exact_tool_set(version):
     bindings = plan_mcp_bindings([agent], [config], version)
     assert bindings[0][0].mode == "profiles"
     assert bindings[0][0].tools is None
-    config.tool_profiles[0].tools = []
+    tool_ref = type(config.tool_profiles[0].tools[0])
+    config.tool_profiles[0].tools = [tool_ref(server="stock", tool="Write")]
     with pytest.raises(MCPPortabilityError, match="unavailable or incompatible"):
+        plan_mcp_bindings([agent], [config], version)
+    config.tool_profiles[0].tools = []
+    with pytest.raises(MCPPortabilityError, match="has no tools"):
         plan_mcp_bindings([agent], [config], version)
 
 

@@ -69,7 +69,7 @@ class CreateUpdateMCPToolProfileSchema(BaseModel):
     """Full replacement of a named selection under a saved connection."""
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-    tools: list[McpToolRefSchema] = Field(max_length=MAX_TOOLS_PER_LINK)
+    tools: list[McpToolRefSchema] = Field(min_length=1, max_length=MAX_TOOLS_PER_LINK)
 
     @field_validator('tools')
     @classmethod
@@ -79,6 +79,8 @@ class CreateUpdateMCPToolProfileSchema(BaseModel):
 
 
 class MCPToolProfileDetailSchema(CreateUpdateMCPToolProfileSchema):
+    # Read back as stored: a legacy empty profile must still be listable so it can be fixed or deleted.
+    tools: list[McpToolRefSchema] = Field(max_length=MAX_TOOLS_PER_LINK)
     config_id: int
     profile_id: int
     usage_count: int = 0

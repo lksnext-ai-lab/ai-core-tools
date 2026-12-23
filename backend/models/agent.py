@@ -46,10 +46,12 @@ class AgentSkill(Base):
 
 # AgentMCP.tools_mode: which tools of a linked MCP connection the agent may use.
 MCP_TOOLS_MODE_ALL = 'all'
+# Retired: a link must grant at least one tool. Kept only so the runtime keeps denying
+# a legacy or tampered 'none' value without opening a connection.
 MCP_TOOLS_MODE_NONE = 'none'
 MCP_TOOLS_MODE_CUSTOM = 'custom'
 MCP_TOOLS_MODE_PROFILES = 'profiles'
-MCP_TOOLS_MODES = (MCP_TOOLS_MODE_ALL, MCP_TOOLS_MODE_NONE, MCP_TOOLS_MODE_CUSTOM)
+MCP_TOOLS_MODES = (MCP_TOOLS_MODE_ALL, MCP_TOOLS_MODE_CUSTOM)
 
 
 class AgentMCP(Base):
