@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Stored provider keys stay with their provider and URL**: AI, embedding and sandbox services (app and system) only reuse the stored API key, when testing the connection or saving, if the provider and base URL are the saved ones. If either changes, the key must be typed again. Importing a service in override mode with another provider or URL removes the stored key.
+
+### Fixed
+
+- **"Test connection" no longer blocks the backend** for other users while the provider answers.
+
 ## [0.6.1] - 2026-11-30
 
 ### Added

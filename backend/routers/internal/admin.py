@@ -1364,18 +1364,20 @@ async def update_system_ai_service(
     from repositories.ai_service_repository import AIServiceRepository
     from services.ai_service_service import AIServiceService
     from services.service_lifecycle_service import ServiceLifecycleService
-    from utils.secret_utils import is_masked_key
+    from utils.stored_api_key import StoredKeyTargetChangedError, apply_submitted_api_key
     from tools.aws_bedrock_utils import build_extra_config
 
     svc = AIServiceRepository.get_by_id(db, service_id)
     if not svc or svc.app_id is not None:
         raise HTTPException(status_code=404, detail=SYSTEM_AI_SERVICE_NOT_FOUND)
 
+    try:
+        apply_submitted_api_key(svc, body.api_key, body.provider, body.base_url)
+    except StoredKeyTargetChangedError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     svc.name = body.name
     svc.provider = body.provider
     svc.description = body.model_name
-    if not is_masked_key(body.api_key):
-        svc.api_key = body.api_key
     svc.endpoint = body.base_url or ""
     svc.supports_video = body.supports_video
     svc.extra_config = build_extra_config(body.aws_access_key_id, body.aws_region)
@@ -1468,18 +1470,20 @@ async def update_system_embedding_service(
     from repositories.embedding_service_repository import EmbeddingServiceRepository
     from services.embedding_service_service import EmbeddingServiceService
     from services.service_lifecycle_service import ServiceLifecycleService
-    from utils.secret_utils import is_masked_key
+    from utils.stored_api_key import StoredKeyTargetChangedError, apply_submitted_api_key
     from tools.aws_bedrock_utils import build_extra_config
 
     svc = EmbeddingServiceRepository.get_by_id(db, service_id)
     if not svc or svc.app_id is not None:
         raise HTTPException(status_code=404, detail=SYSTEM_EMBEDDING_SERVICE_NOT_FOUND)
 
+    try:
+        apply_submitted_api_key(svc, body.api_key, body.provider, body.base_url)
+    except StoredKeyTargetChangedError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     svc.name = body.name
     svc.provider = body.provider
     svc.description = body.model_name
-    if not is_masked_key(body.api_key):
-        svc.api_key = body.api_key
     svc.endpoint = body.base_url or ""
     svc.api_version = body.api_version
     svc.extra_config = build_extra_config(body.aws_access_key_id, body.aws_region)
@@ -1836,21 +1840,18 @@ async def test_system_ai_service_connection_with_config(
     """Test a system AI service connection (OMNIADMIN). Falls back to the stored key when api_key is empty or masked."""
     from services.ai_service_service import AIServiceService
     from repositories.ai_service_repository import AIServiceRepository
-    from utils.secret_utils import is_masked_key
-    from core.export_constants import PLACEHOLDER_API_KEY
+    from utils.stored_api_key import StoredKeyTargetChangedError, resolve_test_api_key
     from tools.aws_bedrock_utils import build_extra_config
 
     try:
-        api_key = config.api_key or ""
-        if service_id is not None and (
-            not api_key
-            or api_key == PLACEHOLDER_API_KEY
-            or is_masked_key(api_key)
-        ):
-            stored = AIServiceRepository.get_by_id(db, service_id)
-            # Only use stored key for system services (app_id IS NULL) — never leak an app-scoped key.
-            if stored and stored.app_id is None and stored.api_key:
-                api_key = stored.api_key
+        stored = AIServiceRepository.get_by_id(db, service_id) if service_id is not None else None
+        # Only use stored key for system services (app_id IS NULL) — never leak an app-scoped key.
+        if stored and stored.app_id is not None:
+            stored = None
+        try:
+            api_key = resolve_test_api_key(config.api_key, stored, config.provider, config.base_url)
+        except StoredKeyTargetChangedError as e:
+            return {"status": "error", "message": e.message}
 
         service_config = {
             "provider": config.provider,
@@ -1863,7 +1864,7 @@ async def test_system_ai_service_connection_with_config(
                 getattr(config, "aws_region", None),
             ),
         }
-        result = AIServiceService.test_connection_with_config(service_config)
+        result = await run_in_threadpool(AIServiceService.test_connection_with_config, service_config)
         if isinstance(result, dict) and len(str(result.get("response", ""))) > 500:
             result["response"] = str(result["response"])[:500] + "... (truncated)"
         return result
@@ -2005,7 +2006,7 @@ async def update_system_sandbox_service(
     from services.sandbox_service_service import SandboxServiceService
     from services.service_lifecycle_service import ServiceLifecycleService
     from tools.sandbox.factory import SandboxProviderUnavailableError
-    from utils.secret_utils import is_masked_key
+    from utils.stored_api_key import StoredKeyTargetChangedError, apply_submitted_api_key
     from tools.sandbox_service_utils import build_extra_config
 
     svc = SandboxServiceRepository.get_by_id(db, service_id)
@@ -2017,10 +2018,12 @@ async def update_system_sandbox_service(
     except SandboxProviderUnavailableError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+    try:
+        apply_submitted_api_key(svc, body.api_key, body.provider, body.base_url)
+    except StoredKeyTargetChangedError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     svc.name = body.name
     svc.provider = body.provider
-    if not is_masked_key(body.api_key):
-        svc.api_key = body.api_key
     svc.endpoint = body.base_url or ""
     svc.extra_config = build_extra_config(
         body.provider,
@@ -2073,21 +2076,18 @@ async def test_system_sandbox_service_connection_with_config(
     """Test a system Sandbox Service connection (OMNIADMIN). Falls back to the stored key when api_key is empty or masked."""
     from services.sandbox_service_service import SandboxServiceService
     from repositories.sandbox_service_repository import SandboxServiceRepository
-    from utils.secret_utils import is_masked_key
-    from core.export_constants import PLACEHOLDER_API_KEY
+    from utils.stored_api_key import StoredKeyTargetChangedError, resolve_test_api_key
     from tools.sandbox_service_utils import build_extra_config
 
     try:
-        api_key = config.api_key or ""
-        if service_id is not None and (
-            not api_key
-            or api_key == PLACEHOLDER_API_KEY
-            or is_masked_key(api_key)
-        ):
-            stored = SandboxServiceRepository.get_by_id(db, service_id)
-            # Only use stored key for system services (app_id IS NULL) — never leak an app-scoped key.
-            if stored and stored.app_id is None and stored.api_key:
-                api_key = stored.api_key
+        stored = SandboxServiceRepository.get_by_id(db, service_id) if service_id is not None else None
+        # Only use stored key for system services (app_id IS NULL) — never leak an app-scoped key.
+        if stored and stored.app_id is not None:
+            stored = None
+        try:
+            api_key = resolve_test_api_key(config.api_key, stored, config.provider, config.base_url)
+        except StoredKeyTargetChangedError as e:
+            return {"status": "error", "message": e.message}
 
         service_config = {
             "provider": config.provider,
@@ -2103,7 +2103,7 @@ async def test_system_sandbox_service_connection_with_config(
                 template=config.e2b_template,
             ),
         }
-        result = SandboxServiceService.test_connection_with_config(service_config)
+        result = await run_in_threadpool(SandboxServiceService.test_connection_with_config, service_config)
         if isinstance(result, dict) and len(str(result.get("response", ""))) > 500:
             result["response"] = str(result["response"])[:500] + "... (truncated)"
         return result
@@ -2364,20 +2364,18 @@ async def test_system_embedding_service_connection_with_config(
     """Test a system embedding service connection (OMNIADMIN). Falls back to the stored key when api_key is empty or masked."""
     from services.embedding_service_service import EmbeddingServiceService
     from repositories.embedding_service_repository import EmbeddingServiceRepository
-    from utils.secret_utils import is_masked_key
-    from core.export_constants import PLACEHOLDER_API_KEY
+    from utils.stored_api_key import StoredKeyTargetChangedError, resolve_test_api_key
     from tools.aws_bedrock_utils import build_extra_config
 
     try:
-        api_key = config.api_key or ""
-        if service_id is not None and (
-            not api_key
-            or api_key == PLACEHOLDER_API_KEY
-            or is_masked_key(api_key)
-        ):
-            stored = EmbeddingServiceRepository.get_by_id(db, service_id)
-            if stored and stored.app_id is None and stored.api_key:
-                api_key = stored.api_key
+        stored = EmbeddingServiceRepository.get_by_id(db, service_id) if service_id is not None else None
+        # Only use stored key for system services (app_id IS NULL) — never leak an app-scoped key.
+        if stored and stored.app_id is not None:
+            stored = None
+        try:
+            api_key = resolve_test_api_key(config.api_key, stored, config.provider, config.base_url)
+        except StoredKeyTargetChangedError as e:
+            return {"status": "error", "message": e.message}
 
         service_config = {
             "provider": config.provider,
@@ -2390,7 +2388,7 @@ async def test_system_embedding_service_connection_with_config(
                 getattr(config, "aws_region", None),
             ),
         }
-        return EmbeddingServiceService.test_connection_with_config(service_config)
+        return await run_in_threadpool(EmbeddingServiceService.test_connection_with_config, service_config)
     except HTTPException:
         raise
     except Exception as e:
