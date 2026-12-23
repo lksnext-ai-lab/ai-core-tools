@@ -6,7 +6,7 @@ A native **Claude Code** multi-agent development system for this repo: spec-driv
 
 ## How it works (the orchestration model)
 
-In Claude Code, **subagents cannot spawn other subagents.** So the **main conversation is the orchestrator (tech lead)**: you run a **command** (`/spec`, `/implement`, …) and the command spawns specialist subagents, feeds each one's output to the next, runs auditors in parallel, and loops experts ⇄ auditors until the change converges — then commits behind confirmation gates.
+The **main conversation is the orchestrator (tech lead)**. Claude Code lets subagents spawn others, but agents here don't, so every step stays visible to you: you run a **command** (`/spec`, `/implement`, …) and the command spawns specialist subagents, feeds each one's output to the next, runs auditors in parallel, and loops experts ⇄ auditors until the change converges — then commits behind confirmation gates.
 
 ```
 You → /command  ──►  expert subagent (implements, isolated context, returns a summary)
@@ -28,7 +28,7 @@ You → /command  ──►  expert subagent (implements, isolated context, retu
 | `/fix <bug>` | Reproduce-first bug fix: root cause → failing test → fix → verify → audit. |
 | `/review [--fix]` | Run the review board on the current diff → prioritized report; `--fix` applies + re-audits. |
 | `/production-audit [area]` | Full production-readiness sweep (incl. concurrency, fault tolerance, isolation) → prioritized roadmap (what's missing to ship). |
-| `/ship [patch\|minor\|major]` | Release-readiness checklist → GO/NO-GO (leaves the git release to you). |
+| `/release-check [patch\|minor\|major]` | Release-readiness checklist → GO/NO-GO (leaves the git release to you). |
 | `/new-agent <type> <name>` | Extend this system (scaffold an agent/command/skill via `claude-system-architect`). |
 
 ## Agents (21) — `.claude/agents/`
@@ -39,7 +39,7 @@ You → /command  ──►  expert subagent (implements, isolated context, retu
 
 **Implementation experts (7):** `backend-engineer`, `frontend-engineer`, `database-engineer`, `ai-engineer`, `test-engineer`, `devops-engineer`, `docs-engineer`. *(File ops only — they never run git; the command commits.)*
 
-**Review board — auditors (8):** `code-reviewer`, `security-auditor`, `performance-auditor`, `architecture-reviewer`, `accessibility-auditor`, `production-readiness-analyst`, **`reliability-auditor` (SRE — concurrency, fault tolerance, isolation)**, `dependency-auditor`. *(Read-only; most keep `memory: project` to accumulate codebase patterns.)*
+**Review board — auditors (8):** `code-reviewer`, `security-auditor`, `performance-auditor`, `architecture-reviewer`, `accessibility-auditor`, `production-readiness-analyst`, **`reliability-auditor` (SRE — concurrency, fault tolerance, isolation)**, `dependency-auditor`. *(Read-only on the code. Six keep `memory: project`; a hook limits their Edit/Write to `.claude/agent-memory/`. They still have Bash, which that hook doesn't cover.)*
 
 **System maintenance (1):** `claude-system-architect`.
 
@@ -49,7 +49,7 @@ Model tiers: **haiku** = fast research · **sonnet** = implementation & most aud
 
 | Skill | Role |
 |---|---|
-| `git-workflow` | Confirmation-gated commit/push/PR procedure (user-invoked). |
+| `git-workflow` | Confirmation-gated commit/push/PR procedure (invoked by the commands). |
 | `spec-driven` | Templates & conventions for `spec.md` / `plan.md` / `status.yaml` (background knowledge). |
 | `review-board` | Auditor selection, severity rubric, finding format, and the self-correction convergence protocol. |
 | `production-standards` | Best-practice rubric per dimension — **concurrency, fault tolerance/resilience, isolation**, observability, ops — that reliability/readiness auditors hold findings against. |
@@ -71,12 +71,12 @@ claude-system-architect: maintains .claude/ (via /new-agent)
 
 Specs, plans, and status manifests live under `.claude/specs/<slug>/` and are **not committed** (internal working docs; the guard hook and `git-workflow` block staging them). See [`specs/README.md`](specs/README.md) and the `spec-driven` skill.
 
-## Hooks — `.claude/settings.json` + `.claude/hooks/*.ps1` (PowerShell)
+## Hooks — `.claude/settings.json` + `.claude/hooks/*.py` (Python 3, via `run.sh`)
 
-- **PreToolUse / Edit|Write** → `guard-secrets.ps1`: deny editing `.env`/`*.pem`/credentials/`settings.local.json` (templates allowed).
-- **PreToolUse / Bash `git add`** → `guard-git-add.ps1`: block `git add -A/./--all` and staging of secrets/`.claude/specs`.
-- **PostToolUse / Edit|Write** → `lint-frontend.ps1`: run `eslint` on edited `frontend/**/*.{ts,tsx}` (non-blocking).
-- **SessionStart** → `session-context.ps1`: inject branch, working tree, and active specs.
+- **PreToolUse / Edit|Write** → `guard_secrets.py`: deny editing `.env`/`*.pem`/credentials/`settings.local.json` (templates allowed).
+- **PreToolUse / Bash `git add`** → `guard_git_add.py`: block `git add -A/./--all` and staging of secrets/`.claude/specs`.
+- **PostToolUse / Edit|Write** → `lint_frontend.py`: run `eslint` on edited `frontend/**/*.{ts,tsx}` (non-blocking).
+- **SessionStart** → `session_context.py`: list the specs (Claude Code already provides branch and status).
 
 `settings.json` also allowlists common read-only commands (git status/log/diff, pytest, eslint) and sets `includeCoAuthoredBy: false` (project policy: no Co-Authored-By lines).
 
@@ -92,7 +92,7 @@ Specs, plans, and status manifests live under `.claude/specs/<slug>/` and are **
 
 ## Conventions
 
-- Stack truth: LangChain ≥1.2 / LangGraph ≥1.0 (1.x), Pydantic v2, SQLAlchemy 2.x, FastAPI, React 19. Experts verify library APIs via Context7 / LangChain Docs before writing.
+- Stack truth: LangChain ≥1.3.9 / LangGraph ≥1.0 (1.x), Pydantic v2, SQLAlchemy 2.x, FastAPI, React 19. Experts check unfamiliar library APIs against the installed version or official docs.
 - Backend layering: router → service → repository → model; RBAC `@require_min_role`; tenant isolation by `app_id`.
 - Frontend: all HTTP via `services/api.ts`; Tailwind + dark mode + WCAG 2.1.
 - Git: GPG-signed, Conventional Commits, GitFlow off `develop`; publishing actions always pause for confirmation.

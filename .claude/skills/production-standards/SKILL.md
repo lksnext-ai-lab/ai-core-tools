@@ -15,9 +15,9 @@ The standard each reliability/production finding is held against. Concrete, stac
 |---|---|---|
 | C1 | **No check-then-act on shared state.** | Counters/quotas (`UsageRecord`, `MarketplaceUsage`, request counts, `TierConfig` limits): atomic `UPDATE t SET n = n + :d WHERE ...` or an optimistic `version` column, **not** read→`+1`→write in Python. |
 | C2 | **Guard contended rows.** | `select(...).with_for_update()` (pessimistic) or optimistic concurrency for rows multiple requests mutate; keep the locked transaction short. |
-| C3 | **One session per request/task.** | `Depends(get_db)` async session scoped to the request; never share a session across `await` fan-out or across `asyncio` tasks; never reuse across replicas. |
+| C3 | **One session per request/task.** | `Depends(get_db)` yields a synchronous `Session` scoped to the request; never share a session across threads or `asyncio` tasks; never reuse across replicas. |
 | C4 | **Pool sized for concurrency.** | DB/HTTP pool size ≥ expected concurrent requests per replica; fail-fast/timeout on pool checkout; surface pool exhaustion in metrics. |
-| C5 | **Never block the event loop.** | All I/O `await`ed and async-native; CPU/blocking work offloaded (thread/process executor or a task); no sync DB driver / `requests` / blocking file ops in `async def`. |
+| C5 | **Never block the event loop.** | All I/O `await`ed and async-native; CPU/blocking work offloaded (thread/process executor or a task); no `requests`, blocking file ops or slow queries in `async def` (short queries on the sync `get_db` session are the established pattern). |
 | C6 | **Bound fan-out.** | `asyncio.gather` over user-sized inputs is wrapped with a `Semaphore`; batch embedding/vectorization has a concurrency cap. |
 | C7 | **Idempotent external writes.** | Public/MCP write operations tolerate retries (idempotency key or natural idempotency); no duplicate side effects on client retry. |
 | C8 | **Single-runner for scheduled work.** | Crawl/cron/scheduler jobs in a multi-replica (K8s) deployment use a distributed lock / leader election, not "every replica runs it". |
@@ -41,7 +41,7 @@ The standard each reliability/production finding is held against. Concrete, stac
 | # | Standard | Conforming pattern |
 |---|---|---|
 | I1 | **Tenant data isolation.** | Every query filtered by `app_id`; vector collections `silo_{id}`; signed static URLs scoped; no cross-tenant bleed via caches or the checkpointer. |
-| I2 | **Resource isolation / no noisy neighbor.** | Per-agent rate limits (`App.agent_rate_limit`, with an independent budget for each agent) and tier quotas (`TierConfig`) enforced on `/public/v1` and `/mcp/v1`; per-request timeouts; max payload/file size (`App.max_file_size_mb`). |
+| I2 | **Resource isolation / no noisy neighbor.** | Per-agent rate limits (`App.agent_rate_limit`, with an independent budget for each agent) and tier quotas (`TierConfig`) enforced on `/public/v1`, `/a2a/v1` and `/mcp/v1` (known gap: the MCP router applies no rate limit); per-request timeouts; max payload/file size (`App.max_file_size_mb`). |
 | I3 | **Fault isolation.** | One tenant/agent/provider failure is contained — it does not degrade other tenants or take down the process. |
 | I4 | **Network isolation.** | Only Caddy publishes port 80; backend/DB/Qdrant stay on the internal network; CORS restricted to `App.agent_cors_origins` (never `*` in prod); secrets never sent to clients. |
 | I5 | **Runtime isolation / statelessness.** | App is stateless for horizontal scaling — no in-process mutable global that breaks across replicas; shared state lives in PostgreSQL/cache. |

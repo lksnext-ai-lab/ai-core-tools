@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard-secrets.ps1\"",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run.sh\" guard guard_secrets.py",
             "timeout": 15
           }
         ]
@@ -37,8 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(git add*)",
-            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard-git-add.ps1\"",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run.sh\" guard guard_git_add.py",
             "timeout": 15
           }
         ]
@@ -50,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/lint-frontend.ps1\"",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run.sh\" info lint_frontend.py",
             "timeout": 60
           }
         ]
@@ -61,7 +60,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}/.claude/hooks/session-context.ps1\"",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run.sh\" info session_context.py",
             "timeout": 20
           }
         ]

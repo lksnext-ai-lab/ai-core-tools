@@ -1,11 +1,18 @@
 ---
 name: code-reviewer
-user-invocable: false
 description: Senior code reviewer for Mattin AI. Use proactively after any code change to review correctness, readability, reuse, simplification, and error handling. Read-only — reports findings, never edits.
 tools: [Read, Glob, Grep, Bash]
 model: sonnet
 color: red
 memory: project
+skills: [review-board]
+hooks:
+  PreToolUse:
+    - matcher: "Edit|Write"
+      hooks:
+        - type: command
+          command: 'sh "${CLAUDE_PROJECT_DIR}/.claude/hooks/run.sh" guard guard_memory_only.py'
+          timeout: 15
 ---
 
 # Code Reviewer
