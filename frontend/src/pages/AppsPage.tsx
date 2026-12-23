@@ -34,6 +34,9 @@ interface App {
   silo_count: number;
   collaborator_count: number;
   image_updated_at?: string | null;
+  is_admin_blocked?: boolean;
+  block_reason?: string | null;
+  blocked_at?: string | null;
 }
 
 /** The card's tile: the App image when it has one (cached per version), else its initials. */
@@ -135,6 +138,7 @@ function AppsPage() {
       message: t('appsPage.confirmDeleteMessage', { name: app.name }),
       confirmLabel: t('appsPage.actions.deleteApp'),
       variant: 'danger',
+      requiredText: app.name,
     });
     if (!confirmed) return;
 
@@ -211,6 +215,7 @@ function AppsPage() {
         {apps.map((app) => {
           const ownerBonus = app.role === 'owner' ? 1 : 0;
           const totalCollaborators = app.collaborator_count + ownerBonus;
+          const blocked = app.is_admin_blocked === true;
           const actions: ActionItem[] = [
             {
               label: t('appsPage.actions.manageAgents'),
@@ -248,8 +253,10 @@ function AppsPage() {
           return (
             <ButtonCard
               key={app.app_id}
-              ariaLabel={t('appsPage.openApp', { name: app.name })}
+              ariaLabel={blocked ? t('appsPage.blockedApp', { name: app.name }) : t('appsPage.openApp', { name: app.name })}
               onClick={() => { globalThis.location.href = `/apps/${app.app_id}`; }}
+              disabled={blocked}
+              className={blocked ? 'opacity-60 grayscale' : undefined}
               interactiveChildren
             >
               <div className="mb-3 flex items-start justify-between gap-3">
@@ -264,13 +271,15 @@ function AppsPage() {
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   
-                  <ActionDropdown
-                    actions={actions}
-                    size="sm"
-                    triggerText={t('appsPage.actions.menu')}
-                    triggerAriaLabel={t('appsPage.actions.menuForApp', { name: app.name })}
-                    className="pointer-events-auto relative z-10"
-                  />
+                  {!blocked && (
+                    <ActionDropdown
+                      actions={actions}
+                      size="sm"
+                      triggerText={t('appsPage.actions.menu')}
+                      triggerAriaLabel={t('appsPage.actions.menuForApp', { name: app.name })}
+                      className="pointer-events-auto relative z-10"
+                    />
+                  )}
                 </div>
               </div>
               
@@ -280,12 +289,19 @@ function AppsPage() {
                     ? t(getAppRoleTranslationKey(app.role)!)
                     : app.role}
                 </span>
+                {blocked && <Badge label={t('appsPage.blocked')} variant="error" />}
                 <Badge
                   key="langsmith-configuration"
                   label={app.langsmith_configured ? t('appsPage.configured') : t('appsPage.notConfigured')}
                   variant={app.langsmith_configured ? 'success' : 'warning'}
                 />
               </div>
+              {blocked && (app.block_reason || app.blocked_at) && (
+                <div className="mb-3 space-y-0.5 text-[12px] leading-[1.45] text-bronze-strong dark:text-bronze-strong-dark">
+                  {app.blocked_at && <p>{t('appsPage.blockedSince', { date: formatYmd(app.blocked_at) })}</p>}
+                  {app.block_reason && <p className="[overflow-wrap:anywhere]">{t('appsPage.blockedReason', { reason: app.block_reason })}</p>}
+                </div>
+              )}
               <dl className="pointer-events-none relative z-0 mt-auto grid grid-cols-5 gap-x-2 gap-y-2.5 border-t border-line pt-3 dark:border-line-dark">
                 {[
                   { label: t('appsPage.stats.agents'), value: app.agent_count },

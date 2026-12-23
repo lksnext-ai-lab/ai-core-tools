@@ -2,6 +2,7 @@
   "save": "Save",
   "confirm": "Confirm",
   "cancel": "Cancel",
+  "confirmTypeExactly": "Type exactly: {{phrase}}",
   "delete": "Delete",
   "edit": "Edit",
   "close": "Close",
@@ -293,6 +294,8 @@
       "leaveApp": "Leave app",
       "deleteApp": "Delete app"
     },
+    "blocked": "Blocked",
+    "blockedApp": "{{name}} (blocked)",
     "configured": "Configured",
     "notConfigured": "Not configured",
     "roles": {
@@ -307,7 +310,9 @@
       "domains": "Domains",
       "silos": "Silos",
       "collaborators": "Collabs"
-    }
+    },
+    "blockedReason": "Reason: {{reason}}",
+    "blockedSince": "Blocked since {{date}}"
   },
   "appForm": {
     "name": "App Name",
@@ -388,6 +393,22 @@
     "openAiApiImpactExisting": "Does not affect your existing internal APIs or agent functionality",
     "appConfigurationTitle": "App Configuration",
     "appConfigurationMessage": "These settings affect the overall behavior of your app. The app name is used in navigation and API responses. Changes to these settings are applied immediately.",
+    "ownershipTitle": "Transfer ownership",
+    "ownershipDescription": "Offer this app to another user. The transfer only takes effect once they accept it.",
+    "ownershipSearchLabel": "Recipient",
+    "ownershipSearchPlaceholder": "Search by name or email",
+    "ownershipError": "The ownership action could not be completed.",
+    "ownershipOfferConfirmTitle": "Offer ownership",
+    "ownershipOfferConfirmMessage": "Offer ownership of {{app}} to {{name}}? They must accept before the transfer takes effect.",
+    "ownershipOfferConfirm": "Send offer",
+    "ownershipOfferSent": "Ownership offer sent to {{name}}.",
+    "ownershipCancelConfirmTitle": "Cancel ownership offer",
+    "ownershipCancelConfirmMessage": "Cancel the pending ownership offer for {{app}}?",
+    "ownershipCancelConfirm": "Cancel offer",
+    "ownershipCancelled": "Ownership offer cancelled.",
+    "ownershipSelected": "Selected: {{name}} ({{email}})",
+    "ownershipOffer": "Offer ownership",
+    "ownershipCancelOffer": "Cancel pending offer",
     "aboutSandboxServicesTitle": "About Sandbox Services",
     "aboutSandboxServicesMessageBeforeSettings": "A Sandbox Service controls the isolated environment where agents execute Python code when the Code Interpreter capability is enabled. Configure OpenSandbox (self-hosted, container-isolated), Daytona, or E2B (managed cloud sandboxes) services under",
     "selectService": "Select a service",
@@ -1729,6 +1750,8 @@
     "loadingWorkspace": "Loading workspace...",
     "appNotFound": "App Not Found",
     "requestedAppNotFound": "The requested app could not be found.",
+    "appBlockedTitle": "App blocked by administrator",
+    "appBlockedMessage": "This app has been blocked by an administrator. Please contact the administrator for more information.",
     "backToApps": "Back to Apps",
     "subtitle": "Manage your AI components and data resources",
     "workspace": "Workspace",
@@ -1816,7 +1839,9 @@
       "calls_other": "{{usage}}/{{limit}} calls",
       "resetsIn": "Resets in {{time}}",
       "overLimit": "Over limit!"
-    }
+    },
+    "appBlockedReason": "Reason: {{reason}}",
+    "appBlockedSince": "Blocked since {{date}}."
   },
   "compactServiceEditor": {
     "panelLabel": "Service",
@@ -4153,6 +4178,7 @@
     "totalUsers": "Users ({{count}} total)",
     "user": "User",
     "noName": "No name",
+    "viewDetails": "View details",
     "omniadmin": "Omniadmin",
     "role": "Role",
     "roleAdmin": "Admin",
@@ -4217,6 +4243,38 @@
     "roleUpdated": "Role updated",
     "updateRoleFailed": "Failed to update role",
     "passwordResetLinkTitle": "Password reset link"
+  },
+  "adminAppManagement": {
+    "block": "Block app",
+    "unblock": "Unblock app",
+    "delete": "Delete app",
+    "blocked": "Blocked by admin",
+    "blockedDescription": "Access is blocked for all members. API keys that were active before the block are disabled and will be restored when the app is unblocked.",
+    "keysPaused": "Unavailable while the app is blocked",
+    "blockConfirmTitle": "Block app?",
+    "blockConfirmMessage": "Block {{app}}? This removes access for all members and disables its active API keys. Unblocking restores keys disabled by this block.",
+    "adminPromotionWarning": "This change can be reversed until {{until}}. After that, it becomes permanent and can no longer be downgraded from this screen.",
+    "adminPromotionNotice": "Recent admin change: reversible until {{until}}. After that, it becomes permanent.",
+    "deleteConfirmTitle": "Delete app permanently?",
+    "deleteConfirmMessage": "Delete {{app}} and all its associated resources, data, API keys, and memberships? This cannot be undone.",
+    "blocking": "Blocking app...",
+    "unblocking": "Unblocking app...",
+    "deleting": "Deleting app...",
+    "blockedSuccess": "App blocked. Its members have lost access and its active API keys have been disabled.",
+    "unblockedSuccess": "App unblocked. API keys disabled by the block have been restored.",
+    "deletedSuccess": "App and its associated data deleted.",
+    "transferApp": "Transfer app",
+    "transferModalTitle": "Transfer app",
+    "transferModalDescription": "Choose the user who will become the new owner of {{app}}.",
+    "transferRecipientLabel": "New owner",
+    "transferConfirmTitle": "Transfer app?",
+    "transferConfirmMessage": "Transfer {{app}} to {{user}}? You will no longer be its owner.",
+    "transferring": "Transferring app...",
+    "transferSuccess": "App ownership transferred.",
+    "blockReasonLabel": "Reason for the block",
+    "blockReasonHelp": "The app's owner and members will see this reason and the date of the block.",
+    "blockedReason": "Reason: {{reason}}",
+    "blockedSince": "Blocked since {{date}}"
   },
   "deleteUserDialog": {
     "title": "Delete user: {{name}}",
@@ -5563,6 +5621,222 @@
       "conversationBusy": "This conversation is still answering a previous message. Wait for it to finish and try again. Your message was kept in the box.",
       "stepLimitReached": "The assistant ran out of steps before finishing. Your conversation and any files created so far were kept: write \"continue\" to let it carry on.",
       "tooManyFiles": "Too many files in one message. Send fewer files at a time."
+    }
+  },
+  "userDetailPage": {
+    "tabs": {
+      "details": "Details"
+    },
+    "defaultDisplayName": "User",
+    "unavailable": "Unavailable",
+    "appFallback": "app {{id}}",
+    "appOptionFallback": "App {{id}}",
+    "appWithId": "{{name}} (ID {{id}})",
+    "backToUsers": "Return to users",
+    "loading": "Loading user details…",
+    "notFoundTitle": "User not found",
+    "notFoundMessage": "This user may have been removed or the address may be invalid.",
+    "loadErrorTitle": "Unable to load user details",
+    "loadErrorFallback": "Unable to load this user.",
+    "loadAppsFailed": "Unable to load apps.",
+    "tryAgain": "Try again",
+    "availability": {
+      "available": "Available",
+      "pausedByPlan": "Paused by plan limit",
+      "pausedByAppPlan": "Paused by app plan limit"
+    },
+    "metricsModal": {
+      "title": "Metrics · {{app}}",
+      "dashboardTitle": "App {{id}} metrics",
+      "description": "Read-only usage, performance and reliability metrics for this app."
+    },
+    "header": {
+      "platformUser": "Platform user",
+      "userId": "User ID {{id}}",
+      "accountActive": "Account active",
+      "accountInactive": "Account inactive"
+    },
+    "summary": {
+      "ownedApps": "Owned apps",
+      "ownedAppsDetail": "Apps owned by this user",
+      "memberships": "App memberships",
+      "membershipsDetail": "Invitations and memberships",
+      "apiKeys": "API keys",
+      "apiKeysDetail": "Keys owned by this user",
+      "llmCalls": "System LLM calls",
+      "since": "Since {{date}}"
+    },
+    "identity": {
+      "title": "Identity and account",
+      "description": "Account identity and sign-in information. Missing values are shown as unavailable rather than inferred.",
+      "userId": "User ID",
+      "name": "Name",
+      "email": "Email",
+      "created": "Created",
+      "authMethod": "Authentication method",
+      "emailVerification": "Email verification",
+      "verified": "Verified",
+      "notVerified": "Not verified"
+    },
+    "pausedAlert": {
+      "title": "Some access is paused by plan limits",
+      "message": "An owned app can be paused when the owner's plan allows fewer apps than they currently have. A collaboration can be paused when its app exceeds the plan's collaborator limit. Review the relevant plan limits; removing resources or changing the plan may restore access."
+    },
+    "ownedApps": {
+      "title": "Owned apps ({{count}})",
+      "description": "Apps this user owns. A paused app may be unavailable because the owner's plan limit was exceeded.",
+      "empty": "This user does not own any apps.",
+      "appId": "App ID",
+      "availability": "App availability",
+      "frozenNotice": "This app is paused because the owner's plan allows fewer apps than they currently own.",
+      "viewMetrics": "View metrics for {{app}}"
+    },
+    "memberships": {
+      "title": "App memberships ({{count}})",
+      "description": "Roles here apply only to the named app; they do not change platform access.",
+      "viewerAlertTitle": "Viewer platform role",
+      "viewerAlertMessage": "This user has the Viewer platform role, so only Viewer app access can be granted. Change their platform role to Editor or Admin first to assign Editor or Administrator app access.",
+      "appField": "App",
+      "roleField": "Role",
+      "selectApp": "Select an app",
+      "grantAccess": "Grant access",
+      "noApps": "No apps are available.",
+      "allAppsAssigned": "This user already owns or has access to every app.",
+      "empty": "This user has no app collaborations.",
+      "appId": "App ID",
+      "collaborationRole": "Collaboration role",
+      "status": "Status",
+      "memberAccess": "Member access",
+      "invited": "Invited",
+      "accepted": "Accepted",
+      "frozenNotice": "This member's access is paused because the app has exceeded its plan's collaborator limit.",
+      "setRole": "Set role",
+      "roleFor": "Role for {{app}}",
+      "legacyRole": "{{role}} (legacy)",
+      "removeAccess": "Remove access"
+    },
+    "apiKeys": {
+      "title": "API keys ({{count}})",
+      "description": "Keys are shown as metadata only. The secret value is never returned or displayed here.",
+      "empty": "This user has no API keys.",
+      "columns": {
+        "name": "Name",
+        "keyId": "Key ID",
+        "app": "App",
+        "status": "Status",
+        "created": "Created",
+        "lastUsed": "Last used",
+        "actions": "Actions"
+      },
+      "neverUsed": "Never used",
+      "deactivate": "Deactivate",
+      "reactivate": "Reactivate",
+      "deactivateAria": "Deactivate API key {{name}}",
+      "reactivateAria": "Reactivate API key {{name}}"
+    },
+    "account": {
+      "title": "Edit account",
+      "description": "Administrative actions are performed here so the account and its relationships can be reviewed before making changes.",
+      "platformRole": {
+        "title": "Platform role",
+        "current": "Current role:",
+        "help": "Viewer: read-only access. Editor: can create and edit resources. Admin: can manage platform users and settings. These settings do not change app membership roles.",
+        "setRole": "Set {{role}}",
+        "updating": "Updating…"
+      },
+      "signIn": {
+        "title": "Sign-in access",
+        "description": "Deactivating blocks the account from signing in. Reactivate it to restore sign-in access."
+      },
+      "password": {
+        "title": "Password assistance",
+        "description": "Generate a one-time link for this local account to set a new password. The link is shown once.",
+        "generate": "Generate reset link",
+        "generating": "Generating link…"
+      },
+      "quota": {
+        "title": "Marketplace quota",
+        "description": "Reset only the user's marketplace invocation quota. This does not change the system LLM-call count shown above.",
+        "reset": "Reset marketplace quota",
+        "resetting": "Resetting quota…"
+      },
+      "delete": {
+        "title": "Delete account",
+        "description": "Permanently remove this account. If the user owns apps, you will be asked to transfer them or confirm deleting them too.",
+        "button": "Delete user",
+        "deleting": "Deleting…",
+        "ownsApps_one": "This user currently owns {{count}} app.",
+        "ownsApps_other": "This user currently owns {{count}} apps."
+      }
+    },
+    "actions": {
+      "updatingRole": "Updating role",
+      "grantingAccess": "Granting app access",
+      "updatingAppRole": "Updating app role",
+      "removingAccess": "Removing app access",
+      "reactivatingKey": "Reactivating API key",
+      "deactivatingKey": "Deactivating API key",
+      "generatingResetLink": "Generating reset link",
+      "inProgress": "{{action}} in progress",
+      "failed": "{{action}} failed.",
+      "failedTitle": "Action failed",
+      "completedTitle": "Action completed",
+      "refreshFailed": "The action completed, but the latest user details could not be loaded: {{error}}"
+    },
+    "success": {
+      "roleUpdated": "Platform role updated.",
+      "accessGranted": "App access granted.",
+      "appRoleUpdated": "App role updated.",
+      "accessRemoved": "App access removed.",
+      "keyReactivated": "API key reactivated.",
+      "keyDeactivated": "API key deactivated.",
+      "quotaReset": "Marketplace quota reset.",
+      "resetLinkGenerated": "Password reset link generated."
+    },
+    "confirm": {
+      "grantAdminTitle": "Grant admin access?",
+      "makeAppAdminTitle": "Make app admin?",
+      "removeAccessTitle": "Remove app access?",
+      "removeAccessMessage": "Remove {{name}}'s access to {{app}}?",
+      "deactivateKeyTitle": "Deactivate API key?",
+      "deactivateKeyMessage": "Deactivate \"{{name}}\"? Applications using it will no longer be able to authenticate.",
+      "deactivateKey": "Deactivate key"
+    },
+    "history": {
+      "title": "History",
+      "description": "Administrative actions done by this user, to this user or on their apps, newest first.",
+      "empty": "No administrative actions recorded yet.",
+      "loading": "Loading history...",
+      "error": "Could not load the history.",
+      "loadMore": "Show more",
+      "deletedUser": "a deleted user",
+      "deletedApp": "a deleted app",
+      "noRole": "no role",
+      "reason": "Reason: {{reason}}",
+      "actions": {
+        "app_block": "{{actor}} blocked {{app}}",
+        "app_unblock": "{{actor}} unblocked {{app}}",
+        "app_delete": "{{actor}} deleted the app {{app}} of {{related}}",
+        "app_transfer": "{{actor}} transferred {{app}} from {{related}} to {{target}}",
+        "app_ownership_offer": "{{actor}} offered the ownership of {{app}} to {{target}}",
+        "app_ownership_offer_cancel": "{{actor}} cancelled the ownership offer of {{app}} to {{target}}",
+        "app_ownership_accept": "{{target}} accepted the ownership of {{app}} from {{related}}",
+        "app_ownership_decline": "{{target}} declined the ownership offer of {{app}} from {{related}}",
+        "app_access_grant": "{{actor}} gave {{target}} access to {{app}} as {{to}}",
+        "app_access_change": "{{actor}} changed the role of {{target}} in {{app}} from {{from}} to {{to}}",
+        "app_access_remove": "{{actor}} removed the access of {{target}} to {{app}}",
+        "api_key_enable": "{{actor}} enabled the API key {{key}} of {{target}} in {{app}}",
+        "api_key_disable": "{{actor}} disabled the API key {{key}} of {{target}} in {{app}}",
+        "user_activate": "{{actor}} activated the account of {{target}}",
+        "user_deactivate": "{{actor}} deactivated the account of {{target}}",
+        "user_delete": "{{actor}} deleted the user {{target}}",
+        "user_platform_role": "{{actor}} changed the platform role of {{target}} from {{from}} to {{to}}",
+        "user_marketplace_quota_reset": "{{actor}} reset the marketplace quota of {{target}} ({{calls}} calls this month)",
+        "user_create_local": "{{actor}} created the account {{target}}",
+        "user_set_password": "{{actor}} set a new password for {{target}}",
+        "user_reset_link": "{{actor}} issued a password reset link for {{target}}",
+        "user_revoke_sessions": "{{actor}} signed {{target}} out of all sessions"
+      }
     }
   }
 }

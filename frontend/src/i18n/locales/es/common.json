@@ -2,6 +2,7 @@
   "save": "Guardar",
   "confirm": "Confirmar",
   "cancel": "Cancelar",
+  "confirmTypeExactly": "Escribe exactamente: {{phrase}}",
   "delete": "Eliminar",
   "edit": "Editar",
   "close": "Cerrar",
@@ -293,6 +294,8 @@
       "leaveApp": "Salir de la aplicación",
       "deleteApp": "Eliminar aplicación"
     },
+    "blocked": "Bloqueada",
+    "blockedApp": "{{name}} (bloqueada)",
     "configured": "Configurado",
     "notConfigured": "Sin configurar",
     "roles": {
@@ -307,7 +310,9 @@
       "domains": "Dominios",
       "silos": "Silos",
       "collaborators": "Colabs"
-    }
+    },
+    "blockedReason": "Motivo: {{reason}}",
+    "blockedSince": "Bloqueada desde el {{date}}"
   },
   "appForm": {
     "name": "Nombre de la aplicación",
@@ -388,6 +393,22 @@
     "openAiApiImpactExisting": "No afecta a las API internas ni a la funcionalidad actual de los agentes",
     "appConfigurationTitle": "Configuración de la aplicación",
     "appConfigurationMessage": "Estos ajustes afectan al comportamiento general de la aplicación. El nombre se muestra en la navegación y en las respuestas de la API. Los cambios se aplican de inmediato.",
+    "ownershipTitle": "Transferir propiedad",
+    "ownershipDescription": "Ofrece esta aplicación a otro usuario. La transferencia solo se hace efectiva cuando lo acepte.",
+    "ownershipSearchLabel": "Destinatario",
+    "ownershipSearchPlaceholder": "Buscar por nombre o email",
+    "ownershipError": "No se pudo completar la acción de propiedad.",
+    "ownershipOfferConfirmTitle": "Ofrecer propiedad",
+    "ownershipOfferConfirmMessage": "¿Ofrecer la propiedad de {{app}} a {{name}}? Debe aceptarla para que la transferencia surta efecto.",
+    "ownershipOfferConfirm": "Enviar oferta",
+    "ownershipOfferSent": "Oferta de propiedad enviada a {{name}}.",
+    "ownershipCancelConfirmTitle": "Cancelar oferta de propiedad",
+    "ownershipCancelConfirmMessage": "¿Cancelar la oferta de propiedad pendiente de {{app}}?",
+    "ownershipCancelConfirm": "Cancelar oferta",
+    "ownershipCancelled": "Oferta de propiedad cancelada.",
+    "ownershipSelected": "Seleccionado: {{name}} ({{email}})",
+    "ownershipOffer": "Ofrecer propiedad",
+    "ownershipCancelOffer": "Cancelar oferta pendiente",
     "aboutSandboxServicesTitle": "Acerca de los servicios sandbox",
     "aboutSandboxServicesMessageBeforeSettings": "Un servicio sandbox controla el entorno aislado donde los agentes ejecutan código Python cuando está habilitada la capacidad de intérprete de código. Configura los servicios OpenSandbox (autohospedado y aislado en contenedores), Daytona o E2B (sandboxes gestionados en la nube) en",
     "selectService": "Seleccionar un servicio",
@@ -1729,6 +1750,8 @@
     "loadingWorkspace": "Cargando espacio de trabajo...",
     "appNotFound": "No se encontró la aplicación",
     "requestedAppNotFound": "No se pudo encontrar la aplicación solicitada.",
+    "appBlockedTitle": "Aplicación bloqueada por el administrador",
+    "appBlockedMessage": "Esta aplicación ha sido bloqueada por un administrador. Contacta con el administrador para obtener más información.",
     "backToApps": "Volver a las aplicaciones",
     "subtitle": "Administra tus componentes de IA y recursos de datos",
     "workspace": "Espacio de trabajo",
@@ -1816,7 +1839,9 @@
       "calls_other": "{{usage}}/{{limit}} llamadas",
       "resetsIn": "Se restablece en {{time}}",
       "overLimit": "¡Límite superado!"
-    }
+    },
+    "appBlockedReason": "Motivo: {{reason}}",
+    "appBlockedSince": "Bloqueada desde el {{date}}."
   },
   "compactServiceEditor": {
     "panelLabel": "Servicio",
@@ -4153,6 +4178,7 @@
     "totalUsers": "Usuarios ({{count}} en total)",
     "user": "Usuario",
     "noName": "Sin nombre",
+    "viewDetails": "Ver detalles",
     "omniadmin": "Omniadmin",
     "role": "Rol",
     "roleAdmin": "Administrador",
@@ -4217,6 +4243,38 @@
     "roleUpdated": "Rol actualizado",
     "updateRoleFailed": "No se pudo actualizar el rol",
     "passwordResetLinkTitle": "Enlace para restablecer contraseña"
+  },
+  "adminAppManagement": {
+    "block": "Bloquear aplicación",
+    "unblock": "Desbloquear aplicación",
+    "delete": "Eliminar aplicación",
+    "blocked": "Bloqueada por admin",
+    "blockedDescription": "El acceso está bloqueado para todos los miembros. Las claves API que estaban activas antes del bloqueo se desactivan y se restaurarán al desbloquear la aplicación.",
+    "keysPaused": "No disponible mientras la aplicación esté bloqueada",
+    "blockConfirmTitle": "¿Bloquear aplicación?",
+    "blockConfirmMessage": "¿Bloquear {{app}}? Se retirará el acceso a todos sus miembros y se desactivarán sus claves API activas. Al desbloquearla se restaurarán las claves desactivadas por este bloqueo.",
+    "adminPromotionWarning": "Este cambio se puede revertir hasta el {{until}}. A partir de ese momento se vuelve permanente y no se podrá degradar desde esta pantalla.",
+    "adminPromotionNotice": "Cambio reciente a administrador: revertible hasta el {{until}}. A partir de ese momento se vuelve permanente.",
+    "deleteConfirmTitle": "¿Eliminar aplicación permanentemente?",
+    "deleteConfirmMessage": "¿Eliminar {{app}} y todos sus recursos, datos, claves API y miembros asociados? Esta acción no se puede deshacer.",
+    "blocking": "Bloqueando aplicación...",
+    "unblocking": "Desbloqueando aplicación...",
+    "deleting": "Eliminando aplicación...",
+    "blockedSuccess": "Aplicación bloqueada. Sus miembros han perdido el acceso y sus claves API activas se han desactivado.",
+    "unblockedSuccess": "Aplicación desbloqueada. Se han restaurado las claves API desactivadas por el bloqueo.",
+    "deletedSuccess": "Aplicación y datos asociados eliminados.",
+    "transferApp": "Transferir aplicación",
+    "transferModalTitle": "Transferir aplicación",
+    "transferModalDescription": "Elige el usuario que será el nuevo propietario de {{app}}.",
+    "transferRecipientLabel": "Nuevo propietario",
+    "transferConfirmTitle": "¿Transferir aplicación?",
+    "transferConfirmMessage": "¿Transferir {{app}} a {{user}}? Dejarás de ser su propietario.",
+    "transferring": "Transfiriendo aplicación...",
+    "transferSuccess": "Propiedad de la aplicación transferida.",
+    "blockReasonLabel": "Motivo del bloqueo",
+    "blockReasonHelp": "El propietario y los miembros de la aplicación verán este motivo y la fecha del bloqueo.",
+    "blockedReason": "Motivo: {{reason}}",
+    "blockedSince": "Bloqueada desde el {{date}}"
   },
   "deleteUserDialog": {
     "title": "Eliminar usuario: {{name}}",
@@ -5563,6 +5621,222 @@
       "conversationBusy": "Esta conversación sigue respondiendo a un mensaje anterior. Espera a que termine e inténtalo de nuevo. Tu mensaje se ha conservado en el cuadro de texto.",
       "stepLimitReached": "El asistente se quedó sin pasos antes de terminar. Tu conversación y los archivos creados hasta ahora se han conservado: escribe «continúa» para que siga.",
       "tooManyFiles": "Demasiados archivos en un mensaje. Envía menos archivos cada vez."
+    }
+  },
+  "userDetailPage": {
+    "tabs": {
+      "details": "Detalles"
+    },
+    "defaultDisplayName": "Usuario",
+    "unavailable": "No disponible",
+    "appFallback": "app {{id}}",
+    "appOptionFallback": "App {{id}}",
+    "appWithId": "{{name}} (ID {{id}})",
+    "backToUsers": "Volver a usuarios",
+    "loading": "Cargando detalles del usuario…",
+    "notFoundTitle": "Usuario no encontrado",
+    "notFoundMessage": "Puede que este usuario se haya eliminado o que la dirección no sea válida.",
+    "loadErrorTitle": "No se pudieron cargar los detalles del usuario",
+    "loadErrorFallback": "No se pudo cargar este usuario.",
+    "loadAppsFailed": "No se pudieron cargar las apps.",
+    "tryAgain": "Reintentar",
+    "availability": {
+      "available": "Disponible",
+      "pausedByPlan": "En pausa por límite del plan",
+      "pausedByAppPlan": "En pausa por límite del plan de la app"
+    },
+    "metricsModal": {
+      "title": "Métricas · {{app}}",
+      "dashboardTitle": "Métricas de la app {{id}}",
+      "description": "Métricas de uso, rendimiento y fiabilidad de esta app, solo de lectura."
+    },
+    "header": {
+      "platformUser": "Usuario de la plataforma",
+      "userId": "ID de usuario {{id}}",
+      "accountActive": "Cuenta activa",
+      "accountInactive": "Cuenta inactiva"
+    },
+    "summary": {
+      "ownedApps": "Apps propias",
+      "ownedAppsDetail": "Apps de las que es propietario",
+      "memberships": "Membresías de apps",
+      "membershipsDetail": "Invitaciones y membresías",
+      "apiKeys": "Claves API",
+      "apiKeysDetail": "Claves de este usuario",
+      "llmCalls": "Llamadas LLM del sistema",
+      "since": "Desde {{date}}"
+    },
+    "identity": {
+      "title": "Identidad y cuenta",
+      "description": "Identidad de la cuenta e información de inicio de sesión. Los valores que faltan se muestran como no disponibles en lugar de deducirse.",
+      "userId": "ID de usuario",
+      "name": "Nombre",
+      "email": "Correo electrónico",
+      "created": "Creado",
+      "authMethod": "Método de autenticación",
+      "emailVerification": "Verificación del correo",
+      "verified": "Verificado",
+      "notVerified": "No verificado"
+    },
+    "pausedAlert": {
+      "title": "Parte del acceso está en pausa por límites del plan",
+      "message": "Una app propia puede quedar en pausa cuando el plan del propietario permite menos apps de las que tiene. Una colaboración puede quedar en pausa cuando su app supera el límite de colaboradores del plan. Revisa los límites del plan correspondiente; eliminar recursos o cambiar de plan puede restaurar el acceso."
+    },
+    "ownedApps": {
+      "title": "Apps propias ({{count}})",
+      "description": "Apps de las que este usuario es propietario. Una app en pausa puede no estar disponible porque se superó el límite del plan del propietario.",
+      "empty": "Este usuario no es propietario de ninguna app.",
+      "appId": "ID de la app",
+      "availability": "Disponibilidad de la app",
+      "frozenNotice": "Esta app está en pausa porque el plan del propietario permite menos apps de las que tiene.",
+      "viewMetrics": "Ver métricas de {{app}}"
+    },
+    "memberships": {
+      "title": "Membresías de apps ({{count}})",
+      "description": "Estos roles solo se aplican a la app indicada; no cambian el acceso a la plataforma.",
+      "viewerAlertTitle": "Rol de plataforma Lector",
+      "viewerAlertMessage": "Este usuario tiene el rol de plataforma Lector, por lo que solo se le puede dar acceso de Lector a las apps. Cambia primero su rol de plataforma a Editor o Admin para asignarle acceso de Editor o Administrador.",
+      "appField": "App",
+      "roleField": "Rol",
+      "selectApp": "Selecciona una app",
+      "grantAccess": "Dar acceso",
+      "noApps": "No hay apps disponibles.",
+      "allAppsAssigned": "Este usuario ya es propietario o tiene acceso a todas las apps.",
+      "empty": "Este usuario no colabora en ninguna app.",
+      "appId": "ID de la app",
+      "collaborationRole": "Rol de colaboración",
+      "status": "Estado",
+      "memberAccess": "Acceso del miembro",
+      "invited": "Invitado",
+      "accepted": "Aceptado",
+      "frozenNotice": "El acceso de este miembro está en pausa porque la app ha superado el límite de colaboradores de su plan.",
+      "setRole": "Cambiar rol",
+      "roleFor": "Rol en {{app}}",
+      "legacyRole": "{{role}} (antiguo)",
+      "removeAccess": "Quitar acceso"
+    },
+    "apiKeys": {
+      "title": "Claves API ({{count}})",
+      "description": "Las claves se muestran solo como metadatos. El valor secreto nunca se devuelve ni se muestra aquí.",
+      "empty": "Este usuario no tiene claves API.",
+      "columns": {
+        "name": "Nombre",
+        "keyId": "ID de la clave",
+        "app": "App",
+        "status": "Estado",
+        "created": "Creada",
+        "lastUsed": "Último uso",
+        "actions": "Acciones"
+      },
+      "neverUsed": "Nunca usada",
+      "deactivate": "Desactivar",
+      "reactivate": "Reactivar",
+      "deactivateAria": "Desactivar la clave API {{name}}",
+      "reactivateAria": "Reactivar la clave API {{name}}"
+    },
+    "account": {
+      "title": "Editar cuenta",
+      "description": "Las acciones administrativas se realizan aquí para poder revisar la cuenta y sus relaciones antes de hacer cambios.",
+      "platformRole": {
+        "title": "Rol de plataforma",
+        "current": "Rol actual:",
+        "help": "Lector: acceso de solo lectura. Editor: puede crear y editar recursos. Admin: puede gestionar los usuarios y la configuración de la plataforma. Estos ajustes no cambian los roles en las apps.",
+        "setRole": "Hacer {{role}}",
+        "updating": "Actualizando…"
+      },
+      "signIn": {
+        "title": "Acceso de inicio de sesión",
+        "description": "Al desactivar la cuenta se impide que inicie sesión. Reactívala para restaurar el acceso."
+      },
+      "password": {
+        "title": "Ayuda con la contraseña",
+        "description": "Genera un enlace de un solo uso para que esta cuenta local establezca una nueva contraseña. El enlace se muestra una sola vez.",
+        "generate": "Generar enlace de restablecimiento",
+        "generating": "Generando enlace…"
+      },
+      "quota": {
+        "title": "Cuota del marketplace",
+        "description": "Restablece solo la cuota de invocaciones del marketplace del usuario. No cambia el número de llamadas LLM del sistema mostrado arriba.",
+        "reset": "Restablecer cuota del marketplace",
+        "resetting": "Restableciendo cuota…"
+      },
+      "delete": {
+        "title": "Eliminar cuenta",
+        "description": "Elimina esta cuenta de forma permanente. Si el usuario es propietario de apps, se te pedirá que las transfieras o que confirmes también su eliminación.",
+        "button": "Eliminar usuario",
+        "deleting": "Eliminando…",
+        "ownsApps_one": "Este usuario es propietario de {{count}} app.",
+        "ownsApps_other": "Este usuario es propietario de {{count}} apps."
+      }
+    },
+    "actions": {
+      "updatingRole": "Actualizando rol",
+      "grantingAccess": "Dando acceso a la app",
+      "updatingAppRole": "Actualizando rol en la app",
+      "removingAccess": "Quitando acceso a la app",
+      "reactivatingKey": "Reactivando clave API",
+      "deactivatingKey": "Desactivando clave API",
+      "generatingResetLink": "Generando enlace de restablecimiento",
+      "inProgress": "{{action}} en curso",
+      "failed": "No se pudo completar: {{action}}.",
+      "failedTitle": "La acción ha fallado",
+      "completedTitle": "Acción completada",
+      "refreshFailed": "La acción se completó, pero no se pudieron cargar los últimos detalles del usuario: {{error}}"
+    },
+    "success": {
+      "roleUpdated": "Rol de plataforma actualizado.",
+      "accessGranted": "Acceso a la app concedido.",
+      "appRoleUpdated": "Rol en la app actualizado.",
+      "accessRemoved": "Acceso a la app retirado.",
+      "keyReactivated": "Clave API reactivada.",
+      "keyDeactivated": "Clave API desactivada.",
+      "quotaReset": "Cuota del marketplace restablecida.",
+      "resetLinkGenerated": "Enlace de restablecimiento de contraseña generado."
+    },
+    "confirm": {
+      "grantAdminTitle": "¿Dar acceso de administrador?",
+      "makeAppAdminTitle": "¿Hacer administrador de la app?",
+      "removeAccessTitle": "¿Quitar acceso a la app?",
+      "removeAccessMessage": "¿Quitar a {{name}} el acceso a {{app}}?",
+      "deactivateKeyTitle": "¿Desactivar clave API?",
+      "deactivateKeyMessage": "¿Desactivar \"{{name}}\"? Las aplicaciones que la usan ya no podrán autenticarse.",
+      "deactivateKey": "Desactivar clave"
+    },
+    "history": {
+      "title": "Historial",
+      "description": "Acciones administrativas hechas por este usuario, sobre él o sobre sus aplicaciones, de la más reciente a la más antigua.",
+      "empty": "Todavía no hay acciones administrativas registradas.",
+      "loading": "Cargando historial...",
+      "error": "No se ha podido cargar el historial.",
+      "loadMore": "Mostrar más",
+      "deletedUser": "un usuario eliminado",
+      "deletedApp": "una aplicación eliminada",
+      "noRole": "sin rol",
+      "reason": "Motivo: {{reason}}",
+      "actions": {
+        "app_block": "{{actor}} bloqueó {{app}}",
+        "app_unblock": "{{actor}} desbloqueó {{app}}",
+        "app_delete": "{{actor}} eliminó la aplicación {{app}} de {{related}}",
+        "app_transfer": "{{actor}} transfirió {{app}} de {{related}} a {{target}}",
+        "app_ownership_offer": "{{actor}} ofreció la propiedad de {{app}} a {{target}}",
+        "app_ownership_offer_cancel": "{{actor}} canceló la oferta de propiedad de {{app}} a {{target}}",
+        "app_ownership_accept": "{{target}} aceptó la propiedad de {{app}} de {{related}}",
+        "app_ownership_decline": "{{target}} rechazó la oferta de propiedad de {{app}} de {{related}}",
+        "app_access_grant": "{{actor}} dio acceso a {{target}} a {{app}} como {{to}}",
+        "app_access_change": "{{actor}} cambió el rol de {{target}} en {{app}} de {{from}} a {{to}}",
+        "app_access_remove": "{{actor}} retiró el acceso de {{target}} a {{app}}",
+        "api_key_enable": "{{actor}} activó la clave API {{key}} de {{target}} en {{app}}",
+        "api_key_disable": "{{actor}} desactivó la clave API {{key}} de {{target}} en {{app}}",
+        "user_activate": "{{actor}} activó la cuenta de {{target}}",
+        "user_deactivate": "{{actor}} desactivó la cuenta de {{target}}",
+        "user_delete": "{{actor}} eliminó al usuario {{target}}",
+        "user_platform_role": "{{actor}} cambió el rol de plataforma de {{target}} de {{from}} a {{to}}",
+        "user_marketplace_quota_reset": "{{actor}} restableció la cuota del marketplace de {{target}} ({{calls}} llamadas este mes)",
+        "user_create_local": "{{actor}} creó la cuenta {{target}}",
+        "user_set_password": "{{actor}} estableció una nueva contraseña para {{target}}",
+        "user_reset_link": "{{actor}} generó un enlace de restablecimiento de contraseña para {{target}}",
+        "user_revoke_sessions": "{{actor}} cerró todas las sesiones de {{target}}"
+      }
     }
   }
 }

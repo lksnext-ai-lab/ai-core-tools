@@ -17,6 +17,7 @@ import ImageUploadControl from '../../components/ui/ImageUploadControl';
 import { useAuthenticatedImage } from '../../hooks/useAuthenticatedImage';
 import { ServiceOptionStatus, serviceStatusId } from '../../components/ui/ServiceOptionStatus';
 import { selectableServiceOptions, serviceOptionLabel, type ServiceOptionLike } from '../../utils/serviceLifecycle';
+import AppOwnershipOfferSection from './AppOwnershipOfferSection';
 
 type LangsmithTestStatus = 'ok' | 'unauthorized' | 'network' | 'unknown';
 
@@ -604,6 +605,12 @@ function AppSettingsPage() {
               )}
             </div>
           </form>
+
+          {hasMinRole(AppRole.OWNER) && appId && (
+            <div className="mt-8">
+              <AppOwnershipOfferSection appId={Number.parseInt(appId)} appName={formData.name} />
+            </div>
+          )}
 
           {/* Info Sections */}
           <div className="mt-8 space-y-6">

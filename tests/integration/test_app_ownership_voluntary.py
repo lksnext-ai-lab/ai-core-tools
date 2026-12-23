@@ -1162,3 +1162,115 @@ class TestCrossAppBinding:
         db.expire_all()
         refreshed = db.execute(select(App).where(App.app_id == app_id)).scalar_one()
         assert refreshed.owner_id == recipient_id
+
+
+# ===========================================================================
+# Stale offers — an offer made by a previous owner must not undo a later
+# ownership change (direct admin transfer, delete-user transfer).
+# ===========================================================================
+
+
+def _pending_owner_offers(db, app_id):
+    from models.app_collaborator import AppCollaborator, CollaborationRole, CollaborationStatus
+
+    db.expire_all()
+    return db.execute(
+        select(AppCollaborator).where(
+            AppCollaborator.app_id == app_id,
+            AppCollaborator.role == CollaborationRole.OWNER,
+            AppCollaborator.status == CollaborationStatus.PENDING,
+        )
+    ).scalars().all()
+
+
+class TestStaleOwnershipOffers:
+
+    def test_direct_transfer_cancels_the_previous_owners_offer(self, db):
+        configure_factories(db)
+        owner, offered_to, new_owner = UserFactory(), UserFactory(), UserFactory()
+        app = AppFactory(owner=owner)
+        app_id, owner_id = app.app_id, owner.user_id
+        offered_to_id, new_owner_id = offered_to.user_id, new_owner.user_id
+        db.commit()
+
+        from models.app import App
+        from services.app_ownership_errors import OwnershipOfferNotFoundError
+        from services.app_ownership_service import AppOwnershipService
+
+        offer_id = AppOwnershipService.offer(
+            db, app_id=app_id, new_owner_id=offered_to_id, actor_user_id=owner_id
+        ).id
+        AppOwnershipService.transfer_direct(db, app_id, new_owner_id, actor_user_id=owner_id)
+
+        assert _pending_owner_offers(db, app_id) == []
+        with pytest.raises(OwnershipOfferNotFoundError):
+            AppOwnershipService.accept(db, collaboration_id=offer_id, actor_user_id=offered_to_id)
+        db.rollback()
+        db.expire_all()
+        assert db.get(App, app_id).owner_id == new_owner_id
+
+    def test_delete_user_transfer_cancels_the_deleted_owners_offer(self, db):
+        configure_factories(db)
+        owner, offered_to, new_owner, admin = UserFactory(), UserFactory(), UserFactory(), UserFactory()
+        app = AppFactory(owner=owner)
+        app_id, owner_id = app.app_id, owner.user_id
+        offered_to_id, new_owner_id, admin_id = offered_to.user_id, new_owner.user_id, admin.user_id
+        db.commit()
+
+        from models.app import App
+        from services.app_ownership_service import AppOwnershipService
+        from services.user_service import UserService
+
+        AppOwnershipService.offer(db, app_id=app_id, new_owner_id=offered_to_id, actor_user_id=owner_id)
+        UserService.delete_user(
+            db, owner_id, actor_user_id=admin_id, mode="transfer_apps", transfer_to_user_id=new_owner_id
+        )
+
+        assert _pending_owner_offers(db, app_id) == []
+        assert db.get(App, app_id).owner_id == new_owner_id
+
+    def test_offer_from_a_previous_owner_cannot_be_accepted(self, db):
+        """An offer row left by an earlier owner (e.g. created before this fix) answers like a missing offer."""
+        configure_factories(db)
+        previous_owner, current_owner, offered_to = UserFactory(), UserFactory(), UserFactory()
+        app = AppFactory(owner=current_owner)
+        app_id, current_owner_id, offered_to_id = app.app_id, current_owner.user_id, offered_to.user_id
+
+        from models.app import App
+        from models.app_collaborator import AppCollaborator, CollaborationRole, CollaborationStatus
+        from services.app_ownership_errors import OwnershipOfferNotFoundError
+        from services.app_ownership_service import AppOwnershipService
+
+        stale = AppCollaborator(
+            app_id=app_id, user_id=offered_to_id, role=CollaborationRole.OWNER,
+            status=CollaborationStatus.PENDING, invited_by=previous_owner.user_id,
+        )
+        db.add(stale)
+        db.commit()
+        stale_id = stale.id
+
+        with pytest.raises(OwnershipOfferNotFoundError):
+            AppOwnershipService.accept(db, collaboration_id=stale_id, actor_user_id=offered_to_id)
+        db.rollback()
+        db.expire_all()
+        assert db.get(App, app_id).owner_id == current_owner_id
+
+    def test_offer_from_the_current_owner_is_still_accepted(self, db):
+        configure_factories(db)
+        owner, offered_to = UserFactory(), UserFactory()
+        app = AppFactory(owner=owner)
+        app_id, owner_id, offered_to_id = app.app_id, owner.user_id, offered_to.user_id
+        db.commit()
+
+        from services.app_ownership_service import AppOwnershipService
+
+        offer_id = AppOwnershipService.offer(
+            db, app_id=app_id, new_owner_id=offered_to_id, actor_user_id=owner_id
+        ).id
+        result_app, previous_owner_id = AppOwnershipService.accept(
+            db, collaboration_id=offer_id, actor_user_id=offered_to_id
+        )
+
+        assert result_app.owner_id == offered_to_id
+        assert previous_owner_id == owner_id
+        assert _pending_owner_offers(db, app_id) == []

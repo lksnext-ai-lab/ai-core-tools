@@ -146,7 +146,7 @@ class UserRepository:
     
     def get_users_with_apps_count(self) -> int:
         """Get count of users with apps"""
-        return self.db.query(User).join(App).distinct().count()
+        return self.db.query(User).join(App, App.owner_id == User.user_id).distinct().count()
     
     def get_recent_users_list(self, days: int = 30, limit: int = 10) -> List[User]:
         """Get recent users list (last N days)"""

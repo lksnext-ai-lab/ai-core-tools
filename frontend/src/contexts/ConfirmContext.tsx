@@ -15,6 +15,8 @@ export interface ConfirmOptions {
   readonly confirmLabel?: string;
   readonly cancelLabel?: string;
   readonly variant?: ConfirmVariant;
+  /** When set, the user must type this exact text before confirming. */
+  readonly requiredText?: string;
 }
 
 interface ConfirmContextValue {
@@ -73,6 +75,7 @@ export function ConfirmProvider({ children }: ConfirmProviderProps) {
           confirmLabel={pending.confirmLabel}
           cancelLabel={pending.cancelLabel}
           variant={pending.variant}
+          requiredText={pending.requiredText}
           onConfirm={handleConfirm}
           onCancel={handleCancel}
         />

@@ -231,3 +231,87 @@ async def test_run_marks_failed_without_retry_or_delivery_for_retired_service():
     invoke.assert_awaited_once()
     deliveries.assert_not_called()
     prune.assert_awaited_once()
+
+
+# --- Administrative app block (App.is_admin_blocked) -------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_run_of_a_blocked_app_is_skipped_before_any_side_effect():
+    task = _task()
+    db = _db_for(task)
+    with (
+        patch.object(module, "SessionLocal", return_value=db),
+        patch("utils.app_block.is_app_blocked", return_value=True) as blocked,
+        patch.object(module.ConversationService, "create_conversation") as create,
+        patch.object(module, "invoke_agent_step", new=AsyncMock()) as invoke,
+        patch("output.service.create_deliveries_for_run") as deliveries,
+    ):
+        assert await module._run_scheduled_task(datetime.now(timezone.utc), 7) is None
+
+    blocked.assert_called_once_with(db, task.app_id)
+    create.assert_not_called()
+    invoke.assert_not_awaited()
+    deliveries.assert_not_called()
+    db.add.assert_not_called()
+    db.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_invoke_agent_returns_terminal_failure_when_the_app_is_blocked_mid_run():
+    from utils.app_block import AppAdminBlockedError
+
+    service = MagicMock()
+    service.execute_agent_chat_with_file_refs = AsyncMock(side_effect=AppAdminBlockedError())
+    db = MagicMock()
+    with (
+        patch.object(module, "SessionLocal", return_value=db),
+        patch("services.agent_execution_service.AgentExecutionService", return_value=service),
+    ):
+        result = await module._invoke_agent(11, {"message": "hi"}, 99, {"user_id": "scheduled_task_7"})
+
+    assert result["error_code"] == "APP_ADMIN_BLOCKED"
+    assert result["response"] is None
+    assert result["files"] == []
+    db.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_run_marks_failed_without_retry_or_delivery_when_the_app_is_blocked_mid_run():
+    task = _task()
+    db = _db_for(task)
+    failure = {"response": None, "files": [], "error": "The app is blocked by an administrator",
+               "error_code": "APP_ADMIN_BLOCKED"}
+    with (
+        patch.object(module, "SessionLocal", return_value=db),
+        patch.object(module.ConversationService, "create_conversation", return_value=SimpleNamespace(conversation_id=99)),
+        patch.object(module, "invoke_agent_step", new=AsyncMock(return_value=failure)),
+        patch("output.service.create_deliveries_for_run") as deliveries,
+        patch.object(module.ScheduledTaskService, "prune_runs", new=AsyncMock()),
+    ):
+        result = await module._run_scheduled_task(datetime.now(timezone.utc), 7)
+
+    run = db.add.call_args.args[0]
+    assert result == failure
+    assert run.status == "failed"
+    assert run.error_summary == failure["error"]
+    deliveries.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_run_of_a_blocked_app_is_closed_instead_of_left_running():
+    task = _task()
+    run = SimpleNamespace(status="running", finished_at=None, error_summary=None)
+    db = _db_for(task, run=run)
+    with (
+        patch.object(module, "SessionLocal", return_value=db),
+        patch("utils.app_block.is_app_blocked", return_value=True),
+        patch.object(module, "invoke_agent_step", new=AsyncMock()) as invoke,
+    ):
+        assert await module._run_scheduled_task(datetime.now(timezone.utc), 7) is None
+
+    assert run.status == "failed"
+    assert run.finished_at is not None
+    assert run.error_summary == module.BLOCKED_APP_RUN_ERROR
+    invoke.assert_not_awaited()
+    db.add.assert_not_called()
