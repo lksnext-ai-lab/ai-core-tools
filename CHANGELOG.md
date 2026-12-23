@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **API keys are stored hashed**: `APIKey` now keeps a SHA-256 digest and the first 8 characters of each key instead of the key itself (migration `apikeyhash002`). Existing keys keep working and nothing changes for API clients. **Rolling back invalidates every API key**: the digests cannot be reversed, so the downgrade deactivates all keys and they must be issued again. Database backups taken before the upgrade still contain the original keys.
 - **Stored provider keys stay with their provider and URL**: AI, embedding and sandbox services (app and system) only reuse the stored API key, when testing the connection or saving, if the provider and base URL are the saved ones. If either changes, the key must be typed again. Importing a service in override mode with another provider or URL removes the stored key.
 
 ### Fixed

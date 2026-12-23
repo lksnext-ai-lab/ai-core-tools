@@ -137,7 +137,7 @@ docker compose down -v           # Parar y borrar volúmenes
 | **Domain** | Web scraping source. Crawled URLs vectorized into linked Silo. |
 | **MCPServer** | Exposes agents as MCP tools to external clients (Claude Desktop, Cursor). |
 | **MCPConfig** | Connection config for external MCP servers consumed as tool sources by agents. |
-| **APIKey** | 64-character key for public API + MCP access. Scoped to an App. Shown once on creation. |
+| **APIKey** | 64-character key for public API + MCP access. Scoped to an App. Shown once on creation; only its SHA-256 digest and first 8 characters are stored. |
 
 ### Key Entity Relationships
 

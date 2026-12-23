@@ -52,7 +52,7 @@ class APIKeyService:
                 is_active=api_key.is_active,
                 created_at=api_key.created_at,
                 last_used_at=getattr(api_key, 'last_used_at', None),
-                key_preview=f"{api_key.key[:8]}..." if api_key.key else "***"
+                key_preview=api_key.key_preview
             ))
         
         logger.info(f"Retrieved {len(result)} API keys for app {app_id}")
@@ -92,7 +92,7 @@ class APIKeyService:
             is_active=api_key.is_active,
             created_at=api_key.created_at,
             last_used_at=getattr(api_key, 'last_used_at', None),
-            key_preview=f"{api_key.key[:8]}..." if api_key.key else "***"
+            key_preview=api_key.key_preview
         )
     
     def create_api_key(self, db: Session, app_id: int, user_id: int, name: str, is_active: bool = True) -> APIKeyCreateResponseSchema:
@@ -114,7 +114,8 @@ class APIKeyService:
         api_key.app_id = app_id
         api_key.user_id = user_id
         api_key.created_at = datetime.now()
-        api_key.key = self.generate_api_key()
+        raw_key = self.generate_api_key()
+        api_key.set_key(raw_key)
         api_key.name = name
         api_key.is_active = is_active
         
@@ -129,8 +130,8 @@ class APIKeyService:
             is_active=created_api_key.is_active,
             created_at=created_api_key.created_at,
             last_used_at=None,
-            key_preview=f"{created_api_key.key[:8]}...",
-            key_value=created_api_key.key,  # Show the actual key once
+            key_preview=created_api_key.key_preview,
+            key_value=raw_key,  # Only chance to show it: just its hash is stored
             message="API key created successfully. Please save this key as it won't be shown again."
         )
     
@@ -168,7 +169,7 @@ class APIKeyService:
             is_active=updated_api_key.is_active,
             created_at=updated_api_key.created_at,
             last_used_at=getattr(updated_api_key, 'last_used_at', None),
-            key_preview=f"{updated_api_key.key[:8]}...",
+            key_preview=updated_api_key.key_preview,
             key_value=None,  # Don't show the actual key on update
             message="API key updated successfully."
         )

@@ -7,6 +7,7 @@ import pytest
 
 from tests.factories import (
     APIKeyFactory,
+    build_api_key,
     AppCollaboratorFactory,
     AppFactory,
     UserFactory,
@@ -168,11 +169,10 @@ def test_admin_changes_api_key_status_only_for_key_owner(client, admin_headers, 
 def test_admin_blocking_app_removes_access_and_restores_previously_active_keys(
     client, admin_headers, auth_headers, fake_app, fake_api_key, db
 ):
-    from models.api_key import APIKey
     from datetime import datetime
 
-    inactive_key = APIKey(
-        key="inactive-before-block",
+    inactive_key = build_api_key(
+        "inactive-before-block",
         name="Already inactive",
         app_id=fake_app.app_id,
         user_id=fake_api_key.user_id,

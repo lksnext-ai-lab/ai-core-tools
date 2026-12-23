@@ -10,9 +10,10 @@ from datetime import datetime
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import text
 
-from models.api_key import APIKey
 from services.public_auth_service import PublicAuthService
+from tests.factories import build_api_key
 
 
 @pytest.fixture
@@ -27,8 +28,8 @@ def other_app(db, fake_user):
 
 @pytest.fixture
 def other_app_api_key(db, other_app, fake_user):
-    key = APIKey(
-        key="other-app-api-key-for-integration-tests",  # pragma: allowlist secret
+    key = build_api_key(
+        "other-app-api-key-for-integration-tests",  # pragma: allowlist secret
         name="Other App Key",
         app_id=other_app.app_id,
         user_id=fake_user.user_id,
@@ -41,6 +42,13 @@ def other_app_api_key(db, other_app, fake_user):
 
 
 class TestFindValidKeyForAppRealDb:
+    def test_only_the_digest_is_stored_and_it_is_not_a_credential(self, db, fake_app, fake_api_key):
+        stored = db.execute(text('SELECT * FROM "APIKey" WHERE key_id = :id'), {"id": fake_api_key.key_id}).mappings().one()
+        assert fake_api_key.key not in [str(v) for v in stored.values()]
+
+        service = PublicAuthService()
+        assert service.find_valid_key_for_app(db, fake_app.app_id, stored["key_hash"]) is None
+
     def test_inactive_key_returns_none(self, db, fake_app, fake_api_key):
         fake_api_key.is_active = False
         db.flush()
