@@ -201,11 +201,11 @@ def api_key_headers(db, app, user):
     """Create an active API key for ``app`` and return the headers using it."""
     from datetime import datetime
 
-    from models.api_key import APIKey
+    from tests.factories import build_api_key
 
-    key = APIKey(key=f"eos-enforcement-key-{uuid.uuid4().hex}",  # pragma: allowlist secret
-                 name="eos key", app_id=app.app_id, user_id=user.user_id, is_active=True,
-                 created_at=datetime.now())
+    key = build_api_key(f"eos-enforcement-key-{uuid.uuid4().hex}",  # pragma: allowlist secret
+                        name="eos key", app_id=app.app_id, user_id=user.user_id, is_active=True,
+                        created_at=datetime.now())
     db.add(key)
     db.flush()
     return {"X-API-KEY": key.key}
