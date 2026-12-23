@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from models.api_key import APIKey
 from models.app import App
 from utils.logger import get_logger
+from utils.security import hash_api_key
 from datetime import datetime
 from sqlalchemy.orm import joinedload
 
@@ -34,7 +35,7 @@ class APIKeyRepository:
         Args:
             db: Database session
             app_id: ID of the app
-            api_key: API key value
+            api_key: Raw API key value, as sent by the caller
 
         Returns:
             API key or None if not found/active
@@ -45,7 +46,7 @@ class APIKeyRepository:
             .options(joinedload(APIKey.app).joinedload(App.owner))
             .filter(
                 APIKey.app_id == app_id,
-                APIKey.key == api_key,
+                APIKey.key_hash == hash_api_key(api_key),
                 APIKey.is_active.is_(True),
                 App.is_admin_blocked.is_(False),
             )

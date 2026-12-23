@@ -40,6 +40,7 @@ from models.user import User
 from services.a2a_server.identity import owner_prefix
 from services.a2a_server.sdk_models import EVENTS_TABLE, TASKS_TABLE, VERSIONS_TABLE, get_sdk_models
 from services.api_key_service import APIKeyService
+from tests.factories import build_api_key
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -94,8 +95,8 @@ def _create_agent(session, *, app_id: int, service_id: int, label: str, **a2a_fi
 
 
 def _create_api_key(session, *, app_id: int, user_id: int, name: str) -> APIKey:
-    key = APIKey(
-        key=APIKeyService.generate_api_key(),
+    key = build_api_key(
+        APIKeyService.generate_api_key(),
         name=name,
         app_id=app_id,
         user_id=user_id,

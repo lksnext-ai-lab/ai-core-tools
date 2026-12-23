@@ -258,9 +258,10 @@ def verify_static_access(
 
 
 def hash_api_key(api_key: str) -> str:
-    """Return the SHA-256 hex digest used to tie conversations to an API key.
+    """Return the SHA-256 hex digest that stands for an API key in the database.
 
-    The raw key is never stored on a conversation; this digest identifies the
-    caller instead (see ``Conversation.api_key_hash``).
+    The raw key is never stored: this digest authenticates it (``APIKey.key_hash``)
+    and ties conversations to it (``Conversation.api_key_hash``). A fast, unsalted
+    hash is enough because keys are 32 random characters, not passwords.
     """
     return hashlib.sha256(api_key.encode("utf-8")).hexdigest()

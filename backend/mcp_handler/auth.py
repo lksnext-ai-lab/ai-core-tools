@@ -16,6 +16,7 @@ from models.mcp_server import MCPServer
 from db.database import SessionLocal
 from repositories.mcp_server_repository import MCPServerRepository, AppSlugRepository
 from utils.logger import get_logger
+from utils.security import hash_api_key
 
 logger = get_logger(__name__)
 
@@ -151,7 +152,7 @@ def _authenticate_with_api_key(
     # Validate API key belongs to this app
     api_key_obj = session.query(APIKey).filter(
         APIKey.app_id == app.app_id,
-        APIKey.key == api_key,
+        APIKey.key_hash == hash_api_key(api_key),
         APIKey.is_active == True
     ).first()
 
@@ -206,7 +207,7 @@ def _authenticate_with_bearer_token(
     # In a full implementation, this would validate JWT tokens
     api_key_obj = session.query(APIKey).filter(
         APIKey.app_id == app.app_id,
-        APIKey.key == token,
+        APIKey.key_hash == hash_api_key(token),
         APIKey.is_active == True
     ).first()
 
