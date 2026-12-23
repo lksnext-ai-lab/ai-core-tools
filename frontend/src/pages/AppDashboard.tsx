@@ -111,6 +111,33 @@ function AppUnavailableAlert({ blockInfo }: { readonly blockInfo: BlockInfo | nu
   );
 }
 
+/** Hero badge with the app's per-minute agent rate limit. */
+function RateLimitBadge({ limit, perAgent }: { readonly limit: number; readonly perAgent: boolean }) {
+  const { t } = useTranslation('common');
+  if (limit === 0) {
+    return (
+      <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-success-bg dark:bg-success-bg-dark text-success dark:text-success-dark">
+        <InfinityIcon className="w-3 h-3" />
+        {t('appDashboard.noLimit')}
+      </span>
+    );
+  }
+  if (!perAgent) {
+    return (
+      <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-500">
+        <Zap className="w-3 h-3" />
+        {t('appDashboard.requestsPerMinute', { limit })}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-500">
+      <Zap className="w-3 h-3" />
+      {t('appDashboard.requestsPerMinutePerAgent', { limit })}
+    </span>
+  );
+}
+
 function AppDashboard() {
   const { appId } = useParams();
   const navigate = useNavigate();
@@ -243,32 +270,6 @@ function AppDashboard() {
       label: t('appDashboard.features.settings.action'),
     },
   ];
-
-  // --- Hero badge helpers ---
-  const rateLimitBadge = () => {
-    if (currentApp.agent_rate_limit === 0) {
-      return (
-        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-success-bg dark:bg-success-bg-dark text-success dark:text-success-dark">
-          <InfinityIcon className="w-3 h-3" />
-          {t('appDashboard.noLimit')}
-        </span>
-      );
-    }
-    if (!agentUsageStats) {
-      return (
-        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-500">
-          <Zap className="w-3 h-3" />
-          {t('appDashboard.requestsPerMinute', { limit: currentApp.agent_rate_limit })}
-        </span>
-      );
-    }
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-500">
-        <Zap className="w-3 h-3" />
-        {t('appDashboard.requestsPerMinutePerAgent', { limit: currentApp.agent_rate_limit })}
-      </span>
-    );
-  };
 
   // --- Checklist logic ---
   const checklistSteps = [
@@ -491,7 +492,7 @@ function AppDashboard() {
               />
 
               {/* Rate limit */}
-              {rateLimitBadge()}
+              <RateLimitBadge limit={currentApp.agent_rate_limit} perAgent={agentUsageStats !== null} />
             </div>
           </div>
 
