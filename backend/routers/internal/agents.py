@@ -467,7 +467,6 @@ async def create_or_update_agent(
             db, agent_dict, agent_data.type, mcp_selection=mcp_selection,
         )
     except ValueError as exc:
-        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     
     # Update tools, MCPs, and skills (always call to handle empty arrays for unselecting)
