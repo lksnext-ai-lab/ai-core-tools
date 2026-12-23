@@ -41,6 +41,7 @@ from routers.controls.role_authorization import require_min_role, AppRole
 
 # Import logger
 from utils.logger import get_logger
+from utils.stored_api_key import StoredKeyTargetChangedError, resolve_test_api_key
 
 logger = get_logger(__name__)
 
@@ -131,22 +132,15 @@ async def test_ai_service_connection_with_config(
     persisted key for that service is used. This lets the UI run a test
     without forcing the user to re-type the secret on every check.
     """
-    from utils.secret_utils import is_masked_key
-    from core.export_constants import PLACEHOLDER_API_KEY
     from repositories.ai_service_repository import AIServiceRepository
     from tools.aws_bedrock_utils import build_extra_config
 
     try:
-        # If user sent a masked placeholder, fall back to the stored key.
-        api_key = config.api_key or ""
-        if service_id is not None and (
-            not api_key
-            or api_key == PLACEHOLDER_API_KEY
-            or is_masked_key(api_key)
-        ):
-            stored = AIServiceRepository.get_by_id_and_app_id(db, service_id, app_id)
-            if stored and stored.api_key:
-                api_key = stored.api_key
+        stored = AIServiceRepository.get_by_id_and_app_id(db, service_id, app_id) if service_id is not None else None
+        try:
+            api_key = resolve_test_api_key(config.api_key, stored, config.provider, config.base_url)
+        except StoredKeyTargetChangedError as e:
+            return {"status": "error", "message": e.message}
 
         # Map schema fields to service fields
         # Note: Do not log or expose api_key in any error messages
@@ -161,7 +155,7 @@ async def test_ai_service_connection_with_config(
                 getattr(config, 'aws_region', None),
             ),
         }
-        result = AIServiceService.test_connection_with_config(service_config)
+        result = await run_in_threadpool(AIServiceService.test_connection_with_config, service_config)
         
         # Ensure we don't leak sensitive information in successful responses
         if isinstance(result, dict) and 'response' in result:
@@ -335,6 +329,8 @@ async def create_or_update_ai_service(
         return result
     except HTTPException:
         raise
+    except StoredKeyTargetChangedError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -420,7 +416,7 @@ async def test_ai_service_connection(
     Test connection to AI service.
     """
     try:
-        return AIServiceService.test_connection(db, app_id, service_id)
+        return await run_in_threadpool(AIServiceService.test_connection, db, app_id, service_id)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

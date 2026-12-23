@@ -21,6 +21,7 @@ from repositories.embedding_service_repository import (
 import logging
 from services.service_lifecycle_service import ServiceLifecycleService
 from utils.service_lifecycle import SERVICE_KIND_EMBEDDING
+from utils.stored_api_key import is_same_key_target
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +135,12 @@ class EmbeddingServiceImportService:
                         final_name = f"{export_data.embedding_service.name} (imported {date_str} {counter})"
                         counter += 1
             elif conflict_mode == ConflictMode.OVERRIDE:
+                # The stored key only stays with the provider and URL it was saved for.
+                keep_api_key = is_same_key_target(
+                    existing_service, export_data.embedding_service.provider, export_data.embedding_service.endpoint
+                )
+                if not keep_api_key:
+                    existing_service.api_key = PLACEHOLDER_API_KEY
                 # Update existing service
                 existing_service.provider = export_data.embedding_service.provider
                 existing_service.description = (
@@ -144,8 +151,6 @@ class EmbeddingServiceImportService:
                 ServiceLifecycleService.apply_lifecycle_fields(
                     existing_service, SERVICE_KIND_EMBEDDING, export_data.embedding_service, user_id
                 )
-                # Note: Keep existing api_key (user configured)
-
                 self.session.add(existing_service)
                 self.session.commit()
                 self.session.refresh(existing_service)
@@ -161,8 +166,12 @@ class EmbeddingServiceImportService:
                     mode=conflict_mode,
                     created=False,
                     conflict_detected=True,
-                    warnings=["Existing API key preserved"],
-                    next_steps=[],
+                    warnings=[
+                        "Existing API key preserved"
+                        if keep_api_key
+                        else "Existing API key removed because the provider or URL changed"
+                    ],
+                    next_steps=[] if keep_api_key else ["Configure the API key again"],
                 )
 
         # Create new service

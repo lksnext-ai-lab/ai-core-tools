@@ -40,6 +40,7 @@ from tools.ai.provider_model_clients import ProviderListingError
 
 # Import logger
 from utils.logger import get_logger
+from utils.stored_api_key import StoredKeyTargetChangedError, resolve_test_api_key
 
 
 logger = get_logger(__name__)
@@ -130,21 +131,15 @@ async def test_embedding_service_connection_with_config(
     When ``service_id`` is supplied and ``api_key`` is empty/masked, the
     persisted key for that service is used.
     """
-    from utils.secret_utils import is_masked_key
-    from core.export_constants import PLACEHOLDER_API_KEY
     from repositories.embedding_service_repository import EmbeddingServiceRepository
     from tools.aws_bedrock_utils import build_extra_config
 
     try:
-        api_key = config.api_key or ""
-        if service_id is not None and (
-            not api_key
-            or api_key == PLACEHOLDER_API_KEY
-            or is_masked_key(api_key)
-        ):
-            stored = EmbeddingServiceRepository.get_by_id_and_app_id(db, service_id, app_id)
-            if stored and stored.api_key:
-                api_key = stored.api_key
+        stored = EmbeddingServiceRepository.get_by_id_and_app_id(db, service_id, app_id) if service_id is not None else None
+        try:
+            api_key = resolve_test_api_key(config.api_key, stored, config.provider, config.base_url)
+        except StoredKeyTargetChangedError as e:
+            return {"status": "error", "message": e.message}
 
         service_config = {
             "provider": config.provider,
@@ -157,7 +152,7 @@ async def test_embedding_service_connection_with_config(
                 getattr(config, 'aws_region', None),
             ),
         }
-        result = EmbeddingServiceService.test_connection_with_config(service_config)
+        result = await run_in_threadpool(EmbeddingServiceService.test_connection_with_config, service_config)
         return result
     except HTTPException:
         raise
@@ -315,6 +310,8 @@ async def create_or_update_embedding_service(
             
     except HTTPException:
         raise
+    except StoredKeyTargetChangedError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
