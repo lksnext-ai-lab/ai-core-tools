@@ -2,7 +2,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 from sqlalchemy.exc import IntegrityError
 
 from models.agent import AgentMCP, AgentMCPToolProfile
@@ -261,6 +261,8 @@ def test_agent_profile_assignment_is_atomic_and_blocks_deletion(client, db, fake
 def test_agent_detail_reads_legacy_links_that_grant_no_tools(client, db, fake_app, fake_agent):
     legacy_none = _save_config(db, fake_app.app_id, {"remote": {"transport": "http", "url": "https://a.test/mcp"}}, "a")
     legacy_empty = _save_config(db, fake_app.app_id, {"remote": {"transport": "http", "url": "https://b.test/mcp"}}, "b")
+    # Simulate a database written before mcptp003 restricted tools_mode.
+    db.execute(text("ALTER TABLE agent_mcps DROP CONSTRAINT ck_agent_mcps_tools_mode"))
     db.add_all([
         AgentMCP(agent_id=fake_agent.agent_id, config_id=legacy_none.config_id, tools_mode="none"),
         AgentMCP(agent_id=fake_agent.agent_id, config_id=legacy_empty.config_id, tools_mode="custom", allowed_tools=[]),

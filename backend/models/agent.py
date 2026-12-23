@@ -66,6 +66,10 @@ class AgentMCP(Base):
     agent = relationship('Agent', foreign_keys=[agent_id], back_populates='mcp_associations')
     mcp = relationship('MCPConfig', foreign_keys=[config_id])
 
+    __table_args__ = (
+        CheckConstraint("tools_mode IN ('all','custom','profiles')", name='ck_agent_mcps_tools_mode'),
+    )
+
 
 class AgentMCPToolProfile(Base):
     """Explicit membership; no ORM relationship can delete or load it implicitly."""

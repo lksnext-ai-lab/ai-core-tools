@@ -2,7 +2,7 @@ import json
 from functools import partial
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from models.agent import Agent, AgentMCP, AgentMCPToolProfile, AgentTool
@@ -397,6 +397,8 @@ def test_import_rejects_links_and_profiles_that_grant_no_tools(db, fake_agent, p
 
 
 def test_import_omits_a_legacy_none_link(db, fake_agent, connection):
+    # Simulate a database written before mcptp003 restricted tools_mode.
+    db.execute(text("ALTER TABLE agent_mcps DROP CONSTRAINT ck_agent_mcps_tools_mode"))
     link = get_link(db, fake_agent.agent_id)
     link.tools_mode, link.allowed_tools = "none", None
     db.flush()
