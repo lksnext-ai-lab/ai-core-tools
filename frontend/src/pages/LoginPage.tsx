@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { authService } from '../services/auth';
 import { useUser } from '../contexts/UserContext';
 import { useAuth } from '../auth/AuthContext';
+import type { LoginOptions } from '../auth/OIDCProvider';
 import { useTheme } from '../themes/ThemeContext';
 import { useDeploymentMode } from '../contexts/DeploymentModeContext';
 import AIRobot3D from '../components/ui/AIRobot3D';
@@ -10,6 +11,7 @@ import { ButtonApp } from '../components/ui/ButtonApp';
 import { Spinner } from '../components/ui/Spinner';
 import LanguageSelector from '../components/ui/LanguageSelector';
 import { Trans, useTranslation } from 'react-i18next';
+import { LogIn } from 'lucide-react';
 
 const PHRASES = [
   'login.robot.phrases.0',
@@ -141,6 +143,7 @@ function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [shakeError, setShakeError] = useState(false);
+  const [sessionErrorDismissed, setSessionErrorDismissed] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const { user, refreshUser } = useUser();
@@ -165,11 +168,12 @@ function LoginPage() {
     setTimeout(() => setShakeError(false), 600);
   };
 
-  const handleOIDCLogin = async () => {
+  const startOIDCLogin = async (options?: LoginOptions) => {
     try {
       setLoading(true);
       setError(null);
-      await auth.login(from);
+      setSessionErrorDismissed(true);
+      await auth.login(from, options);
     } catch (err) {
       triggerError(err instanceof Error ? err.message : t('login.error.failed'));
       setLoading(false);
@@ -194,6 +198,19 @@ function LoginPage() {
       setLoading(false);
     }
   };
+
+  // A stored session refused for an unverified email is dropped before this page shows: say why.
+  const sessionMessage = !sessionErrorDismissed && auth.sessionError === 'email_not_verified'
+    ? t('authSuccessPage.emailNotVerified')
+    : null;
+  const shownError = error ?? sessionMessage;
+
+  let oidcButtonLabel = t('login.signInWithSso');
+  if (auth.providerName) {
+    oidcButtonLabel = t('login.signInWith', { name: auth.providerName });
+  } else if (auth.provider === 'entra') {
+    oidcButtonLabel = t('login.signInWithMicrosoft');
+  }
 
   // Avoids flashing the form while an existing session is still being confirmed.
   if (user !== null || auth.loading) {
@@ -245,16 +262,16 @@ function LoginPage() {
               role="alert"
               aria-live="assertive"
               id="login-error"
-              className={error ? `flex items-start gap-3 rounded-lg px-4 py-3 bg-error-bg border border-error-border dark:bg-error-bg-dark dark:border-error-border-dark ${shakeError ? 'animate-shake' : ''}` : 'sr-only'}
+              className={shownError ? `flex items-start gap-3 rounded-lg px-4 py-3 bg-error-bg border border-error-border dark:bg-error-bg-dark dark:border-error-border-dark ${shakeError ? 'animate-shake' : ''}` : 'sr-only'}
             >
-              {error && (
+              {shownError && (
                 <>
                   <svg className="w-5 h-5 flex-shrink-0 mt-0.5 text-error dark:text-error-dark" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z" />
                   </svg>
                   <div>
                     <p className="text-sm font-medium text-error-strong dark:text-error-strong-dark">{t('login.error.title')}</p>
-                    <p className="text-sm mt-0.5 text-error dark:text-error-dark">{error}</p>
+                    <p className="text-sm mt-0.5 text-error dark:text-error-dark">{shownError}</p>
                   </div>
                 </>
               )}
@@ -325,22 +342,37 @@ function LoginPage() {
             )}
 
             {!configLoading && authMode === 'oidc' && (
-              <ButtonApp
-                label={loading ? t('login.signingIn') : t('login.signInWithMicrosoft')}
-                onClick={handleOIDCLogin}
-                loading={loading}
-                variant="secondary"
-                size="spacious"
-                className="w-full"
-                icon={
-                  <svg className="w-[17px] h-[17px]" viewBox="0 0 24 24" aria-hidden="true">
-                    <path fill="#00A4EF" d="M0 0h11.377v11.372H0z" />
-                    <path fill="#FFB900" d="M12.623 0H24v11.372H12.623z" />
-                    <path fill="#7FBA00" d="M0 12.628h11.377V24H0z" />
-                    <path fill="#F25022" d="M12.623 12.628H24V24H12.623z" />
-                  </svg>
-                }
-              />
+              <div className="space-y-3">
+                <ButtonApp
+                  label={loading ? t('login.signingIn') : oidcButtonLabel}
+                  onClick={() => void startOIDCLogin()}
+                  loading={loading}
+                  variant="secondary"
+                  size="spacious"
+                  className="w-full"
+                  icon={auth.provider === 'entra' ? (
+                    <svg className="w-[17px] h-[17px]" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#00A4EF" d="M0 0h11.377v11.372H0z" />
+                      <path fill="#FFB900" d="M12.623 0H24v11.372H12.623z" />
+                      <path fill="#7FBA00" d="M0 12.628h11.377V24H0z" />
+                      <path fill="#F25022" d="M12.623 12.628H24V24H12.623z" />
+                    </svg>
+                  ) : (
+                    <LogIn className="w-[17px] h-[17px]" aria-hidden="true" />
+                  )}
+                />
+                {/* The provider would sign the refused account in again without asking. */}
+                {auth.sessionError === 'email_not_verified' && (
+                  <ButtonApp
+                    label={t('login.useAnotherAccount')}
+                    onClick={() => void startOIDCLogin({ anotherAccount: true })}
+                    disabled={loading}
+                    variant="muted"
+                    size="spacious"
+                    className="w-full"
+                  />
+                )}
+              </div>
             )}
 
             {!configLoading && isSaasMode && (

@@ -16,6 +16,10 @@ class ClientConfig(BaseModel):
     oidc_client_id: Optional[str] = None
     custom_domain: Optional[str] = None
     
+def _optional_env(name: str) -> Optional[str]:
+    """Trimmed value of an environment variable, or None if missing or blank."""
+    return (os.getenv(name) or '').strip() or None
+
 def load_client_config() -> ClientConfig:
     """Load client configuration from environment variables."""
     login_mode = os.getenv('AICT_LOGIN', 'OIDC').upper()
@@ -25,8 +29,8 @@ def load_client_config() -> ClientConfig:
         client_id=os.getenv('CLIENT_ID', 'default'),
         client_name=os.getenv('CLIENT_NAME', 'Mattin AI'),
         oidc_enabled=oidc_enabled,
-        oidc_authority=os.getenv('OIDC_AUTHORITY'),
-        oidc_client_id=os.getenv('OIDC_CLIENT_ID'),
+        oidc_authority=_optional_env('OIDC_AUTHORITY') or (_optional_env('OIDC_ISSUER') if oidc_enabled else None),
+        oidc_client_id=_optional_env('OIDC_CLIENT_ID'),
         custom_domain=os.getenv('CUSTOM_DOMAIN')
     )
 

@@ -117,42 +117,6 @@ class AuthConfig:
     def _log_config_status(cls):
         """Log the current configuration status"""
         logger.info(f"[LOCK] Login mode: {cls.LOGIN_MODE}")
-        logger.info(f"[KEY] OAuth Provider: {cls.OAUTH_PROVIDER}")
-
-        if cls.is_oauth_configured():
-            cls._log_configured_oauth_status()
-            return
-
-        cls._log_unconfigured_oauth_status()
-
-    @classmethod
-    def _log_configured_oauth_status(cls) -> None:
-        if cls.OAUTH_PROVIDER == 'GOOGLE':
-            logger.info("[OK] Google OAuth is properly configured")
-            return
-
-        if cls.OAUTH_PROVIDER == 'ENTRAID':
-            logger.info("[OK] EntraID (Azure AD) OAuth is properly configured")
-            logger.info(f"   Tenant ID: {cls.ENTRA_TENANT_ID}")
-
-    @classmethod
-    def _log_unconfigured_oauth_status(cls) -> None:
-        if not cls.OIDC_ENABLED:
-            logger.warning(
-                f"[WARN] {cls.OAUTH_PROVIDER} OAuth not configured, running in DEVELOPMENT MODE "
-                "(OIDC_ENABLED=false) with test tokens"
-            )
-            logger.info("[KEY] Development tokens available:")
-            for token, user in cls.DEV_USERS.items():
-                logger.info(f"   {token} -> {user['email']} (ID: {user['user_id']})")
-            return
-
-        logger.error(f"[ERROR] {cls.OAUTH_PROVIDER} OAuth not configured")
-        if cls.OAUTH_PROVIDER == 'GOOGLE':
-            logger.error("   Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables")
-        elif cls.OAUTH_PROVIDER == 'ENTRAID':
-            logger.error("   Set ENTRA_CLIENT_ID, ENTRA_CLIENT_SECRET, and ENTRA_TENANT_ID environment variables")
-        logger.error("   Or set OIDC_ENABLED=false for development mode testing")
 
     @classmethod
     def is_oauth_configured(cls) -> bool:

@@ -269,5 +269,6 @@ def is_omniadmin(email: str) -> bool:
     """
     if not email:
         return False
-    omniadmins = get_omniadmins()
-    return email.strip().lower() in omniadmins
+    normalised = email.strip().lower()
+    # Some non-ASCII letters become ASCII in lower case, such as the Kelvin sign: that is another address.
+    return normalised in get_omniadmins() and email.isascii() == normalised.isascii()

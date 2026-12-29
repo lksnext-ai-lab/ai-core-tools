@@ -1,5 +1,6 @@
 import { configService } from '../core/ConfigService';
-import { authService } from './auth';
+import { getRuntimeConfig } from '../core/runtimeConfig';
+import { authService, EMAIL_NOT_VERIFIED_CODE } from './auth';
 import { getCsrfToken } from './cookies';
 import type { HitlCancelResult, HitlDecision, HitlPendingApproval, StreamEvent } from '../types/streaming';
 import type { IndexingDetailFields, IndexingSettingsPayload } from '../types/indexing';
@@ -746,11 +747,7 @@ const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // resolved auth mode via setApiAuthMode(). The default is derived from the
 // env/runtime OIDC flag so early requests already
 // use the correct mode before the context resolves /internal/config.
-const _rc = (globalThis as Record<string, unknown>).__RUNTIME_CONFIG__ as Record<string, string> | undefined;
-const _oidcDefault = _rc?.VITE_OIDC_ENABLED === undefined
-  ? import.meta.env.VITE_OIDC_ENABLED === 'true'
-  : _rc.VITE_OIDC_ENABLED === 'true';
-let _apiAuthMode: 'oidc' | 'local' = _oidcDefault ? 'oidc' : 'local';
+let _apiAuthMode: 'oidc' | 'local' = getRuntimeConfig('VITE_OIDC_ENABLED') === 'true' ? 'oidc' : 'local';
 
 export function setApiAuthMode(mode: 'oidc' | 'local'): void {
   _apiAuthMode = mode;
@@ -825,6 +822,12 @@ class ApiService {
     return null;
   }
 
+  /** For the calls that build their own error instead of using handleResponseError(). */
+  private async reportUnverifiedEmail(response: Response): Promise<void> {
+    if (response.status !== 403) return;
+    await this.handleResponseError(response).catch(() => {});
+  }
+
   private async handleResponseError(response: Response): Promise<never> {
     let message = `API Error: ${response.status} ${response.statusText}`;
     let detail: unknown;
@@ -856,6 +859,10 @@ class ApiService {
       if (response.status === 403) {
         message = 'You do not have permission to perform this action.';
       }
+    }
+
+    if (response.status === 403 && errorCode === EMAIL_NOT_VERIFIED_CODE) {
+      authService.notifyEmailNotVerified();
     }
 
     const retryAfter = Number(response.headers?.get('Retry-After'));
@@ -2378,6 +2385,7 @@ class ApiService {
     const headers = this.buildAuthHeaders('GET', false);
     const response = await fetch(url, { headers, credentials: 'include' });
     if (!response.ok) {
+      await this.reportUnverifiedEmail(response);
       throw new Error(`Failed to fetch media: ${response.status}`);
     }
     return response.blob();
@@ -2685,6 +2693,7 @@ class ApiService {
     );
 
     if (!response.ok) {
+      await this.reportUnverifiedEmail(response);
       throw new Error(`Download failed: ${response.status} ${response.statusText}`);
     }
 

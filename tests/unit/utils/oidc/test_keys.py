@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import ssl
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -634,3 +635,17 @@ async def test_closing_does_not_blame_the_token(idp, make_store):
 
     with pytest.raises(ProviderUnavailableError):
         await waiting
+
+
+async def test_untrusted_certificate_is_told_apart_from_a_network_failure(idp, make_store, logs):
+    def handle(request):
+        raise httpx2.ConnectError("marker-text", request=request) from ssl.SSLCertVerificationError("marker-text")
+
+    assert await make_store(idp, transport=httpx2.MockTransport(handle)).refresh() is False
+    assert "certificate is not trusted" in logs.text
+
+    logs.clear()
+    idp.unreachable = True
+    assert await make_store(idp).refresh() is False
+    assert "ConnectError" in logs.text
+    assert "certificate" not in logs.text and "marker-text" not in logs.text

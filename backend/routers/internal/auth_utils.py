@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 from lks_idprovider_fastapi.dependencies import get_default_provider
 from lks_idprovider_fastapi.security import get_bearer_token
 from lks_idprovider.models.auth import AuthContext
-from lks_idprovider.protocols import IdentityProvider
 from lks_idprovider.models.identity import User as LksUser
 from lks_idprovider.models.token import TokenInfo
 from db.database import get_db
@@ -16,6 +15,8 @@ from services.user_service import UserService
 from utils.logger import get_logger
 from utils.auth_config import AuthConfig
 from utils.local_auth_tokens import decode_access_token as decode_local_access_token
+from utils.oidc.errors import EmailNotVerifiedError, ProviderUnavailableError, TokenRejectedError
+from utils.oidc.provider import OIDCProvider
 from typing import Optional
 
 logger = get_logger(__name__)
@@ -25,6 +26,7 @@ http_bearer_scheme = HTTPBearer(auto_error=False)
 AuthConfig.load_config()
 
 AUTH_FAILED_MESSAGE = "Authentication failed"
+PROVIDER_UNAVAILABLE_MESSAGE = "Service temporarily unavailable, please retry shortly."
 
 
 def _create_enriched_auth_context(
@@ -126,20 +128,45 @@ def _enrich_auth_context_with_db_user(
     return _create_enriched_auth_context(db_user, user_email, auth_context, provider=provider)
 
 
+def _oidc_rejected() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=AUTH_FAILED_MESSAGE,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 async def get_oidc_auth_context(
     token: str = Depends(get_bearer_token),
-    provider: IdentityProvider = Depends(get_default_provider),
+    provider: OIDCProvider = Depends(get_default_provider),
 ) -> AuthContext:
-    """Validate the OIDC bearer token. The rejection reason is logged, never returned to the client."""
+    """Validate the OIDC bearer token. The rejection reason is logged, never returned to the client.
+
+    Only reason values and class names are logged: errors and tracebacks can hold the token.
+
+    Raises:
+        HTTPException 401: The token is not acceptable.
+        HTTPException 503: The IdP is unreachable, so the token cannot be checked. A 401 would end the session.
+        EmailNotVerifiedError: Answered with 403 by the handler in main.py.
+    """
     try:
         return await provider.get_auth_context(token)
-    except Exception as exc:
-        logger.info("OIDC token rejected: %s", exc)
+    except EmailNotVerifiedError as exc:
+        logger.info("OIDC token rejected: %s", exc.reason.value)
+        raise
+    except TokenRejectedError as exc:
+        logger.info("OIDC token rejected: %s", exc.reason.value)
+        raise _oidc_rejected() from None
+    except ProviderUnavailableError:
+        logger.info("OIDC token not checked: the identity provider is unavailable")
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=AUTH_FAILED_MESSAGE,
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=PROVIDER_UNAVAILABLE_MESSAGE,
+            headers={"Retry-After": "5"},
+        ) from None
+    except Exception as exc:
+        logger.warning("OIDC token rejected: unexpected %s", type(exc).__name__)
+        raise _oidc_rejected() from None
 
 
 def get_current_user_oidc(
@@ -171,14 +198,15 @@ def get_current_user_oidc(
         logger.debug(
             f"User authenticated: {user_email} "
             f"(DB ID: {enriched_context.identity.id}, "
-            f"EntraID: {auth_context.token_info.subject if auth_context.token_info else 'N/A'})"
+            f"subject: {auth_context.token_info.subject if auth_context.token_info else 'N/A'})"
         )
         return enriched_context
 
     except (HTTPException, SQLAlchemyError):
         raise
     except Exception as e:
-        logger.error(f"Error in authentication: {str(e)}", exc_info=True)
+        # No message and no traceback: a pydantic error can contain the token.
+        logger.error("Error in authentication: %s", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=AUTH_FAILED_MESSAGE,

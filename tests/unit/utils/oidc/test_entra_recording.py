@@ -13,8 +13,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from lks_idprovider_entraid import EntraIDProvider
-from utils.provider import get_entra_config
+from lks_idprovider_entraid import EntraIDConfig, EntraIDProvider, TokenType
 
 TENANT_ID = "11111111-1111-1111-1111-111111111111"
 CLIENT_ID = "22222222-2222-2222-2222-222222222222"
@@ -24,22 +23,6 @@ FIXTURE_PATH = Path(__file__).parent / "fixtures" / "entra_auth_context.json"
 CASES = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
 
 
-@pytest.fixture(autouse=True)
-def entra_env(monkeypatch):
-    monkeypatch.setenv("AICT_LOGIN", "OIDC")
-    monkeypatch.setenv("ENTRA_TENANT_ID", TENANT_ID)
-    monkeypatch.setenv("ENTRA_CLIENT_ID", CLIENT_ID)
-    monkeypatch.setenv("ENTRA_CLIENT_SECRET", "test-secret")
-    monkeypatch.setenv("ENTRA_TOKEN_TYPE", "ID_TOKEN")
-    for name in (
-        "ENTRA_LEEWAY",
-        "ENTRA_VALIDATE_AUDIENCE",
-        "ENTRA_VALIDATE_ISSUER",
-        "ENTRA_API_VERSION",
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-
 def _sign(claims: dict) -> str:
     now = int(time.time())
     timed_claims = {**claims, "iat": now, "nbf": now, "exp": now + 3600}
@@ -47,7 +30,18 @@ def _sign(claims: dict) -> str:
 
 
 def _provider() -> EntraIDProvider:
-    provider = EntraIDProvider(get_entra_config())
+    # The configuration the application built from ENTRA_TENANT_ID and ENTRA_CLIENT_ID.
+    config = EntraIDConfig(
+        tenant_id=TENANT_ID,
+        client_id=CLIENT_ID,
+        client_secret="test-secret",  # pragma: allowlist secret
+        token_type=TokenType.ID_TOKEN,
+        validate_audience=True,
+        validate_issuer=True,
+        leeway=300,
+        api_version="v1.0",
+    )
+    provider = EntraIDProvider(config)
     signing_key = MagicMock()
     signing_key.key = SIGNING_KEY.public_key()
     provider._jwks_client = MagicMock()

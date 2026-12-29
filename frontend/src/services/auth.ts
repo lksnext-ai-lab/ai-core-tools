@@ -13,14 +13,20 @@ export interface CurrentUserPayload {
   avatar_updated_at?: string | null;
 }
 
-/** `unauthorized`: the backend rejected the credentials. `unavailable`: network or server failure. */
+/**
+ * `unauthorized`: the backend rejected the credentials. `email_not_verified`: the credentials are
+ * valid but the identity provider has not verified the email, so renewing them does not help.
+ * `unavailable`: network or server failure.
+ */
 export type CurrentUserResult =
   | { readonly status: 'ok'; readonly user: CurrentUserPayload }
   | { readonly status: 'unauthorized' }
+  | { readonly status: 'email_not_verified' }
   | { readonly status: 'unavailable' };
 
 type OidcRenewHandler = () => Promise<boolean>;
 type SessionExpiredListener = () => void;
+type EmailNotVerifiedListener = () => void;
 
 // Serialises refresh-token rotation across tabs: the backend revokes the whole
 // token family when a rotated refresh token is presented twice.
@@ -29,6 +35,19 @@ const REFRESH_LOCK_NAME = 'mattin-auth-refresh';
 // settle: a request left hanging (e.g. the backend restarting mid-request) would
 // otherwise block session renewal in all other tabs.
 const REFRESH_TIMEOUT_MS = 15_000;
+
+/** `error_code` of the 403 for an email the identity provider has not verified. */
+export const EMAIL_NOT_VERIFIED_CODE = 'EMAIL_NOT_VERIFIED';
+
+async function isEmailNotVerified(response: Response): Promise<boolean> {
+  const body: unknown = await response.json().catch(() => null);
+  return (
+    typeof body === 'object' &&
+    body !== null &&
+    'error_code' in body &&
+    body.error_code === EMAIL_NOT_VERIFIED_CODE
+  );
+}
 
 class AuthService {
   private get baseURL(): string {
@@ -56,8 +75,7 @@ class AuthService {
   // In-memory OIDC ID token; api.ts reads it synchronously for the bearer header.
   private oidcAccessToken: string | null = null;
 
-  /** Stores the ID token (not the access token) — Azure AD access tokens fail
-   *  backend audience validation (aud = api://<client_id> vs. aud = client_id). */
+  /** Stores the ID token (not the access token): the backend accepts only ID tokens. */
   setOIDCToken(user: User) {
     this.oidcAccessToken = user.id_token ?? null;
   }
@@ -109,6 +127,20 @@ class AuthService {
   /** Signals that the backend rejected the session and it could not be renewed. */
   notifySessionExpired() {
     this.sessionExpiredListeners.forEach(listener => listener());
+  }
+
+  private emailNotVerifiedListeners = new Set<EmailNotVerifiedListener>();
+
+  onEmailNotVerified(listener: EmailNotVerifiedListener): () => void {
+    this.emailNotVerifiedListeners.add(listener);
+    return () => {
+      this.emailNotVerifiedListeners.delete(listener);
+    };
+  }
+
+  /** Signals that an API call was refused because the email is no longer verified. */
+  notifyEmailNotVerified() {
+    this.emailNotVerifiedListeners.forEach(listener => listener());
   }
 
   /** Sets httpOnly access_token + refresh_token cookies and a readable csrf_token cookie. */
@@ -227,6 +259,9 @@ class AuthService {
         credentials: 'include',
         headers,
       });
+      if (response.status === 403 && (await isEmailNotVerified(response))) {
+        return { status: 'email_not_verified' };
+      }
       // 404: authenticated identity without a platform account — not usable either.
       if (response.status === 401 || response.status === 403 || response.status === 404) {
         return { status: 'unauthorized' };

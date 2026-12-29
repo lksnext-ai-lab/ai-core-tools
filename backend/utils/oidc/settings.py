@@ -16,6 +16,9 @@ DEFAULT_LEEWAY_SECONDS = 60
 ENTRA_DEFAULT_LEEWAY_SECONDS = 300
 MAX_LEEWAY_SECONDS = 300
 
+# Default of docker-compose.yaml and the example files.
+_EXAMPLE_ADMIN = "admin@example.com"
+
 # Any UUID version: emulators use values such as 00000000-0000-0000-0000-000000000002.
 _GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
@@ -77,6 +80,9 @@ def generic_settings(env: Mapping[str, str]) -> OIDCSettings:
     require_secure_url(issuer, "OIDC_ISSUER", allow_insecure_http=allow_insecure_http)
     if "?" in issuer or "#" in issuer or any(char.isspace() for char in issuer):
         raise OIDCConfigurationError("OIDC_ISSUER must not contain a query, a fragment or spaces.")
+    if "@" in urlsplit(issuer).netloc:
+        # The issuer is public: the client configuration and the browser show it.
+        raise OIDCConfigurationError("OIDC_ISSUER must not contain credentials.")
     return OIDCSettings(
         kind=ProviderKind.GENERIC,
         issuer=issuer,
@@ -140,7 +146,7 @@ def require_secure_url(url: str, variable: str, *, allow_insecure_http: bool) ->
 
 def startup_warnings(env: Mapping[str, str], settings: OIDCSettings) -> list[str]:
     """Messages to log at startup: ignored ENTRA_* settings, insecure HTTP, unverified emails,
-    and a discovery override with the Entra preset (FR-3, FR-4, FR-6)."""
+    the example administrator, and a discovery override with the Entra preset (FR-3, FR-4, FR-6)."""
     warnings: list[str] = []
     if settings.kind is ProviderKind.ENTRA:
         warnings.extend(_entra_warnings(env))
@@ -148,6 +154,12 @@ def startup_warnings(env: Mapping[str, str], settings: OIDCSettings) -> list[str
         warnings.append(
             "OIDC_REQUIRE_VERIFIED_EMAIL=false: unverified emails are accepted. Keep it only if users "
             "cannot change their own email in the identity provider, otherwise remove it."
+        )
+    admins = (env.get("AICT_OMNIADMINS") or "").lower().split(",")
+    if _EXAMPLE_ADMIN in (admin.strip() for admin in admins):
+        warnings.append(
+            f"AICT_OMNIADMINS contains the example address {_EXAMPLE_ADMIN}: whoever gets it accepted by the "
+            "identity provider becomes platform administrator. Replace it."
         )
     if settings.allow_insecure_http:
         warnings.append(
