@@ -1,0 +1,71 @@
+{
+  "realm": "mattin",
+  "enabled": true,
+  "sslRequired": "none",
+  "accessTokenLifespan": 300,
+  "clients": [
+    {
+      "clientId": "mattin-web",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "http://localhost:5173/auth/success",
+        "http://localhost:5173/silent-renew.html",
+        "http://localhost/auth/success",
+        "http://localhost/silent-renew.html",
+        "http://localhost:8080/auth/success",
+        "http://localhost:8080/silent-renew.html",
+        "http://localhost:8081/auth/success",
+        "http://localhost:8081/silent-renew.html",
+        "http://localhost:8082/auth/success",
+        "http://localhost:8082/silent-renew.html"
+      ],
+      "webOrigins": [
+        "http://localhost:5173",
+        "http://localhost",
+        "http://localhost:8080",
+        "http://localhost:8081",
+        "http://localhost:8082"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173##http://localhost##http://localhost:8080##http://localhost:8081##http://localhost:8082"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "admin@keycloak.test",
+      "email": "admin@keycloak.test",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Lab",
+      "lastName": "Admin",
+      "realmRoles": ["default-roles-mattin"],
+      "credentials": [{ "type": "password", "value": "lab", "temporary": false }]
+    },
+    {
+      "username": "user@keycloak.test",
+      "email": "user@keycloak.test",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Lab",
+      "lastName": "User",
+      "realmRoles": ["default-roles-mattin"],
+      "credentials": [{ "type": "password", "value": "lab", "temporary": false }]
+    },
+    {
+      "username": "unverified@keycloak.test",
+      "email": "unverified@keycloak.test",
+      "emailVerified": false,
+      "enabled": true,
+      "firstName": "Lab",
+      "lastName": "Unverified",
+      "realmRoles": ["default-roles-mattin"],
+      "credentials": [{ "type": "password", "value": "lab", "temporary": false }]
+    }
+  ]
+}

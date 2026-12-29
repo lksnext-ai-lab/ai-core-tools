@@ -1,0 +1,11 @@
+services:
+  # Only this network: with two, the ports published to the host fail now and then.
+  floci-az:
+    networks: [mattin]
+  keycloak:
+    networks: [mattin]
+
+networks:
+  mattin:
+    external: true
+    name: ${MATTIN_NETWORK:-docker_mattin-network}
