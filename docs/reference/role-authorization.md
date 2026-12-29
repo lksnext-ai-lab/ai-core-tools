@@ -227,7 +227,7 @@ Role authorization returns specific HTTP status codes:
 }
 ```
 
-**Solution**: Login via `/internal/auth/login` (OIDC) or provide valid API key
+**Solution**: Sign in (OIDC mode: send the ID token as bearer; LOCAL mode: `/internal/auth/login`) or provide a valid API key
 
 ### 403 Forbidden (Insufficient Role)
 

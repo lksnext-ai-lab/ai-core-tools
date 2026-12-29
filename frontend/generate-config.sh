@@ -48,7 +48,10 @@ if [ "${VITE_OIDC_ENABLED:-false}" = "true" ]; then
   echo "  - OIDC Client ID: ${VITE_OIDC_CLIENT_ID:-NOT SET}"
   
   case "$(printf '%s' "${VITE_OIDC_PROVIDER:-entra}" | tr '[:upper:]' '[:lower:]')" in
-    generic) ;;
+    generic)
+      case "$VITE_OIDC_AUTHORITY" in
+        https://login.microsoftonline.com/*) echo "⚠️  WARNING: VITE_OIDC_PROVIDER is 'generic', but VITE_OIDC_AUTHORITY is a Microsoft address. After moving to another provider, clear the old VITE_OIDC_* values." ;;
+      esac ;;
     entra)
       case "$VITE_OIDC_AUTHORITY" in
         ""|https://login.microsoftonline.com/*) ;;
