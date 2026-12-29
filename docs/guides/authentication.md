@@ -30,7 +30,7 @@ Authentication is split into two independent surfaces:
 | Keycloak | `OIDC_ISSUER`, `OIDC_CLIENT_ID` | Target provider |
 | Other OIDC providers | `OIDC_ISSUER`, `OIDC_CLIENT_ID` | Expected to work, not tested |
 
-> **Verification status**: the backend validation is covered by automated tests with a simulated IdP. The current login has not yet been verified against a real Entra tenant, or end to end in a browser. Verify it in your environment before you rely on it. A local lab with Keycloak and an Entra emulator is in `docker/utilities/oidc-lab/`.
+> **Verification status**: the backend validation is covered by automated tests with a simulated IdP. Login, session renewal and logout were also checked in a browser with Keycloak and an Entra emulator (local lab in `docker/utilities/oidc-lab/`). They have not yet been verified against a real Entra tenant.
 
 Configure **either** `OIDC_ISSUER` **or** `ENTRA_TENANT_ID`. With both, the backend does not start.
 
@@ -171,7 +171,7 @@ Users keep their account only if the new IdP sends **exactly the same email**, i
 
 The backend refuses a token unless `email_verified` is the boolean `true`. A missing value, `false` and the string `"true"` are all refused. It answers 403 with `error_code: "EMAIL_NOT_VERIFIED"`, before any user is read, created or changed.
 
-The user sees that the email is not verified in the identity provider. The login page then offers **Use another account**, which asks the IdP to request credentials again (`prompt=login`).
+The user sees that the email is not verified in the identity provider. The login page then offers **Use another account**, which asks the IdP to request credentials again (`prompt=login`). Keycloak first asks for the password of the same user; the restart link next to the user name goes back to the empty form.
 
 `OIDC_REQUIRE_VERIFIED_EMAIL=false` turns the check off, for IdPs that do not send the claim. It is safe **only if users cannot change their own email in the IdP**. Otherwise a user can type another person's email and take their account. The backend logs a warning at every startup.
 

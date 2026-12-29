@@ -206,7 +206,7 @@ Search results show the old folder name until the folder is renamed again in the
 
 ### Added
 
-- **Login with any OpenID Connect provider** (for example Keycloak): `OIDC_ISSUER` and `OIDC_CLIENT_ID` instead of `ENTRA_*`, and `VITE_OIDC_PROVIDER` / `VITE_OIDC_PROVIDER_NAME` in the browser. Generic providers must send `email_verified: true` (otherwise 403 `EMAIL_NOT_VERIFIED`; `OIDC_REQUIRE_VERIFIED_EMAIL=false` turns this off). Users are matched by exact email, so to remove somebody for good, do it in the identity provider. Keycloak and Entra ID are the target providers; this login has not yet been verified against a real Entra tenant or end to end in a browser. See `docs/guides/authentication.md`.
+- **Login with any OpenID Connect provider** (for example Keycloak): `OIDC_ISSUER` and `OIDC_CLIENT_ID` instead of `ENTRA_*`, and `VITE_OIDC_PROVIDER` / `VITE_OIDC_PROVIDER_NAME` in the browser. Generic providers must send `email_verified: true` (otherwise 403 `EMAIL_NOT_VERIFIED`; `OIDC_REQUIRE_VERIFIED_EMAIL=false` turns this off). Users are matched by exact email, so to remove somebody for good, do it in the identity provider. Verified in a browser with Keycloak and an Entra emulator, not yet with a real Entra tenant. See `docs/guides/authentication.md`.
 
 ### Changed
 
