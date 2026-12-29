@@ -483,19 +483,20 @@ tests-mypy = ["mypy (>=1.11.1) ; platform_python_implementation == \"CPython\" a
 
 [[package]]
 name = "authlib"
-version = "1.8.0"
+version = "1.10.0"
 description = "The ultimate Python library in building OAuth and OpenID Connect servers and clients."
 optional = false
-python-versions = ">=3.10"
+python-versions = ">=3.11"
 groups = ["main"]
 files = [
-    {file = "authlib-1.8.0-py2.py3-none-any.whl", hash = "sha256:88aebbd9af6757e14e912d5dc007ae1dc1f3e27e3b2152ce7c552ee2c3b3c121"},
-    {file = "authlib-1.8.0.tar.gz", hash = "sha256:f3ecd5f1da737262fb53bf1a4d95c4ea1ad9dd509316587a255c99ab1838a4f0"},
+    {file = "authlib-1.10.0-py3-none-any.whl", hash = "sha256:6bd720624b7c8ff9ac2bf31ef88d7e957be6f2f0feccea5062a0aae713abe701"},
+    {file = "authlib-1.10.0.tar.gz", hash = "sha256:8c233b38d02c2fbae1da0c88b57f7b2333b433e25f930e06468d96f9c6570db7"},
 ]
 
 [package.dependencies]
 cryptography = ">=45.0.1"
-joserfc = ">=1.6.1"
+joserfc = ">=1.6.8"
+typing-extensions = {version = ">=4.12", markers = "python_version < \"3.13\""}
 
 [[package]]
 name = "azure-ai-agents"
@@ -2592,14 +2593,14 @@ files = [
 
 [[package]]
 name = "joserfc"
-version = "1.7.5"
+version = "1.8.0"
 description = "The ultimate Python library for JOSE RFCs, including JWS, JWE, JWK, JWA, JWT"
 optional = false
-python-versions = ">=3.10"
+python-versions = ">=3.11"
 groups = ["main"]
 files = [
-    {file = "joserfc-1.7.5-py3-none-any.whl", hash = "sha256:add2c2c84e8373b084d526a8b53daba5d7a513a118cd2dcd9fc9f979d0922159"},
-    {file = "joserfc-1.7.5.tar.gz", hash = "sha256:d5ff536e658e17664f8c1b1ab60dc4aa62aa973fcef1edd33cc44bda45d6f5ea"},
+    {file = "joserfc-1.8.0-py3-none-any.whl", hash = "sha256:176b836ac7ed9a46a88629e24076314b475f33a75d0bad7f26146e572eed7c79"},
+    {file = "joserfc-1.8.0.tar.gz", hash = "sha256:cbf03cb2c6db8cc5289f1ef8718842e53dba244b4c0de5fefa0c0eaee4bde8db"},
 ]
 
 [package.dependencies]
@@ -3199,27 +3200,6 @@ files = [
 pydantic = ">=2.0.0,<3.0.0"
 pyright = ">=1.1.402,<2.0.0"
 typing-extensions = ">=4.0.0"
-
-[[package]]
-name = "lks-idprovider-entraid"
-version = "0.1.3"
-description = "Azure Entra ID provider implementation for LKS Identity Provider library"
-optional = false
-python-versions = ">=3.11"
-groups = ["main"]
-files = [
-    {file = "lks_idprovider_entraid-0.1.3-py3-none-any.whl", hash = "sha256:f514cb403548b746978698a512a927878f76cf86f9dc94d808043daa80fff0d4"},
-    {file = "lks_idprovider_entraid-0.1.3.tar.gz", hash = "sha256:ef2cef0da72de68fb38903b234389e5df2d02d30affbccc89fd3d73c2018e36c"},
-]
-
-[package.dependencies]
-aiohttp = ">=3.9.0,<4.0.0"
-azure-identity = ">=1.15.0,<2.0.0"
-cryptography = ">=45.0.6,<46.0.0"
-httpx = ">=0.28.1,<0.29.0"
-lks-idprovider-api = ">=0.1.3,<0.2.0"
-pyjwt = {version = ">=2.8.0,<3.0.0", extras = ["crypto"]}
-python-multipart = ">=0.0.9,<0.1.0"
 
 [[package]]
 name = "lks-idprovider-fastapi"
@@ -7178,4 +7158,4 @@ cffi = ["cffi (>=1.11)"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11.5,<4.0"
-content-hash = "e857a62508c387418556adab154c093cab5cb6c5ed27f810245af28758a69d27"
+content-hash = "b202a024b7fec1b45ad6fcc1b103ab364a6a6d1423084cf030d26060aaf94a59"

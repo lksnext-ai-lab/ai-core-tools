@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **OIDC token checks can no longer be turned off.** Normal Entra deployments need no action.
+
+  | Setting or token | New behaviour |
+  |---|---|
+  | `ENTRA_VALIDATE_ISSUER=false` | Ignored. Tokens from other tenants stop working |
+  | `ENTRA_VALIDATE_AUDIENCE=false` | Ignored. These deployments start working |
+  | `ENTRA_TOKEN_TYPE=ACCESS_TOKEN` | Ignored. Only ID tokens authenticate |
+  | `ENTRA_API_VERSION` | Ignored |
+  | `ENTRA_TENANT_ID` that is not a GUID | Startup fails |
+  | Token without `sub` or `iat`, with another client's `azp`, or shaped like an access token | Refused |
+  | `ENTRA_CLIENT_SECRET` | No longer needed for login |
+
+- **Values that now stop startup** (`AICT_LOGIN=OIDC`): `ENTRA_LEEWAY` outside 0 to 300; both `OIDC_ISSUER` and `ENTRA_TENANT_ID` set; a missing tenant, issuer or client ID; a boolean other than `true`/`false`; an `http` issuer or discovery URL on a non-loopback host without `OIDC_ALLOW_INSECURE_HTTP=true`; an `OIDC_ISSUER` with credentials, query, fragment or spaces.
+- **Rollback**: restore the previous `.env`, `IMAGE_TAG` and `docker-compose.yaml` together, and keep `ENTRA_CLIENT_SECRET` defined. See `docs/guides/deployment.md`.
+
+### Added
+
+- **Login with any OpenID Connect provider** (for example Keycloak): `OIDC_ISSUER` and `OIDC_CLIENT_ID` instead of `ENTRA_*`, and `VITE_OIDC_PROVIDER` / `VITE_OIDC_PROVIDER_NAME` in the browser. Generic providers must send `email_verified: true` (otherwise 403 `EMAIL_NOT_VERIFIED`; `OIDC_REQUIRE_VERIFIED_EMAIL=false` turns this off). Users are matched by exact email, so to remove somebody for good, do it in the identity provider. Keycloak and Entra ID are the target providers; this login has not yet been verified against a real Entra tenant or end to end in a browser. See `docs/guides/authentication.md`.
+
+### Changed
+
+- **Token validation** uses Authlib and `joserfc`. Signing keys are loaded asynchronously and refreshed hourly; if they are not available the API answers `503` with `Retry-After` instead of `401`.
+
+### Removed
+
+- The `lks-idprovider-entraid` dependency.
+- The settings `OAUTH_PROVIDER`, `OIDC_ENABLED`, `ENTRA_REDIRECT_URI` and the Google OAuth login settings (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_DISCOVERY_URL`, `GOOGLE_REDIRECT_URI`). `GOOGLE_*` settings of AI services are not affected.
+
 ### Security
 
 - **API keys are stored hashed**: `APIKey` now keeps a SHA-256 digest and the first 8 characters of each key instead of the key itself (migration `apikeyhash002`). Existing keys keep working and nothing changes for API clients. **Rolling back invalidates every API key**: the digests cannot be reversed, so the downgrade deactivates all keys and they must be issued again. Database backups taken before the upgrade still contain the original keys.
@@ -15,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **"Test connection" no longer blocks the backend** for other users while the provider answers.
+- **Frontend runtime configuration** (`config.js`) is no longer cached by the browser.
+- **The session renewal page** (`silent-renew.html`) no longer loads its library from an external CDN.
 
 ## [0.6.1] - 2026-11-30
 

@@ -117,7 +117,7 @@ def resolve_email(claims: Mapping[str, Any], settings: OIDCSettings) -> str:
 
 
 def build_auth_context(claims: Mapping[str, Any], token: str, settings: OIDCSettings) -> AuthContext:
-    """Build the AuthContext. For Entra it must equal the current provider's result (AC-29).
+    """Build the AuthContext. For Entra it must equal what the previous provider library built (AC-29).
 
     Args:
         claims: Claims that already passed ``validate_claims``.

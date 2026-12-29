@@ -277,7 +277,7 @@ not only explicit translation requests.
 
 ```env
 SQLALCHEMY_DATABASE_URI=postgresql://user:pass@localhost:5432/dbname
-AICT_LOGIN=OIDC                 # OIDC (Microsoft Entra, default) | LOCAL (admin-provisioned email+password)
+AICT_LOGIN=OIDC                 # OIDC (Entra ID or any OIDC provider, default) | LOCAL (admin-provisioned email+password)
                                 # FAKE mode is retired — the dev-login endpoint no longer exists.
 SECRET_KEY=                     # REQUIRED. No default. App fails fast if missing, too short (<32 chars),
                                 # or a known-insecure placeholder. Rotating this key invalidates ALL sessions.
@@ -291,10 +291,17 @@ MISTRAL_API_KEY=...
 VECTOR_DB_TYPE=PGVECTOR         # or QDRANT
 QDRANT_URL=http://localhost:6333
 
-# OIDC (if AICT_LOGIN=OIDC)
-ENTRA_TENANT_ID=...
-ENTRA_CLIENT_ID=...
-ENTRA_CLIENT_SECRET=...
+# OIDC (only read if AICT_LOGIN=OIDC). One provider: ENTRA_* or OIDC_ISSUER, never both (startup fails).
+# Full reference: docs/reference/environment-variables.md#oidc-login-backend, docs/guides/authentication.md
+ENTRA_TENANT_ID=...             # Tenant GUID
+ENTRA_CLIENT_ID=...             # ENTRA_CLIENT_SECRET is not used for login
+# ENTRA_LEEWAY=300              # 0-300
+# OIDC_ISSUER=                  # Generic provider (e.g. Keycloak), exact issuer
+# OIDC_CLIENT_ID=
+# OIDC_LEEWAY_SECONDS=60        # 0-300
+# OIDC_REQUIRE_VERIFIED_EMAIL=true    # false only if users cannot change their own email in the IdP
+# OIDC_DISCOVERY_URL=           # Default <issuer>/.well-known/openid-configuration
+# OIDC_ALLOW_INSECURE_HTTP=false      # Development only
 
 # LOCAL mode tuning (all optional — defaults shown)
 # AUTH_COOKIE_SECURE=true       # Set false ONLY for plain-HTTP local dev
@@ -358,11 +365,15 @@ A2A_TASK_RETENTION_DAYS=30       # How long terminal tasks/events/links are kept
 ```env
 VITE_API_BASE_URL=http://localhost:8000
 VITE_OIDC_ENABLED=false
+VITE_OIDC_PROVIDER=entra        # entra (default) | generic
+# VITE_OIDC_PROVIDER_NAME=      # Login button: "Sign in with {name}"
 VITE_OIDC_AUTHORITY=https://...
 VITE_OIDC_CLIENT_ID=...
-VITE_OIDC_REDIRECT_URI=http://localhost:5173/auth/success
 VITE_OIDC_SCOPE=openid profile email
+# VITE_OIDC_AUDIENCE=           # entra only
 ```
+
+`VITE_OIDC_*` are runtime settings in Docker (`config.js`); with `OIDC_ISSUER` set, provider, authority and client ID follow `OIDC_*` unless set. The redirect address is always `<origin>/auth/success` (`VITE_OIDC_REDIRECT_URI` has no effect).
 
 Local dev: port 5173 (Vite). Docker: port 3000.
 

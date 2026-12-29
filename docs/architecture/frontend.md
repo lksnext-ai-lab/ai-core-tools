@@ -58,7 +58,7 @@ The app shell provides:
 | **Repositories** | `/repositories` | File repository management |
 | **Domains** | `/domains` | Web domain management |
 | **Conversations** | `/conversations` | Conversation history |
-| **Login/Callback** | `/login`, `/callback` | OIDC authentication flow |
+| **Login/Callback** | `/login`, `/auth/success` | Login and OIDC callback |
 
 #### Settings Pages (8 pages)
 
@@ -243,20 +243,25 @@ function MyComponent() {
 }
 ```
 
-**OIDC integration** (via `lks-idprovider-fastapi`):
-- **OIDCProvider**: Wraps app with OIDC context
-- **AuthConfig**: Configuration (client ID, authority, scopes)
+**OIDC integration** (via `oidc-client-ts`, in `src/auth/`):
+- **OIDCProvider**: Wraps app with OIDC context (sign-in, logout, renewal)
+- **AuthConfig**: Configuration (provider kind, client ID, authority, scopes)
+- **oidcSession / oidcRenewal / useSessionRenewal**: Scopes per provider, and renewal before expiry (one at a time across tabs)
+
+`VITE_OIDC_*` values come from `window.__RUNTIME_CONFIG__`, then `.env` (`src/core/runtimeConfig.ts`). See [Environment Variables](../reference/environment-variables.md#oidc-configuration).
 
 **Protected routes**:
 - `ProtectedRoute`: Requires authentication
 - `AdminRoute`: Requires admin/omniadmin role
 
 **OIDC flow**:
-1. User clicks login
-2. Redirect to OIDC provider (EntraID/Azure AD)
-3. Provider redirects to `/callback` with auth code
-4. Backend exchanges code for tokens
-5. Session cookie set, user redirected to app
+1. User clicks the sign-in button
+2. Redirect to the identity provider (Entra ID, Keycloak or another OIDC provider)
+3. Provider redirects to `/auth/success` with auth code
+4. The browser exchanges the code for tokens (PKCE)
+5. API requests carry the ID token as bearer
+
+An unverified email (403 `EMAIL_NOT_VERIFIED`) drops the local session, shows the reason and offers another account. A 503 does not end the session.
 
 **LOCAL mode**: Email + password form; cookies set on successful `POST /internal/auth/login`.
 

@@ -36,6 +36,12 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    build: {
+      rollupOptions: {
+        // silent-renew.html is the page the identity provider loads in the renewal iframe.
+        input: ['index.html', 'silent-renew.html']
+      }
+    },
     server: {
       port: 5173,
       proxy

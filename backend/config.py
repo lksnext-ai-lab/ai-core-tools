@@ -40,8 +40,6 @@ DATABASE_URL = os.getenv('SQLALCHEMY_DATABASE_URI')
 
 # Fails fast at import if SECRET_KEY is absent, too short, or a known weak value.
 SECRET_KEY: str = get_secret_key()
-GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '')
-GOOGLE_CLIENT_SECRET = os.getenv('GOOGLE_CLIENT_SECRET', '')
 
 VECTOR_DB_TYPE = os.getenv('VECTOR_DB_TYPE', 'PGVECTOR').upper()
 

@@ -110,7 +110,7 @@ User → Frontend → /internal/* → Session Auth → Router → Service → Re
 
 1. User interacts with frontend application
 2. Frontend sends authenticated HTTP request to `/internal/*` endpoint
-3. **Session-based authentication** validates the user (OIDC or LOCAL mode)
+3. **User authentication** validates the request (ID token in OIDC mode, session cookie in LOCAL mode)
 4. Router passes request to appropriate service
 5. Service implements business logic, calling repositories for data access
 6. Service may invoke LangChain tools for AI operations
@@ -206,8 +206,8 @@ Users can collaborate on apps via the **AppCollaborator** model:
 - **Redis** (optional): Caching and session storage
 
 ### Authentication
-- **OIDC (OpenID Connect)**: Production authentication via EntraID/Azure AD
-- **Session-based auth**: Cookie sessions for internal API
+- **OIDC (OpenID Connect)**: Login with Microsoft Entra ID or any OIDC provider such as Keycloak
+- **LOCAL mode**: Email and password, with cookie sessions
 - **API keys**: Token-based auth for public API
 
 ## Deployment Architecture
