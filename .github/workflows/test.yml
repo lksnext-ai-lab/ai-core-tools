@@ -384,6 +384,102 @@ jobs:
           path: coverage-admin.xml
 
   # -------------------------------------------------------------------------
+  # OIDC login integration tests (real PostgreSQL, Keycloak and the Entra ID emulator floci-az)
+  # The identity providers are the ones of docker/utilities/oidc-lab. Scoped subset of the integration
+  # suite, like the jobs above; its coverage is fed to SonarQube together with the unit coverage.
+  # -------------------------------------------------------------------------
+  oidc-integration-tests:
+    name: OIDC Integration Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: test_db
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_pass  # pragma: allowlist secret
+        ports:
+          - "5433:5432"
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+          --health-start-period 10s
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Started first: they get ready while the dependencies are installed.
+      - name: Start Keycloak and floci-az
+        working-directory: docker/utilities/oidc-lab
+        run: docker compose up -d
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Poetry
+        run: pip install poetry
+
+      - name: Install dependencies (including test group)
+        run: poetry install --with test --no-interaction
+
+      - name: Wait for PostgreSQL to be ready
+        run: |
+          for i in {1..20}; do
+            pg_isready -h localhost -p 5433 -U test_user && break
+            echo "Waiting for PostgreSQL... ($i/20)"
+            sleep 2
+          done
+
+      - name: Wait for the identity providers
+        run: |
+          for url in \
+            http://localhost:8180/realms/mattin/.well-known/openid-configuration \
+            http://localhost:4577/00000000-0000-0000-0000-000000000002/v2.0/.well-known/openid-configuration
+          do
+            curl --silent --show-error --fail --output /dev/null \
+              --retry 60 --retry-delay 2 --retry-all-errors --retry-max-time 120 "$url"
+          done
+
+      - name: Run OIDC login integration tests
+        run: |
+          poetry run pytest \
+            tests/integration/routers/internal/test_oidc_login.py \
+            tests/integration/test_oidc_duplicate_user_race.py \
+            -v \
+            --tb=short \
+            --cov=backend \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage-oidc.xml \
+            --no-cov-on-fail
+        env:
+          AICT_LOGIN: LOCAL
+          SQLALCHEMY_DATABASE_URI: postgresql://test_user:test_pass@localhost:5433/test_db
+          SECRET_KEY: ci-test-secret-key-32chars-minimum
+          AICT_OMNIADMINS: admin@test.com
+          AICT_MODE: SELF-HOSTED
+          FRONTEND_URL: http://localhost:5173
+          REPO_BASE_FOLDER: /tmp/test_repos
+          HITL_EXPIRY_SWEEPER_ENABLED: "false"
+          OIDC_LAB: "1"  # without it, the tests that need the identity providers are skipped
+
+      - name: Show the logs of the identity providers
+        if: failure()
+        working-directory: docker/utilities/oidc-lab
+        run: docker compose logs --no-color
+
+      - name: Store OIDC coverage report for SonarQube
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report-oidc
+          path: coverage-oidc.xml
+
+  # -------------------------------------------------------------------------
   # Backend integration tests (real PostgreSQL with pgvector)
   # -------------------------------------------------------------------------
   integration-tests:
@@ -489,7 +585,7 @@ jobs:
   sonarqube:
     name: SonarQube
     runs-on: ubuntu-latest
-    needs: [unit-tests, a2a-integration-tests, middleware-integration-tests, chat-integration-tests, admin-integration-tests]
+    needs: [unit-tests, a2a-integration-tests, middleware-integration-tests, chat-integration-tests, admin-integration-tests, oidc-integration-tests]
     # Still analyse when the A2A integration job fails; only its coverage is missing then.
     if: ${{ !cancelled() && needs.unit-tests.result == 'success' }}
     permissions:
@@ -529,6 +625,12 @@ jobs:
         continue-on-error: true
         with:
           name: coverage-report-admin
+
+      - name: Download OIDC integration coverage report
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: coverage-report-oidc
 
       # node_modules lets the TypeScript analyzer resolve types (React, etc.).
       # --ignore-scripts skips lifecycle scripts; only the installed types are needed.
