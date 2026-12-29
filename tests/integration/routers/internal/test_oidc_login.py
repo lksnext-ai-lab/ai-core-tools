@@ -2,15 +2,19 @@
 
 ``pytest.ini`` sets AICT_LOGIN=LOCAL and ``auth_utils.py`` chooses the dependency at import, so the tests of
 requests override the dependencies that the router really uses, and the tests of startup change the
-environment before the lifespan runs. The identity provider is ``tests/oidc_fake_idp.py``.
+environment before the lifespan runs. The identity provider is ``tests/oidc_fake_idp.py``, except in
+``TestRealIdentityProviders``, which needs the lab of ``docker/utilities/oidc-lab/`` and ``OIDC_LAB=1``.
 """
 
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import AsyncMock
 
+import httpx2
 import pytest
+from dotenv import dotenv_values
 from fastapi.testclient import TestClient
 from lks_idprovider_fastapi.dependencies import get_default_provider
 
@@ -132,16 +136,20 @@ def oidc_env():
 
 @pytest.fixture
 def start_app(request, oidc_env):
-    """Run the real lifespan with the settings of ``env``; the provider it creates talks to ``idp``."""
+    """Run the real lifespan with the settings of ``env``.
 
-    def start(env: dict, idp: FakeIdP) -> TestClient:
+    The provider it creates talks to ``idp``, or to the real address of ``env`` without one.
+    """
+
+    def start(env: dict, idp: FakeIdP | None = None) -> TestClient:
         for name, value in env.items():
             oidc_env.setenv(name, value)
 
         def provider_for_the_fake_idp(settings):
             return OIDCProvider(settings, SigningKeyStore(settings, transport=idp.transport))
 
-        oidc_env.setattr(provider_module, "OIDCProvider", provider_for_the_fake_idp)
+        if idp is not None:
+            oidc_env.setattr(provider_module, "OIDCProvider", provider_for_the_fake_idp)
         client = request.getfixturevalue("client")
         _override_current_user()
         return client
@@ -385,3 +393,150 @@ class TestTokensStayOutOfLogsAndResponses:
             _, payload, signature = token.split(".")
             assert payload not in written
             assert signature not in written
+
+
+LAB = Path(__file__).parents[4] / "docker" / "utilities" / "oidc-lab"
+KEYCLOAK = "http://localhost:8180"
+KEYCLOAK_TOKENS = f"{KEYCLOAK}/realms/mattin/protocol/openid-connect/token"
+FLOCI_AZ_TOKENS = "http://localhost:4577/00000000-0000-0000-0000-000000000002/oauth2/v2.0/token"
+
+
+def _lab_env(name: str) -> dict:
+    """Provider settings of the lab's example file, so that the file is tested too."""
+    values = dotenv_values(LAB / f"{name}.env.example")
+    return {key: value for key, value in values.items() if key.startswith(("OIDC_", "ENTRA_"))}
+
+
+def _lab_tokens(url: str, client_id: str, username: str) -> dict:
+    form = {"grant_type": "password", "client_id": client_id, "scope": "openid profile email"}
+    response = httpx2.post(url, data={**form, "username": username, "password": "lab"}, timeout=10)
+    response.raise_for_status()
+    return response.json()
+
+
+def _get_me(client: TestClient, token: str, timeout: float = 15):
+    """Call ``/internal/me``, waiting while the keys are not loaded yet (503)."""
+    deadline = time.monotonic() + timeout
+    response = client.get("/internal/me", headers=_bearer(token))
+    while response.status_code == 503 and time.monotonic() < deadline:
+        time.sleep(0.2)
+        response = client.get("/internal/me", headers=_bearer(token))
+    return response
+
+
+@pytest.mark.skipif(os.getenv("OIDC_LAB") != "1", reason="needs docker/utilities/oidc-lab running and OIDC_LAB=1")
+class TestRealIdentityProviders:
+    """Keycloak and the Entra ID emulator floci-az. An unreachable lab fails these tests."""
+
+    @pytest.fixture
+    def keycloak(self, start_app):
+        env = _lab_env("keycloak")
+        client = start_app(env)
+        return client, lambda username: _lab_tokens(KEYCLOAK_TOKENS, env["OIDC_CLIENT_ID"], username)
+
+    @pytest.fixture
+    def entra(self, start_app):
+        env = _lab_env("entra")
+        client = start_app(env)
+        return client, lambda username: _lab_tokens(FLOCI_AZ_TOKENS, env["ENTRA_CLIENT_ID"], username)
+
+    @pytest.fixture
+    def new_signing_key(self):
+        """Add an active signing key to the Keycloak realm; remove it at the end."""
+        created = []
+        with httpx2.Client(base_url=KEYCLOAK, timeout=10) as admin:
+
+            def sign_in() -> None:
+                form = {"grant_type": "password", "client_id": "admin-cli", "username": "admin", "password": "admin"}
+                response = admin.post("/realms/master/protocol/openid-connect/token", data=form)
+                response.raise_for_status()
+                admin.headers["Authorization"] = f"Bearer {response.json()['access_token']}"
+
+            def add() -> None:
+                sign_in()
+                realm = admin.get("/admin/realms/mattin").raise_for_status().json()
+                config = {"priority": ["500"], "enabled": ["true"], "active": ["true"], "algorithm": ["RS256"]}
+                component = {
+                    "name": "rotation-test",
+                    "providerId": "rsa-generated",
+                    "providerType": "org.keycloak.keys.KeyProvider",
+                    "parentId": realm["id"],
+                    "config": config,
+                }
+                response = admin.post("/admin/realms/mattin/components", json=component)
+                response.raise_for_status()
+                created.append(response.headers["Location"])
+
+            yield add
+
+            for location in created:
+                sign_in()  # the first token may have expired: it lasts one minute
+                admin.delete(location).raise_for_status()
+
+    def test_keycloak_user_signs_in(self, keycloak, db):
+        client, tokens = keycloak
+
+        response = _get_me(client, tokens("user@keycloak.test")["id_token"])
+
+        assert response.status_code == 200, response.text
+        assert response.json()["email"] == "user@keycloak.test"
+        assert response.json()["name"] == "Lab User"
+        assert len(_users(db, "user@keycloak.test")) == 1
+
+    def test_keycloak_unverified_email_is_refused(self, keycloak, db):
+        client, tokens = keycloak
+
+        response = _get_me(client, tokens("unverified@keycloak.test")["id_token"])
+
+        assert response.status_code == 403
+        assert response.json() == EMAIL_NOT_VERIFIED_BODY
+        assert _users(db, "unverified@keycloak.test") == []
+
+    def test_entra_user_signs_in(self, entra, db):
+        client, tokens = entra
+
+        response = _get_me(client, tokens("reader@entra.test")["id_token"])
+
+        assert response.status_code == 200, response.text
+        assert response.json()["email"] == "reader@entra.test"
+        assert len(_users(db, "reader@entra.test")) == 1
+
+    def test_entra_user_without_email_is_refused(self, entra, db, monkeypatch):
+        client, tokens = entra
+        logs = capture_all_logs(monkeypatch)
+        users = db.query(User).count()
+
+        assert _get_me(client, tokens("no-mail@entra.test")["id_token"]).status_code == 401
+        assert any("OIDC token rejected: email_missing" in line for line in logs)
+        assert db.query(User).count() == users
+
+    @pytest.mark.parametrize(
+        ("provider", "username", "reason"),
+        [
+            # Keycloak's access token names another audience; floci-az's only differs in its type.
+            pytest.param("keycloak", "user@keycloak.test", "audience", id="keycloak"),
+            pytest.param("entra", "reader@entra.test", "token_type", id="entra"),
+        ],
+    )
+    def test_access_token_is_refused(self, request, monkeypatch, provider, username, reason):
+        client, tokens = request.getfixturevalue(provider)
+        logs = capture_all_logs(monkeypatch)
+        issued = tokens(username)
+
+        assert _get_me(client, issued["id_token"]).status_code == 200
+        assert _get_me(client, issued["access_token"]).status_code == 401
+        assert any(f"OIDC token rejected: {reason}" in line for line in logs)
+
+    def test_keycloak_key_rotation_needs_no_restart(self, keycloak, new_signing_key):
+        client, tokens = keycloak
+        before = tokens("user@keycloak.test")["id_token"]
+        assert _get_me(client, before).status_code == 200
+
+        new_signing_key()
+        after = tokens("user@keycloak.test")["id_token"]
+
+        assert after.split(".")[0] != before.split(".")[0]  # the header names another key
+        # A lookup of an unknown key is allowed once a minute.
+        response = _get_me(client, after, timeout=75)
+        assert response.status_code == 200, response.text
+        assert _get_me(client, before).status_code == 200

@@ -30,7 +30,7 @@ Authentication is split into two independent surfaces:
 | Keycloak | `OIDC_ISSUER`, `OIDC_CLIENT_ID` | Target provider |
 | Other OIDC providers | `OIDC_ISSUER`, `OIDC_CLIENT_ID` | Expected to work, not tested |
 
-> **Verification status**: the backend validation is covered by automated tests with a simulated IdP. Login, session renewal and logout were also checked in a browser with Keycloak and an Entra emulator (local lab in `docker/utilities/oidc-lab/`). They have not yet been verified against a real Entra tenant.
+> **Verification status**: the backend validation is covered by automated tests with a simulated IdP, and in CI also with Keycloak and an Entra emulator. Login, session renewal and logout were also checked in a browser with both (local lab in `docker/utilities/oidc-lab/`). They have not yet been verified against a real Entra tenant.
 
 Configure **either** `OIDC_ISSUER` **or** `ENTRA_TENANT_ID`. With both, the backend does not start.
 

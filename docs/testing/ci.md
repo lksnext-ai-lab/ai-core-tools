@@ -22,6 +22,19 @@ Runs all tests in `tests/integration/`. Spins up a PostgreSQL + pgvector contain
 - The DB container is managed by GitHub Actions `services:` — you don't need to start it manually
 - Output: coverage report uploaded to Codecov (flag: `integration`)
 
+### `oidc-integration-tests`
+
+Runs the OIDC login tests against PostgreSQL and two real identity providers, started from [`docker/utilities/oidc-lab`](../../docker/utilities/oidc-lab/README.md): Keycloak, and floci-az, which emulates Entra ID. They cover login, an unverified or missing email, access tokens and a change of the signing key. They do not use a browser.
+
+To run them locally, with the test database running:
+
+```bash
+(cd docker/utilities/oidc-lab && docker compose up -d)
+OIDC_LAB=1 pytest tests/integration/routers/internal/test_oidc_login.py -v
+```
+
+Without `OIDC_LAB=1`, the tests that need the identity providers are skipped.
+
 ### `frontend-lint`
 
 Runs `npm run lint` and then `npm test` on the frontend: the `node --test` files, a type check of the tests and the Vitest + Testing Library render tests in `frontend/tests/ui`.
