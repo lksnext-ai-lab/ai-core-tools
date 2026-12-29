@@ -210,6 +210,9 @@
     "signIn": "Iniciar sesión",
     "signingIn": "Iniciando sesión...",
     "signInWithMicrosoft": "Iniciar sesión con Microsoft",
+    "signInWith": "Iniciar sesión con {{name}}",
+    "signInWithSso": "Acceder con inicio de sesión único",
+    "useAnotherAccount": "Usar otra cuenta",
     "registerPrompt": "¿Aún no tienes una cuenta?",
     "createAccount": "Crear una cuenta",
     "forgotPassword": "¿Has olvidado tu contraseña?",
@@ -243,6 +246,7 @@
   "authSuccessPage": {
     "serverUnavailable": "No se pudo conectar con el servidor. Inténtalo de nuevo dentro de unos momentos.",
     "authenticationFailed": "La autenticación ha fallado. Inténtalo de nuevo.",
+    "emailNotVerified": "Tu correo electrónico no está verificado en el proveedor de identidad. Verifícalo allí o pide ayuda a tu administrador, y vuelve a intentarlo.",
     "completingSignIn": "Completando el inicio de sesión...",
     "settingUpAccount": "Espera mientras configuramos tu cuenta",
     "signInFailed": "Error al iniciar sesión",

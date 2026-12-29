@@ -1,12 +1,26 @@
 import React, { createContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { AuthConfig } from '../core/types';
-import { UserManager, User, WebStorageStateStore, ErrorResponse, type UserManagerSettings } from 'oidc-client-ts';
+import { UserManager, User, type UserManagerSettings } from 'oidc-client-ts';
 import { authService } from '../services/auth';
-import { buildOidcScope, getSessionExpiresAt, isAuthCallback, isSessionUsable, sanitizeReturnPath } from './oidcSession';
+import {
+  buildOidcScope,
+  getSessionExpiresAt,
+  isAuthCallback,
+  isSessionUsable,
+  sanitizeReturnPath,
+  type OidcProviderKind,
+} from './oidcSession';
+import { RENEWAL_TIMEOUT_SECONDS, RenewalSafeUserStore, renewStoredSession, withRenewalLock } from './oidcRenewal';
+import { useSessionRenewal } from './useSessionRenewal';
+
+export interface LoginOptions {
+  /** Makes the identity provider ask for credentials even when it still has a session. */
+  readonly anotherAccount?: boolean;
+}
 
 interface OIDCContextType {
   user: User | null;
-  login: (returnTo?: string) => Promise<void>;
+  login: (returnTo?: string, options?: LoginOptions) => Promise<void>;
   logout: () => Promise<void>;
   /** Renews tokens silently; resolves true when a usable session is available. */
   renew: () => Promise<boolean>;
@@ -16,6 +30,9 @@ interface OIDCContextType {
   loading: boolean;
   /** Path requested before the sign-in redirect, available after the callback. */
   returnTo: string | null;
+  provider: OidcProviderKind;
+  /** Configured display name of the identity provider, if any. */
+  providerName: string | undefined;
 }
 
 export const OIDCContext = createContext<OIDCContextType | undefined>(undefined);
@@ -25,27 +42,14 @@ interface OIDCProviderProps {
   children: React.ReactNode;
 }
 
-const RENEW_BEFORE_EXPIRY_SECONDS = 60;
-
-// Errors meaning the IdP session is gone and only an interactive sign-in can recover it.
-const SESSION_ENDED_ERRORS = new Set([
-  'login_required',
-  'interaction_required',
-  'consent_required',
-  'account_selection_required',
-  'invalid_grant',
-]);
-
-function isSessionEndedError(error: unknown): boolean {
-  return error instanceof ErrorResponse && SESSION_ENDED_ERRORS.has(error.error ?? '');
-}
-
 export const OIDCProvider: React.FC<OIDCProviderProps> = ({ config, children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [returnTo, setReturnTo] = useState<string | null>(null);
   const initializedRef = useRef(false);
   const renewPromiseRef = useRef<Promise<boolean> | null>(null);
+  const heldUserRef = useRef<User | null>(null);
+  const userStore = useMemo(() => new RenewalSafeUserStore({ store: globalThis.localStorage }), []);
 
   const oidc = config.type === 'oidc' && config.oidc?.enabled ? config.oidc : undefined;
   const authority = oidc?.authority;
@@ -53,6 +57,8 @@ export const OIDCProvider: React.FC<OIDCProviderProps> = ({ config, children }) 
   const redirectUri = oidc?.redirectUri;
   const scope = oidc?.scope;
   const audience = oidc?.audience;
+  const provider = oidc?.provider ?? 'entra';
+  const providerName = oidc?.providerName;
 
   const userManager = useMemo(() => {
     if (!authority || !clientId || !redirectUri) return null;
@@ -63,20 +69,21 @@ export const OIDCProvider: React.FC<OIDCProviderProps> = ({ config, children }) 
       redirect_uri: redirectUri,
       response_type: 'code',
       response_mode: 'query',
-      scope: buildOidcScope(scope, audience),
-      userStore: new WebStorageStateStore({ store: globalThis.localStorage }),
+      scope: buildOidcScope(scope, audience, provider),
+      userStore,
+      requestTimeoutInSeconds: RENEWAL_TIMEOUT_SECONDS,
       silent_redirect_uri: `${globalThis.location.origin}/silent-renew.html`,
       post_logout_redirect_uri: globalThis.location.origin,
       // Renewal is scheduled here against the ID token expiry: the backend
       // authenticates with the ID token, whose lifetime differs from the access token's.
       automaticSilentRenew: false,
-      // Entra ID publishes no check_session_iframe, and session iframes break
-      // under third-party cookie blocking.
+      // Session iframes break under third-party cookie blocking, and some providers
+      // (Entra ID) publish no check_session_iframe at all.
       monitorSession: false,
       includeIdTokenInSilentRenew: true,
     };
     return new UserManager(settings);
-  }, [authority, clientId, redirectUri, scope, audience]);
+  }, [authority, clientId, redirectUri, scope, audience, provider, userStore]);
 
   const applyUser = useCallback((next: User | null) => {
     if (next) {
@@ -84,19 +91,19 @@ export const OIDCProvider: React.FC<OIDCProviderProps> = ({ config, children }) 
     } else {
       authService.clearAuth();
     }
+    heldUserRef.current = next;
     setUser(next);
   }, []);
 
   const renew = useCallback((): Promise<boolean> => {
     if (!userManager) return Promise.resolve(false);
     if (!renewPromiseRef.current) {
-      renewPromiseRef.current = userManager.signinSilent()
-        .then(renewed => isSessionUsable(renewed))
-        .catch(async (error: unknown) => {
+      const heldExpiry = getSessionExpiresAt(heldUserRef.current);
+      renewPromiseRef.current = withRenewalLock(() =>
+        renewStoredSession({ userManager, userStore, heldExpiry, applyUser }),
+      )
+        .catch((error: unknown) => {
           console.warn('OIDC silent renewal failed:', error);
-          if (isSessionEndedError(error)) {
-            await userManager.removeUser();
-          }
           return false;
         })
         .finally(() => {
@@ -104,7 +111,7 @@ export const OIDCProvider: React.FC<OIDCProviderProps> = ({ config, children }) 
         });
     }
     return renewPromiseRef.current;
-  }, [userManager]);
+  }, [userManager, userStore, applyUser]);
 
   const endSession = useCallback(async () => {
     if (userManager) {
@@ -183,41 +190,27 @@ export const OIDCProvider: React.FC<OIDCProviderProps> = ({ config, children }) 
     };
   }, [userManager, renew, applyUser]);
 
-  // Renews ahead of expiry. Background tabs throttle timers, so the check also
-  // runs when the tab becomes visible again.
-  useEffect(() => {
-    const expiresAt = getSessionExpiresAt(user);
-    if (!userManager || expiresAt === undefined) return;
+  useSessionRenewal({ user, renew, endSession });
 
-    const renewIfDue = () => {
-      const secondsLeft = expiresAt - Date.now() / 1000;
-      if (secondsLeft <= RENEW_BEFORE_EXPIRY_SECONDS) {
-        void renew();
-      }
-    };
-
-    const delayMs = Math.max(0, (expiresAt - RENEW_BEFORE_EXPIRY_SECONDS) * 1000 - Date.now());
-    const timer = globalThis.setTimeout(() => void renew(), delayMs);
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') renewIfDue();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-
-    return () => {
-      globalThis.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [user, userManager, renew]);
-
-  const login = useCallback(async (requestedPath?: string) => {
+  const login = useCallback(async (requestedPath?: string, options?: LoginOptions) => {
     if (!userManager) return;
-    await userManager.signinRedirect({ state: { returnTo: sanitizeReturnPath(requestedPath) } });
+    await userManager.signinRedirect({
+      state: { returnTo: sanitizeReturnPath(requestedPath) },
+      ...(options?.anotherAccount ? { prompt: 'login' } : {}),
+    });
   }, [userManager]);
 
   const logout = useCallback(async () => {
     if (!userManager) return;
     authService.clearAuth();
-    await userManager.signoutRedirect();
+    try {
+      await userManager.signoutRedirect();
+    } catch (error) {
+      // A provider without end_session_endpoint cannot be signed out of. The local user is
+      // already removed by then, so that is a completed logout. Anything else is reported.
+      const endSessionEndpoint = await userManager.metadataService.getEndSessionEndpoint().catch(() => null);
+      if (endSessionEndpoint !== undefined) throw error;
+    }
   }, [userManager]);
 
   const isAuthenticated = isSessionUsable(user);
@@ -231,7 +224,9 @@ export const OIDCProvider: React.FC<OIDCProviderProps> = ({ config, children }) 
     isAuthenticated,
     loading,
     returnTo,
-  }), [user, login, logout, renew, endSession, isAuthenticated, loading, returnTo]);
+    provider,
+    providerName,
+  }), [user, login, logout, renew, endSession, isAuthenticated, loading, returnTo, provider, providerName]);
 
   return (
     <OIDCContext.Provider value={contextValue}>

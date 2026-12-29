@@ -1,96 +1,70 @@
-"""Singleton access to the EntraID provider for OIDC authentication.
+"""Singleton access to the OIDC provider of the login IdP.
 
 Only initialized when AICT_LOGIN=OIDC. In LOCAL mode the provider is not used.
 """
 
 import os
 from typing import Optional
-from lks_idprovider_entraid import EntraIDProvider, EntraIDConfig, TokenType
+
+from utils.log_safety import sanitize_for_log
 from utils.logger import get_logger
+from utils.oidc.keys import safe_url
+from utils.oidc.provider import OIDCProvider
+from utils.oidc.settings import OIDCSettings, load_login_settings, startup_warnings
 
 logger = get_logger(__name__)
 
-_provider_instance: Optional[EntraIDProvider] = None
-
-# Clock skew tolerated on exp/nbf/iat. 300 s matches Microsoft.IdentityModel's
-# default ClockSkew and is the maximum EntraIDConfig accepts.
-DEFAULT_LEEWAY_SECONDS = 300
+_provider_instance: Optional[OIDCProvider] = None
 
 
-def get_entra_config() -> EntraIDConfig:
-    """Build EntraIDConfig from environment variables.
+def load_provider_settings() -> Optional[OIDCSettings]:
+    """Read and check the settings of the login IdP, logging the startup warnings.
+
+    Returns:
+        The settings, or None in LOCAL mode, where no OIDC_* or ENTRA_* variable is read.
 
     Raises:
-        ValueError: If required env vars are missing when AICT_LOGIN=OIDC.
+        OIDCConfigurationError: Both providers configured, a setting missing or invalid.
     """
-    tenant_id = os.getenv("ENTRA_TENANT_ID")
-    client_id = os.getenv("ENTRA_CLIENT_ID")
-    client_secret = os.getenv("ENTRA_CLIENT_SECRET")
-
-    if not tenant_id or not client_id or not client_secret:
-        login_mode = os.getenv('AICT_LOGIN', 'OIDC').upper()
-        if login_mode != 'OIDC':
-            raise ValueError(
-                f"EntraID provider initialization attempted while AICT_LOGIN={login_mode}. "
-                "This should not happen — check application startup logic."
-            )
-        raise ValueError(
-            "Missing required EntraID configuration for OIDC authentication. "
-            "Set ENTRA_TENANT_ID, ENTRA_CLIENT_ID, and ENTRA_CLIENT_SECRET environment variables."
-        )
-
-    token_type_str = os.getenv("ENTRA_TOKEN_TYPE", "ID_TOKEN").upper()
-    token_type = (
-        TokenType.ACCESS_TOKEN
-        if token_type_str == "ACCESS_TOKEN"
-        else TokenType.ID_TOKEN
-    )
-
-    config = EntraIDConfig(
-        tenant_id=tenant_id,
-        client_id=client_id,
-        client_secret=client_secret,
-        token_type=token_type,
-        validate_audience=os.getenv("ENTRA_VALIDATE_AUDIENCE", "true").lower()
-        == "true",
-        validate_issuer=os.getenv("ENTRA_VALIDATE_ISSUER", "true").lower()
-        == "true",
-        leeway=int(os.getenv("ENTRA_LEEWAY", str(DEFAULT_LEEWAY_SECONDS))),
-        api_version=os.getenv("ENTRA_API_VERSION", "v1.0"),
-    )
-
-    logger.info(f"EntraID config created: tenant={tenant_id}, token_type={token_type}")
-    return config
+    # The same rule as AuthConfig: every value other than LOCAL means OIDC.
+    if os.getenv("AICT_LOGIN", "OIDC").upper() == "LOCAL":
+        return None
+    settings = load_login_settings(os.environ)
+    for warning in startup_warnings(os.environ, settings):
+        logger.warning(warning)
+    return settings
 
 
-async def initialize_provider() -> EntraIDProvider:
-    """Initialize the EntraID provider singleton; call during app startup."""
+async def initialize_provider(settings: OIDCSettings) -> OIDCProvider:
+    """Initialize the provider singleton; call during app startup.
+
+    It does not wait for the IdP, so an unreachable one does not stop startup.
+    """
     global _provider_instance
 
     if _provider_instance is not None:
         logger.warning("Provider already initialized, skipping re-initialization")
         return _provider_instance
 
-    config = get_entra_config()
-    provider = EntraIDProvider(config)
-
-    await provider.__aenter__()
-
-    try:
-        health = await provider.health_check()
-        if health.get("status") == "healthy":
-            logger.info("✅ EntraID provider initialized and healthy")
-        else:
-            logger.warning(f"⚠️  EntraID provider initialized but unhealthy: {health}")
-    except Exception as e:
-        logger.error(f"❌ EntraID provider health check failed: {e}")
+    provider = OIDCProvider(settings)
+    await provider.start()
 
     _provider_instance = provider
+    # Not secret. They are what an operator compares with the browser's settings when tokens are refused.
+    logger.info(
+        "OIDC provider: kind=%s issuer=%s client_id=%s discovery=%s leeway=%ds require_verified_email=%s",
+        settings.kind.value,
+        safe_url(settings.issuer),
+        sanitize_for_log(settings.client_id),
+        safe_url(settings.discovery_url),
+        settings.leeway_seconds,
+        settings.require_verified_email,
+    )
     return provider
 
 
-async def shutdown_provider():
-    """Shut down the EntraID provider singleton; call during app shutdown."""
+async def shutdown_provider() -> None:
+    """Shut down the provider singleton; call during app shutdown."""
     global _provider_instance
 
     if _provider_instance is None:
@@ -98,15 +72,15 @@ async def shutdown_provider():
         return
 
     try:
-        await _provider_instance.__aexit__(None, None, None)
-        logger.info("EntraID provider shutdown complete")
+        await _provider_instance.aclose()
+        logger.info("OIDC provider shutdown complete")
     except Exception as e:
-        logger.error(f"Error shutting down provider: {e}")
+        logger.error("Error shutting down provider: %s", type(e).__name__)
     finally:
         _provider_instance = None
 
 
-def get_provider() -> EntraIDProvider:
+def get_provider() -> OIDCProvider:
     """Return the provider singleton for use as a FastAPI dependency.
 
     Raises:

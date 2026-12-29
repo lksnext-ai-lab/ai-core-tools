@@ -6,7 +6,10 @@ interface ResolveCurrentUserDeps {
   readonly renewSession: () => Promise<boolean>;
 }
 
-/** Asks the backend who the user is, renewing the session once if it rejects the credentials. */
+/**
+ * Asks the backend who the user is, renewing the session once if it rejects the credentials.
+ * No other result is renewed, including `email_not_verified`.
+ */
 export async function resolveCurrentUser({
   fetchCurrentUser,
   renewSession,

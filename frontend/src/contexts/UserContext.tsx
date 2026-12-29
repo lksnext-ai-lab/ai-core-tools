@@ -21,8 +21,12 @@ export interface User {
   avatar_updated_at?: string | null;
 }
 
-/** `unavailable`: the backend could not be reached, so the session state is unknown. */
-export type SessionError = 'unavailable';
+/**
+ * `unavailable`: the backend could not be reached, so the session state is unknown.
+ * `email_not_verified`: the local session was dropped because the identity provider has not
+ * verified the email. Kept until a later sign-in, so the reason can be shown.
+ */
+export type SessionError = 'unavailable' | 'email_not_verified';
 
 interface UserContextType {
   user: User | null;
@@ -73,6 +77,8 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
   const [resolvedIdentity, setResolvedIdentity] = useState<string | null>(null);
   const [sessionError, setSessionError] = useState<SessionError | null>(null);
   const requestIdRef = useRef(0);
+  // Concurrent refusals for an unverified email end the session only once.
+  const emailRefusedRef = useRef(false);
 
   const oidcContext = useContext(OIDCContext);
   const isOidc = oidcContext !== undefined;
@@ -98,6 +104,7 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
       if (requestId !== requestIdRef.current) return;
 
       if (result.status === 'ok') {
+        emailRefusedRef.current = false;
         setUser(toUser(result.user));
         setSessionError(null);
         return;
@@ -108,9 +115,12 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
         setSessionError('unavailable');
         return;
       }
-      setSessionError(null);
+      if (result.status === 'email_not_verified') {
+        emailRefusedRef.current = true;
+      }
+      setSessionError(result.status === 'email_not_verified' ? result.status : null);
       if (oidcEndSession) {
-        // The IdP session exists but the backend rejects it even after renewal.
+        // The IdP session exists but the backend refuses it, and renewing does not help.
         await oidcEndSession();
       }
     } finally {
@@ -127,7 +137,8 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
     if (isOidc && !oidcAuthenticated) {
       requestIdRef.current++;
       setUser(null);
-      setSessionError(null);
+      // Dropping the local session after an unverified email lands here: keep that reason.
+      setSessionError((current) => (current === 'email_not_verified' ? current : null));
       setResolving(false);
       setResolvedIdentity(identity);
       return;
@@ -146,6 +157,19 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
       if (oidcEndSession) {
         void oidcEndSession();
       }
+    });
+  }, [oidcEndSession]);
+
+  // A renewed token can come back with an unverified email, which any API call then reports.
+  useEffect(() => {
+    if (!oidcEndSession) return;
+    return authService.onEmailNotVerified(() => {
+      if (emailRefusedRef.current) return;
+      emailRefusedRef.current = true;
+      requestIdRef.current++;
+      setUser(null);
+      setSessionError('email_not_verified');
+      void oidcEndSession();
     });
   }, [oidcEndSession]);
 

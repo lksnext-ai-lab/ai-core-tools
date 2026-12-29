@@ -6,12 +6,15 @@ import hashlib
 import hmac
 import json
 import time
+import traceback
 
 import pytest
 from joserfc import jws, jwt
 from joserfc.jwk import ECKey, RSAKey
 
 from tests.oidc_fake_idp import FakeIdP
+from tests.log_capture import capture_all_logs
+from utils.oidc import keys as keys_module
 from utils.oidc.errors import EmailNotVerifiedError, ProviderUnavailableError, RejectionReason, TokenRejectedError
 from utils.oidc.keys import SigningKeyStore
 from utils.oidc.provider import OIDCProvider
@@ -506,9 +509,28 @@ async def test_entra_changes_for_existing_deployments(make_provider, legacy, cla
         await _assert_refused(provider.get_auth_context(token), reason)
 
 
-@pytest.mark.skip(reason="Pending: AC-14")
-def test_unreachable_idp_at_startup_recovers():
-    raise NotImplementedError
+async def test_unreachable_idp_at_startup_recovers(make_provider, idp, monkeypatch):
+    monkeypatch.setattr(keys_module, "RETRY_INTERVAL_SECONDS", 0.01)
+    idp.unreachable = True
+    provider = make_provider(idp)
+    token = idp.sign(_claims(idp.issuer))
+
+    await provider.start()
+    # The first joins the load of the startup. The second uses up the refresh of this minute.
+    for _ in range(2):
+        with pytest.raises(ProviderUnavailableError):
+            await provider.get_auth_context(token)
+    idp.unreachable = False
+
+    # So only the background retry can load the keys.
+    async with asyncio.timeout(2):
+        while True:
+            try:
+                context = await provider.get_auth_context(token)
+                break
+            except ProviderUnavailableError:
+                await asyncio.sleep(0.01)
+    assert context.identity.email == "ada@example.com"
 
 
 async def test_unresponsive_idp_does_not_block_other_requests(make_provider, idp):
@@ -551,9 +573,34 @@ async def test_idp_that_never_answered_gives_unavailable(make_provider, idp):
             await provider.get_auth_context(idp.sign(_claims(idp.issuer)))
 
 
-@pytest.mark.skip(reason="Pending: AC-19")
-def test_token_never_appears_in_logs():
-    raise NotImplementedError
+async def test_token_never_appears_in_logs(make_provider, idp, monkeypatch):
+    logs = capture_all_logs(monkeypatch)
+    provider = make_provider(idp)
+    marker = "marker-7f3a9c"
+    accepted = idp.sign(_claims(idp.issuer, nonce=marker))
+    refused = [
+        idp.sign(_claims(idp.issuer, nonce=marker, **changes))
+        for changes in ({"aud": marker}, {"iss": f"https://{marker}.test"}, {"exp": 1}, {"given_name": [marker]},
+                        {"email_verified": marker}, {"scope": marker})
+    ]
+    refused.append(idp.sign(_claims(idp.issuer, nonce=marker), header={"kid": "nowhere"}))
+    refused.append(accepted[:-8] + "AAAAAAAA")
+
+    await provider.start()
+    assert await provider.get_auth_context(accepted)
+    errors = []
+    for token in refused:
+        with pytest.raises((TokenRejectedError, ProviderUnavailableError)) as error:
+            await provider.get_auth_context(token)
+        errors.append("".join(traceback.format_exception(error.value)))
+
+    output = "\n".join(logs + errors)
+    assert logs  # the capture works
+    assert marker not in output
+    for token in [accepted, *refused]:
+        _, payload, signature = token.split(".")
+        assert payload not in output
+        assert signature not in output
 
 
 async def test_token_from_discovery_address_issuer_is_refused(make_provider):

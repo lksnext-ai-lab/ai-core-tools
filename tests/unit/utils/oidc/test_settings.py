@@ -2,6 +2,7 @@
 
 import pytest
 
+from utils import provider as provider_module
 from utils.oidc.errors import OIDCConfigurationError
 from utils.oidc.settings import (
     ProviderKind,
@@ -79,10 +80,12 @@ def test_both_providers_configured_fails_naming_variables():
         ({**GENERIC, "OIDC_LEEWAY_SECONDS": "301"}, ["OIDC_LEEWAY_SECONDS"]),
         ({**GENERIC, "OIDC_LEEWAY_SECONDS": "-1"}, ["OIDC_LEEWAY_SECONDS"]),
         ({**ENTRA, "ENTRA_LEEWAY": "1.5"}, ["ENTRA_LEEWAY"]),
+        ({**ENTRA, "ENTRA_LEEWAY": "301"}, ["ENTRA_LEEWAY"]),
         ({**ENTRA, "ENTRA_LEEWAY": "1_0"}, ["ENTRA_LEEWAY"]),
         ({**GENERIC, "OIDC_ISSUER": "https://idp.example.com/a?b=c"}, ["OIDC_ISSUER"]),
         ({**GENERIC, "OIDC_ISSUER": "https://idp.example.com/a#b"}, ["OIDC_ISSUER"]),
         ({**GENERIC, "OIDC_ISSUER": "https://idp.example.com/a b"}, ["OIDC_ISSUER"]),
+        ({**GENERIC, "OIDC_ISSUER": "https://user:pass@idp.example.com/a"}, ["OIDC_ISSUER"]),
         ({**GENERIC, "OIDC_REQUIRE_VERIFIED_EMAIL": "0"}, ["OIDC_REQUIRE_VERIFIED_EMAIL"]),
         ({**ENTRA, "OIDC_ALLOW_INSECURE_HTTP": "yes"}, ["OIDC_ALLOW_INSECURE_HTTP"]),
     ],
@@ -215,6 +218,34 @@ def test_blank_oidc_issuer_selects_entra():
         assert startup_warnings(env, settings) == []
 
 
-@pytest.mark.skip(reason="Pending: AC-27")
-def test_local_mode_ignores_oidc_settings():
-    raise NotImplementedError
+def test_local_mode_ignores_oidc_settings(monkeypatch):
+    def unexpected(_env):
+        raise AssertionError("LOCAL mode must not read the OIDC settings")
+
+    monkeypatch.setattr(provider_module, "load_login_settings", unexpected)
+    # In conflict and invalid: any check of them would fail.
+    for name, value in {**GENERIC, **ENTRA, "OIDC_LEEWAY_SECONDS": "never"}.items():
+        monkeypatch.setenv(name, value)
+
+    for mode in ("LOCAL", "local"):
+        monkeypatch.setenv("AICT_LOGIN", mode)
+        assert provider_module.load_provider_settings() is None
+
+
+def test_oidc_mode_reads_the_environment_and_logs_the_warnings(monkeypatch):
+    logged = []
+    monkeypatch.setattr(provider_module.logger, "warning", logged.append)
+    monkeypatch.setattr(provider_module.os, "environ", {**GENERIC, "OIDC_REQUIRE_VERIFIED_EMAIL": "false"})
+    monkeypatch.setattr(provider_module.os, "getenv", lambda _name, _default=None: "OIDC")
+
+    settings = provider_module.load_provider_settings()
+
+    assert settings.kind is ProviderKind.GENERIC
+    [warning] = logged
+    assert "OIDC_REQUIRE_VERIFIED_EMAIL" in warning
+
+
+@pytest.mark.parametrize("env", [GENERIC, ENTRA])
+def test_example_administrator_logs_warning(env):
+    assert any("AICT_OMNIADMINS" in text for text in _warnings({**env, "AICT_OMNIADMINS": "a@x.test,Admin@example.com"}))
+    assert not any("AICT_OMNIADMINS" in text for text in _warnings({**env, "AICT_OMNIADMINS": "superadmin@example.com"}))

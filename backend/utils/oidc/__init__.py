@@ -1,4 +1,4 @@
 """Generic OIDC token validation (spec: generic-oidc-login).
 
-Complete, but the application does not use it yet: ``utils/provider.py`` still uses the Entra provider.
+Validates the login tokens when AICT_LOGIN=OIDC. ``utils/provider.py`` holds the application's provider.
 """

@@ -69,6 +69,22 @@ services:
       ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
       ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
       ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
+      # Without a value: passed only if .env defines them. Earlier images do not start with a blank one.
+      ENTRA_LEEWAY:
+      # Ignored by the backend. Passed so that it can warn about them at startup.
+      ENTRA_VALIDATE_ISSUER:
+      ENTRA_VALIDATE_AUDIENCE:
+      ENTRA_TOKEN_TYPE:
+      ENTRA_API_VERSION:
+
+      # Generic OIDC provider, instead of ENTRA_*. Blank means not set.
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_AUTHORITY: ${OIDC_AUTHORITY:-}
+      OIDC_DISCOVERY_URL: ${OIDC_DISCOVERY_URL:-}
+      OIDC_LEEWAY_SECONDS: ${OIDC_LEEWAY_SECONDS:-}
+      OIDC_REQUIRE_VERIFIED_EMAIL: ${OIDC_REQUIRE_VERIFIED_EMAIL:-}
+      OIDC_ALLOW_INSECURE_HTTP: ${OIDC_ALLOW_INSECURE_HTTP:-}
 
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
 
@@ -303,8 +319,11 @@ services:
       # localhost:8000 dev default, which is not published.)
       VITE_API_BASE_URL: ${VITE_API_BASE_URL:-${FRONTEND_URL:-http://localhost}}
       VITE_OIDC_ENABLED: ${VITE_OIDC_ENABLED:-false}
-      VITE_OIDC_AUTHORITY: ${VITE_OIDC_AUTHORITY:-}
-      VITE_OIDC_CLIENT_ID: ${VITE_OIDC_CLIENT_ID:-}
+      # With a generic provider, these three follow the backend's OIDC_* settings unless set.
+      VITE_OIDC_PROVIDER: ${VITE_OIDC_PROVIDER:-${OIDC_ISSUER:+generic}}
+      VITE_OIDC_PROVIDER_NAME: ${VITE_OIDC_PROVIDER_NAME:-}
+      VITE_OIDC_AUTHORITY: ${VITE_OIDC_AUTHORITY:-${OIDC_ISSUER:-}}
+      VITE_OIDC_CLIENT_ID: ${VITE_OIDC_CLIENT_ID:-${OIDC_CLIENT_ID:-}}
       VITE_OIDC_REDIRECT_URI: ${VITE_OIDC_REDIRECT_URI:-}
       VITE_OIDC_SCOPE: ${VITE_OIDC_SCOPE:-openid profile email}
       VITE_OIDC_AUDIENCE: ${VITE_OIDC_AUDIENCE:-}

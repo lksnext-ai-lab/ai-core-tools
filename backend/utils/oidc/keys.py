@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import ssl
 import time
 from collections.abc import Callable
 from typing import Any
@@ -225,11 +226,11 @@ class SigningKeyStore:
             # Not in a thread: a full thread pool would block every refresh. MAX_KEYS keeps it short.
             keys = _import_keys(await self._get_json(url))
         except _WrongDiscoveryError as error:
-            logger.error("OIDC discovery document at %s is refused: %s", _safe_url(url), error)
+            logger.error("OIDC discovery document at %s is refused: %s", safe_url(url), error)
         except Exception as error:  # any failure keeps the previous keys
             # Only our own messages are logged: library messages may repeat the URL or the content.
-            reason = str(error) if isinstance(error, _LoadError) else type(error).__name__
-            logger.warning("Could not load %s: %s", _safe_url(url), reason)
+            reason = str(error) if isinstance(error, _LoadError) else _describe(error)
+            logger.warning("Could not load %s: %s", safe_url(url), reason)
         else:
             if not self._keys or self._load_failed.is_set():
                 logger.info("Loaded %d OIDC signing keys", len(keys))
@@ -244,7 +245,7 @@ class SigningKeyStore:
         expected = self._settings.issuer
         issuer = document.get("issuer")
         if issuer != expected:
-            message = f"its issuer is '{_safe_url(issuer)}', expected '{_safe_url(expected)}'"
+            message = f"its issuer is '{safe_url(issuer)}', expected '{safe_url(expected)}'"
             if isinstance(issuer, str) and issuer.rstrip("/") == expected.rstrip("/"):
                 message += ". They differ only in the trailing slash"
             raise _WrongDiscoveryError(message)
@@ -307,7 +308,17 @@ def _import_keys(document: dict[str, Any]) -> tuple[SigningKey, ...]:
     return tuple(keys)
 
 
-def _safe_url(value: Any) -> str:
+def _describe(error: Exception) -> str:
+    """Class name of an error, and whether an untrusted certificate caused it."""
+    cause: BaseException | None = error
+    while cause is not None:
+        if isinstance(cause, ssl.SSLCertVerificationError):
+            return f"{type(error).__name__}, the server certificate is not trusted"
+        cause = cause.__cause__ or cause.__context__
+    return type(error).__name__
+
+
+def safe_url(value: Any) -> str:
     """A URL for a log line: without credentials, query or fragment."""
     if not isinstance(value, str):
         return "<not a string>"
