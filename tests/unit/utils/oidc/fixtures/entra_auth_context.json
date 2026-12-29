@@ -1,0 +1,487 @@
+[
+  {
+    "name": "v2_issuer",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "ada@example.com",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": "ada@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "v1_issuer",
+    "claims": {
+      "iss": "https://sts.windows.net/11111111-1111-1111-1111-111111111111/",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "1.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example",
+      "upn": "ada.upn@example.com",
+      "unique_name": "ada.upn@example.com"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.upn@example.com",
+        "email": "ada.upn@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "email_only_from_upn",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example",
+      "upn": "upn@example.com"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": "upn@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "email_only_from_unique_name",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example",
+      "unique_name": "unique@example.com"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": "unique@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "email_upn_and_unique_name_differ",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "mail@example.com",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example",
+      "upn": "upn@example.com",
+      "unique_name": "unique@example.com"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": "mail@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "no_preferred_username",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "mail@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example",
+      "upn": "upn@example.com",
+      "unique_name": "unique@example.com"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "upn@example.com",
+        "email": "mail@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "no_name",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "ada@example.com",
+      "preferred_username": "ada.login@example.com",
+      "given_name": "Ada",
+      "family_name": "Example"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": "ada@example.com",
+        "name": "ada.login@example.com",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "no_given_or_family_name",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "ada@example.com",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": "ada@example.com",
+        "name": "Ada Example",
+        "first_name": null,
+        "last_name": null
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "no_oid",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "email": "ada@example.com",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example"
+    },
+    "expected": {
+      "identity": {
+        "id": "subject-0001",
+        "username": "ada.login@example.com",
+        "email": "ada@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "roles_as_list",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "ada@example.com",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example",
+      "roles": [
+        "Admin",
+        "Reader"
+      ]
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": "ada@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [
+        "Admin",
+        "Reader"
+      ],
+      "roles": [
+        {
+          "name": "Admin",
+          "description": "Azure AD application role: Admin"
+        },
+        {
+          "name": "Reader",
+          "description": "Azure AD application role: Reader"
+        }
+      ]
+    }
+  },
+  {
+    "name": "roles_as_string",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "ada@example.com",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example",
+      "roles": "Admin"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": "ada@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [
+        "Admin"
+      ],
+      "roles": [
+        {
+          "name": "Admin",
+          "description": "Azure AD application role: Admin"
+        }
+      ]
+    }
+  },
+  {
+    "name": "roles_absent",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "ada@example.com",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": "ada@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "no_email",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": null,
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "username_only_from_unique_name",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "ada@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example",
+      "unique_name": "unique@example.com"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "unique@example.com",
+        "email": "ada@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "email_claim_only_without_name_or_username_claims",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "ada@example.com",
+      "given_name": "Ada",
+      "family_name": "Example"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "",
+        "email": "ada@example.com",
+        "name": "",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  },
+  {
+    "name": "empty_email_claim_falls_back_to_upn",
+    "claims": {
+      "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+      "aud": "22222222-2222-2222-2222-222222222222",
+      "tid": "11111111-1111-1111-1111-111111111111",
+      "ver": "2.0",
+      "sub": "subject-0001",
+      "oid": "33333333-3333-3333-3333-333333333333",
+      "email": "",
+      "preferred_username": "ada.login@example.com",
+      "name": "Ada Example",
+      "given_name": "Ada",
+      "family_name": "Example",
+      "upn": "upn@example.com"
+    },
+    "expected": {
+      "identity": {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "username": "ada.login@example.com",
+        "email": "upn@example.com",
+        "name": "Ada Example",
+        "first_name": "Ada",
+        "last_name": "Example"
+      },
+      "provider": "entra_id",
+      "scopes": [],
+      "roles": []
+    }
+  }
+]
