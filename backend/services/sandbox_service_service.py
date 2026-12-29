@@ -12,6 +12,7 @@ from schemas.sandbox_service_schemas import (
 )
 from core.export_constants import PLACEHOLDER_API_KEY
 from utils.secret_utils import mask_api_key, is_masked_key
+from utils.stored_api_key import apply_submitted_api_key
 from utils.ssrf_guard import endpoint_is_disallowed as _shared_endpoint_is_disallowed
 from tools.sandbox_service_utils import build_extra_config, parse_extra_config
 from datetime import datetime
@@ -236,12 +237,10 @@ class SandboxServiceService:
             if not service:
                 return None
 
+        # Before the new provider and URL are set: a masked key only stays with the stored ones.
+        apply_submitted_api_key(service, service_data.api_key, service_data.provider, service_data.base_url)
         service.name = service_data.name
         service.provider = service_data.provider
-        # Only update api_key if user provided a new (non-masked) value —
-        # never clobber a real secret with an echoed masked placeholder.
-        if not is_masked_key(service_data.api_key):
-            service.api_key = service_data.api_key
         service.endpoint = service_data.base_url
         service.extra_config = build_extra_config(
             service_data.provider,

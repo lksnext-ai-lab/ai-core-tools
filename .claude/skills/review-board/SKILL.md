@@ -1,71 +1,57 @@
 ---
 name: review-board
-description: Audit protocol for the self-correction loop — severity rubric, auditor selection by file type, finding format, and convergence criteria. Background knowledge for /review, /implement, /production-audit.
+description: Audit protocol — choosing auditors by risk, severity, finding format, and the fix loop. Background knowledge for /review, /implement, /production-audit.
 user-invocable: false
 allowed-tools: Read, Grep, Glob, Bash
 ---
 
-# review-board — Audit & self-correction protocol
+# review-board — Audit protocol
 
-Defines how orchestrating commands audit a diff with a panel of specialist auditor subagents and drive the **self-correction loop** until the change converges.
+## Choosing auditors
 
-## Auditor selection (by what the diff touches)
+Default for a code change: **`code-reviewer` plus one specialist**, chosen by the biggest risk in the diff:
 
-The orchestrator runs only the relevant auditors, **in parallel**, each on the same diff:
-
-| Files touched | Auditors to run |
+| Biggest risk | Specialist |
 |---|---|
-| `backend/**` (routers/services/repos) | `code-reviewer`, `security-auditor`, `performance-auditor`, `architecture-reviewer` |
-| Concurrency-sensitive backend (counters/quotas, async fan-out, background tasks, external calls, sessions/pools) | + `reliability-auditor` |
-| `backend/models/**`, `alembic/**` | `architecture-reviewer`, `performance-auditor` (+ migration-safety in `production-readiness-analyst`) |
-| `backend/tools/ai/**`, LangChain/LangGraph code | `code-reviewer`, `security-auditor` (prompt-injection), `architecture-reviewer`, `reliability-auditor` (timeouts/fallbacks/checkpointer concurrency) |
-| `frontend/**` | `code-reviewer`, `accessibility-auditor`, `performance-auditor` |
-| `docker/**`, Helm charts, `deploy/**`, `backend/tasks/**`, `routers/controls/**` | `reliability-auditor`, `production-readiness-analyst` |
-| `requirements*.txt`, `pyproject.toml`, `package.json` | `dependency-auditor`, `security-auditor` |
-| Any production-bound change (full sweep) | + `production-readiness-analyst`, `reliability-auditor` |
+| Auth, roles, tenant scoping, secrets, user-supplied URLs or files, new tool access for agents | `security-auditor` |
+| Concurrency, transactions, streaming, background jobs, external calls, deletion or purge | `reliability-auditor` |
+| Migrations, Docker, environment variables, startup, deployment | `production-readiness-analyst` |
+| Queries or loops on a hot path, large lists, heavy rendering | `performance-auditor` |
+| New UI components, forms, dialogs | `accessibility-auditor` |
+| New modules, abstractions or cross-layer moves | `architecture-reviewer` |
 
-Always include `code-reviewer` for code changes. Skip auditors whose domain the diff does not touch (don't run `accessibility-auditor` on a pure backend diff).
+- **Only `code-reviewer`:** docs, translations, tests, or a small change without any of these risks.
+- **Only `dependency-auditor`:** dependency manifests and lockfiles.
+- **A second specialist:** when the diff has two separate serious risks, for example a new public endpoint that also starts background work. Large branches often do. Say why you added it.
+- **Full board:** `/production-audit`, or when the user asks.
 
-## Severity rubric
+Tell the user in one line which auditors you chose and why. Run them in parallel, and give each the diff range and the intent of the change, not your own opinion of it.
 
-| Severity | Meaning | Loop behavior |
+## Severity
+
+| Severity | Meaning | Before commit |
 |---|---|---|
-| **CRITICAL** | Security hole, data loss, broken auth/RBAC, crash, wrong result | MUST fix before commit |
-| **HIGH** | Real bug, layering violation, N+1 on a hot path, missing validation | MUST fix before commit |
-| **MEDIUM** | Maintainability, missing test, minor perf, a11y gap | Fix if cheap; else log as follow-up |
-| **LOW / INFO** | Style, naming, optional improvement | Optional; note only |
+| **CRITICAL** | Exploitable hole, data loss, broken auth, crash on a main path | Fix |
+| **HIGH** | Real bug or failure that users or operators will hit | Fix |
+| **MEDIUM** | Limited impact, missing test, maintainability | Fix if cheap, else list |
+| **LOW** | Optional improvement | List |
 
-## Finding format (every auditor returns this)
+## Finding format
 
 ```
 [SEVERITY] <short title>
 - file: path/to/file.py:42
-- problem: <what is wrong and why it matters>
-- fix: <concrete change — not "improve this">
+- problem: <what goes wrong, and when>
+- fix: <concrete change>
 ```
 
-Auditors are **read-only**. They never edit; they report. The orchestrator feeds findings back to the implementing expert.
+Auditors report everything they find; filtering happens afterwards.
 
-## Self-correction loop
+## Fix loop
 
-```
-round = 0
-implement step  →  audit (parallel auditors)
-while (CRITICAL or HIGH findings) and round < MAX_ROUNDS:
-    re-invoke the SAME expert with the findings as the task
-    re-audit ONLY the changed files
-    round += 1
-if still CRITICAL/HIGH after MAX_ROUNDS:
-    stop, surface remaining findings to the user, mark step needs-revision
-else:
-    proceed to the commit confirmation gate
-```
+1. Merge duplicates and check each CRITICAL/HIGH finding against the code. Drop those that are wrong, and say so.
+2. Fix the rest, directly or with the expert that wrote the change.
+3. Re-check **once**: run the tests, and send the fix to the auditors that raised the findings. Continue the same agents if possible.
+4. If something serious is still open, stop and show it to the user. Don't start another round without asking.
 
-- `MAX_ROUNDS = 3` by default. Convergence is expected within 1-2 rounds; 3 unresolved rounds signals a design problem worth escalating to the user.
-- Pass the **full finding text** to the expert, not a summary — the expert needs `file:line` and the concrete fix.
-- Re-audit only the files the fix changed, to keep the loop fast and focused.
-- MEDIUM/LOW findings never block the gate; collect them into the step's result and surface them in the final report.
-
-## Synthesis (for /review and /production-audit)
-
-After auditors return, the orchestrator **deduplicates** overlapping findings (same `file:line` from multiple auditors), sorts by severity, and presents one consolidated report. For `/production-audit`, also assign a rough **effort** (S/M/L) per finding and produce a prioritized roadmap (severity × effort).
+List MEDIUM/LOW findings in the final report.

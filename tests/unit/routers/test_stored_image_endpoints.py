@@ -73,7 +73,10 @@ async def test_store_uploaded_image_normalises_and_saves():
 
 @pytest.mark.parametrize(
     ("data", "status_code", "code"),
-    [(b"not an image", 400, "IMAGE_INVALID_IMAGE"), (b"\x00" * (MAX_UPLOAD_BYTES + 1), 413, "IMAGE_TOO_LARGE")],
+    [
+        pytest.param(b"not an image", 400, "IMAGE_INVALID_IMAGE", id="invalid-image"),
+        pytest.param(b"\x00" * (MAX_UPLOAD_BYTES + 1), 413, "IMAGE_TOO_LARGE", id="too-large"),
+    ],
 )
 async def test_invalid_upload_is_rejected_without_saving(data, status_code, code):
     service = _service()

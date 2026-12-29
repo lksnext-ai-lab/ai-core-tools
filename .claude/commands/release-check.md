@@ -4,7 +4,7 @@ argument-hint: "[patch|minor|major]"
 allowed-tools: [Agent, Read, Glob, Grep, Bash, Skill]
 ---
 
-# /ship — Release-readiness check
+# /release-check — Release-readiness check
 
 Bump intent: **$ARGUMENTS**  (optional `patch|minor|major`)
 

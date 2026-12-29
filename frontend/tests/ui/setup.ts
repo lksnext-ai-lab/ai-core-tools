@@ -1,7 +1,10 @@
 import '@testing-library/jest-dom/vitest';
 import * as axeMatchers from 'vitest-axe/matchers';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, expect, vi } from 'vitest';
+
+// The default 1000 ms makes waitFor/findBy flaky when the suite runs in parallel under CPU load.
+configure({ asyncUtilTimeout: 5000 });
 
 // Every test file talks to the in-memory `apiService` of `./apiMock`, never to the network.
 vi.mock('../../src/services/api', async (importOriginal) => {

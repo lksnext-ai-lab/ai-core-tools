@@ -38,9 +38,8 @@ from pathlib import Path
 
 import psycopg2
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import MetaData, create_engine, func, insert, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import sessionmaker
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -179,82 +178,79 @@ class TestUseremail001MigrationEndToEnd:
     ):
         engine = ephemeral_pre_fix_db
 
-        # Import ORM classes lazily (after backend/ is on sys.path via tests/conftest.py)
-        # and bind them to a fresh Session against the *ephemeral* engine -- these are the
-        # same declarative classes used app-wide, just pointed at a different database.
-        from models.user import User
-        from models.app import App
-        from models.agent import Agent
+        # Seed through tables reflected from the *ephemeral* (pre-fix) database, not the
+        # app's ORM classes: the ORM writes every mapped column, so any column added to
+        # User/App/Agent by a later migration would not exist at this revision.
+        old_schema = MetaData()
+        old_schema.reflect(bind=engine, only=["User", "App", "Agent"])
+        user_table = old_schema.tables["User"]
+        app_table = old_schema.tables["App"]
+        agent_table = old_schema.tables["Agent"]
 
-        Session = sessionmaker(bind=engine)
-        setup_session = Session()
-        try:
+        def _insert(conn, table, pk, **values):
+            return conn.execute(insert(table).values(**values).returning(table.c[pk])).scalar_one()
+
+        with engine.begin() as conn:
             # --- Seed the pre-fix duplicate-user scenario -----------------------------
-            user1 = User(email=DUPLICATE_EMAIL, name="Dup User One", is_active=True)
-            user2 = User(email=DUPLICATE_EMAIL, name="Dup User Two", is_active=True)
-            setup_session.add_all([user1, user2])
-            setup_session.flush()  # assign user_id (serial PK) without committing yet
+            user1_id = _insert(conn, user_table, "user_id", email=DUPLICATE_EMAIL, name="Dup User One", is_active=True)
+            user2_id = _insert(conn, user_table, "user_id", email=DUPLICATE_EMAIL, name="Dup User Two", is_active=True)
 
-            # user1 is inserted first, so (barring sequence weirdness) user1.user_id <
-            # user2.user_id. Both users end up with an identical activity score (2 owned
+            # user1 is inserted first, so (barring sequence weirdness) user1_id <
+            # user2_id. Both users end up with an identical activity score (2 owned
             # apps each, 0 API keys / collaborators / usage / marketplace-usage rows), so
             # the migration's tie-break rule -- lowest user_id wins -- must pick user1 as
             # canonical. We assert this explicitly below so the test is deterministic
             # rather than accidentally passing due to insertion order.
-            assert user1.user_id < user2.user_id, (
+            assert user1_id < user2_id, (
                 "sanity: user1 must have the lower user_id for the canonical-tiebreak "
                 "assertion below to be meaningful"
             )
 
             apps_by_user = {}
             agents_by_app = {}
-            for owner in (user1, user2):
+            for owner_id in (user1_id, user2_id):
                 owned_apps = []
                 for i in range(2):
-                    app_obj = App(
-                        name=f"E2E App {owner.user_id}-{i}",
-                        slug=f"e2e-useremail001-{owner.user_id}-{i}",
-                        owner_id=owner.user_id,
+                    app_id = _insert(
+                        conn,
+                        app_table,
+                        "app_id",
+                        name=f"E2E App {owner_id}-{i}",
+                        slug=f"e2e-useremail001-{owner_id}-{i}",
+                        owner_id=owner_id,
                         agent_rate_limit=0,
                         max_file_size_mb=10,
                     )
-                    setup_session.add(app_obj)
-                    setup_session.flush()
-                    owned_apps.append(app_obj)
-
-                    agent_obj = Agent(
-                        name=f"E2E Agent {owner.user_id}-{i}",
-                        app_id=app_obj.app_id,
+                    owned_apps.append(app_id)
+                    agents_by_app[app_id] = _insert(
+                        conn,
+                        agent_table,
+                        "agent_id",
+                        name=f"E2E Agent {owner_id}-{i}",
+                        app_id=app_id,
                         type="agent",
                     )
-                    setup_session.add(agent_obj)
-                    setup_session.flush()
-                    agents_by_app[app_obj.app_id] = agent_obj.agent_id
+                apps_by_user[owner_id] = owned_apps
 
-                apps_by_user[owner.user_id] = [a.app_id for a in owned_apps]
+        canonical_user_id = user1_id
+        loser_user_id = user2_id
+        all_app_ids = set(apps_by_user[canonical_user_id]) | set(apps_by_user[loser_user_id])
+        assert len(all_app_ids) == 4
 
-            setup_session.commit()
+        # --- Reproduce-first checkpoint: confirm the pre-fix DB genuinely has 2 --
+        # duplicate rows (proves the setup above actually reproduces the bug state,
+        # and that nothing already enforces uniqueness at this revision) before we
+        # apply the fix and check it goes away.
+        with engine.connect() as conn:
+            dup_count_before = conn.execute(
+                select(func.count()).select_from(user_table).where(user_table.c.email == DUPLICATE_EMAIL)
+            ).scalar_one()
+        assert dup_count_before == 2, (
+            "sanity: expected 2 duplicate User rows before useremail001 runs -- "
+            "if this fails, the test setup isn't reproducing the bug state"
+        )
 
-            canonical_user_id = user1.user_id
-            loser_user_id = user2.user_id
-            all_app_ids = set(apps_by_user[canonical_user_id]) | set(apps_by_user[loser_user_id])
-            assert len(all_app_ids) == 4
-
-            # --- Reproduce-first checkpoint: confirm the pre-fix DB genuinely has 2 --
-            # duplicate rows (proves the setup above actually reproduces the bug state,
-            # and that nothing already enforces uniqueness at this revision) before we
-            # apply the fix and check it goes away.
-            dup_count_before = (
-                setup_session.query(User).filter(User.email == DUPLICATE_EMAIL).count()
-            )
-            assert dup_count_before == 2, (
-                "sanity: expected 2 duplicate User rows before useremail001 runs -- "
-                "if this fails, the test setup isn't reproducing the bug state"
-            )
-        finally:
-            setup_session.close()
-
-        # setup_session is closed and its transaction committed/finished, so no
+        # The seeding transaction is committed and its connection returned, so no
         # connections from our own engine hold locks on "User" going into the migration.
         # Dispose the whole pool defensively before shelling out to alembic.
         engine.dispose()

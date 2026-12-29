@@ -369,7 +369,11 @@ def test_constants_and_environment():
 
 # ---------------------------------------------------------------- round 2
 
-GARBAGE = [b"\xff\xfe{", b"[" * 200_000, b"\xff\xfe\x00" * 50]
+GARBAGE = [
+    pytest.param(b"\xff\xfe{", id="bad-utf8-brace"),
+    pytest.param(b"[" * 200_000, id="deep-brackets"),
+    pytest.param(b"\xff\xfe\x00" * 50, id="utf16-noise"),
+]
 
 
 @pytest.mark.parametrize("garbage", GARBAGE)
