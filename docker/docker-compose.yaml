@@ -201,6 +201,32 @@ services:
       A2A_CLIENT_RECEIVE_MAX_TOTAL_BYTES: ${A2A_CLIENT_RECEIVE_MAX_TOTAL_BYTES:-104857600}
       A2A_CLIENT_RECEIVE_TIME_BUDGET_S: ${A2A_CLIENT_RECEIVE_TIME_BUDGET_S:-30}
 
+      # Input channels (Teams bot) — ver docs/ai/input-channels.md y
+      # docs/reference/environment-variables.md. Fuente de verdad (y de estos
+      # defaults): backend/utils/input_channels_config.py. Un valor mal formado
+      # o fuera de rango hace fallar el arranque. Vacio = sin definir.
+      # INPUT_CHANNELS_ENABLED=false es el kill switch (el webhook responde 404).
+      INPUT_CHANNELS_ENABLED: ${INPUT_CHANNELS_ENABLED:-true}
+      INPUT_CHANNELS_PUBLIC_BASE_URL: ${INPUT_CHANNELS_PUBLIC_BASE_URL:-}
+      INPUT_CHANNELS_MAX_BODY_BYTES: ${INPUT_CHANNELS_MAX_BODY_BYTES:-262144}
+      INPUT_CHANNELS_IP_RATE_LIMIT_PER_MINUTE: ${INPUT_CHANNELS_IP_RATE_LIMIT_PER_MINUTE:-600}
+      INPUT_CHANNELS_CHANNEL_RATE_LIMIT_PER_MINUTE: ${INPUT_CHANNELS_CHANNEL_RATE_LIMIT_PER_MINUTE:-60}
+      INPUT_CHANNELS_SENDER_RATE_LIMIT_PER_MINUTE: ${INPUT_CHANNELS_SENDER_RATE_LIMIT_PER_MINUTE:-10}
+      INPUT_CHANNELS_MAX_QUEUED_PER_CONVERSATION: ${INPUT_CHANNELS_MAX_QUEUED_PER_CONVERSATION:-5}
+      INPUT_CHANNELS_MAX_REPLY_MESSAGES: ${INPUT_CHANNELS_MAX_REPLY_MESSAGES:-3}
+      INPUT_CHANNELS_MAX_INPUT_CHARS: ${INPUT_CHANNELS_MAX_INPUT_CHARS:-16000}
+      INPUT_CHANNELS_EVENT_RETENTION_DAYS: ${INPUT_CHANNELS_EVENT_RETENTION_DAYS:-7}
+      INPUT_CHANNELS_STUCK_EVENT_HOURS: ${INPUT_CHANNELS_STUCK_EVENT_HOURS:-24}
+      INPUT_CHANNELS_MAX_CONCURRENT_TURNS: ${INPUT_CHANNELS_MAX_CONCURRENT_TURNS:-4}
+      INPUT_CHANNELS_REPLY_MAX_ATTEMPTS: ${INPUT_CHANNELS_REPLY_MAX_ATTEMPTS:-3}
+      INPUT_CHANNELS_REPLY_MAX_RETRY_DELAY_SECONDS: ${INPUT_CHANNELS_REPLY_MAX_RETRY_DELAY_SECONDS:-30}
+      INPUT_CHANNELS_TEST_RATE_LIMIT_PER_MINUTE: ${INPUT_CHANNELS_TEST_RATE_LIMIT_PER_MINUTE:-10}
+      INPUT_CHANNELS_MAX_PER_APP: ${INPUT_CHANNELS_MAX_PER_APP:-20}
+      # Version que DBOS registra (recuperacion y desencolado filtran por ella).
+      # Vacio = usa APP_VERSION. Fijarla, cambiarla o quitarla es un cambio de
+      # version DBOS: drenar antes (ver docs/ai/input-channels.md#operations--runbook).
+      DBOS_APPLICATION_VERSION: ${DBOS_APPLICATION_VERSION:-}
+
       # Sandbox provider (IT-2). Default must be a provider actually registered
       # in backend/tools/sandbox/factory.py (opensandbox/daytona/e2b) — 'subprocess'
       # was removed and is no longer a valid provider name.

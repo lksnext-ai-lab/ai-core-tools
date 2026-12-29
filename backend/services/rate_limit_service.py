@@ -57,6 +57,7 @@ class RateLimitState:
     reset_epoch: int
     limit: int
     exceeded: bool = False
+    window: int = -1  # keyed namespace: id of the window the call was counted in (for ``refund_key``)
 
 
 class RateLimitService:
@@ -259,6 +260,7 @@ class RateLimitService:
                     reset_epoch=reset_epoch,
                     limit=effective_limit,
                     exceeded=True,
+                    window=self._key_window_start,
                 )
 
             count += 1
@@ -269,8 +271,39 @@ class RateLimitService:
             return RateLimitState(
                 remaining=effective_limit - count,
                 reset_epoch=reset_epoch,
-                limit=effective_limit
+                limit=effective_limit,
+                window=self._key_window_start,
             )
+
+    def peek_key(self, key: str, max_per_minute: int) -> RateLimitState:
+        """Report whether ``key`` has spent its budget WITHOUT consuming it or allocating any state.
+
+        For coarse pre-checks that must not let a caller create tracked keys. A key that is not tracked (or whose
+        window has rolled over) has spent nothing. ``max_per_minute <= 0`` = unlimited.
+        """
+        reset_epoch = (int(time.time() // 60) + 1) * 60
+        if max_per_minute <= 0:
+            return RateLimitState(remaining=-1, reset_epoch=reset_epoch, limit=max_per_minute)
+        with self._key_lock:
+            fresh = int(time.monotonic() // 60) > self._key_window_start
+            count = 0 if fresh else self._key_counts.get(key, 0)
+        return RateLimitState(
+            remaining=max(0, max_per_minute - count),
+            reset_epoch=reset_epoch,
+            limit=max_per_minute,
+            exceeded=count >= max_per_minute,
+        )
+
+    def refund_key(self, key: str, window: int) -> None:
+        """Give back one unit of ``key`` consumed in ``window`` (``RateLimitState.window``).
+
+        A no-op when that window has rolled over (the unit belongs to a window that no longer exists) or the key
+        is not tracked: it never allocates, and never goes below zero.
+        """
+        with self._key_lock:
+            count = self._key_counts.get(key, 0)
+            if window == self._key_window_start and count > 0:
+                self._key_counts[key] = count - 1
 
     def reset_for_tests(self) -> None:
         """Drop every counter (per-agent and keyed). Test isolation only."""

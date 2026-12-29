@@ -4,6 +4,7 @@ No database: queries are built on an unbound Session and compiled (the terminal 
 service-level guards use mocks.
 """
 
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -23,15 +24,22 @@ def _compile(stmt) -> str:
 
 @pytest.fixture
 def captured_sql():
-    """Run repository code on an unbound Session, recording the SQL of every executed Query."""
+    """Run repository code on an unbound Session, recording the SQL of every executed Query.
+
+    The patch is process-wide, so queries of other threads are ignored: the sandbox reaper
+    started by earlier tests may run its own query at any moment.
+    """
     sqls: list[str] = []
+    test_thread = threading.get_ident()
 
     def _record(self, *a, **kw):
-        sqls.append(_compile(self.statement))
+        if threading.get_ident() == test_thread:
+            sqls.append(_compile(self.statement))
         return []
 
     def _record_first(self, *a, **kw):
-        sqls.append(_compile(self.statement))
+        if threading.get_ident() == test_thread:
+            sqls.append(_compile(self.statement))
         return None
 
     with patch.object(Query, "all", _record), patch.object(Query, "first", _record_first):

@@ -68,7 +68,10 @@ class TestStagerContainment:
     def test_rejects_symlink_escape(self, outbox, tmp_path):
         outside = tmp_path / "outside"
         outside.mkdir()
-        (outbox.spool / "link").symlink_to(outside, target_is_directory=True)
+        try:
+            (outbox.spool / "link").symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks not supported in this environment")
         with pytest.raises(ValueError, match="Invalid output spool reference"):
             spool.SpoolAttachmentStager(outbox.spool).stage("link/x.bin", b"x", **STAGE)
         assert list(outside.iterdir()) == []

@@ -326,11 +326,11 @@ def fake_agent(db, fake_app, fake_ai_service):
 @pytest.fixture
 def fake_api_key(db, fake_app, fake_user):
     """An active APIKey for fake_app."""
-    from models.api_key import APIKey
     from datetime import datetime
+    from tests.factories import build_api_key
 
-    key = APIKey(
-        key="test-api-key-for-integration-tests-only",  # pragma: allowlist secret
+    key = build_api_key(
+        "test-api-key-for-integration-tests-only",  # pragma: allowlist secret
         name="Test API Key",
         app_id=fake_app.app_id,
         user_id=fake_user.user_id,

@@ -6,7 +6,7 @@ import mimetypes
 import os
 import re
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from connectors import registry as connector_registry
@@ -48,7 +48,14 @@ def capture_run_files_sync(task: ScheduledTask, run: ScheduledTaskRun) -> list[d
         output = requested[file_id]
         ref = by_id[file_id]
         relative = ref.get("file_path")
-        if not isinstance(relative, str) or not relative or Path(relative).is_absolute() or ".." in Path(relative).parts:
+        if (
+            not isinstance(relative, str)
+            or not relative
+            or PureWindowsPath(relative).anchor
+            or PurePosixPath(relative).anchor
+            or ".." in PureWindowsPath(relative).parts
+            or ".." in PurePosixPath(relative).parts
+        ):
             raise ValueError("Run output file path is unavailable")
         source = temp_root / relative
         current = temp_root

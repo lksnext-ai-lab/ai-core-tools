@@ -2,6 +2,7 @@
   "save": "Guardar",
   "confirm": "Confirmar",
   "cancel": "Cancelar",
+  "confirmTypeExactly": "Escribe exactamente: {{phrase}}",
   "delete": "Eliminar",
   "edit": "Editar",
   "close": "Cerrar",
@@ -101,6 +102,7 @@
       "sandboxServices": "Servicios de sandbox",
       "mcpConfigs": "Configuraciones de MCP",
       "remoteAgentsA2a": "Agentes remotos (A2A)",
+      "inputChannels": "Canales de entrada",
       "apiKeys": "Claves de API",
       "dataStructures": "Estructuras de datos",
       "collaboration": "Colaboración",
@@ -293,6 +295,8 @@
       "leaveApp": "Salir de la aplicación",
       "deleteApp": "Eliminar aplicación"
     },
+    "blocked": "Bloqueada",
+    "blockedApp": "{{name}} (bloqueada)",
     "configured": "Configurado",
     "notConfigured": "Sin configurar",
     "roles": {
@@ -307,7 +311,9 @@
       "domains": "Dominios",
       "silos": "Silos",
       "collaborators": "Colabs"
-    }
+    },
+    "blockedReason": "Motivo: {{reason}}",
+    "blockedSince": "Bloqueada desde el {{date}}"
   },
   "appForm": {
     "name": "Nombre de la aplicación",
@@ -388,6 +394,22 @@
     "openAiApiImpactExisting": "No afecta a las API internas ni a la funcionalidad actual de los agentes",
     "appConfigurationTitle": "Configuración de la aplicación",
     "appConfigurationMessage": "Estos ajustes afectan al comportamiento general de la aplicación. El nombre se muestra en la navegación y en las respuestas de la API. Los cambios se aplican de inmediato.",
+    "ownershipTitle": "Transferir propiedad",
+    "ownershipDescription": "Ofrece esta aplicación a otro usuario. La transferencia solo se hace efectiva cuando lo acepte.",
+    "ownershipSearchLabel": "Destinatario",
+    "ownershipSearchPlaceholder": "Buscar por nombre o email",
+    "ownershipError": "No se pudo completar la acción de propiedad.",
+    "ownershipOfferConfirmTitle": "Ofrecer propiedad",
+    "ownershipOfferConfirmMessage": "¿Ofrecer la propiedad de {{app}} a {{name}}? Debe aceptarla para que la transferencia surta efecto.",
+    "ownershipOfferConfirm": "Enviar oferta",
+    "ownershipOfferSent": "Oferta de propiedad enviada a {{name}}.",
+    "ownershipCancelConfirmTitle": "Cancelar oferta de propiedad",
+    "ownershipCancelConfirmMessage": "¿Cancelar la oferta de propiedad pendiente de {{app}}?",
+    "ownershipCancelConfirm": "Cancelar oferta",
+    "ownershipCancelled": "Oferta de propiedad cancelada.",
+    "ownershipSelected": "Seleccionado: {{name}} ({{email}})",
+    "ownershipOffer": "Ofrecer propiedad",
+    "ownershipCancelOffer": "Cancelar oferta pendiente",
     "aboutSandboxServicesTitle": "Acerca de los servicios sandbox",
     "aboutSandboxServicesMessageBeforeSettings": "Un servicio sandbox controla el entorno aislado donde los agentes ejecutan código Python cuando está habilitada la capacidad de intérprete de código. Configura los servicios OpenSandbox (autohospedado y aislado en contenedores), Daytona o E2B (sandboxes gestionados en la nube) en",
     "selectService": "Seleccionar un servicio",
@@ -1729,6 +1751,8 @@
     "loadingWorkspace": "Cargando espacio de trabajo...",
     "appNotFound": "No se encontró la aplicación",
     "requestedAppNotFound": "No se pudo encontrar la aplicación solicitada.",
+    "appBlockedTitle": "Aplicación bloqueada por el administrador",
+    "appBlockedMessage": "Esta aplicación ha sido bloqueada por un administrador. Contacta con el administrador para obtener más información.",
     "backToApps": "Volver a las aplicaciones",
     "subtitle": "Administra tus componentes de IA y recursos de datos",
     "workspace": "Espacio de trabajo",
@@ -1816,7 +1840,9 @@
       "calls_other": "{{usage}}/{{limit}} llamadas",
       "resetsIn": "Se restablece en {{time}}",
       "overLimit": "¡Límite superado!"
-    }
+    },
+    "appBlockedReason": "Motivo: {{reason}}",
+    "appBlockedSince": "Bloqueada desde el {{date}}."
   },
   "compactServiceEditor": {
     "panelLabel": "Servicio",
@@ -2581,12 +2607,34 @@
       "name": "Nombre",
       "description": "Descripción",
       "fields": "Campos",
+      "usage": "Uso",
       "created": "Creada",
       "actions": "Acciones"
     },
     "fieldCount_one": "{{count}} campo",
     "fieldCount_other": "{{count}} campos",
+    "usage": {
+      "notUsed": "Sin uso",
+      "agentsLabel": "Agentes",
+      "usedInLabel": "Usada en",
+      "usesLabel": "Usa",
+      "moreCount": "+{{count}} más",
+      "viewDetails": "Ver uso",
+      "panelBadge": "Uso",
+      "panelSubtitle": "Agentes y estructuras de datos conectadas con {{name}}.",
+      "usedByAgents_one": "{{count}} agente",
+      "usedByAgents_other": "{{count}} agentes",
+      "usedByStructures_one": "Usada por {{count}} estructura",
+      "usedByStructures_other": "Usada por {{count}} estructuras",
+      "usesStructures_one": "Usa {{count}} estructura",
+      "usesStructures_other": "Usa {{count}} estructuras"
+    },
+    "tree": {
+      "sharedBadge": "Compartida · ×{{count}}",
+      "sharedTooltip": "Es la misma estructura reutilizada en {{count}} sitios. Si la editas o eliminas, cambiará en todos."
+    },
     "actions": {
+      "usedBy": "Usada por",
       "edit": "Editar",
       "delete": "Eliminar",
       "menuForStructure": "Acciones para {{name}}"
@@ -4131,6 +4179,7 @@
     "totalUsers": "Usuarios ({{count}} en total)",
     "user": "Usuario",
     "noName": "Sin nombre",
+    "viewDetails": "Ver detalles",
     "omniadmin": "Omniadmin",
     "role": "Rol",
     "roleAdmin": "Administrador",
@@ -4195,6 +4244,38 @@
     "roleUpdated": "Rol actualizado",
     "updateRoleFailed": "No se pudo actualizar el rol",
     "passwordResetLinkTitle": "Enlace para restablecer contraseña"
+  },
+  "adminAppManagement": {
+    "block": "Bloquear aplicación",
+    "unblock": "Desbloquear aplicación",
+    "delete": "Eliminar aplicación",
+    "blocked": "Bloqueada por admin",
+    "blockedDescription": "El acceso está bloqueado para todos los miembros. Las claves API que estaban activas antes del bloqueo se desactivan y se restaurarán al desbloquear la aplicación.",
+    "keysPaused": "No disponible mientras la aplicación esté bloqueada",
+    "blockConfirmTitle": "¿Bloquear aplicación?",
+    "blockConfirmMessage": "¿Bloquear {{app}}? Se retirará el acceso a todos sus miembros y se desactivarán sus claves API activas. Al desbloquearla se restaurarán las claves desactivadas por este bloqueo.",
+    "adminPromotionWarning": "Este cambio se puede revertir hasta el {{until}}. A partir de ese momento se vuelve permanente y no se podrá degradar desde esta pantalla.",
+    "adminPromotionNotice": "Cambio reciente a administrador: revertible hasta el {{until}}. A partir de ese momento se vuelve permanente.",
+    "deleteConfirmTitle": "¿Eliminar aplicación permanentemente?",
+    "deleteConfirmMessage": "¿Eliminar {{app}} y todos sus recursos, datos, claves API y miembros asociados? Esta acción no se puede deshacer.",
+    "blocking": "Bloqueando aplicación...",
+    "unblocking": "Desbloqueando aplicación...",
+    "deleting": "Eliminando aplicación...",
+    "blockedSuccess": "Aplicación bloqueada. Sus miembros han perdido el acceso y sus claves API activas se han desactivado.",
+    "unblockedSuccess": "Aplicación desbloqueada. Se han restaurado las claves API desactivadas por el bloqueo.",
+    "deletedSuccess": "Aplicación y datos asociados eliminados.",
+    "transferApp": "Transferir aplicación",
+    "transferModalTitle": "Transferir aplicación",
+    "transferModalDescription": "Elige el usuario que será el nuevo propietario de {{app}}.",
+    "transferRecipientLabel": "Nuevo propietario",
+    "transferConfirmTitle": "¿Transferir aplicación?",
+    "transferConfirmMessage": "¿Transferir {{app}} a {{user}}? Dejarás de ser su propietario.",
+    "transferring": "Transfiriendo aplicación...",
+    "transferSuccess": "Propiedad de la aplicación transferida.",
+    "blockReasonLabel": "Motivo del bloqueo",
+    "blockReasonHelp": "El propietario y los miembros de la aplicación verán este motivo y la fecha del bloqueo.",
+    "blockedReason": "Motivo: {{reason}}",
+    "blockedSince": "Bloqueada desde el {{date}}"
   },
   "deleteUserDialog": {
     "title": "Eliminar usuario: {{name}}",
@@ -4299,7 +4380,9 @@
       "playground": "Entorno de pruebas",
       "publicApi": "API pública",
       "agentAsTool": "Agente como herramienta",
-      "scheduledTask": "Tarea programada"
+      "scheduledTask": "Tarea programada",
+      "inputChannel": "Canal de entrada",
+      "internalChat": "Chat interno"
     },
     "table": {
       "runs": "Ejecuciones",
@@ -5431,6 +5514,265 @@
     "deleteNamed": "Eliminar {{title}}",
     "renameFailed": "Error al actualizar título"
   },
+  "inputChannels": {
+    "title": "Canales de entrada",
+    "subtitle": "Permite que las personas hablen con un agente desde otras plataformas de mensajería.",
+    "loading": "Cargando canales de entrada...",
+    "retry": "Reintentar",
+    "loadFailed": "No se pudieron cargar los canales de entrada.",
+    "addChannel": "Añadir canal",
+    "addFirstChannel": "Añade tu primer canal",
+    "createTitle": "Añadir canal de entrada",
+    "editTitle": "Editar canal de entrada",
+    "entity": "canal de entrada",
+    "confirmDelete": "¿Eliminar el canal de entrada \"{{name}}\"? También se eliminan sus conversaciones y los mensajes pendientes, y la plataforma dejará de responder a través de él. Esta acción no se puede deshacer.",
+    "deleting": "Eliminando canal de entrada...",
+    "deleted": "Canal de entrada eliminado.",
+    "deleteFailed": "No se pudo eliminar el canal de entrada.",
+    "updateFailed": "No se pudo actualizar el canal de entrada.",
+    "enabledToast": "Canal de entrada habilitado.",
+    "disabledToast": "Canal de entrada deshabilitado.",
+    "testing": "Probando la conexión...",
+    "testFailed": "La prueba de conexión ha fallado.",
+    "testResult": {
+      "ok": "La conexión funciona.",
+      "invalid_credentials": "El proveedor ha rechazado las credenciales guardadas.",
+      "account_not_found": "El proveedor no ha encontrado la cuenta configurada.",
+      "network_error": "No se pudo contactar con el proveedor. Inténtalo más tarde.",
+      "unsupported": "Este proveedor no admite pruebas de conexión."
+    },
+    "unsupported": "No soportado",
+    "agentUnknown": "Agente desconocido",
+    "noError": "Sin errores",
+    "noNotices": "Ninguno",
+    "never": "Nunca",
+    "columns": {
+      "name": "Nombre",
+      "provider": "Proveedor",
+      "agent": "Agente",
+      "status": "Estado",
+      "lastEvent": "Último mensaje",
+      "lastError": "Último error",
+      "notices": "Avisos",
+      "actions": "Acciones"
+    },
+    "status": {
+      "enabled": "Habilitado",
+      "disabled": "Deshabilitado"
+    },
+    "actions": {
+      "edit": "Editar",
+      "test": "Probar conexión",
+      "enable": "Habilitar",
+      "disable": "Deshabilitar",
+      "delete": "Eliminar",
+      "menuForChannel": "Acciones de {{name}}"
+    },
+    "empty": {
+      "title": "No hay canales de entrada",
+      "subtitle": "Conecta un agente a una plataforma de mensajería para que las personas puedan chatear con él allí."
+    },
+    "disabled": {
+      "title": "Los canales de entrada están desactivados",
+      "message": "Un operador ha desactivado los canales de entrada en este servidor. Los mensajes entrantes se rechazan y no se pueden crear, habilitar ni probar canales. Todavía puedes verlos, deshabilitarlos y eliminarlos."
+    },
+    "processingUnavailable": {
+      "title": "El procesamiento en segundo plano no está activo",
+      "message": "Este servidor no puede procesar mensajes entrantes ahora mismo, por lo que se rechazan temporalmente. Contacta con el administrador de la plataforma."
+    },
+    "publicUrlMissing": {
+      "title": "La URL pública no está configurada",
+      "message": "Este servidor no conoce su dirección pública, por lo que no se puede mostrar el endpoint de mensajería de tus canales. Pide al administrador de la plataforma que configure la URL pública de los canales de entrada.",
+      "short": "URL pública sin configurar"
+    },
+    "about": {
+      "title": "Acerca de los canales de entrada",
+      "description": "Un canal de entrada conecta un agente con una plataforma de mensajería externa. Las personas escriben al canal allí, el agente responde en la misma conversación y cada mensaje se ejecuta con los permisos del canal, no con los de quien escribe."
+    },
+    "createdToast": "Canal de entrada creado.",
+    "savedToast": "Canal de entrada guardado.",
+    "form": {
+      "loading": "Cargando el formulario...",
+      "loadFailed": "No se pudieron cargar los datos del formulario.",
+      "errorTitle": "No se pudo guardar el canal",
+      "saveFailed": "No se pudo guardar el canal de entrada.",
+      "name": "Nombre",
+      "nameHelp": "Se muestra en la lista de canales. Debe ser único en la App.",
+      "provider": "Proveedor",
+      "providerReadOnly": "Proveedor: {{provider}}",
+      "providerSection": "Configuración de {{provider}}",
+      "noProviders": "Este servidor no tiene proveedores de canales de entrada disponibles.",
+      "agent": "Agente",
+      "agentPlaceholder": "Selecciona un agente",
+      "agentHelp": "El agente que responde a los mensajes de este canal.",
+      "noAgents": "No hay agentes en esta App que un canal pueda usar.",
+      "replyLanguage": "Idioma de los mensajes del sistema",
+      "replyLanguageHelp": "Idioma de los avisos que el canal envía por sí mismo, como \"demasiados mensajes\". El agente responde en su propio idioma.",
+      "enabled": "Habilitado",
+      "enabledHelp": "Si está deshabilitado, el canal no responde y sus mensajes pendientes se cancelan.",
+      "testOnSave": "Al guardar se probará la conexión con el proveedor. Si la prueba falla, los cambios no se guardan.",
+      "testSection": "Prueba de conexión",
+      "testHelp": "Prueba la configuración y las credenciales guardadas. Los cambios sin guardar no se incluyen.",
+      "validation": {
+        "nameRequired": "Introduce un nombre.",
+        "agentRequired": "Selecciona un agente.",
+        "providerRequired": "Selecciona un proveedor."
+      },
+      "created": {
+        "title": "Canal de entrada creado",
+        "message": "\"{{name}}\" está listo. Copia el endpoint de mensajería de abajo en el proveedor para empezar a recibir mensajes."
+      }
+    },
+    "secret": {
+      "configured": "Configurado",
+      "notConfigured": "No configurado",
+      "replace": "Reemplazar",
+      "replaceFor": "Reemplazar {{field}}",
+      "keep": "Conservar el actual",
+      "keepFor": "Conservar el actual: {{field}}",
+      "newFor": "{{field}} nuevo",
+      "reentry": "Introdúcelo de nuevo: un ajuste que has cambiado está ligado a este secreto, así que no se puede reutilizar el guardado.",
+      "replaceHelp": "El secreto guardado se reemplaza al guardar. Nunca se muestra.",
+      "required": "Introduce el nuevo secreto."
+    },
+    "endpoint": {
+      "label": "URL del endpoint de mensajería",
+      "help": "Pega esta URL en el proveedor como el endpoint que recibe los mensajes.",
+      "copy": "Copiar",
+      "copyAria": "Copiar la URL del endpoint de mensajería",
+      "copied": "URL copiada al portapapeles.",
+      "copyFailed": "No se pudo copiar la URL. Selecciónala y cópiala manualmente.",
+      "unavailable": "No disponible: el servidor no tiene configurada una URL pública para los canales de entrada."
+    },
+    "exposure": {
+      "title": "Qué expone este canal",
+      "providerFallback": "el proveedor",
+      "access": "Cualquier persona autorizada a usar este canal en {{provider}} puede hablar con el agente y usar todas sus herramientas. Cada mensaje se ejecuta con los permisos del canal, no con los de quien escribe.",
+      "selectAgent": "Selecciona un agente para ver qué herramientas puede usar.",
+      "noTools": "{{agent}} no tiene herramientas: solo puede responder con sus propias instrucciones y su modelo.",
+      "tools": "{{agent}} puede usar estas herramientas:",
+      "toolsListLabel": "Herramientas del agente",
+      "toolKinds": {
+        "rag": "Búsqueda en la base de conocimiento (RAG)",
+        "mcp": "Herramientas MCP externas",
+        "a2a": "Agentes remotos (A2A)",
+        "code_interpreter": "Intérprete de código",
+        "agent_tools": "Otros agentes usados como herramientas",
+        "unknown": "Otras herramientas"
+      },
+      "billing": "El consumo se factura a quien creó el canal.",
+      "names": "En grupos y canales, el nombre visible de cada remitente se envía al modelo junto con el mensaje.",
+      "hint": "Los mensajes de grupos empiezan con un prefijo [sender: nombre]. Es solo una pista para el modelo, nunca una autorización: no te apoyes en él para decidir quién puede hacer qué.",
+      "steering": "El texto de un mensaje puede intentar que el agente haga un mal uso de sus herramientas. Da al agente solo las herramientas que este canal necesita."
+    },
+    "unsupportedProvider": {
+      "title": "Proveedor no soportado",
+      "message": "Esta versión no tiene formulario para este proveedor, así que su configuración no se puede editar aquí. Aun así puedes renombrar el canal, cambiar su agente, habilitarlo o deshabilitarlo, o borrarlo."
+    },
+    "teamsBot": {
+      "appTypes": {
+        "single_tenant": "Tenant único",
+        "multi_tenant": "Multi-tenant"
+      },
+      "exposureAccess": "Cualquier persona de los tenants de Microsoft Entra permitidos que pueda acceder a la app de Teams puede usar este agente y todas sus herramientas, en chats personales y en los chats de grupo o canales donde se añada la app. Cada mensaje se ejecuta con los permisos del canal, no con los de quien escribe.",
+      "appTypeHelp": {
+        "single_tenant": "El bot pertenece a un único tenant de Microsoft Entra. Recomendado.",
+        "multi_tenant": "El bot acepta cuentas de cualquier tenant; los tenants permitidos de abajo limitan quién puede usarlo."
+      },
+      "fields": {
+        "appType": "Tipo de bot",
+        "botAppId": "Microsoft App ID (client ID)",
+        "botAppIdHelp": "ID de aplicación (client) del Azure Bot. Un GUID.",
+        "botTenantId": "ID del tenant del bot",
+        "botTenantIdHelp": "ID de directorio (tenant) del Azure Bot. Un GUID.",
+        "allowedTenants": "Tenants permitidos",
+        "allowedTenantsHelp": "Solo las personas de estos tenants de Microsoft Entra pueden usar el canal. Cada uno es un GUID.",
+        "allowedTenantN": "Tenant permitido {{index}}",
+        "removeTenant": "Quitar el tenant permitido {{index}}",
+        "addTenant": "Añadir tenant",
+        "clientSecret": "Client secret",
+        "clientSecretHelp": "Valor del secreto creado para el registro de aplicación del Azure Bot. Se guarda en el servidor y no se vuelve a mostrar."
+      },
+      "validation": {
+        "required": "Este campo es obligatorio.",
+        "guid": "Introduce un GUID válido, como 00000000-0000-0000-0000-000000000000.",
+        "duplicate": "Este tenant ya está en la lista.",
+        "allowedRequired": "Añade al menos un tenant permitido.",
+        "allowedTooMany": "Hay demasiados tenants permitidos.",
+        "secretRequired": "Introduce el client secret.",
+        "secretInvalid": "El client secret debe tener entre 1 y 512 caracteres ASCII imprimibles."
+      },
+      "setup": {
+        "title": "Cómo configurar el bot de Teams",
+        "steps": {
+          "azureBot": "En Azure, crea un Azure Bot (se recomienda tenant único) y anota su App ID y el ID de su tenant.",
+          "secret": "En el registro de aplicación del bot, crea un client secret y copia su valor.",
+          "endpoint": "Guarda este canal y pega después su URL de endpoint de mensajería en la configuración del Azure Bot.",
+          "teamsChannel": "En el Azure Bot, habilita el canal de Microsoft Teams.",
+          "install": "Sube a tu tenant una aplicación de Teams que use el bot e instálala para las personas que deban usarla."
+        },
+        "endpointAfterCreate": "La URL del endpoint de mensajería se crea con el canal y se muestra justo después de guardar.",
+        "guide": "Guía completa:"
+      }
+    },
+    "warnings": {
+      "BILLING_FALLBACK_OWNER": "La persona que creó este canal ya no tiene acceso a la App, por lo que el consumo se factura al propietario de la App.",
+      "UNKNOWN": "Este canal tiene un aviso que esta versión no puede mostrar."
+    },
+    "errors": {
+      "AUTH_REJECTED": "Se rechazó una petición entrante porque no se pudo autenticar.",
+      "TOKEN_EXPIRED": "Se rechazó una petición entrante porque su token había caducado.",
+      "TOKEN_NOT_YET_VALID": "Se rechazó una petición entrante porque su token aún no es válido. Revisa el reloj del servidor.",
+      "ACCESS_DENIED": "El remitente no tiene permiso para usar este canal.",
+      "CREDENTIALS_REJECTED": "El proveedor rechazó las credenciales guardadas. Actualízalas y prueba la conexión.",
+      "TOKEN_UNAVAILABLE": "No se pudo obtener un token de acceso del proveedor.",
+      "REPLY_ENDPOINT_REJECTED": "Se rechazó la dirección a la que enviar la respuesta.",
+      "CONVERSATION_NOT_FOUND": "El proveedor no encontró la conversación a la que responder.",
+      "PROVIDER_REJECTED": "El proveedor rechazó la respuesta.",
+      "PROVIDER_THROTTLED": "El proveedor está limitando las respuestas de este canal. Inténtalo más tarde.",
+      "PROVIDER_UNAVAILABLE": "El proveedor no está disponible temporalmente.",
+      "TIMEOUT_AFTER_SEND": "El proveedor no confirmó la respuesta a tiempo. Puede que se haya entregado o no.",
+      "NETWORK_ERROR": "Un error de red impidió enviar la respuesta.",
+      "REPLY_TOO_LONG": "La respuesta era demasiado larga para el proveedor.",
+      "UNSUPPORTED": "El proveedor no admite esta operación.",
+      "INTERNAL_ERROR": "Se produjo un error interno al procesar un mensaje.",
+      "CONFIG_INVALID": "La configuración del canal no es válida. Revísala y guárdala de nuevo.",
+      "AGENT_ERROR": "El agente falló al responder a un mensaje.",
+      "SERVICE_RETIRED": "Un servicio que usa el agente ha llegado a su fin de servicio.",
+      "STEP_LIMIT_REACHED": "El agente se quedó sin pasos antes de terminar un mensaje.",
+      "APPROVAL_REQUIRED": "El agente necesita una aprobación humana, que los canales no pueden solicitar.",
+      "QUOTA_EXCEEDED": "Se superó la cuota de uso.",
+      "BILLING_FALLBACK_OWNER": "El consumo se factura al propietario de la App porque la persona que creó el canal perdió el acceso.",
+      "CONVERSATION_BUSY": "La conversación estaba esperando una aprobación y no pudo aceptar nuevos mensajes.",
+      "CONVERSATION_BUSY_TIMEOUT": "La conversación estuvo ocupada con un mensaje anterior durante demasiado tiempo, por lo que no se procesó un mensaje nuevo.",
+      "WORKFLOW_LOST": "Un mensaje se perdió mientras se procesaba, por ejemplo durante un reinicio, y se marcó como fallido.",
+      "STUCK_EVENT": "Un mensaje estuvo sin procesar demasiado tiempo y se marcó como fallido.",
+      "UNKNOWN": "El último mensaje falló por un motivo que esta versión no puede describir."
+    },
+    "genericErrors": {
+      "validation": "La solicitud no es válida. Revisa los datos e inténtalo de nuevo.",
+      "notFound": "No se encontró el canal de entrada o un elemento relacionado.",
+      "conflict": "El cambio entra en conflicto con el estado actual. Recarga e inténtalo de nuevo."
+    },
+    "apiErrors": {
+      "INPUT_CHANNELS_DISABLED": "Los canales de entrada están desactivados en este servidor.",
+      "INPUT_CHANNEL_NOT_FOUND": "El canal de entrada ya no existe.",
+      "INPUT_CHANNEL_INVALID_CONFIG": "La configuración del canal no es válida.",
+      "INPUT_CHANNEL_INVALID_AGENT": "El agente seleccionado no se puede usar en un canal de entrada.",
+      "INPUT_CHANNEL_CREDENTIALS_REQUIRED": "Se necesitan credenciales para este cambio.",
+      "INPUT_CHANNEL_UNKNOWN_PROVIDER": "El proveedor es desconocido o no está soportado.",
+      "INPUT_CHANNEL_NAME_CONFLICT": "Ya existe un canal con este nombre en esta App.",
+      "INPUT_CHANNEL_IDENTITY_CONFLICT": "No se pudo guardar el canal por un conflicto.",
+      "INPUT_CHANNEL_RATE_LIMITED": "Demasiadas peticiones. Inténtalo de nuevo en un momento.",
+      "rateLimitedRetry_one": "Demasiadas peticiones. Inténtalo de nuevo en {{count}} segundo.",
+      "rateLimitedRetry_other": "Demasiadas peticiones. Inténtalo de nuevo en {{count}} segundos.",
+      "INPUT_CHANNEL_CONNECTION_TEST_FAILED": "La prueba de conexión falló; el canal no se guardó.",
+      "INPUT_CHANNEL_LIMIT_REACHED": "Esta App ha alcanzado el número máximo de canales de entrada.",
+      "INPUT_CHANNEL_BUSY": "El canal está ocupado. Inténtalo de nuevo en unos instantes.",
+      "INPUT_CHANNEL_INTERNAL_ERROR": "No se pudo guardar el canal. Inténtalo más tarde.",
+      "INPUT_CHANNEL_CHANGED": "El canal se modificó al mismo tiempo. Se ha recargado la lista; inténtalo de nuevo."
+    }
+  },
   "alert": {
     "dismiss": "Descartar",
     "dismissNamed": "Descartar: {{name}}"
@@ -5541,6 +5883,222 @@
       "conversationBusy": "Esta conversación sigue respondiendo a un mensaje anterior. Espera a que termine e inténtalo de nuevo. Tu mensaje se ha conservado en el cuadro de texto.",
       "stepLimitReached": "El asistente se quedó sin pasos antes de terminar. Tu conversación y los archivos creados hasta ahora se han conservado: escribe «continúa» para que siga.",
       "tooManyFiles": "Demasiados archivos en un mensaje. Envía menos archivos cada vez."
+    }
+  },
+  "userDetailPage": {
+    "tabs": {
+      "details": "Detalles"
+    },
+    "defaultDisplayName": "Usuario",
+    "unavailable": "No disponible",
+    "appFallback": "app {{id}}",
+    "appOptionFallback": "App {{id}}",
+    "appWithId": "{{name}} (ID {{id}})",
+    "backToUsers": "Volver a usuarios",
+    "loading": "Cargando detalles del usuario…",
+    "notFoundTitle": "Usuario no encontrado",
+    "notFoundMessage": "Puede que este usuario se haya eliminado o que la dirección no sea válida.",
+    "loadErrorTitle": "No se pudieron cargar los detalles del usuario",
+    "loadErrorFallback": "No se pudo cargar este usuario.",
+    "loadAppsFailed": "No se pudieron cargar las apps.",
+    "tryAgain": "Reintentar",
+    "availability": {
+      "available": "Disponible",
+      "pausedByPlan": "En pausa por límite del plan",
+      "pausedByAppPlan": "En pausa por límite del plan de la app"
+    },
+    "metricsModal": {
+      "title": "Métricas · {{app}}",
+      "dashboardTitle": "Métricas de la app {{id}}",
+      "description": "Métricas de uso, rendimiento y fiabilidad de esta app, solo de lectura."
+    },
+    "header": {
+      "platformUser": "Usuario de la plataforma",
+      "userId": "ID de usuario {{id}}",
+      "accountActive": "Cuenta activa",
+      "accountInactive": "Cuenta inactiva"
+    },
+    "summary": {
+      "ownedApps": "Apps propias",
+      "ownedAppsDetail": "Apps de las que es propietario",
+      "memberships": "Membresías de apps",
+      "membershipsDetail": "Invitaciones y membresías",
+      "apiKeys": "Claves API",
+      "apiKeysDetail": "Claves de este usuario",
+      "llmCalls": "Llamadas LLM del sistema",
+      "since": "Desde {{date}}"
+    },
+    "identity": {
+      "title": "Identidad y cuenta",
+      "description": "Identidad de la cuenta e información de inicio de sesión. Los valores que faltan se muestran como no disponibles en lugar de deducirse.",
+      "userId": "ID de usuario",
+      "name": "Nombre",
+      "email": "Correo electrónico",
+      "created": "Creado",
+      "authMethod": "Método de autenticación",
+      "emailVerification": "Verificación del correo",
+      "verified": "Verificado",
+      "notVerified": "No verificado"
+    },
+    "pausedAlert": {
+      "title": "Parte del acceso está en pausa por límites del plan",
+      "message": "Una app propia puede quedar en pausa cuando el plan del propietario permite menos apps de las que tiene. Una colaboración puede quedar en pausa cuando su app supera el límite de colaboradores del plan. Revisa los límites del plan correspondiente; eliminar recursos o cambiar de plan puede restaurar el acceso."
+    },
+    "ownedApps": {
+      "title": "Apps propias ({{count}})",
+      "description": "Apps de las que este usuario es propietario. Una app en pausa puede no estar disponible porque se superó el límite del plan del propietario.",
+      "empty": "Este usuario no es propietario de ninguna app.",
+      "appId": "ID de la app",
+      "availability": "Disponibilidad de la app",
+      "frozenNotice": "Esta app está en pausa porque el plan del propietario permite menos apps de las que tiene.",
+      "viewMetrics": "Ver métricas de {{app}}"
+    },
+    "memberships": {
+      "title": "Membresías de apps ({{count}})",
+      "description": "Estos roles solo se aplican a la app indicada; no cambian el acceso a la plataforma.",
+      "viewerAlertTitle": "Rol de plataforma Lector",
+      "viewerAlertMessage": "Este usuario tiene el rol de plataforma Lector, por lo que solo se le puede dar acceso de Lector a las apps. Cambia primero su rol de plataforma a Editor o Admin para asignarle acceso de Editor o Administrador.",
+      "appField": "App",
+      "roleField": "Rol",
+      "selectApp": "Selecciona una app",
+      "grantAccess": "Dar acceso",
+      "noApps": "No hay apps disponibles.",
+      "allAppsAssigned": "Este usuario ya es propietario o tiene acceso a todas las apps.",
+      "empty": "Este usuario no colabora en ninguna app.",
+      "appId": "ID de la app",
+      "collaborationRole": "Rol de colaboración",
+      "status": "Estado",
+      "memberAccess": "Acceso del miembro",
+      "invited": "Invitado",
+      "accepted": "Aceptado",
+      "frozenNotice": "El acceso de este miembro está en pausa porque la app ha superado el límite de colaboradores de su plan.",
+      "setRole": "Cambiar rol",
+      "roleFor": "Rol en {{app}}",
+      "legacyRole": "{{role}} (antiguo)",
+      "removeAccess": "Quitar acceso"
+    },
+    "apiKeys": {
+      "title": "Claves API ({{count}})",
+      "description": "Las claves se muestran solo como metadatos. El valor secreto nunca se devuelve ni se muestra aquí.",
+      "empty": "Este usuario no tiene claves API.",
+      "columns": {
+        "name": "Nombre",
+        "keyId": "ID de la clave",
+        "app": "App",
+        "status": "Estado",
+        "created": "Creada",
+        "lastUsed": "Último uso",
+        "actions": "Acciones"
+      },
+      "neverUsed": "Nunca usada",
+      "deactivate": "Desactivar",
+      "reactivate": "Reactivar",
+      "deactivateAria": "Desactivar la clave API {{name}}",
+      "reactivateAria": "Reactivar la clave API {{name}}"
+    },
+    "account": {
+      "title": "Editar cuenta",
+      "description": "Las acciones administrativas se realizan aquí para poder revisar la cuenta y sus relaciones antes de hacer cambios.",
+      "platformRole": {
+        "title": "Rol de plataforma",
+        "current": "Rol actual:",
+        "help": "Lector: acceso de solo lectura. Editor: puede crear y editar recursos. Admin: puede gestionar los usuarios y la configuración de la plataforma. Estos ajustes no cambian los roles en las apps.",
+        "setRole": "Hacer {{role}}",
+        "updating": "Actualizando…"
+      },
+      "signIn": {
+        "title": "Acceso de inicio de sesión",
+        "description": "Al desactivar la cuenta se impide que inicie sesión. Reactívala para restaurar el acceso."
+      },
+      "password": {
+        "title": "Ayuda con la contraseña",
+        "description": "Genera un enlace de un solo uso para que esta cuenta local establezca una nueva contraseña. El enlace se muestra una sola vez.",
+        "generate": "Generar enlace de restablecimiento",
+        "generating": "Generando enlace…"
+      },
+      "quota": {
+        "title": "Cuota del marketplace",
+        "description": "Restablece solo la cuota de invocaciones del marketplace del usuario. No cambia el número de llamadas LLM del sistema mostrado arriba.",
+        "reset": "Restablecer cuota del marketplace",
+        "resetting": "Restableciendo cuota…"
+      },
+      "delete": {
+        "title": "Eliminar cuenta",
+        "description": "Elimina esta cuenta de forma permanente. Si el usuario es propietario de apps, se te pedirá que las transfieras o que confirmes también su eliminación.",
+        "button": "Eliminar usuario",
+        "deleting": "Eliminando…",
+        "ownsApps_one": "Este usuario es propietario de {{count}} app.",
+        "ownsApps_other": "Este usuario es propietario de {{count}} apps."
+      }
+    },
+    "actions": {
+      "updatingRole": "Actualizando rol",
+      "grantingAccess": "Dando acceso a la app",
+      "updatingAppRole": "Actualizando rol en la app",
+      "removingAccess": "Quitando acceso a la app",
+      "reactivatingKey": "Reactivando clave API",
+      "deactivatingKey": "Desactivando clave API",
+      "generatingResetLink": "Generando enlace de restablecimiento",
+      "inProgress": "{{action}} en curso",
+      "failed": "No se pudo completar: {{action}}.",
+      "failedTitle": "La acción ha fallado",
+      "completedTitle": "Acción completada",
+      "refreshFailed": "La acción se completó, pero no se pudieron cargar los últimos detalles del usuario: {{error}}"
+    },
+    "success": {
+      "roleUpdated": "Rol de plataforma actualizado.",
+      "accessGranted": "Acceso a la app concedido.",
+      "appRoleUpdated": "Rol en la app actualizado.",
+      "accessRemoved": "Acceso a la app retirado.",
+      "keyReactivated": "Clave API reactivada.",
+      "keyDeactivated": "Clave API desactivada.",
+      "quotaReset": "Cuota del marketplace restablecida.",
+      "resetLinkGenerated": "Enlace de restablecimiento de contraseña generado."
+    },
+    "confirm": {
+      "grantAdminTitle": "¿Dar acceso de administrador?",
+      "makeAppAdminTitle": "¿Hacer administrador de la app?",
+      "removeAccessTitle": "¿Quitar acceso a la app?",
+      "removeAccessMessage": "¿Quitar a {{name}} el acceso a {{app}}?",
+      "deactivateKeyTitle": "¿Desactivar clave API?",
+      "deactivateKeyMessage": "¿Desactivar \"{{name}}\"? Las aplicaciones que la usan ya no podrán autenticarse.",
+      "deactivateKey": "Desactivar clave"
+    },
+    "history": {
+      "title": "Historial",
+      "description": "Acciones administrativas hechas por este usuario, sobre él o sobre sus aplicaciones, de la más reciente a la más antigua.",
+      "empty": "Todavía no hay acciones administrativas registradas.",
+      "loading": "Cargando historial...",
+      "error": "No se ha podido cargar el historial.",
+      "loadMore": "Mostrar más",
+      "deletedUser": "un usuario eliminado",
+      "deletedApp": "una aplicación eliminada",
+      "noRole": "sin rol",
+      "reason": "Motivo: {{reason}}",
+      "actions": {
+        "app_block": "{{actor}} bloqueó {{app}}",
+        "app_unblock": "{{actor}} desbloqueó {{app}}",
+        "app_delete": "{{actor}} eliminó la aplicación {{app}} de {{related}}",
+        "app_transfer": "{{actor}} transfirió {{app}} de {{related}} a {{target}}",
+        "app_ownership_offer": "{{actor}} ofreció la propiedad de {{app}} a {{target}}",
+        "app_ownership_offer_cancel": "{{actor}} canceló la oferta de propiedad de {{app}} a {{target}}",
+        "app_ownership_accept": "{{target}} aceptó la propiedad de {{app}} de {{related}}",
+        "app_ownership_decline": "{{target}} rechazó la oferta de propiedad de {{app}} de {{related}}",
+        "app_access_grant": "{{actor}} dio acceso a {{target}} a {{app}} como {{to}}",
+        "app_access_change": "{{actor}} cambió el rol de {{target}} en {{app}} de {{from}} a {{to}}",
+        "app_access_remove": "{{actor}} retiró el acceso de {{target}} a {{app}}",
+        "api_key_enable": "{{actor}} activó la clave API {{key}} de {{target}} en {{app}}",
+        "api_key_disable": "{{actor}} desactivó la clave API {{key}} de {{target}} en {{app}}",
+        "user_activate": "{{actor}} activó la cuenta de {{target}}",
+        "user_deactivate": "{{actor}} desactivó la cuenta de {{target}}",
+        "user_delete": "{{actor}} eliminó al usuario {{target}}",
+        "user_platform_role": "{{actor}} cambió el rol de plataforma de {{target}} de {{from}} a {{to}}",
+        "user_marketplace_quota_reset": "{{actor}} restableció la cuota del marketplace de {{target}} ({{calls}} llamadas este mes)",
+        "user_create_local": "{{actor}} creó la cuenta {{target}}",
+        "user_set_password": "{{actor}} estableció una nueva contraseña para {{target}}",
+        "user_reset_link": "{{actor}} generó un enlace de restablecimiento de contraseña para {{target}}",
+        "user_revoke_sessions": "{{actor}} cerró todas las sesiones de {{target}}"
+      }
     }
   }
 }

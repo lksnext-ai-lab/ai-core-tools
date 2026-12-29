@@ -27,6 +27,7 @@ You can use these files as the knowledge base for the platform chatbot by indexi
 | [`kb-marketplace.md`](kb-marketplace.md) | Agent Marketplace — discovering and sharing agents |
 | [`kb-mcp.md`](kb-mcp.md) | MCP integration — connecting external tools |
 | [`kb-a2a-connections.md`](kb-a2a-connections.md) | Remote agents (A2A) — calling agents hosted elsewhere as tools |
+| [`../teams-bot-channel.md`](../teams-bot-channel.md) | Teams bot channel — chatting with an agent from Microsoft Teams (Azure Bot setup, privacy, troubleshooting) |
 
 ---
 

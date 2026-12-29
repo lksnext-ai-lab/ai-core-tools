@@ -423,3 +423,12 @@ async def test_execute_chat_resets_call_context_after_run():
         await svc.execute_agent_chat_with_file_refs(4, "hi", user_context={"app_id": 3}, db=MagicMock())
     assert seen["resource_id"] == 4 and seen["channel"] == "internal_sync"
     assert get_service_call_context() == before
+
+
+def test_agent_turn_context_kwargs_reports_input_channel_turns():
+    from models.hitl_approval import ApprovalChannel
+    from utils.service_lifecycle import agent_turn_context_kwargs
+
+    assert agent_turn_context_kwargs(ApprovalChannel.INPUT_CHANNEL, {"app_id": 2, "input_channel_id": 4}, 5) == {
+        "channel": "input_channel", "app_id": 2, "resource_type": "input_channel", "resource_id": 4,
+    }

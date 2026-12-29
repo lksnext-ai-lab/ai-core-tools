@@ -100,12 +100,12 @@ What problem, for whom.
 - **Depends on**: none
 - **Task**: <complete, self-contained prompt — the agent must not need to read the spec>
 - **Expected outcome**: <deliverables, files touched>
-- **Review board**: <which auditors run on this step's diff>
+- **Main risk**: <what the review should focus on, and the specialist it suggests>
 
 ### step_002 — ...
 ```
 
-Steps are atomic, ordered, and each names a single target agent and the auditors that gate it. Database changes precede the backend code that uses them; tests can come first for bug fixes (reproduce-first).
+Steps are atomic, ordered, and each names a single target agent and its main risk. Database changes precede the backend code that uses them; tests can come first for bug fixes (reproduce-first).
 
 ## status.yaml template
 
@@ -122,7 +122,7 @@ steps:
     status: pending              # pending | in-progress | in-review | needs-revision | done | blocked
     fr: ["FR-1"]
     ac: ["AC-1"]
-    review_rounds: 0             # self-correction loop iterations consumed
+    review_rounds: 0             # re-checks after fixes
     committed: false
 ```
 

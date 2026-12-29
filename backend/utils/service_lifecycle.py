@@ -181,15 +181,22 @@ def agent_turn_context_kwargs(channel: Any, user_context: Optional[Dict[str, Any
     """Keyword arguments for ``set_service_call_context`` / ``service_call_context`` of an agent chat turn.
 
     ``channel`` may be an enum (its ``.value`` is used) or a string. A scheduled-task run is
-    reported as the task, anything else as the agent.
+    reported as the task, an input channel turn as the channel, anything else as the agent.
     """
     ctx = user_context or {}
     task_id = ctx.get("scheduled_task_id")
+    input_channel_id = ctx.get("input_channel_id")
+    if task_id is not None:
+        resource_type, resource_id = "scheduled_task", task_id
+    elif input_channel_id is not None:
+        resource_type, resource_id = "input_channel", input_channel_id
+    else:
+        resource_type, resource_id = "agent", agent_id
     return {
         "channel": getattr(channel, "value", channel),
         "app_id": ctx.get("app_id"),
-        "resource_type": "scheduled_task" if task_id is not None else "agent",
-        "resource_id": task_id if task_id is not None else agent_id,
+        "resource_type": resource_type,
+        "resource_id": resource_id,
     }
 
 

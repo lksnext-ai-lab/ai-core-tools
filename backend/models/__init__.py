@@ -38,10 +38,13 @@ from .usage_record import UsageRecord
 from .user_credential import UserCredential
 from .user_avatar import UserAvatar
 from .app_image import AppImage
+from .admin_action_log import AdminActionLog
 from .refresh_token import RefreshToken
 from .scheduled_task import ScheduledTask, ScheduledTaskRun
 from .a2a_context_link import A2AContextLink
 from .a2a_connection import A2AConnection, AgentA2AConnection, A2AConnectionContext
+from .input_channel import InputChannel
+from .input_channel_runtime import InputChannelThread, InputChannelConversationLink, InputChannelEvent
 from .internal_chat import ConversationTurn, ChatUserDefault, ChatConversationState
 from .output_delivery import OutputArtifact, OutputDestination, ScheduledTaskOutputBinding, OutputDelivery, OutputDeliveryAttempt
 
@@ -63,6 +66,7 @@ __all__ = [
     'UserCredential',
     'UserAvatar',
     'AppImage',
+    'AdminActionLog',
     'RefreshToken',
     'SandboxService',
     'ScheduledTask', 'ScheduledTaskRun',

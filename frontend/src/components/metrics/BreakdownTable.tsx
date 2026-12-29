@@ -37,6 +37,8 @@ export function BreakdownTable({ dimensions, active, onChange, items, loading }:
     AGENT_AS_TOOL: t('metricsDashboard.channels.agentAsTool'),
     SCHEDULED_TASK: t('metricsDashboard.channels.scheduledTask'),
     A2A: 'A2A',
+    INPUT_CHANNEL: t('metricsDashboard.channels.inputChannel'),
+    INTERNAL_CHAT: t('metricsDashboard.channels.internalChat'),
   };
   const maxRuns = Math.max(1, ...(items ?? []).map((i) => i.runs));
   return (

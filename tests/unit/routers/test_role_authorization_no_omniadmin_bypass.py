@@ -27,7 +27,7 @@ def test_resolve_user_app_role_ignores_email_parameter_and_falls_back_to_ownersh
     regardless of whether their email is a configured omniadmin — the function
     no longer accepts/uses an email argument at all."""
     db = MagicMock()
-    app = MagicMock(app_id=1, owner_id=999)
+    app = MagicMock(app_id=1, owner_id=999, is_admin_blocked=False)
     db.query.return_value.filter.return_value.first.side_effect = [app, None]
 
     role = resolve_user_app_role(db, app_id=1, user_id=42)

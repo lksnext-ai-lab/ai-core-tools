@@ -1,9 +1,22 @@
-import { useState, useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useState, useEffect, useMemo } from 'react';
+import { useParams, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { BarChart2, Upload, ArrowDownToLine, Pencil, Trash2} from 'lucide-react';
+import {
+  BarChart2,
+  Upload,
+  ArrowDownToLine,
+  Pencil,
+  Trash2,
+  Bot,
+  Layers,
+  CornerDownRight,
+  ArrowUpRight,
+  Users,
+  Repeat,
+} from 'lucide-react';
 import Modal from '../../components/ui/Modal';
+import SidePanel from '../../components/ui/SidePanel';
 import DataStructureForm from '../../components/forms/DataStructureForm';
 import { apiService } from '../../services/api';
 import ActionDropdown from '../../components/ui/ActionDropdown';
@@ -25,13 +38,60 @@ import Badge from '../../components/ui/Badge';
 import BackgroundImage from '../../components/ui/BackgroundImage';
 import { formatDate as formatYmd } from '../../utils/dateFormat';
 
+interface DataStructureRef {
+  id: number;
+  name: string;
+}
+
 interface DataStructure {
   parser_id: number;
   name: string;
   description: string;
   field_count: number;
   created_at: string;
+  used_by_agents: DataStructureRef[];
+  referenced_by_parsers: DataStructureRef[];
+  references_parsers: DataStructureRef[];
 }
+
+type TreeNode = DataStructure & {
+  rowKey: string;
+  depth: number;
+  treeHasChildren: boolean;
+  treeColorIndex: number;
+  isTreeStart: boolean;
+  occurrenceCount: number;
+};
+
+const INDENT_CLASSES = ['pl-0', 'pl-6', 'pl-12', 'pl-16', 'pl-20'] as const;
+const MAX_INLINE_USAGE_REFS = 3;
+
+const TREE_ACCENT_BARS = [
+  'bg-info-strong dark:bg-info-dark',
+  'bg-bronze dark:bg-bronze-dark',
+  'bg-success dark:bg-success-dark',
+  'bg-accent dark:bg-accent-dark',
+  'bg-indigo-500 dark:bg-indigo-400',
+  'bg-teal-600 dark:bg-teal-400',
+] as const;
+
+const USAGE_CHIP_BASE =
+  'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border max-w-[165px] transition-colors';
+
+const USAGE_CHIP_VARIANTS = {
+  agent:
+    'bg-info-bg text-info border-info-border dark:bg-info-bg-dark dark:text-info-dark dark:border-info-border-dark',
+  agentInteractive:
+    'hover:bg-info-border/40 dark:hover:bg-info-border-dark/40',
+  parentStructure:
+    'bg-bronze-bg-soft text-bronze-strong border-bronze-border dark:bg-bronze-bg-dark dark:text-bronze-strong-dark dark:border-bronze-border-dark',
+  parentStructureInteractive:
+    'hover:bg-bronze-bg dark:hover:bg-bronze-border-dark/60',
+  childStructure:
+    'bg-surface-tint text-fg-secondary border-line dark:bg-surface-tint-dark dark:text-fg-secondary-dark dark:border-line-dark',
+  childStructureInteractive:
+    'hover:bg-surface-hover dark:hover:bg-surface-hover-dark',
+} as const;
 
 function DataStructuresPage() {
   const { appId } = useParams();
@@ -39,6 +99,7 @@ function DataStructuresPage() {
   const settingsCache = useSettingsCache();
   const { hasMinRole, userRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.ADMINISTRATOR);
+  const canNavigateAgents = hasMinRole(AppRole.EDITOR);
   const confirm = useConfirm();
   const mutate = useApiMutation();
   const [dataStructures, setDataStructures] = useState<DataStructure[]>([]);
@@ -46,32 +107,111 @@ function DataStructuresPage() {
   const [error, setError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStructure, setEditingStructure] = useState<any>(null);
+  const [usageDetailStructure, setUsageDetailStructure] = useState<DataStructure | null>(null);
+  const [hoveredSharedId, setHoveredSharedId] = useState<number | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [exportingParserId, setExportingParserId] = useState<number | null>(null);
 
-  // Load data structures from cache or API
+  // Composition tree: root structures (not referenced by any other) first, with the
+  // structures they reference nested beneath each parent that uses them. Cycles along
+  // the current branch are stopped via `ancestors`, and shared occurrences are counted
+  // so the UI can flag reused structures clearly.
+  const treeRows = useMemo<TreeNode[]>(() => {
+    const byName = (a: DataStructure, b: DataStructure) => a.name.localeCompare(b.name);
+    const isInUse = (ds: DataStructure) =>
+      ds.used_by_agents.length > 0 || ds.referenced_by_parsers.length > 0;
+    const byId = new Map(dataStructures.map((ds) => [ds.parser_id, ds]));
+    const placedIds = new Set<number>();
+
+    interface RawTreeNode {
+      ds: DataStructure;
+      rowKey: string;
+      depth: number;
+      treeIndex: number;
+    }
+
+    const rawRows: RawTreeNode[] = [];
+    let treeIndex = 0;
+
+    const visit = (
+      ds: DataStructure,
+      depth: number,
+      currentTree: number,
+      ancestors: Set<number>,
+      path: string,
+    ) => {
+      if (ancestors.has(ds.parser_id)) return;
+      placedIds.add(ds.parser_id);
+      const rowKey = `${currentTree}-${path}`;
+      rawRows.push({ ds, rowKey, depth, treeIndex: currentTree });
+
+      const nextAncestors = new Set(ancestors);
+      nextAncestors.add(ds.parser_id);
+
+      const children = [...ds.references_parsers]
+        .map((ref) => byId.get(ref.id))
+        .filter((child): child is DataStructure => child !== undefined)
+        .sort(byName);
+      for (const child of children) {
+        visit(child, depth + 1, currentTree, nextAncestors, `${path}-${child.parser_id}`);
+      }
+    };
+
+    const roots = dataStructures
+      .filter((ds) => ds.referenced_by_parsers.length === 0)
+      .sort((a, b) => Number(isInUse(b)) - Number(isInUse(a)) || byName(a, b));
+    for (const root of roots) {
+      visit(root, 0, treeIndex, new Set(), String(root.parser_id));
+      treeIndex += 1;
+    }
+
+    // Structures only reachable through reference cycles have no root; start a tree from the first unplaced one
+    for (const ds of [...dataStructures].sort(byName)) {
+      if (!placedIds.has(ds.parser_id)) {
+        visit(ds, 0, treeIndex, new Set(), String(ds.parser_id));
+        treeIndex += 1;
+      }
+    }
+
+    const occurrenceCounts = new Map<number, number>();
+    const treeSizes = new Map<number, number>();
+    for (const row of rawRows) {
+      occurrenceCounts.set(row.ds.parser_id, (occurrenceCounts.get(row.ds.parser_id) ?? 0) + 1);
+      treeSizes.set(row.treeIndex, (treeSizes.get(row.treeIndex) ?? 0) + 1);
+    }
+
+    const treeColorMap = new Map<number, number>();
+    let multiNodeColor = 0;
+    for (const row of rawRows) {
+      if (!treeColorMap.has(row.treeIndex) && (treeSizes.get(row.treeIndex) ?? 0) > 1) {
+        treeColorMap.set(row.treeIndex, multiNodeColor);
+        multiNodeColor += 1;
+      }
+    }
+
+    return rawRows.map((row, index) => ({
+      ...row.ds,
+      rowKey: row.rowKey,
+      depth: row.depth,
+      treeHasChildren: (treeSizes.get(row.treeIndex) ?? 0) > 1,
+      treeColorIndex: treeColorMap.get(row.treeIndex) ?? 0,
+      isTreeStart: index > 0 && row.depth === 0,
+      occurrenceCount: occurrenceCounts.get(row.ds.parser_id) ?? 1,
+    }));
+  }, [dataStructures]);
+
+  // Load data structures from API
   useEffect(() => {
     void loadDataStructures();
   }, [appId]);
 
   async function loadDataStructures() {
     if (!appId) return;
-    
-    // Check if we have cached data first
-    const cachedData = settingsCache.getDataStructures(appId);
-    if (cachedData) {
-      setDataStructures(cachedData);
-      setLoading(false);
-      return;
-    }
-    
-    // If no cache, load from API
     try {
       setLoading(true);
       setError(null);
       const response = await apiService.getOutputParsers(Number.parseInt(appId));
       setDataStructures(response);
-      // Cache the response
       settingsCache.setDataStructures(appId, response);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('dataStructuresPage.loadFailed'));
@@ -124,6 +264,9 @@ function DataStructuresPage() {
     const newDataStructures = dataStructures.filter((ds) => ds.parser_id !== structure.parser_id);
     setDataStructures(newDataStructures);
     settingsCache.setDataStructures(appId, newDataStructures);
+    if (usageDetailStructure?.parser_id === structure.parser_id) {
+      setUsageDetailStructure(null);
+    }
   }
 
   async function handleCreateStructure() {
@@ -304,19 +447,55 @@ function DataStructuresPage() {
 
         {/* Data Structures Table */}
         <Table
-          data={dataStructures}
+          data={treeRows}
           stickyEdgeColumns
-          keyExtractor={(structure) => structure.parser_id.toString()}
+          keyExtractor={(structure) => structure.rowKey}
+          rowClassName={(structure) => {
+            const isSharedHighlight =
+              hoveredSharedId !== null &&
+              structure.occurrenceCount > 1 &&
+              structure.parser_id === hoveredSharedId;
+            const bgClass = isSharedHighlight
+              ? '!bg-bronze-bg-soft dark:!bg-bronze-bg-dark'
+              : structure.depth > 0
+                ? 'bg-canvas-alt dark:bg-canvas-alt-dark hover:bg-surface-tint dark:hover:bg-surface-tint-dark'
+                : 'hover:bg-surface-tint dark:hover:bg-surface-tint-dark';
+            const treeGapClass = structure.isTreeStart
+              ? 'border-t-[6px] border-t-surface-hover dark:border-t-canvas-dark'
+              : '';
+            return `${bgClass} ${treeGapClass}`.trim();
+          }}
           columns={[
             {
               header: t('dataStructuresPage.columns.name'),
               render: (structure) => (
-                <div className="flex items-center">
-                 <BackgroundImage icon={BarChart2} iconSize={17} size={34} className="mr-2"/>
+                <div
+                  className={`flex items-center min-w-0 ${INDENT_CLASSES[Math.min(structure.depth, INDENT_CLASSES.length - 1)]}`}
+                  onMouseEnter={
+                    structure.occurrenceCount > 1
+                      ? () => setHoveredSharedId(structure.parser_id)
+                      : undefined
+                  }
+                  onMouseLeave={
+                    structure.occurrenceCount > 1
+                      ? () => setHoveredSharedId((prev) => (prev === structure.parser_id ? null : prev))
+                      : undefined
+                  }
+                >
+                  {structure.treeHasChildren && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute left-0 top-0 bottom-0 w-[3.5px] ${TREE_ACCENT_BARS[structure.treeColorIndex % TREE_ACCENT_BARS.length]}`}
+                    />
+                  )}
+                  {structure.depth > 0 && (
+                    <span aria-hidden="true" className="mr-1.5 shrink-0 text-fg-tertiary dark:text-fg-tertiary-dark select-none">└</span>
+                  )}
+                  <BackgroundImage icon={BarChart2} iconSize={17} size={34} className="mr-2 shrink-0"/>
                   {canEdit ? (
                     <button
                       type="button"
-                      className="text-sm font-medium text-fg dark:text-fg-dark transition-colors text-left"
+                      className="text-sm font-medium text-fg dark:text-fg-dark hover:text-bronze dark:hover:text-bronze-dark transition-colors text-left"
                       onClick={() => void handleEditStructure(structure.parser_id)}
                     >
                       {structure.name}
@@ -324,6 +503,15 @@ function DataStructuresPage() {
                   ) : (
                     <span className="text-sm font-medium text-fg dark:text-fg-dark">
                       {structure.name}
+                    </span>
+                  )}
+                  {structure.occurrenceCount > 1 && (
+                    <span
+                      title={t('dataStructuresPage.tree.sharedTooltip', { count: structure.occurrenceCount })}
+                      className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-bronze-bg text-bronze-strong border border-bronze-border dark:bg-bronze-bg-dark dark:text-bronze-strong-dark dark:border-bronze-border-dark shrink-0 cursor-default"
+                    >
+                      <Repeat className="w-3 h-3" aria-hidden="true" />
+                      {t('dataStructuresPage.tree.sharedBadge', { count: structure.occurrenceCount })}
                     </span>
                   )}
                 </div>
@@ -345,6 +533,127 @@ function DataStructuresPage() {
               )
             },
             {
+              header: t('dataStructuresPage.columns.usage'),
+              className: 'px-6 py-3.5 whitespace-normal min-w-[260px] max-w-md',
+              render: (structure) => {
+                const hasIncomingUsage =
+                  structure.used_by_agents.length > 0 || structure.referenced_by_parsers.length > 0;
+                const hasOutgoingRefs = structure.references_parsers.length > 0;
+
+                if (!hasIncomingUsage && !hasOutgoingRefs) {
+                  return <Badge variant="default" label={t('dataStructuresPage.usage.notUsed')} />;
+                }
+
+                const renderUsageRow = (
+                  label: string,
+                  items: DataStructureRef[],
+                  kind: 'agent' | 'parentStructure' | 'childStructure',
+                ) => {
+                  const visible = items.slice(0, MAX_INLINE_USAGE_REFS);
+                  const hiddenCount = items.length - visible.length;
+                  const chipColor = USAGE_CHIP_VARIANTS[kind];
+                  const interactiveClass =
+                    kind === 'agent'
+                      ? USAGE_CHIP_VARIANTS.agentInteractive
+                      : kind === 'parentStructure'
+                        ? USAGE_CHIP_VARIANTS.parentStructureInteractive
+                        : USAGE_CHIP_VARIANTS.childStructureInteractive;
+                  const Icon =
+                    kind === 'agent' ? Bot : kind === 'parentStructure' ? Layers : CornerDownRight;
+                  const iconClass =
+                    kind === 'childStructure'
+                      ? 'w-3 h-3 shrink-0 text-fg-tertiary dark:text-fg-tertiary-dark'
+                      : 'w-3 h-3 shrink-0';
+
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-medium text-fg-tertiary dark:text-fg-tertiary-dark shrink-0 min-w-[54px]">
+                        {label}
+                      </span>
+                      {visible.map((item) => {
+                        const content = (
+                          <>
+                            <Icon className={iconClass} aria-hidden="true" />
+                            <span className="truncate">{item.name}</span>
+                          </>
+                        );
+                        if (kind === 'agent' && canNavigateAgents && appId) {
+                          return (
+                            <Link
+                              key={`agent-${item.id}`}
+                              to={`/apps/${appId}/agents/${item.id}`}
+                              title={item.name}
+                              className={`${USAGE_CHIP_BASE} ${chipColor} ${interactiveClass}`}
+                            >
+                              {content}
+                            </Link>
+                          );
+                        }
+                        if (kind !== 'agent' && canEdit) {
+                          return (
+                            <button
+                              key={`${kind}-${item.id}`}
+                              type="button"
+                              title={item.name}
+                              onClick={() => void handleEditStructure(item.id)}
+                              className={`${USAGE_CHIP_BASE} ${chipColor} ${interactiveClass}`}
+                            >
+                              {content}
+                            </button>
+                          );
+                        }
+                        return (
+                          <span
+                            key={`${kind}-${item.id}`}
+                            title={item.name}
+                            className={`${USAGE_CHIP_BASE} ${chipColor}`}
+                          >
+                            {content}
+                          </span>
+                        );
+                      })}
+                      {hiddenCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setUsageDetailStructure(structure)}
+                          className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface-hover text-fg-secondary border border-line hover:bg-surface-ash dark:bg-surface-hover-dark dark:text-fg-secondary-dark dark:border-line-dark transition-colors"
+                          aria-label={`${t('dataStructuresPage.usage.viewDetails')}: ${structure.name}`}
+                        >
+                          {t('dataStructuresPage.usage.moreCount', { count: hiddenCount })}
+                        </button>
+                      )}
+                    </div>
+                  );
+                };
+
+                return (
+                  <div className="flex flex-col gap-1.5 items-start">
+                    {!hasIncomingUsage && (
+                      <Badge variant="default" label={t('dataStructuresPage.usage.notUsed')} />
+                    )}
+                    {structure.used_by_agents.length > 0 &&
+                      renderUsageRow(
+                        t('dataStructuresPage.usage.agentsLabel'),
+                        structure.used_by_agents,
+                        'agent',
+                      )}
+                    {structure.referenced_by_parsers.length > 0 &&
+                      renderUsageRow(
+                        t('dataStructuresPage.usage.usedInLabel'),
+                        structure.referenced_by_parsers,
+                        'parentStructure',
+                      )}
+                    {structure.references_parsers.length > 0 &&
+                      renderUsageRow(
+                        t('dataStructuresPage.usage.usesLabel'),
+                        structure.references_parsers,
+                        'childStructure',
+                      )}
+                  </div>
+                );
+              },
+            },
+            {
               header: t('dataStructuresPage.columns.created'),
               render: (structure) => structure.created_at ? formatYmd(structure.created_at) : t('dataStructuresPage.notAvailable'),
               className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark'
@@ -356,6 +665,11 @@ function DataStructuresPage() {
                 canEdit ? (
                   <ActionDropdown
                     actions={[
+                      {
+                        label: t('dataStructuresPage.actions.usedBy'),
+                        onClick: () => setUsageDetailStructure(structure),
+                        icon: <Users className="w-4 h-4" />,
+                      },
                       {
                         label: exportingParserId === structure.parser_id ? t('dataStructuresPage.exporting') : t('dataStructuresPage.export'),
                         onClick: () => { void handleExport(structure.parser_id); },
@@ -426,6 +740,133 @@ function DataStructuresPage() {
             )}
           />
         </div>
+
+        {/* Usage details side panel */}
+        {usageDetailStructure && (
+          <div className="fixed inset-x-0 bottom-0 top-14 z-30 !mt-0">
+            <SidePanel
+              open
+              side="right"
+              onClose={() => setUsageDetailStructure(null)}
+              title={t('dataStructuresPage.title')}
+              headerActions={
+                <Badge variant="default" label={t('dataStructuresPage.usage.panelBadge')} />
+              }
+              widthClassName="w-[540px] max-w-full"
+            >
+              <div className="px-2 py-2 space-y-4">
+                <div>
+                  <h3 className="font-display text-lg font-medium text-fg dark:text-fg-dark">
+                    {usageDetailStructure.name}
+                  </h3>
+                  <p className="mt-1 text-xs text-fg-secondary dark:text-fg-secondary-dark">
+                    {t('dataStructuresPage.usage.panelSubtitle', { name: usageDetailStructure.name })}
+                  </p>
+                </div>
+
+                {(
+                  [
+                    {
+                      key: 'agents',
+                      title: t('dataStructuresPage.usage.usedByAgents', {
+                        count: usageDetailStructure.used_by_agents.length,
+                      }),
+                      items: usageDetailStructure.used_by_agents,
+                      kind: 'agent' as const,
+                    },
+                    {
+                      key: 'parents',
+                      title: t('dataStructuresPage.usage.usedByStructures', {
+                        count: usageDetailStructure.referenced_by_parsers.length,
+                      }),
+                      items: usageDetailStructure.referenced_by_parsers,
+                      kind: 'parentStructure' as const,
+                    },
+                    {
+                      key: 'children',
+                      title: t('dataStructuresPage.usage.usesStructures', {
+                        count: usageDetailStructure.references_parsers.length,
+                      }),
+                      items: usageDetailStructure.references_parsers,
+                      kind: 'childStructure' as const,
+                    },
+                  ] as const
+                )
+                  .filter((section) => section.items.length > 0)
+                  .map((section) => {
+                    const Icon =
+                      section.kind === 'agent'
+                        ? Bot
+                        : section.kind === 'parentStructure'
+                          ? Layers
+                          : CornerDownRight;
+                    return (
+                      <div
+                        key={section.key}
+                        className="rounded-xl border border-line dark:border-line-dark bg-surface dark:bg-surface-dark p-4"
+                      >
+                        <h4 className="font-display text-[15px] font-medium text-fg dark:text-fg-dark mb-3 flex items-center gap-2">
+                          <Icon className="w-4 h-4 text-fg-tertiary dark:text-fg-tertiary-dark" aria-hidden="true" />
+                          <span>{section.title}</span>
+                        </h4>
+                        <ul className="space-y-2">
+                          {section.items.map((item) => {
+                            if (section.kind === 'agent' && canNavigateAgents && appId) {
+                              return (
+                                <li key={`panel-agent-${item.id}`}>
+                                  <Link
+                                    to={`/apps/${appId}/agents/${item.id}`}
+                                    className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-line dark:border-line-dark hover:bg-surface-hover dark:hover:bg-surface-hover-dark transition-colors text-sm font-medium text-fg dark:text-fg-dark"
+                                  >
+                                    <span className="truncate">{item.name}</span>
+                                    <ArrowUpRight className="w-4 h-4 shrink-0 text-fg-tertiary dark:text-fg-tertiary-dark" aria-hidden="true" />
+                                  </Link>
+                                </li>
+                              );
+                            }
+                            if (section.kind !== 'agent' && canEdit) {
+                              return (
+                                <li key={`panel-${section.key}-${item.id}`}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setUsageDetailStructure(null);
+                                      void handleEditStructure(item.id);
+                                    }}
+                                    className="w-full flex items-center justify-between gap-2 p-2.5 rounded-lg border border-line dark:border-line-dark hover:bg-surface-hover dark:hover:bg-surface-hover-dark transition-colors text-sm font-medium text-fg dark:text-fg-dark text-left"
+                                  >
+                                    <span className="truncate">{item.name}</span>
+                                    <Pencil className="w-3.5 h-3.5 shrink-0 text-fg-tertiary dark:text-fg-tertiary-dark" aria-hidden="true" />
+                                  </button>
+                                </li>
+                              );
+                            }
+                            return (
+                              <li
+                                key={`panel-${section.key}-${item.id}`}
+                                className="p-2.5 rounded-lg border border-line dark:border-line-dark text-sm font-medium text-fg dark:text-fg-dark truncate"
+                              >
+                                {item.name}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    );
+                  })}
+                {usageDetailStructure.used_by_agents.length === 0 &&
+                  usageDetailStructure.referenced_by_parsers.length === 0 &&
+                  usageDetailStructure.references_parsers.length === 0 && (
+                    <div className="rounded-xl border border-line dark:border-line-dark bg-surface dark:bg-surface-dark p-4">
+                      <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">
+                        {t('dataStructuresPage.usage.notUsed')}
+                      </p>
+                    </div>
+                  )}
+              </div>
+            </SidePanel>
+          </div>
+        )}
 
         {/* Create/Edit Modal */}
         <Modal

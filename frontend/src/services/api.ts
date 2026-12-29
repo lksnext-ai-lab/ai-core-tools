@@ -76,6 +76,15 @@ import type {
   A2AUsageResponse,
 } from '../types/a2aConnection';
 import type {
+  InputChannel,
+  InputChannelAgentOption,
+  InputChannelCreate,
+  InputChannelListResponse,
+  InputChannelProvider,
+  InputChannelTestResult,
+  InputChannelUpdate,
+} from '../types/inputChannel';
+import type {
   MCPConfig,
   Skill,
   MCPServer,
@@ -149,6 +158,11 @@ export interface App {
   onboarding_dismissed?: boolean;
   /** Version of the App image (GET /internal/apps/{id}/image); null/absent = no image. */
   image_updated_at?: string | null;
+  /** True when a platform admin blocked the App; members still see it but cannot open it. */
+  is_admin_blocked?: boolean;
+  /** Why and since when the App is blocked (set only while blocked). */
+  block_reason?: string | null;
+  blocked_at?: string | null;
 }
 
 /** Answer of the picture uploads (user avatar, App image). */
@@ -706,6 +720,15 @@ export interface SystemEmbeddingServiceImpact {
   affected_silos: Array<{ silo_id: number; silo_name: string; app_id: number; app_name: string }>;
 }
 
+export interface DataStructureUsageRef { id: number; name: string; }
+
+export interface DataStructureListItem extends DataStructure {
+  field_count: number;
+  used_by_agents: DataStructureUsageRef[];
+  referenced_by_parsers: DataStructureUsageRef[];
+  references_parsers: DataStructureUsageRef[];
+}
+
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 // DeploymentModeContext cannot be read here (not a hook), so it writes the
@@ -763,13 +786,11 @@ class ApiService {
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
-    } else {
-      if (MUTATING_METHODS.has(effectiveMethod)) {
+    } else if (MUTATING_METHODS.has(effectiveMethod)){
         const csrf = getCsrfToken();
         if (csrf) {
           headers['X-CSRF-Token'] = csrf;
         }
-      }
     }
 
     return headers;
@@ -807,9 +828,15 @@ class ApiService {
       if (errorData && typeof errorData === 'object' && 'detail' in (errorData as Record<string, unknown>)) {
         detail = (errorData as Record<string, unknown>)['detail'];
       }
-      const rawCode = errorData && typeof errorData === 'object'
-        ? (errorData as Record<string, unknown>)['error_code']
+      const errorRecord = errorData && typeof errorData === 'object'
+        ? errorData as Record<string, unknown>
         : undefined;
+      const detailRecord = detail && typeof detail === 'object'
+        ? detail as Record<string, unknown>
+        : undefined;
+      const rawCode = errorRecord?.['error_code']
+        ?? detailRecord?.['error_code']
+        ?? detailRecord?.['code'];
       if (typeof rawCode === 'string') {
         errorCode = rawCode;
       }
@@ -973,6 +1000,11 @@ class ApiService {
 
   async deleteMyAvatar(): Promise<void> {
     return this.request('/internal/me/avatar', { method: 'DELETE' });
+  }
+
+  /** Another user's profile picture, for platform admins. */
+  async getUserAvatar(userId: number, version?: string | null): Promise<Blob | null> {
+    return this.fetchImage(`/internal/admin/users/${userId}/avatar`, version);
   }
 
   async getAppImage(appId: number, version?: string | null): Promise<Blob | null> {
@@ -1686,6 +1718,50 @@ class ApiService {
     return response.json();
   }
 
+  // ---- Input channels (inbound messaging). Errors carry `ApiError.errorCode` (see `InputChannelApiErrorCode`). ----
+
+  async listInputChannelProviders(appId: number): Promise<InputChannelProvider[]> {
+    return this.request(`/internal/apps/${appId}/input-channel-providers`);
+  }
+
+  async listInputChannels(appId: number): Promise<InputChannelListResponse> {
+    return this.request(`/internal/apps/${appId}/input-channels`);
+  }
+
+  async listInputChannelAgentOptions(appId: number): Promise<InputChannelAgentOption[]> {
+    return this.request(`/internal/apps/${appId}/input-channels/agent-options`);
+  }
+
+  async getInputChannel(appId: number, channelId: number): Promise<InputChannel> {
+    return this.request(`/internal/apps/${appId}/input-channels/${channelId}`);
+  }
+
+  async createInputChannel(appId: number, data: InputChannelCreate): Promise<InputChannel> {
+    return this.request(`/internal/apps/${appId}/input-channels`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateInputChannel(appId: number, channelId: number, data: InputChannelUpdate): Promise<InputChannel> {
+    return this.request(`/internal/apps/${appId}/input-channels/${channelId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteInputChannel(appId: number, channelId: number): Promise<void> {
+    return this.request(`/internal/apps/${appId}/input-channels/${channelId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async testInputChannel(appId: number, channelId: number): Promise<InputChannelTestResult> {
+    return this.request(`/internal/apps/${appId}/input-channels/${channelId}/test`, {
+      method: 'POST',
+    });
+  }
+
   // ---- Remote agents (A2A connections). Errors carry `ApiError.errorCode` (see `A2AErrorCode`). ----
 
   async getA2AConnections(appId: number): Promise<A2AConnectionListItem[]> {
@@ -2051,7 +2127,7 @@ class ApiService {
     });
   }
 
-  async getOutputParsers(appId: number): Promise<(DataStructure & { field_count: number })[]> {
+  async getOutputParsers(appId: number): Promise<DataStructureListItem[]> {
     return this.request(`/internal/apps/${appId}/output-parsers/`);
   }
 
@@ -2134,6 +2210,17 @@ class ApiService {
 
   async getOmniadminAccounts(): Promise<Array<{ user_id: number; name: string; email: string; platform_role: string; is_omniadmin: boolean }>> {
     return this.request(`/internal/users/omniadmins`);
+  }
+
+  async offerAppOwnership(appId: number, newOwnerId: number): Promise<void> {
+    await this.request(`/internal/apps/${appId}/ownership/offer`, {
+      method: 'POST',
+      body: JSON.stringify({ new_owner_id: newOwnerId }),
+    });
+  }
+
+  async cancelAppOwnershipOffer(appId: number): Promise<void> {
+    await this.request(`/internal/apps/${appId}/ownership/offer`, { method: 'DELETE' });
   }
 
   async getCollaborators(appId: number): Promise<Collaborator[]> {
@@ -2493,7 +2580,7 @@ class ApiService {
       await this.handleResponseError(response);
     }
     const serverMsHeader = response.headers.get('x-server-time-ms');
-    const serverMs = serverMsHeader !== null ? parseInt(serverMsHeader, 10) : null;
+    const serverMs = serverMsHeader !== null ? Number.parseInt(serverMsHeader, 10) : null;
     const data: { results: SearchResult[] } = await response.json();
     return { data, serverMs };
   }

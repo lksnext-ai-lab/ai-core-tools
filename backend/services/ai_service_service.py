@@ -8,6 +8,7 @@ from schemas.ai_service_schemas import (
 )
 from core.export_constants import PLACEHOLDER_API_KEY
 from utils.secret_utils import mask_api_key, is_masked_key
+from utils.stored_api_key import apply_submitted_api_key
 from tools.aws_bedrock_utils import build_extra_config, parse_extra_config
 from datetime import datetime
 from typing import List, Optional, Dict, Any
@@ -171,13 +172,12 @@ class AIServiceService:
             if not service:
                 return None
         
+        # Before the new provider and URL are set: a masked key only stays with the stored ones.
+        apply_submitted_api_key(service, service_data.api_key, service_data.provider, service_data.base_url)
         # Update service data
         service.name = service_data.name
         service.provider = service_data.provider  # Store as string, not enum
         service.description = service_data.model_name  # Store model name in description
-        # Only update api_key if user provided a new (non-masked) value
-        if not is_masked_key(service_data.api_key):
-            service.api_key = service_data.api_key
         service.endpoint = service_data.base_url  # Store base_url in endpoint
         service.supports_video = service_data.supports_video
         # Persist provider-specific identifiers (AWS Bedrock) as JSON.

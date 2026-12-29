@@ -51,3 +51,22 @@ def test_known_gaps_reference_real_checks():
 @pytest.mark.parametrize(("provider", "check"), CASES)
 async def test_provider_conformance(provider, check, monkeypatch):
     await run_check(check, provider, make_env(monkeypatch))
+
+
+# Security checks that must never be parked in KNOWN_GAPS: a provider failing one of them is not shippable.
+NEVER_A_KNOWN_GAP = frozenset({
+    "check_parse_rejects_unverified", "check_parse_rejects_foreign_verified", "check_verify_fails_closed",
+    "check_scope_binding", "check_malformed_body_handling", "check_tampered_reply_data_is_not_followed",
+    "check_channel_settings_roundtrip_and_strictness", "check_reply_reference_storage",
+})
+
+
+def forbidden_gaps(gaps):
+    return sorted(name for _, name in gaps if name in NEVER_A_KNOWN_GAP)
+
+
+def test_security_checks_are_never_known_gaps():
+    names = {check.__name__ for checks in DIRECTION_CHECKS.values() for check in checks}
+    assert NEVER_A_KNOWN_GAP <= names
+    assert forbidden_gaps(KNOWN_GAPS) == []
+    assert forbidden_gaps({("any_provider", "check_scope_binding"): "x"}) == ["check_scope_binding"]

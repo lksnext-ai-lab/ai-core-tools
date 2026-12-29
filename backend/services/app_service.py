@@ -28,9 +28,9 @@ class AppService:
         """Get all apps."""
         return self.app_repo.get_all()
 
-    def get_apps(self, user_id: int) -> List[App]:
+    def get_apps(self, user_id: int, include_blocked: bool = False) -> List[App]:
         """Get all apps for a specific user (owned + collaborated) ordered by creation date"""
-        return self.collaboration_repo.get_user_accessible_apps(user_id)
+        return self.collaboration_repo.get_user_accessible_apps(user_id, include_blocked=include_blocked)
 
     def get_app(self, app_id: int) -> Optional[App]:
         """Get a specific app by ID"""
@@ -154,6 +154,10 @@ class AppService:
 
             # Delete in the correct order to respect foreign key constraints
             
+            # 0. Purge input channels (conversations of any agent, files, checkpoints; the cascade skips them)
+            from .input_channels.purge import purge_for_app as purge_input_channels
+            purge_input_channels(self.db, app_id)
+
             # 1. Delete agents (they depend on AI services, silos, output parsers)
             agents = self.app_repo.get_agents_by_app_id(app_id)
             for agent in agents:

@@ -9,3 +9,4 @@ class AgentExecutionCallerType(str, enum.Enum):
     SCHEDULED_TASK = "SCHEDULED_TASK"
     A2A = "A2A"
     INTERNAL_CHAT = "INTERNAL_CHAT"
+    INPUT_CHANNEL = "INPUT_CHANNEL"

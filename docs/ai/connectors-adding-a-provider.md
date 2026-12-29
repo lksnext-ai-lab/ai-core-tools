@@ -112,7 +112,9 @@ Each capability drives one generic branch in the orchestration layer (no provide
 
 Descriptors currently registered: `teams_workflow` (`ROTATE_URL_ONLY`, `url_allows_fragment=True`) and `webhook` (`receiver_deduplication=True`, `spooled_attachments=True`, `attachment_lease_seconds=180`, `REVALIDATE_ALL`).
 
-## Inbound contract (defined, not implemented)
+## Inbound contract
+
+> **Implemented.** `InboundProvider` now has an implementation: `teams_bot` (`backend/connectors/providers/teams_bot/`), the first inbound provider, used by [Input Channels](input-channels.md) (webhook, DBOS processing, operations, and the checklist [Adding an input provider](input-channels.md#adding-an-input-provider)). The text below describes the contract; the full v2 signatures (`verify`, `parse`, `send_reply`, `send_typing`, capabilities) are in `backend/connectors/core/inbound.py` and `inbound_types.py`.
 
 ```python
 @runtime_checkable
@@ -122,7 +124,9 @@ class InboundProvider(Protocol):
     def parse(self, verified: VerifiedRequest) -> InboundMessage: ...
 ```
 
-No inbound provider is registered in this phase; only the contract and its conformance checks exist. `VerifiedRequest` (`connectors/core/inbound.py`) is a `@final`, immutable, non-copyable, non-picklable proof of verification. It can be built only with a module-private sentinel passed by `BaseInboundProvider.verify`, so `parse` knows authentication ran. `verify` is fail-closed (raises `PermissionError`); `BaseInboundProvider` makes `verify`/`parse` final and providers implement `_authenticate`/`_parse_verified`. The sentinel guards against accidental construction, not deliberate in-process forgery (R6 plus `test_inbound_contract.py` cover this).
+One inbound provider is registered (`teams_bot`; see the note above), and `tests/unit/connectors/conformance/inbound_kits.py` requires a kit for every registered one. `VerifiedRequest` (`connectors/core/inbound.py`) is a `@final`, immutable, non-copyable, non-picklable proof of verification. It can be built only with a module-private sentinel passed by `BaseInboundProvider.verify`, so `parse` knows authentication ran. `verify` is fail-closed (raises `PermissionError`); `BaseInboundProvider` makes `verify`/`parse` final and providers implement `_authenticate`/`_parse_verified`. The sentinel guards against accidental construction, not deliberate in-process forgery (R6 plus `test_inbound_contract.py` cover this).
+
+`verify` raises `InboundAuthError` for every authentication verdict (and for any unexpected failure: fail closed). A provider may raise `InboundUnavailableError` (`connectors/core/inbound_types.py`) from `_prepare_authentication` **only** when the keys or metadata it needs cannot be fetched right now (download failure, backoff, budget) and never for bad credentials. The webhook maps it, and a verify deadline, to HTTP 503 with `Retry-After` (the platform retries) instead of a 401 (which would lose the message), records it on the channel as `PROVIDER_UNAVAILABLE` (rate limited) and registers nothing. It must never be raised before the cheap checks have rejected anonymous or garbage requests (missing or malformed credentials, wrong issuer, unknown algorithm): otherwise anyone could trigger 503s and key downloads. The conformance check `check_verify_fails_closed` enforces this.
 
 ## Typed settings
 
@@ -187,7 +191,7 @@ Touch-points: the new folder; `connectors/registry.py` (the `_REGISTRY` line, th
 | `check_snapshot_provider_key_not_overridable` | Hostile `public_config` cannot override reserved snapshot keys |
 | `check_send_is_ssrf_guarded` | DNS is re-resolved at send time through the pinned transport; hostile answers give `permanent` |
 
-Inbound providers (none registered yet) are checked by `check_inbound_protocol`, `check_parse_rejects_unverified`, `check_parse_rejects_foreign_verified` and `check_verify_fails_closed`; `check_unconfigured_secret_fails_closed` is a factory-level check applied to a provider built with an empty secret.
+Inbound providers (`teams_bot`, via the kits in `inbound_kits.py`) are checked by `check_inbound_protocol`, `check_parse_rejects_unverified`, `check_parse_rejects_foreign_verified` and `check_verify_fails_closed`; `check_unconfigured_secret_fails_closed` is a factory-level check applied to a provider built with an empty secret.
 
 Supporting tests:
 

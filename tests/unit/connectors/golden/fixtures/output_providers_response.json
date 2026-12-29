@@ -1,0 +1,26 @@
+[
+  {
+    "content_modes": [
+      "result",
+      "excerpt",
+      "link_only"
+    ],
+    "key": "teams_workflow",
+    "name": "Microsoft Teams channel",
+    "supports_binary_attachments": false,
+    "supports_links": true,
+    "supports_native_attachments": false
+  },
+  {
+    "content_modes": [
+      "result",
+      "excerpt",
+      "link_only"
+    ],
+    "key": "webhook",
+    "name": "Webhook",
+    "supports_binary_attachments": true,
+    "supports_links": true,
+    "supports_native_attachments": false
+  }
+]

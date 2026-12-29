@@ -13,6 +13,7 @@ class ConversationSource(enum.Enum):
     SCHEDULED_TASK = "scheduled_task"
     A2A = "a2a"
     INTERNAL_CHAT = "internal_chat"
+    INPUT_CHANNEL = "input_channel"
 
 
 class Conversation(Base):
@@ -22,6 +23,9 @@ class Conversation(Base):
         # Alembic ichat004: one user's conversations of an agent, newest first; API-key conversation lookup.
         Index("ix_conversation_agent_user_updated", "agent_id", "user_id", text("updated_at DESC")),
         Index("ix_conversation_agent_api_key_hash", "agent_id", "api_key_hash"),
+        # Alembic inch001: safety net for the DB-level cascade from an input channel.
+        Index("ix_conversation_input_channel_id", "input_channel_id",
+              postgresql_where=text("input_channel_id IS NOT NULL")),
     )
 
     conversation_id = Column(Integer, primary_key=True, autoincrement=True)
@@ -35,6 +39,8 @@ class Conversation(Base):
     message_count = Column(Integer, default=0, nullable=False)
     # Set for conversations owned by a scheduled task (user_id is then NULL).
     scheduled_task_id = Column(Integer, ForeignKey('scheduled_task.id', ondelete='CASCADE'), nullable=True)
+    # Set for conversations created by an input channel (user_id is then NULL); removed with the channel.
+    input_channel_id = Column(Integer, ForeignKey('input_channel.id', ondelete='CASCADE'), nullable=True)
     api_key_hash = Column(String(64), nullable=True)  # SHA-256 hash of the API key (utils.security.hash_api_key); user_id is null for API-key requests
 
     source = Column(

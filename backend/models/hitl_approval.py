@@ -33,6 +33,7 @@ class ApprovalChannel(str, enum.Enum):
     SCHEDULED = "scheduled"
     A2A = "a2a"
     INTERNAL_CHAT = "internal_chat"
+    INPUT_CHANNEL = "input_channel"
 
 
 INTERACTIVE_CHANNELS = (
@@ -43,6 +44,8 @@ INTERACTIVE_CHANNELS = (
 # ApprovalChannel.INTERNAL_CHAT is deliberately NOT interactive: a paused turn's per-turn
 # config is not persisted, so resume/expiry could not rebuild it. The internal chat agent has
 # no HITL middlewares, so a pause is rejected on the spot like other non-interactive channels.
+# ApprovalChannel.INPUT_CHANNEL is likewise NOT interactive: an external messaging user cannot answer
+# an approval from the channel, so a pause is rejected on the spot.
 
 
 def _utcnow() -> datetime:

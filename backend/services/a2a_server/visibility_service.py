@@ -173,7 +173,7 @@ def resolve(
 
     if agent.is_frozen:
         return _not_found(Reason.FROZEN_AGENT)
-    if app.is_frozen:
+    if app.is_frozen or app.is_admin_blocked:
         return _not_found(Reason.FROZEN_APP)
 
     # Fail closed (LOW-3): anything other than the exact string "public"
@@ -198,7 +198,7 @@ def list_visible(db: Session, app_slug: str, raw_api_key: Optional[str] = None) 
         return []
 
     app = AppSlugRepository.get_by_slug(db, app_slug)
-    if app is None or app.is_frozen:
+    if app is None or app.is_frozen or app.is_admin_blocked:
         return []
     if _owner_deactivated(app):
         return []

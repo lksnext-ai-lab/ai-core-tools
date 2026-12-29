@@ -1,41 +1,26 @@
 ---
-description: Execute a spec's plan step-by-step with the self-correction loop (expert → review board → fix → re-audit) and confirmation-gated commits.
+description: Execute a spec's plan step by step, with tests, a risk-based review and confirmation-gated commits.
 argument-hint: "<slug> [step]"
 allowed-tools: [Agent, Read, Glob, Grep, Bash, Edit, Skill]
 ---
 
-# /implement — Execute a plan with self-correcting review
+# /implement — Execute a plan
 
-Target: **$ARGUMENTS**  (spec slug, optionally a single `step_NNN`)
-
-You are the tech lead. You execute the plan from the main conversation, spawning one expert per step, auditing each step's diff with the relevant review board, looping until it converges, then committing behind confirmation gates. **This is the heart of the system — do not skip the audit loop.**
+Target: **$ARGUMENTS** (spec slug, optionally a single `step_NNN`)
 
 ## Setup
 
-1. Read `.claude/specs/<slug>/plan.md` and `status.yaml` (create `status.yaml` from the `spec-driven` template if absent). If no plan exists, tell the user to run `/spec` or `/plan` and stop.
-2. Ensure a feature branch via the `git-workflow` skill (off `develop`, named per the plan). Working tree must be clean.
-3. Set the spec status to `in-progress`.
+1. Read `.claude/specs/<slug>/plan.md` and `status.yaml` (create it from the `spec-driven` template if missing). Without a plan, point the user to `/spec` or `/plan` and stop.
+2. Start from a clean working tree on a feature branch (`git-workflow` skill), and set the spec to `in-progress`.
 
-## Per-step loop (for each pending step, respecting dependencies)
+## For each pending step, in dependency order
 
-1. **Implement.** Invoke the step's assigned expert (`backend-engineer` / `frontend-engineer` / `database-engineer` / `ai-engineer` / `test-engineer` / `devops-engineer` / `docs-engineer`) with the step's full self-contained task. Run any `## Terminal Commands Required` the expert returns (e.g. `alembic upgrade head`, `pytest`).
-
-2. **Audit (review board).** Per the `review-board` skill, select the auditors for the files this step touched and run them **in parallel** (single message, multiple Agent calls) on the diff. Collect findings.
-
-3. **Self-correct loop.** While there are CRITICAL or HIGH findings and rounds < 3:
-   - Re-invoke the **same expert** with the full finding text (file:line + concrete fix) as its task.
-   - Re-audit only the changed files.
-   - increment round.
-   If CRITICAL/HIGH remain after 3 rounds → stop the step, mark it `needs-revision` in `status.yaml`, surface the remaining findings, and ask the user how to proceed. MEDIUM/LOW never block — collect them as follow-ups.
-
-4. **Verify.** For steps with tests, ensure the relevant tests pass (`test-engineer` or run `pytest -k ...`).
-
-5. **Commit gate.** Via the `git-workflow` skill: stage only the application files this step changed (never `.claude/specs/**` or secrets), show `git diff --staged --name-status` + the Conventional Commits message, and **pause for the user's `yes`** before committing.
-
-6. Update `status.yaml` (status `done`, `review_rounds`, `committed: true`).
+1. **Implement.** Make small, single-area steps yourself. Give larger ones to the expert named in the plan, with the step's full task. Run the commands the expert lists.
+2. **Verify.** Run the tests that cover the step.
+3. **Review** per the `review-board` skill. The plan's auditors are a suggestion; choose from the actual diff. Small, closely related steps can share one review, before any of them is committed.
+4. **Commit** through the `git-workflow` skill, which asks the user first. Stage only this step's files, never `.claude/specs/`.
+5. Update `status.yaml`. If serious findings remain after the re-check, mark the step `needs-revision` and ask the user how to continue.
 
 ## Finish
 
-When all steps are `done`: optionally run a final `/review` pass on the full branch diff. Then offer the **push** and **PR** confirmation gates (via `git-workflow`). Set the spec status to `implemented`. Report a summary: steps done, findings fixed, follow-ups (MEDIUM/LOW), and the branch/PR.
-
-Never push or open a PR without an explicit gate. Never commit `.claude/specs/`.
+Review the full branch diff once if it has several steps: problems between steps don't show up in single-step reviews. Then set the spec to `implemented`, offer to push and open a PR (each asks first), and report the steps done, findings fixed and follow-ups.

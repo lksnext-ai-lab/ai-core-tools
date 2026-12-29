@@ -1,5 +1,6 @@
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Set
 from sqlalchemy.orm import Session
+from collections import defaultdict
 from models.output_parser import OutputParser
 from models.repository import Repository
 from repositories.output_parser_repository import OutputParserRepository
@@ -7,7 +8,8 @@ from schemas.output_parser_schemas import (
     OutputParserListItemSchema,
     OutputParserDetailSchema,
     OutputParserFieldSchema,
-    CreateUpdateOutputParserSchema
+    CreateUpdateOutputParserSchema,
+    OutputParserUsageRefSchema
 )
 from datetime import datetime
 
@@ -17,23 +19,32 @@ class OutputParserService:
         self.repository = OutputParserRepository()
     
     def list_output_parsers(self, db: Session, app_id: int) -> List[OutputParserListItemSchema]:
-        """
-        List all output parsers (data structures) for a specific app.
-        """
         parsers = self.repository.get_by_app_id(db, app_id)
-        
-        result = []
-        for parser in parsers:
-            field_count = len(parser.fields) if parser.fields else 0
-            result.append(OutputParserListItemSchema(
-                parser_id=parser.parser_id,
-                name=parser.name,
-                description=parser.description,
-                field_count=field_count,
-                created_at=parser.create_date
-            ))
-        
-        return result
+        names = {p.parser_id: p.name for p in parsers}
+
+        agents_by_parser: Dict[int, List[OutputParserUsageRefSchema]] = defaultdict(list)
+        for parser_id, agent_id, agent_name in self.repository.get_agent_usages(db, app_id, list(names)):
+            agents_by_parser[parser_id].append(OutputParserUsageRefSchema(id=agent_id, name=agent_name))
+
+        references = {p.parser_id: self._referenced_parser_ids(p.fields) & names.keys() for p in parsers}
+        referenced_by: Dict[int, List[OutputParserUsageRefSchema]] = defaultdict(list)
+        for source_id, targets in references.items():
+            for target_id in targets:
+                referenced_by[target_id].append(OutputParserUsageRefSchema(id=source_id, name=names[source_id]))
+
+        return [
+            OutputParserListItemSchema(
+                parser_id=p.parser_id,
+                name=p.name,
+                description=p.description,
+                field_count=len(p.fields) if p.fields else 0,
+                created_at=p.create_date,
+                used_by_agents=agents_by_parser[p.parser_id],
+                referenced_by_parsers=referenced_by[p.parser_id],
+                references_parsers=[OutputParserUsageRefSchema(id=t, name=names[t]) for t in sorted(references[p.parser_id])],
+            )
+            for p in parsers
+        ]
     
     def get_output_parser_detail(self, db: Session, app_id: int, parser_id: int) -> OutputParserDetailSchema:
         """
@@ -87,6 +98,16 @@ class OutputParserService:
             created_at=parser.create_date,
             available_parsers=available_parsers
         )
+
+    @staticmethod
+    def _referenced_parser_ids(fields) -> Set[int]:
+        ids: Set[int] = set()
+        for field in fields or []:
+            if field.get('type') == 'parser' and field.get('parser_id'):
+                ids.add(field['parser_id'])
+            if field.get('type') == 'list' and field.get('list_item_type') == 'parser' and field.get('list_item_parser_id'):
+                ids.add(field['list_item_parser_id'])
+        return ids
     
     def create_or_update_output_parser(self, db: Session, app_id: int, parser_id: int, 
                                      parser_data: CreateUpdateOutputParserSchema) -> OutputParser:

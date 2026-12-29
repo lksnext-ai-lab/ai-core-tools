@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from models.agent import Agent
 from models.ocr_agent import OCRAgent
+from utils.app_block import AppAdminBlockedError, ensure_app_not_blocked
 from services.agent_execution_context import (
     AgentExecutionContext,
     TurnCompleted,
@@ -84,7 +85,7 @@ def finish_if_agent_unavailable(db, approval_id: str, exc: BaseException) -> boo
 
     Releasing it would make the expiry sweep retry a permanent failure forever. Returns True if handled.
     """
-    if not isinstance(exc, AgentUnavailableError):
+    if not isinstance(exc, (AgentUnavailableError, AppAdminBlockedError)):
         return False
     approvals.finish(db, approval_id, ApprovalStatus.CANCELLED, reason="agent_unavailable", error=str(exc.detail))
     return True
@@ -962,10 +963,19 @@ def last_ai_message_id(state: Any, *, current_turn_only: bool = False) -> Option
     return None
 
 
+def _redacts_turn_failure(turn_config: Optional[Any], channel: ApprovalChannel) -> bool:
+    """True when a failed turn must be logged with class names only: App Chat turns and input channel turns
+    (provider bodies and SQL parameters in the exception text can hold the user's message)."""
+    return turn_config is not None or channel == ApprovalChannel.INPUT_CHANNEL
+
+
 def _quota_user_id(user_context: Optional[Dict]) -> Any:
     """User charged for system-LLM usage: scheduled tasks bill their creator (billing_user_id)."""
     if not user_context:
         return None
+    if user_context.get('input_channel_id') is not None:
+        # A channel's synthetic user_id is not a user: never charge (or skip charging) it.
+        return user_context.get('billing_user_id')
     return user_context.get('billing_user_id') or user_context.get('user_id')
 
 
@@ -1198,7 +1208,7 @@ class AgentExecutionService:
                 await self.handle_chat_step_limit(ctx, e)
                 raise ChatStepLimitError() from e
             log_turn_failure(
-                logger, "Error executing agent chat", e, chat_turn=turn_config is not None,
+                logger, "Error executing agent chat", e, chat_turn=_redacts_turn_failure(turn_config, channel),
                 agent_id=agent_id, conversation_id=ctx.effective_conv_id if ctx is not None else conversation_id,
             )
             if turn_config is not None:
@@ -1516,6 +1526,12 @@ class AgentExecutionService:
                 detail="This agent is frozen because your subscription tier has been downgraded. "
                        "Please upgrade your plan or delete other resources to unfreeze it.",
             )
+
+        # 3b. Administrative app block. Routers already refuse blocked apps; this is the last line
+        # for every caller that does not go through them (scheduled runs, marketplace, approval
+        # resumes/expiry, platform chatbot, and any future entry point).
+        if db is not None:
+            ensure_app_not_blocked(db, agent.app_id)
 
         # 4. System LLM quota (SaaS mode, no-op in self-managed)
         if db and _quota_user_id(user_context):
@@ -2133,6 +2149,9 @@ class AgentExecutionService:
             try:
                 from services.usage_tracking_service import UsageTrackingService
                 UsageTrackingService.record_system_llm_call(db, _quota_user_id(ctx.user_context))
+                # The request-count update commits before this write; persist usage
+                # here so turns without a conversation are not rolled back on close.
+                db.commit()
             except Exception as _usage_exc:
                 logger.warning(
                     "Failed to record system LLM usage: %s", _usage_exc, exc_info=True
@@ -2290,7 +2309,8 @@ class AgentExecutionService:
                 raise HTTPException(status_code=404, detail="OCR Agent not found")
             
             # Access to this agent is verified by the caller (router) before this
-            # service is invoked.
+            # service is invoked; the administrative block is re-checked here.
+            ensure_app_not_blocked(db, agent.app_id)
 
             # Validate PDF file
             if not pdf_file.filename.lower().endswith('.pdf'):

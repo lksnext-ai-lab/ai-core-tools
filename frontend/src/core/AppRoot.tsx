@@ -49,11 +49,13 @@ import AppSettingsPage from '../pages/settings/AppSettingsPage';
 import OutputDestinationsPage from '../pages/settings/OutputDestinationsPage';
 import MCPConfigsPage from '../pages/settings/MCPConfigsPage';
 import A2AConnectionsPage from '../pages/settings/A2AConnectionsPage';
+import InputChannelsPage from '../pages/settings/InputChannelsPage';
 import SkillsPage from '../pages/settings/SkillsPage';
 import SkillFormPage from '../pages/settings/SkillFormPage';
 import MiddlewaresPage from '../pages/settings/MiddlewaresPage';
 import DataStructuresPage from '../pages/settings/DataStructuresPage';
 import UsersPage from '../pages/admin/UsersPage';
+import UserDetailPage from '../pages/admin/UserDetailPage';
 import StatsPage from '../pages/admin/StatsPage';
 import AdminMetricsPage from '../pages/admin/AdminMetricsPage';
 import SystemSettingsPage from '../pages/admin/SystemSettingsPage';
@@ -378,7 +380,6 @@ export const AppRoot: React.FC<AppRootProps> = ({ config }) => {
                       <AppMetricsPage />
                   </EditorLayoutRoute>
                 } />
-
                 <Route path="/apps/:appId/mcp-servers" element={
                   <EditorLayoutRoute {...commonLayoutProps}>
                       <MCPServersPage />
@@ -475,6 +476,12 @@ export const AppRoot: React.FC<AppRootProps> = ({ config }) => {
                   </EditorLayoutRoute>
                 } />
 
+                <Route path="/apps/:appId/settings/input-channels" element={
+                  <EditorLayoutRoute {...commonLayoutProps}>
+                      <SettingsLayout><InputChannelsPage /></SettingsLayout>
+                  </EditorLayoutRoute>
+                } />
+
                 <Route path="/apps/:appId/settings/api-keys" element={
                   <EditorLayoutRoute {...commonLayoutProps}>
                       <SettingsLayout><APIKeysPage /></SettingsLayout>
@@ -498,7 +505,11 @@ export const AppRoot: React.FC<AppRootProps> = ({ config }) => {
                     <UsersPage />
                   </AdminLayoutRoute>
                 } />
-
+                <Route path="/admin/users/:userId" element={
+                  <AdminLayoutRoute {...commonLayoutProps}>
+                    <UserDetailPage />
+                  </AdminLayoutRoute>
+                } />
                 <Route path="/admin/stats" element={
                   <AdminLayoutRoute {...commonLayoutProps}>
                     <StatsPage />
