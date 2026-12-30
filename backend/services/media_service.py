@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from models.media import Media
 from utils.logger import get_logger
+from utils.path_safety import UnsafePathError, repository_entry_path
 
 from repositories.media_repository import MediaRepository
 from services.silo_service import SiloService
@@ -139,8 +140,8 @@ class MediaService:
             if new_folder_id:
                 from services.folder_service import FolderService
                 folder_path = FolderService.get_folder_path(new_folder_id, db)
-                new_media_path = os.path.join(repository_path, folder_path, media_filename)
-                new_audio_path = os.path.join(repository_path, folder_path, audio_filename)
+                new_media_path = repository_entry_path(repository_path, folder_path, media_filename)
+                new_audio_path = repository_entry_path(repository_path, folder_path, audio_filename)
             else:
                 new_media_path = os.path.join(repository_path, media_filename)
                 new_audio_path = os.path.join(repository_path, audio_filename)
@@ -193,6 +194,10 @@ class MediaService:
                 "new_path": new_media_path
             }
 
+        except UnsafePathError as e:
+            from services.folder_service import UNSAFE_FOLDER_MSG
+            logger.warning(f"Refused to move media {media_id}: {e}")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=UNSAFE_FOLDER_MSG) from e
         except Exception as e:
             logger.error(f"Error moving media {media_id}: {str(e)}")
             raise ValueError(f"Failed to move media: {str(e)}")
