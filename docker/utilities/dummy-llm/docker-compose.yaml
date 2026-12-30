@@ -1,0 +1,22 @@
+# Dummy OpenAI-compatible model for local development. Start it with ./dummy-llm.sh up; see README.md.
+name: mattin-dummy-llm
+
+services:
+  dummy-llm:
+    image: python:3.11-slim
+    command: ["python", "-u", "/app/server.py"]
+    init: true
+    volumes:
+      - ./server.py:/app/server.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:9000/v1/models', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks: [mattin]
+
+networks:
+  mattin:
+    external: true
+    name: ${MATTIN_NETWORK:-docker_mattin-network}
