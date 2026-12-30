@@ -99,7 +99,7 @@ interface Agent {
   output_parsers: Array<{ parser_id: number; name: string }>;
   tools: Array<{ agent_id: number; name: string }>;
   mcp_configs: Array<{ config_id: number; name: string }>;
-  skills: Array<{ skill_id: number; name: string; description?: string; is_enabled?: boolean; is_system?: boolean }>;
+  skills: Array<{ skill_id: number; name: string; description?: string; is_enabled?: boolean; is_system?: boolean; requires_code_interpreter?: boolean }>;
   middlewares?: AgentMiddlewareOption[];
 }
 
@@ -910,6 +910,10 @@ function AgentFormPage() {
   const visibleServerTools = SERVER_TOOLS.filter(
     (tool) => supportedServerTools.includes(tool.id) || formData.server_tools.includes(tool.id),
   );
+  // Selected skills whose scripts would not run with the current configuration.
+  const skillsMissingInterpreter = formData.enable_code_interpreter
+    ? []
+    : (agent?.skills ?? []).filter((skill) => skill.requires_code_interpreter && formData.skill_ids.includes(skill.skill_id));
   const videoServiceOptions = agent?.ai_services?.filter((service) => service.supports_video);
 
   return (
@@ -1696,6 +1700,9 @@ function AgentFormPage() {
                               {skill.is_system && (
                                 <Badge label={t('agentFormPage.advanced.system')} variant="info" className="mt-2 self-start" />
                               )}
+                              {skill.requires_code_interpreter && (
+                                <Badge label={t('agentFormPage.advanced.requiresInterpreterBadge')} variant="secondary" className="mt-2 self-start" />
+                              )}
                               {skill.is_enabled === false && (
                                 <Badge
                                   label={t('agentFormPage.advanced.disabledSkillBadge')}
@@ -1708,6 +1715,31 @@ function AgentFormPage() {
                           );
                         })}
                       </div>
+
+                      {skillsMissingInterpreter.length > 0 && (
+                        <Alert
+                          type="warning"
+                          polite
+                          className="mt-4"
+                          title={t('agentFormPage.advanced.interpreterMissingTitle')}
+                          message={
+                            <>
+                              {t('agentFormPage.advanced.interpreterMissing', {
+                                skills: skillsMissingInterpreter.map((skill) => skill.name).join(', '),
+                              })}
+                              <span className="mt-3 block">
+                                <ButtonApp
+                                  type="button"
+                                  variant="secondary"
+                                  size="compact"
+                                  label={t('agentFormPage.advanced.enableInterpreter')}
+                                  onClick={() => handleInputChange('enable_code_interpreter', true)}
+                                />
+                              </span>
+                            </>
+                          }
+                        />
+                      )}
 
                       {formData.skill_ids.length > 0 && (
                         <div className="mt-4 rounded-md border border-line bg-surface-hover p-4 dark:border-line-dark dark:bg-surface-hover-dark">

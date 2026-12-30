@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Skills that require the Code Interpreter**: a skill can be marked as needing it (it is stored as `code_interpreter` in its allowed tools, which the system skills already declare). The agent form labels those skills and, if one is selected with the Code Interpreter off, warns and offers to turn it on. Skills created before need to be marked by hand.
+
 ### Security
 
 - **API keys are stored hashed**: `APIKey` now keeps a SHA-256 digest and the first 8 characters of each key instead of the key itself (migration `apikeyhash002`). Existing keys keep working and nothing changes for API clients. **Rolling back invalidates every API key**: the digests cannot be reversed, so the downgrade deactivates all keys and they must be issued again. Database backups taken before the upgrade still contain the original keys.

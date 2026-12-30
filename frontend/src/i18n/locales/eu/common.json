@@ -782,6 +782,7 @@
       "notConfigured": "Konfiguratu gabe"
     },
     "fields": {
+      "requiresInterpreter": "Kode-interpretatzailea behar du",
       "name": "Izena",
       "namePlaceholder": "adib., code_review_guidelines",
       "displayName": "Bistaratzeko izena",
@@ -799,6 +800,8 @@
       "enabled": "Gaituta"
     },
     "help": {
+      "requiresInterpreter": "Skill hau kode-interpretatzailerik gabe erabiltzen duten agenteek abisu bat ikusiko dute konfigurazioan.",
+      "requiresInterpreterSuggested": "Skill honek scriptak ditu: markatu funtzionatzeko behar baditu.",
       "name": "Gaitasunaren identifikatzaile labur eta bakarra.",
       "displayName": "Interfazean erakusten den etiketa ulergarria. Hutsik utziz gero, izena erabiltzen da.",
       "description": "Agenteak deskribapen hau ikusten du gaitasuna noiz den garrantzitsua erabakitzeko.",
@@ -4686,6 +4689,10 @@
       "textPromptPlaceholder": "Gehitu testu-ereduaren sistemaren prompt-a..."
     },
     "advanced": {
+      "requiresInterpreterBadge": "Kode-interpretatzailea behar du",
+      "interpreterMissingTitle": "Kode-interpretatzailea desaktibatuta dago",
+      "interpreterMissing": "Skill hauek behar dute funtzionatzeko, eta haien scriptak ez dira exekutatuko: {{skills}}",
+      "enableInterpreter": "Aktibatu kode-interpretatzailea",
       "availableTools": "Tresna erabilgarriak",
       "toolsSelected_one": "{{count}} tresna hautatuta",
       "toolsSelected_other": "{{count}} tresna hautatuta",

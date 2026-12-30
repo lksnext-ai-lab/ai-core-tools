@@ -20,6 +20,7 @@ from repositories.skill_repository import SkillRepository
 from repositories.middleware_repository import MiddlewareRepository
 from utils.logger import get_logger
 from utils.server_tools import server_tool_definitions
+from utils.skill_json import requires_code_interpreter
 from utils.service_lifecycle import to_utc
 
 logger = get_logger(__name__)
@@ -433,6 +434,7 @@ class AgentRepository:
                 "description": s.description,
                 "is_system": s.is_system,
                 "is_enabled": True if s.is_enabled is None else bool(s.is_enabled),
+                "requires_code_interpreter": requires_code_interpreter(s),
             }
             for s in skills
         ]

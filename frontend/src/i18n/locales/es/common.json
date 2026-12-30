@@ -770,6 +770,7 @@
       "notConfigured": "Sin configurar"
     },
     "fields": {
+      "requiresInterpreter": "Requiere intérprete de código",
       "name": "Nombre",
       "namePlaceholder": "p. ej., guias_revision_codigo",
       "displayName": "Nombre visible",
@@ -787,6 +788,8 @@
       "enabled": "Activada"
     },
     "help": {
+      "requiresInterpreter": "Los agentes que usen esta skill sin el intérprete de código verán un aviso en su configuración.",
+      "requiresInterpreterSuggested": "Esta skill incluye scripts: márcalo si hacen falta para que funcione.",
       "name": "Identificador breve y único para la skill.",
       "displayName": "Etiqueta legible que se muestra en la interfaz. Si se deja vacío, se usa el nombre.",
       "description": "El agente consulta esta descripción para decidir cuándo es pertinente la skill.",
@@ -4662,6 +4665,10 @@
       "textPromptPlaceholder": "Añade el system prompt para el modelo de texto..."
     },
     "advanced": {
+      "requiresInterpreterBadge": "Requiere intérprete de código",
+      "interpreterMissingTitle": "El intérprete de código está desactivado",
+      "interpreterMissing": "Estas skills lo necesitan para funcionar y sus scripts no se ejecutarán: {{skills}}",
+      "enableInterpreter": "Activar intérprete de código",
       "availableTools": "Herramientas disponibles",
       "toolsSelected_one": "{{count}} herramienta seleccionada",
       "toolsSelected_other": "{{count}} herramientas seleccionadas",

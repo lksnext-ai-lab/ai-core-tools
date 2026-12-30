@@ -105,6 +105,9 @@ function stateFromSkill(skill: Skill | null | undefined): SkillFormState {
   };
 }
 
+/** Entry of `allowed_tools` that makes the agent form warn when the code interpreter is off. */
+const CODE_INTERPRETER_TOOL = 'code_interpreter';
+
 function hasRuntimeConfigIn(state: SkillFormState): boolean {
   return (
     state.runtime.trim() !== '' ||
@@ -569,6 +572,10 @@ function SkillForm({ skill, readOnly, userRole, onSubmit, onCancel }: Readonly<S
     return { valid: true, value: parsed as Record<string, unknown> };
   }, [formState.runtime_options_text, t]);
 
+  const requiresInterpreter = formState.allowed_tools.includes(CODE_INTERPRETER_TOOL);
+  const looksExecutable =
+    formState.bootstrap_script_path.trim() !== '' || files.some((file) => file.path.startsWith('scripts/'));
+
   const hasRuntimeConfig = hasRuntimeConfigIn(formState);
   // Open state follows the loaded skill only — tying it to live values would collapse the
   // section under the user while they clear a field.
@@ -708,6 +715,25 @@ function SkillForm({ skill, readOnly, userRole, onSubmit, onCancel }: Readonly<S
           disabled={disabled}
         />
       </div>
+
+      <FormCheckbox
+        label={t('skillForm.fields.requiresInterpreter')}
+        id="requires_code_interpreter"
+        checked={requiresInterpreter}
+        onChange={(e) => {
+          const checked = e.target.checked;
+          setFormState((prev) => {
+            const others = prev.allowed_tools.filter((tool) => tool !== CODE_INTERPRETER_TOOL);
+            return { ...prev, allowed_tools: checked ? [...others, CODE_INTERPRETER_TOOL] : others };
+          });
+        }}
+        disabled={disabled}
+        helpText={t(
+          looksExecutable && !requiresInterpreter
+            ? 'skillForm.help.requiresInterpreterSuggested'
+            : 'skillForm.help.requiresInterpreter',
+        )}
+      />
 
       {/* Execution environment (advanced): starts open only when the skill already has something configured */}
       <details

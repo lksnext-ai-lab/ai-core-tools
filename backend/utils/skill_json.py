@@ -58,3 +58,12 @@ def read_when_to_use(skill: Any) -> Optional[str]:
     frontmatter = load_json(getattr(skill, 'frontmatter', None), {}, getattr(skill, 'skill_id', None), 'frontmatter')
     when_to_use = frontmatter.get('when_to_use') if isinstance(frontmatter, dict) else None
     return when_to_use if isinstance(when_to_use, str) and when_to_use else None
+
+
+def requires_code_interpreter(skill: Any) -> bool:
+    """Whether the skill declares ``code_interpreter`` in ``allowed_tools``.
+
+    Only used to warn whoever configures an agent; it enables and blocks nothing.
+    """
+    allowed = load_json(getattr(skill, 'allowed_tools', None), [], getattr(skill, 'skill_id', None), 'allowed_tools')
+    return 'code_interpreter' in allowed

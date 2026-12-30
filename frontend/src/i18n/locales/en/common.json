@@ -770,6 +770,7 @@
       "notConfigured": "Not configured"
     },
     "fields": {
+      "requiresInterpreter": "Requires Code Interpreter",
       "name": "Name",
       "namePlaceholder": "e.g., code_review_guidelines",
       "displayName": "Display name",
@@ -787,6 +788,8 @@
       "enabled": "Enabled"
     },
     "help": {
+      "requiresInterpreter": "Agents that use this skill without the code interpreter are warned in their configuration.",
+      "requiresInterpreterSuggested": "This skill includes scripts: tick this if they are needed for it to work.",
       "name": "Short, unique identifier for the skill.",
       "displayName": "Human-friendly label shown in the UI. Defaults to the name if left blank.",
       "description": "The agent sees this description to decide when the skill is relevant.",
@@ -4662,6 +4665,10 @@
       "textPromptPlaceholder": "Add the system prompt for the text model..."
     },
     "advanced": {
+      "requiresInterpreterBadge": "Requires Code Interpreter",
+      "interpreterMissingTitle": "Code Interpreter is off",
+      "interpreterMissing": "These skills need it to work and their scripts will not run: {{skills}}",
+      "enableInterpreter": "Enable Code Interpreter",
       "availableTools": "Available Tools",
       "toolsSelected_one": "{{count}} tool selected",
       "toolsSelected_other": "{{count}} tools selected",
