@@ -118,14 +118,15 @@ class TestResourceIndexingStatus:
 
 
 class TestUploadReportsIndexingFailures:
-    def test_only_failed_resources_are_reported(self):
+    def test_every_resource_that_is_not_indexed_is_reported(self):
         from services.resource_service import ResourceService
         ok = SimpleNamespace(resource_id=1, uri="a.pdf", status=RESOURCE_STATUS_INDEXED, error_message=None)
         failed = SimpleNamespace(resource_id=2, uri="b.pdf", status=RESOURCE_STATUS_ERROR, error_message="key rejected")
-        legacy = SimpleNamespace(resource_id=3, uri="c.pdf", status=None, error_message=None)
+        unrecorded = SimpleNamespace(resource_id=3, uri="c.pdf", status=None, error_message=None)
 
-        assert ResourceService.indexing_failures([ok, failed, legacy]) == [
-            {"resource_id": 2, "filename": "b.pdf", "error": "key rejected"}
+        assert ResourceService.indexing_failures([ok, failed, unrecorded]) == [
+            {"resource_id": 2, "filename": "b.pdf", "error": "key rejected"},
+            {"resource_id": 3, "filename": "c.pdf", "error": "Indexing failed"},
         ]
 
 

@@ -3,6 +3,7 @@ from fastapi.responses import FileResponse
 from typing import List, Optional, Annotated
 from sqlalchemy.orm import Session
 
+from routers.controls.upload_bulkhead import DELETE_SLOT, UPLOAD_SLOT
 from services.resource_service import ResourceService
 
 from .schemas import (
@@ -17,6 +18,7 @@ from .auth import (
     validate_repository_ownership,
     validate_resource_ownership,
     create_api_key_user_context,
+    require_repository_access,
 )
 
 from db.database import get_db
@@ -68,18 +70,16 @@ async def get_all_resources(
     tags=["Resources"],
     response_model=MultipleResourceResponseSchema,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_repository_access), UPLOAD_SLOT],
 )
-async def create_multiple_resources(
+def create_multiple_resources(
     app_id: int,
     repo_id: int,
     files: Annotated[List[UploadFile], File(...)],
-    api_key: Annotated[str, Depends(get_api_key_auth)],
     db: Annotated[Session, Depends(get_db)],
     folder_id: Annotated[Optional[int], Form()] = None,
 ):
     """Upload multiple resources to a repository. Optionally specify folder_id to upload to a specific folder."""
-    validate_api_key_for_app(app_id, api_key, db)
-    validate_repository_ownership(db, repo_id, app_id)
 
     try:
         result = ResourceService.upload_resources_to_repository(
@@ -111,17 +111,15 @@ async def create_multiple_resources(
     summary="Delete resource",
     tags=["Resources"],
     response_model=MessageResponseSchema,
+    dependencies=[Depends(require_repository_access), DELETE_SLOT],
 )
-async def delete_resource(
+def delete_resource(
     app_id: int,
     repo_id: int,
     resource_id: int,
-    api_key: Annotated[str, Depends(get_api_key_auth)],
     db: Annotated[Session, Depends(get_db)],
 ):
     """Delete a resource from a repository."""
-    validate_api_key_for_app(app_id, api_key, db)
-    validate_repository_ownership(db, repo_id, app_id)
     validate_resource_ownership(db, resource_id, repo_id)
 
     try:

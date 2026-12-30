@@ -214,3 +214,16 @@ SKILL_IMPORT_MAX_PLUGIN_SKILLS = _env_int('SKILL_IMPORT_MAX_PLUGIN_SKILLS', 25)
 # (SkillRepository.lock_app_skills). Bounds how long the shared import/export bulkhead (io_slot,
 # process-wide) can be pinned by one contended import before the caller gives up on that candidate.
 SKILL_IMPORT_LOCK_TIMEOUT_SECONDS = _env_int('SKILL_IMPORT_LOCK_TIMEOUT_SECONDS', 5)
+
+# --- Repository document uploads (routers/controls/upload_bulkhead.py) ---
+# Uploads saved and indexed at the same time per backend process. Each takes about three database
+# connections while indexing: keep the product well below DB_POOL_SIZE + DB_MAX_OVERFLOW.
+REPOSITORY_UPLOAD_MAX_CONCURRENCY = _env_int('REPOSITORY_UPLOAD_MAX_CONCURRENCY', 4)
+# How many of those slots one app may take, and how many further uploads may wait: the rest get 503 at once.
+REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP = _env_int('REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP', 2)
+REPOSITORY_UPLOAD_MAX_WAITING = _env_int('REPOSITORY_UPLOAD_MAX_WAITING', 32, minimum=0)
+# Document and media deletes removing vectors at the same time per process (about two connections each).
+# One app may take half of these slots.
+REPOSITORY_DELETE_MAX_CONCURRENCY = _env_int('REPOSITORY_DELETE_MAX_CONCURRENCY', 4)
+# How long a further upload or delete waits for its turn before it is refused with 503.
+REPOSITORY_UPLOAD_WAIT_SECONDS = _env_int('REPOSITORY_UPLOAD_WAIT_SECONDS', 30)

@@ -6,11 +6,6 @@ import tempfile
 from typing import Any
 
 
-def _write_bytes(path: str, data: bytes) -> None:
-    with open(path, "wb") as f:
-        f.write(data)
-
-
 def _read_bytes(path: str) -> bytes:
     with open(path, "rb") as f:
         return f.read()
@@ -40,10 +35,6 @@ def _write_temp_file(data: bytes, suffix: str, dir: str | None) -> str:
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix, dir=dir) as f:
         f.write(data)
         return f.name
-
-
-async def write_bytes(path: str, data: bytes) -> None:
-    await asyncio.to_thread(_write_bytes, path, data)
 
 
 async def read_bytes(path: str) -> bytes:

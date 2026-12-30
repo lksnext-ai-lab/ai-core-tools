@@ -129,6 +129,7 @@ class AppService:
         from .resource_service import ResourceService
         from .skill_service import SkillService
         from .mcp_server_service import MCPServerService
+        from .repository_storage import RepositoryBusyError
         
         # Get the app
         app = self.app_repo.get_by_id(app_id)
@@ -297,6 +298,11 @@ class AppService:
 
             return success
                 
+        except RepositoryBusyError:
+            # A repository is in use: answer 409 so the caller retries, instead of a generic failure.
+            logger.warning(f"Deletion of app {app_id} stopped: one of its repositories is busy")
+            self.db.rollback()
+            raise
         except Exception as e:
             logger.error(f"Error during cascade deletion of app {app_id}: {str(e)}")
             # Rollback the transaction

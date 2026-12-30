@@ -138,14 +138,19 @@ class QdrantStore(VectorStoreInterface):
             
             from qdrant_client.models import Distance, VectorParams
             
-            self.client.create_collection(
-                collection_name=collection_name,
-                vectors_config=VectorParams(
-                    size=vector_size,
-                    distance=Distance.COSINE
+            try:
+                self.client.create_collection(
+                    collection_name=collection_name,
+                    vectors_config=VectorParams(
+                        size=vector_size,
+                        distance=Distance.COSINE
+                    )
                 )
-            )
-            logger.info(f"Created collection {collection_name} with vector size {vector_size}")
+                logger.info(f"Created collection {collection_name} with vector size {vector_size}")
+            except Exception:
+                # Another upload may have created it between the check and here.
+                if not self.collection_exists(collection_name):
+                    raise
         
         # Always use the same method to get vector store
         vector_store = self._get_vector_store(collection_name, embedding_service)

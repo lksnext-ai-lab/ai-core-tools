@@ -25,6 +25,19 @@ logger = get_logger(__name__)
 _background_cleanups: set = set()
 
 
+def _keep_cleanup(deletion, names: List[str]) -> None:
+    """Keep a background deletion (a task or a thread-safe future) referenced and log if it fails."""
+    def report(done) -> None:
+        _background_cleanups.discard(done)
+        if done.cancelled():
+            logger.error(f"Deletion of chat histories was cancelled, some may remain: {names}")
+        elif done.exception() is not None:
+            logger.error(f"Deletion of chat histories failed, some may remain: {names}: {done.exception()!r}")
+
+    _background_cleanups.add(deletion)
+    deletion.add_done_callback(report)
+
+
 async def _resolve_image_placeholders(
     content: str,
     agent_id: int,
@@ -372,7 +385,11 @@ class ConversationService:
 
     @staticmethod
     def delete_thread_histories_in_background(threads: List[tuple]) -> None:
-        """Delete the checkpoints of ``(agent_id, session_id)`` threads without blocking a sync caller."""
+        """Delete the checkpoints of ``(agent_id, session_id)`` threads without blocking a sync caller.
+
+        The deletion runs on the event loop of the shared checkpointer, also when called from a worker
+        thread. Without a checkpointer pool (scripts) it runs on the caller's loop, or inline.
+        """
         if not threads:
             return
 
@@ -381,13 +398,29 @@ class ConversationService:
                 await ConversationService.delete_thread_history(agent_id, session_id)
 
         try:
-            loop = asyncio.get_running_loop()
+            running = asyncio.get_running_loop()
         except RuntimeError:
+            running = None
+        owner = CheckpointerCacheService.owner_loop() or running
+        if owner is None:
             asyncio.run(_delete_all())
             return
-        task = loop.create_task(_delete_all())
-        _background_cleanups.add(task)
-        task.add_done_callback(_background_cleanups.discard)
+
+        names = [f"thread_{agent_id}_{session_id}" for agent_id, session_id in threads]
+        if owner is running:
+            _keep_cleanup(running.create_task(_delete_all()), names)
+            return
+        if owner.is_closed() or not owner.is_running():
+            logger.error(f"Chat histories not deleted, the checkpointer's event loop is not running: {names}")
+            return
+        deletion = _delete_all()
+        try:
+            future = asyncio.run_coroutine_threadsafe(deletion, owner)
+        except RuntimeError as exc:  # the loop closed meanwhile
+            deletion.close()
+            logger.error(f"Chat histories not deleted ({exc}): {names}")
+            return
+        _keep_cleanup(future, names)
 
     @staticmethod
     async def delete_conversation_history(conversation: Conversation) -> None:
@@ -398,8 +431,13 @@ class ConversationService:
     async def delete_thread_history(agent_id: int, session_id: str) -> None:
         """Delete the checkpoints of thread_{agent_id}_{session_id}. Best effort."""
         try:
-            await CheckpointerCacheService.invalidate_checkpointer_async(agent_id=agent_id, session_id=session_id)
-            logger.info(f"Deleted chat history thread_{agent_id}_{session_id}")
+            deleted = await CheckpointerCacheService.invalidate_checkpointer_async(
+                agent_id=agent_id, session_id=session_id
+            )
+            if deleted:
+                logger.info(f"Deleted chat history thread_{agent_id}_{session_id}")
+            else:
+                logger.error(f"Chat history thread_{agent_id}_{session_id} was not deleted")
         except Exception as e:
             logger.error(f"Error deleting chat history: {e}")
 

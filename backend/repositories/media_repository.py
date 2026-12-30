@@ -1,6 +1,7 @@
 from typing import List, Optional
 from utils import logger
 from models.media import Media
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 class MediaRepository:
@@ -34,6 +35,16 @@ class MediaRepository:
                 query = query.filter(Media.folder_id == folder_id)
 
         return query.order_by(Media.create_date.desc()).all()
+
+    @staticmethod
+    def get_file_paths(db: Session, repository_id: int, exclude_media_id: Optional[int] = None) -> List[str]:
+        """Stored file paths of a repository's media."""
+        statement = select(Media.file_path).where(
+            Media.repository_id == repository_id, Media.file_path.is_not(None)
+        )
+        if exclude_media_id is not None:
+            statement = statement.where(Media.media_id != exclude_media_id)
+        return list(db.scalars(statement))
 
     @staticmethod
     def commit(db: Session) -> None:

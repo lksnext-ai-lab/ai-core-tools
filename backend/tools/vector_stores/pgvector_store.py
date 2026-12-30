@@ -7,17 +7,24 @@ wrapping LangChain's PGVector functionality while conforming to our abstract int
 
 import json
 import logging
+import threading
 import numpy as np
 from typing import List, Optional, Dict, Any
 from sqlalchemy import text
 from langchain_core.documents import Document
 from langchain_core.vectorstores.base import VectorStoreRetriever
-from langchain_postgres.vectorstores import PGVector
+from langchain_postgres.vectorstores import PGVector, _get_embedding_collection_store
+from sqlalchemy.exc import DBAPIError
 
 from tools.vector_stores.vector_store_interface import VectorStoreInterface
 from tools.embeddingTools import get_embeddings_model
+from utils.db_errors import DUPLICATE_TABLE, is_unique_violation, sqlstate
 
 logger = logging.getLogger(__name__)
+
+# The library declares its two tables on first use, in a module global without a lock: two threads doing it
+# at once fail with "Table is already defined".
+_CLASS_SETUP_LOCK = threading.Lock()
 
 
 # PGVector-style operator -> SQL fragment for numeric comparisons
@@ -117,12 +124,22 @@ class PGVectorStore(VectorStoreInterface):
         """
         connection = self.async_engine if (use_async and self.async_engine) else self.engine
         
-        return PGVector(
-            embeddings=get_embeddings_model(embedding_service),
-            collection_name=collection_name,
-            connection=connection,
-            use_jsonb=True,
-        )
+        options = {
+            "embeddings": get_embeddings_model(embedding_service),
+            "collection_name": collection_name,
+            "connection": connection,
+            "use_jsonb": True,
+        }
+        with _CLASS_SETUP_LOCK:
+            _get_embedding_collection_store()
+        try:
+            return PGVector(**options)
+        except DBAPIError as exc:
+            # The constructor creates the tables and the collection row after checking they are missing.
+            # Losing that race to another thread or process is fine: they exist now.
+            if not is_unique_violation(exc) and sqlstate(exc) != DUPLICATE_TABLE:
+                raise
+            return PGVector(**options)
     
     def index_documents(
         self, 

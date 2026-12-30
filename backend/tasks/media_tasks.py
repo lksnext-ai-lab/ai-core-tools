@@ -8,6 +8,7 @@ from models.ai_service import AIService
 from models.embedding_service import EmbeddingService
 from utils.logger import get_logger
 from utils.provider_errors import ProviderError, classify_provider_error
+from utils.repository_files import audio_companion
 from utils.service_lifecycle import (
     SERVICE_KIND_AI,
     SERVICE_KIND_EMBEDDING,
@@ -138,7 +139,7 @@ def process_media_task_sync(media_id: int):
                 "file that contains speech."
             )
 
-        audio_path = _extract_audio(media.file_path, media_id, os.path.dirname(media.file_path))
+        audio_path = _extract_audio(media.file_path, os.path.dirname(media.file_path))
         logger.info(f"Extracted audio for media {media_id}: {audio_path}")
         
         # Step 3: Transcribe
@@ -288,7 +289,7 @@ def _discard_silo_media_files(media: Media) -> None:
     """Delete a silo media item's file and extracted audio."""
     if not media.file_path:
         return
-    for path in (media.file_path, os.path.splitext(media.file_path)[0] + "_audio.wav"):
+    for path in (media.file_path, audio_companion(media.file_path)):
         try:
             if os.path.exists(path):
                 os.remove(path)
@@ -420,19 +421,19 @@ def _has_video_stream(path: str) -> bool:
         logger.warning("Could not probe video streams for %s: %s", path, exc)
         return False
 
-def _extract_audio(video_path: str, media_id: int, output_dir: str) -> str:
+def _extract_audio(video_path: str, output_dir: str) -> str:
     """
     Extract and normalize audio from video
     
     Args:
         video_path: Path to video file
-        media_id: Media ID for filename
         output_dir: Folder where the media's files live
 
     Returns:
         Path to normalized audio file (WAV, 16kHz, mono)
     """
-    audio_path = os.path.join(output_dir, f"{media_id}_audio.wav")
+    # Named after the media file (not the id), so move and delete find it when the file name has a suffix.
+    audio_path = os.path.join(output_dir, audio_companion(os.path.basename(video_path)))
     
     try:
         # Load audio from video

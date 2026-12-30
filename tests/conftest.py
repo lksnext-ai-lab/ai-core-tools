@@ -71,6 +71,8 @@ os.environ.setdefault("FRONTEND_URL", "http://localhost:5173")
 os.environ.setdefault("AUTH_BOOTSTRAP_OMNIADMINS", "false")
 # Same for the HITL expiry sweeper: it reads and resolves approvals with its own sessions.
 os.environ.setdefault("HITL_EXPIRY_SWEEPER_ENABLED", "false")
+# Same for the file cleanup sweep: it also deletes old files under the developer's real TMP_BASE_FOLDER.
+os.environ.setdefault("TMP_CLEANUP_ENABLED", "false")
 
 # ---------------------------------------------------------------------------
 # Helpers

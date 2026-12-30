@@ -1,10 +1,28 @@
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_
+from sqlalchemy import func, or_, select
 from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
 from typing import List, Optional
 
+# Namespace (first int4 key) of the per-repository advisory lock: 'REPO'.
+_REPOSITORY_LOCK_NAMESPACE = 0x5245504F
+
 
 class RepositoryRepository:
+
+    @staticmethod
+    def get_silo_id(db: Session, repository_id: int) -> int | None:
+        """The id of the repository's silo, or None if there is no such repository."""
+        return db.scalar(select(Repository.silo_id).where(Repository.repository_id == repository_id))
+
+    @staticmethod
+    def lock_repository(db: Session, repository_id: int, *, timeout_seconds: int) -> None:
+        """Serialise file and folder operations of one repository with a transaction-scoped advisory lock.
+
+        Released automatically at commit/rollback. ``timeout_seconds`` bounds the wait through a transaction
+        local ``lock_timeout``; on expiry a ``DBAPIError`` (SQLSTATE 55P03) is raised.
+        """
+        db.execute(select(func.set_config('lock_timeout', f'{int(timeout_seconds)}s', True)))
+        db.execute(select(func.pg_advisory_xact_lock(_REPOSITORY_LOCK_NAMESPACE, repository_id)))
 
     @staticmethod
     def visible_clause():

@@ -1,15 +1,30 @@
+import asyncio
 import os
+from contextlib import nullcontext
 from typing import List, Tuple, Optional
 from fastapi import HTTPException, UploadFile, BackgroundTasks, status
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from models.media import Media
 from utils.logger import get_logger
-from utils.path_safety import UnsafePathError, repository_entry_path
+from utils.path_safety import UnsafePathError, repository_entry_path, resolve_within
+from utils.repository_files import (
+    audio_companion,
+    free_name,
+    move_new_file,
+    place_new_file,
+)
 
 from repositories.media_repository import MediaRepository
+from services.repository_storage import (
+    check_repository_is_free,
+    names_in_use,
+    remove_files,
+    remove_unreferenced_files,
+    removing_files_if_refused,
+    repository_lock,
+)
 from services.silo_service import SiloService
-from utils.async_files import write_bytes
 
 REPO_BASE_FOLDER = os.path.abspath(os.getenv('REPO_BASE_FOLDER'))
 logger = get_logger(__name__)
@@ -98,7 +113,7 @@ class MediaService:
                 logger.error(f"Failed to upload {file.filename}: {str(e)}")
                 failed_files.append({
                     'filename': file.filename,
-                    'error': str(e)
+                    'error': e.detail if isinstance(e, HTTPException) else str(e)
                 })
         
         return created_media, failed_files
@@ -114,86 +129,68 @@ class MediaService:
         """
         Move a media item to a different folder within the same repository.
         Updates file system location (media + audio), database record, and re-indexes in vector DB.
+
+        No existing file is overwritten: a name already in use gets a numeric suffix.
         """
         # Convert 0 to None for root folder
         if new_folder_id == 0:
             new_folder_id = None
 
         # Child must belong to the repository (404, no existence oracle)
-        media = MediaService.get_repository_media(repository_id, media_id, db)
-        MediaService._validate_folder_in_repository(new_folder_id, repository_id, db)
+        MediaService.get_repository_media(repository_id, media_id, db)
+        repository_path = os.path.join(REPO_BASE_FOLDER, str(repository_id))
 
         try:
-            # Get old paths
-            old_media_path = media.file_path
-            if not old_media_path:
-                raise ValueError(f"Could not determine current path for media {media_id}")
-            
-            base_path = os.path.splitext(old_media_path)[0]
-            old_audio_path = f"{base_path}_audio.wav"
+            with repository_lock(db, repository_id):
+                media = MediaService.get_repository_media(repository_id, media_id, db)
+                MediaService._validate_folder_in_repository(new_folder_id, repository_id, db)
+                if not media.file_path:
+                    raise ValueError(f"Could not determine current path for media {media_id}")
+                old_media_path = MediaService._stored_media_path(repository_path, media)
+                old_audio_path = audio_companion(old_media_path)
 
-            # Build new paths
-            repository_path = os.path.join(REPO_BASE_FOLDER, str(repository_id))
-            media_filename = os.path.basename(old_media_path)
-            audio_filename = os.path.basename(old_audio_path)
-            
-            if new_folder_id:
-                from services.folder_service import FolderService
-                folder_path = FolderService.get_folder_path(new_folder_id, db)
-                new_media_path = repository_entry_path(repository_path, folder_path, media_filename)
-                new_audio_path = repository_entry_path(repository_path, folder_path, audio_filename)
-            else:
-                new_media_path = os.path.join(repository_path, media_filename)
-                new_audio_path = os.path.join(repository_path, audio_filename)
+                if new_folder_id:
+                    from services.folder_service import FolderService
+                    folder_path = FolderService.get_folder_path(new_folder_id, db)
+                    target_path = repository_entry_path(repository_path, folder_path)
+                else:
+                    target_path = os.path.realpath(repository_path)
+                os.makedirs(target_path, exist_ok=True)
 
-            # Create target directory if needed
-            os.makedirs(os.path.dirname(new_media_path), exist_ok=True)
-
-            # Move files with rollback on failure
-            media_moved = False
-            audio_moved = False
-            
-            try:
-                import shutil
-                shutil.move(old_media_path, new_media_path)
-                media_moved = True
-                logger.info(f"Moved media file from {old_media_path} to {new_media_path}")
-
-                if os.path.exists(old_audio_path):
-                    shutil.move(old_audio_path, new_audio_path)
-                    audio_moved = True
-                    logger.info(f"Moved audio file from {old_audio_path} to {new_audio_path}")
-
-            except Exception as e:
-                # Rollback: move files back if partially completed
-                if media_moved:
-                    shutil.move(new_media_path, old_media_path)
-                    logger.warning("Rolled back media file move")
-                if audio_moved:
-                    shutil.move(new_audio_path, old_audio_path)
-                    logger.warning("Rolled back audio file move")
-                raise ValueError(f"Failed to move files: {str(e)}")
-        
-            # Update database
-            media.folder_id = new_folder_id
-            media.file_path = new_media_path
-            db.add(media)
-            db.commit()
+                used = names_in_use(db, repository_id, new_folder_id, target_path, exclude_media_id=media_id)
+                is_taken = MediaService._media_name_taken(target_path, used)
+                name = os.path.basename(old_media_path)
+                new_files = []
+                try:
+                    if os.path.dirname(old_media_path) != target_path:
+                        # The old files stay until the commit, so the row always has its file.
+                        if os.path.isfile(old_media_path):
+                            name = move_new_file(
+                                old_media_path, target_path, name, keep_source=True, is_taken=is_taken
+                            )
+                            new_files.append(os.path.join(target_path, name))
+                        else:
+                            name = free_name(target_path, name, is_taken=is_taken)
+                        if os.path.isfile(old_audio_path):
+                            audio_name = audio_companion(name)
+                            stored_audio = move_new_file(old_audio_path, target_path, audio_name, keep_source=True)
+                            new_files.append(os.path.join(target_path, stored_audio))
+                            if stored_audio != audio_name:
+                                raise ValueError(f"{audio_name} appeared while moving media {media_id}")
+                    new_media_path = os.path.join(target_path, name)
+                    media.folder_id = new_folder_id
+                    media.file_path = new_media_path
+                    db.add(media)
+                    db.flush()
+                except Exception:
+                    remove_files(new_files)
+                    raise
+                with removing_files_if_refused(new_files):
+                    db.commit()
             logger.info(f"Updated media {media_id} folder_id to {new_folder_id}")
 
-            # Update metadata in vector database
-            from services.silo_service import SiloService
-            SiloService.update_media_metadata(media, db)
-            logger.info(f"Updated metadata for media {media_id} with new folder information")
-
-            return {
-                "success": True,
-                "message": "Media moved successfully",
-                "media_id": media_id,
-                "new_folder_id": new_folder_id,
-                "new_path": new_media_path
-            }
-
+        except HTTPException:
+            raise
         except UnsafePathError as e:
             from services.folder_service import UNSAFE_FOLDER_MSG
             logger.warning(f"Refused to move media {media_id}: {e}")
@@ -201,6 +198,34 @@ class MediaService:
         except Exception as e:
             logger.error(f"Error moving media {media_id}: {str(e)}")
             raise ValueError(f"Failed to move media: {str(e)}")
+
+        if new_files:
+            remove_unreferenced_files(
+                db, repository_id, repository_path, lambda: [old_media_path, old_audio_path]
+            )
+
+        # Update metadata in vector database. The move is already committed.
+        try:
+            SiloService.update_media_metadata(media, db)
+        except Exception as e:
+            logger.warning(f"Media {media_id} was moved, but its search metadata was not updated: {e}")
+
+        return {
+            "success": True,
+            "message": "Media moved successfully",
+            "media_id": media_id,
+            "new_folder_id": new_folder_id,
+            "new_path": new_media_path
+        }
+
+    @staticmethod
+    def _media_name_taken(directory: str, used: set):
+        """A media name is free only if the name of its extracted audio is free too."""
+        def is_taken(name: str) -> bool:
+            audio = audio_companion(name)
+            return name in used or audio in used or os.path.lexists(os.path.join(directory, audio))
+
+        return is_taken
 
     @staticmethod
     def delete_media(
@@ -218,33 +243,84 @@ class MediaService:
 
     @staticmethod
     def delete_media_item(media: Media, db: Session) -> bool:
-        """Remove a media item's vectors, files and row."""
-        media_id = media.media_id
+        """Remove a media item's vectors, row and files.
+
+        A repository's media is deleted under its lock, and the video and audio files are removed after the
+        commit, only if no other row points at them.
+
+        Raises:
+            HTTPException: 409 if the repository stays busy.
+        """
+        media_id, repository_id = media.media_id, media.repository_id
         try:
-            # Delete from silo first
+            if repository_id:
+                # A busy repository is refused here, while the media is still searchable.
+                check_repository_is_free(db, repository_id)
+            # Release the session for the vector call, keeping the media's values readable.
+            db.refresh(media)
+            db.expunge(media)
+            db.commit()
+
+            # Vectors first, then the row
             SiloService.delete_media(media)
             logger.info(f"Media {media_id} deleted from silo")
-            
-            # Delete file from disk
-            if media.file_path and os.path.exists(media.file_path):
-                audio_path = os.path.splitext(media.file_path)[0] + "_audio.wav"
-                os.remove(media.file_path)
-                logger.info(f"File {media.file_path} deleted from disk")
-                if os.path.exists(audio_path):
-                    os.remove(audio_path)
-                    logger.info(f"Audio file {audio_path} deleted from disk")
-            
-            # Delete from database
-            MediaRepository.delete(media, db)
-            MediaRepository.commit(db)
-            logger.info(f"Media {media_id} deleted from database")
-            
+
+            if repository_id:
+                MediaService._delete_repository_media(media_id, repository_id, db)
+            else:
+                MediaService._delete_silo_media(media, db)
             return True
-            
+
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Error deleting media {media_id}: {str(e)}")
             MediaRepository.rollback(db)
             return False
+
+    @staticmethod
+    def _delete_repository_media(media_id: int, repository_id: int, db: Session) -> None:
+        repository_path = os.path.join(REPO_BASE_FOLDER, str(repository_id))
+        with repository_lock(db, repository_id):
+            # Read again: a move may have changed its path while we waited.
+            media = MediaRepository.get_by_id(media_id, db)
+            if not media:
+                return
+            paths = []
+            if media.file_path:
+                try:
+                    path = MediaService._stored_media_path(repository_path, media)
+                    paths = [path, audio_companion(path)]
+                except HTTPException:
+                    pass  # logged: the row can still be deleted, its file is not touched
+            MediaRepository.delete(media, db)
+            MediaRepository.commit(db)
+        logger.info(f"Media {media_id} deleted from database")
+        remove_unreferenced_files(db, repository_id, repository_path, lambda: paths)
+
+    @staticmethod
+    def _delete_silo_media(media: Media, db: Session) -> None:
+        """Media sent straight to a silo has its own directory, which no repository operation touches."""
+        media_id, file_path = media.media_id, media.file_path  # read before the row is gone
+        MediaRepository.delete(media, db)
+        MediaRepository.commit(db)
+        logger.info(f"Media {media_id} deleted from database")
+        if file_path:
+            remove_files([file_path, audio_companion(file_path)])
+
+    @staticmethod
+    def _stored_media_path(repository_path: str, media: Media) -> str:
+        """Resolved path of a repository media's file.
+
+        Raises:
+            HTTPException: 400 if the stored path leads outside the repository.
+        """
+        try:
+            return resolve_within(repository_path, media.file_path)
+        except UnsafePathError as exc:
+            from services.resource_service import UNSAFE_FILE_MSG
+            logger.warning(f"Unsafe stored path of media {media.media_id}: {exc}")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=UNSAFE_FILE_MSG) from exc
 
 
     @staticmethod
@@ -350,22 +426,10 @@ class MediaService:
             chunk_overlap=chunk_overlap
         )
 
-        db.add(media)
-        db.flush()  # Get media_id without committing
-
-        # Save file
-        from tasks.media_tasks import media_storage_folder
-        media_folder = media_storage_folder(media)
-        os.makedirs(media_folder, exist_ok=True)
-
-        file_path = os.path.join(media_folder, f"{media.media_id}{file_extension}")
-
+        # Read before locking: the repository lock is never held across an await.
         content = await file.read()
-        await write_bytes(file_path, content)
-
-        media.file_path = file_path
-        db.commit()
-        db.refresh(media)
+        # In a worker thread: waiting for the lock blocks. The session is not used meanwhile.
+        await asyncio.to_thread(MediaService._store_upload, media, file_extension, content, db)
 
         # Schedule background task
         from tasks.media_tasks import process_media_task_sync
@@ -373,6 +437,42 @@ class MediaService:
 
         logger.info(f"Created media {media.media_id} from file upload: {file.filename}")
         return media
+
+    @staticmethod
+    def _store_upload(media: Media, extension: str, content: bytes, db: Session) -> None:
+        """Save a new media row and its file, never overwriting an existing one."""
+        from tasks.media_tasks import media_storage_folder
+
+        repository_id = media.repository_id
+        # Silo media has its own directory, which no folder operation touches.
+        lock = repository_lock(db, repository_id) if repository_id else nullcontext()
+        with lock:
+            file_path = None
+            try:
+                db.add(media)
+                db.flush()  # Get media_id without committing
+
+                media_folder = media_storage_folder(media)
+                os.makedirs(media_folder, exist_ok=True)
+                used = names_in_use(db, repository_id, None, media_folder) if repository_id else set()
+                file_name = place_new_file(
+                    media_folder,
+                    f"{media.media_id}{extension}",
+                    lambda output: output.write(content),
+                    is_taken=MediaService._media_name_taken(media_folder, used),
+                )
+                file_path = os.path.join(media_folder, file_name)
+
+                media.file_path = file_path
+                db.flush()
+            except Exception:
+                if file_path:
+                    remove_files([file_path])
+                db.rollback()
+                raise
+            with removing_files_if_refused([file_path]):
+                db.commit()
+        db.refresh(media)
 
     @staticmethod
     async def create_media_from_youtube(

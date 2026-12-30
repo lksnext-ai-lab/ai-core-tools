@@ -1141,8 +1141,8 @@ class SiloService:
                 session.close()
 
     @staticmethod
-    def index_resource(resource: Resource, index_batch: Optional[str] = None) -> str:
-        """Index a resource's file into its silo collection.
+    def index_resource(resource: Resource | int, index_batch: Optional[str] = None) -> str:
+        """Index a resource's file into its silo collection. ``resource`` may be the row or just its id.
 
         Every chunk is stamped with ``index_batch`` (generated if not supplied) so a
         later reindex can delete only the stale chunks. Returns the batch used.
@@ -1157,17 +1157,19 @@ class SiloService:
         return SiloService._index_resource(resource, index_batch)
 
     @staticmethod
-    def _index_resource(resource: Resource, index_batch: str) -> str:
+    def _index_resource(resource: Resource | int, index_batch: str) -> str:
         """Body of ``index_resource`` (runs inside the call context)."""
+        # Only the id is used: the caller's instance may be expired, or its row already deleted.
+        resource_id = resource if isinstance(resource, int) else resource.resource_id
         # For resource operations, we need a fresh session since this might be called from other contexts
         session = SessionLocal()
         resource_with_relations = None
         call_stack = ExitStack()
         try:
             # Load resource with relationships within the session to avoid detached instance issues
-            resource_with_relations = session.query(Resource).filter(Resource.resource_id == resource.resource_id).first()
+            resource_with_relations = session.query(Resource).filter(Resource.resource_id == resource_id).first()
             if not resource_with_relations:
-                logger.error(f"Resource {resource.resource_id} not found for indexing")
+                logger.error(f"Resource {resource_id} not found for indexing")
                 return index_batch
 
             # Set from the loaded resource (no lazy loading of the caller's instance).
@@ -1256,7 +1258,7 @@ class SiloService:
             # Before the status commit expires the loaded instances.
             ServiceHealthService.record_success(EmbeddingService, embedding_service)
             SiloService._set_index_status(resource_with_relations, session, None)
-            logger.info(f"Successfully indexed resource {resource.resource_id} in silo {silo_id}")
+            logger.info(f"Successfully indexed resource {resource_id} in silo {silo_id}")
             try:
                 from services.metadata_values_cache_service import MetadataValuesCacheService
                 MetadataValuesCacheService.invalidate(silo_id)
@@ -1266,10 +1268,10 @@ class SiloService:
             # Outcome already stored on the resource.
             if isinstance(e.__cause__, ServiceRetiredError):
                 raise  # already logged once (WARNING) by ensure_service_active
-            logger.exception(f"Error indexing resource {resource.resource_id}: {e}")
+            logger.exception(f"Error indexing resource {resource_id}: {e}")
             raise
         except Exception as e:
-            logger.exception(f"Error indexing resource {resource.resource_id}: {e}")
+            logger.exception(f"Error indexing resource {resource_id}: {e}")
             message = classify_provider_error(e, "Indexing", step="Indexing").message
             if resource_with_relations is not None:
                 SiloService._set_index_status(resource_with_relations, session, message)
@@ -1286,13 +1288,15 @@ class SiloService:
 
         Never raises: failing to store the outcome must not hide the indexing result itself.
         """
+        resource_id = None
         try:
+            resource_id = resource.resource_id  # read now: after a failed commit it cannot be reloaded
             resource.status = RESOURCE_STATUS_ERROR if error else RESOURCE_STATUS_INDEXED
             resource.error_message = error
             session.commit()
         except Exception as exc:
             session.rollback()
-            logger.warning(f"Could not store indexing status of resource {resource.resource_id}: {exc}")
+            logger.warning(f"Could not store indexing status of resource {resource_id}: {exc}")
 
     @staticmethod
     def _delete_resource_chunks(resource_id: int, collection_name: str, silo) -> None:
@@ -1486,28 +1490,29 @@ class SiloService:
             session.close()
 
     @staticmethod
-    def delete_resource(resource: Resource):
+    def delete_resource(resource_id: int, silo_id: int):
+        """Delete a resource's chunks from its silo. Failures are logged, not raised.
+
+        Takes ids so that the caller's session holds no connection during the vector store call.
         """
-        Delete a resource using its silo's embedding service
-        """
-        logger.info(f"Eliminando recurso {resource.resource_id} del silo {resource.repository.silo_id}")
-        collection_name = COLLECTION_PREFIX + str(resource.repository.silo_id)
+        logger.info(f"Eliminando recurso {resource_id} del silo {silo_id}")
+        collection_name = COLLECTION_PREFIX + str(silo_id)
         
         # For resource operations, we need a fresh session since this might be called from other contexts
         session = SessionLocal()
         try:
             # Load silo within the session to avoid detached instance issues
-            silo = SiloRepository.get_by_id(resource.repository.silo_id, session)
+            silo = SiloRepository.get_by_id(silo_id, session)
             if not silo:
-                logger.error(f"Silo no encontrado para el recurso {resource.resource_id}")
+                logger.error(f"Silo no encontrado para el recurso {resource_id}")
                 return
 
             # Check if silo has embedding service
             if not silo.embedding_service:
-                logger.warning(f"Silo {silo.silo_id} has no embedding service, skipping vector deletion for resource {resource.resource_id}")
+                logger.warning(f"Silo {silo.silo_id} has no embedding service, skipping vector deletion for resource {resource_id}")
                 return
 
-            SiloService._delete_resource_chunks(resource.resource_id, collection_name, silo)
+            SiloService._delete_resource_chunks(resource_id, collection_name, silo)
             # Only reached when _delete_resource_chunks succeeded — safe to invalidate.
             try:
                 from services.metadata_values_cache_service import MetadataValuesCacheService
@@ -1515,7 +1520,7 @@ class SiloService:
             except Exception as _cache_exc:
                 logger.warning("metadata_values_cache: invalidation failed after delete_resource for silo=%d: %s", silo.silo_id, _cache_exc)
         except Exception as e:
-            logger.error(f"Error deleting resource {resource.resource_id} from vector store: {str(e)}")
+            logger.error(f"Error deleting resource {resource_id} from vector store: {str(e)}")
             # Don't raise the exception - allow the resource to be deleted from database and disk
         finally:
             session.close()
