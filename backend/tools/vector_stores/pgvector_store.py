@@ -18,7 +18,7 @@ from sqlalchemy.exc import DBAPIError
 
 from tools.vector_stores.vector_store_interface import VectorStoreInterface
 from tools.embeddingTools import get_embeddings_model
-from utils.db_errors import DUPLICATE_TABLE, is_unique_violation, sqlstate
+from utils.db_errors import DUPLICATE_TABLE, UNDEFINED_TABLE, is_unique_violation, sqlstate
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +226,8 @@ class PGVectorStore(VectorStoreInterface):
                     "PGVector filtered delete on %s removed %s rows", collection_name, result.rowcount
                 )
         except Exception as exc:
+            if isinstance(exc, DBAPIError) and sqlstate(exc) == UNDEFINED_TABLE:
+                return  # nothing was ever indexed in this database
             logger.error("PGVector delete_documents error: %s", exc)
             raise
 

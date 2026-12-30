@@ -3,6 +3,7 @@ from repositories.repository_repository import RepositoryRepository
 from repositories.resource_repository import ResourceRepository
 from services.folder_service import UNSAFE_FOLDER_MSG, FolderService
 from services.repository_storage import (
+    check_folder_not_being_deleted,
     check_repository_is_free,
     names_in_use,
     remove_files,
@@ -14,7 +15,7 @@ from services.repository_storage import (
 from typing import List, Tuple, Optional
 import os
 import shutil
-from services.silo_service import SiloService
+from services.silo_service import SiloService, remove_with_retries
 from utils.logger import get_logger
 from utils.path_safety import UnsafePathError, repository_entry_path, validate_path_name
 from utils.repository_files import free_name, move_new_file, place_new_file, remove_if_present
@@ -28,6 +29,7 @@ UNSAFE_FILE_MSG = "The file has an invalid stored path, so it cannot be moved. Y
 _COPY_CHUNK_BYTES = 1024 * 1024
 _MAX_NAME_CHARS = 255  # Resource.name
 _DELETED_WHILE_INDEXING_MSG = "The file was deleted while it was being indexed"
+DELETE_FAILED_MSG = "The file could not be deleted and is still in the repository. Try again"
 
 class ResourceService:
 
@@ -108,6 +110,7 @@ class ResourceService:
                         raise ValueError(f"Folder {new_folder_id} does not belong to repository {repository_id}")
 
                 old_uri, old_folder_id = resource.uri, resource.folder_id
+                check_folder_not_being_deleted(old_folder_id, db)
                 old_path = ResourceService.get_resource_file_path(resource_id, db)
                 if not old_path:
                     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=UNSAFE_FILE_MSG)
@@ -191,19 +194,22 @@ class ResourceService:
         return target_path, new_uri, new_copies
 
     @staticmethod
-    def delete_resource(resource_id: int, db: Session) -> bool:
+    def delete_resource(resource_id: int, db: Session, *, sweep_late_chunks: bool = True) -> bool:
         """
         Delete a resource completely (file, database record, and silo indexing)
 
-        Only the file in the resource's own folder is removed, after the row is gone, and only if no other
-        row points at it.
+        Search content goes first, then the row, then the file: a failure never leaves searchable content
+        without a row, and can be repeated. Only the file in the resource's own folder is removed, and only if
+        no other row points at it.
         
         Args:
             resource_id: The ID of the resource to delete
             db: Database session
+            sweep_late_chunks: False if the caller removes, for several resources at once, the chunks that an
+                indexing may have written meanwhile (``remove_late_chunks``).
             
         Returns:
-            True if deletion was successful, False if resource not found
+            True if the resource is gone, False if it was not found or could not be deleted (it is kept).
 
         Raises:
             HTTPException: 409 if the repository stays busy.
@@ -229,7 +235,7 @@ class ResourceService:
                 # Read again: a move may have changed its folder or name while we waited.
                 resource = ResourceRepository.get_by_id(db, resource_id)
                 if not resource:
-                    return False
+                    return True  # another request deleted it while we waited
                 folder_id, uri = resource.folder_id, resource.uri
                 ResourceRepository.delete(db, resource)
                 ResourceRepository.commit(db)
@@ -240,6 +246,8 @@ class ResourceService:
                 db, repository_id, repository_path,
                 lambda: [stored_path(db, repository_path, folder_id, uri)],
             )
+            if sweep_late_chunks:
+                ResourceService.remove_late_chunks(resource_id, silo_id)
             return True
 
         except HTTPException:
@@ -249,6 +257,14 @@ class ResourceService:
             ResourceRepository.rollback(db)
             return False
     
+    @staticmethod
+    def remove_late_chunks(resource_ids: int | list[int], silo_id: int) -> None:
+        """Second removal, after the rows are gone: an indexing may have written chunks meanwhile. Never raises."""
+        remove_with_retries(
+            lambda: SiloService.delete_resource(resource_ids, silo_id),
+            f"Resources {resource_ids} are deleted, but chunks of them may remain in silo {silo_id}",
+        )
+
     @staticmethod
     def get_resource_file_path(resource_id: int, db: Session) -> Optional[str]:
         """
@@ -565,7 +581,7 @@ class ResourceService:
             Dictionary with deletion result
             
         Raises:
-            HTTPException: If resource not found or could not be deleted
+            HTTPException: 404 resource not found, 409 repository busy, 500 it could not be deleted.
         """
         logger.info(f"Delete resource service called - app_id: {app_id}, repository_id: {repository_id}, resource_id: {resource_id}")
         
@@ -574,11 +590,8 @@ class ResourceService:
         # Use delete_resource method with database session
         success = ResourceService.delete_resource(resource_id, db)
         if not success:
-            logger.error(f"Resource {resource_id} not found or could not be deleted")
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Resource not found or could not be deleted"
-            )
+            ResourceService.get_repository_resource(repository_id, resource_id, db)  # 404 if it is gone
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=DELETE_FAILED_MSG)
         
         logger.info(f"Resource {resource_id} deleted successfully")
         return {"message": "Resource deleted successfully"}

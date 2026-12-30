@@ -190,6 +190,20 @@ def require_repository_access(
     validate_repository_ownership(db, repo_id, app_id)
 
 
+def require_silo_access(
+    app_id: int,
+    silo_id: int,
+    api_key: Annotated[str, Depends(get_api_key_auth)],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    """Route dependency: a valid API key of the app, and a silo of the app.
+
+    For routes with a slot, which must know who is asking before they make the request wait.
+    """
+    validate_api_key_for_app(app_id, api_key, db)
+    validate_silo_ownership(db, silo_id, app_id)
+
+
 def validate_resource_ownership(db: Session, resource_id: int, repo_id: int):
     """
     Validate that a resource exists and belongs to the specified repository.

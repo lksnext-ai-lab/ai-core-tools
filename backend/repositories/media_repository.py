@@ -20,6 +20,11 @@ class MediaRepository:
         return db.query(Media).filter(Media.repository_id == repository_id).all()
 
     @staticmethod
+    def get_ids_in_folders(db: Session, folder_ids: List[int]) -> List[int]:
+        """Ids of the media items in any of the folders."""
+        return list(db.scalars(select(Media.media_id).where(Media.folder_id.in_(folder_ids))))
+
+    @staticmethod
     def list_by_repository_and_folder(
         repository_id: int,
         folder_id: Optional[int],

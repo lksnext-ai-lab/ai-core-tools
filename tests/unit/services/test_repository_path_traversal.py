@@ -241,8 +241,8 @@ class TestFiles:
 
 class TestOrdinaryMoves:
     def _movable_folder(self, mocker):
-        folder = SimpleNamespace(folder_id=7, name="docs", repository_id=1, parent_folder_id=None)
-        parent = SimpleNamespace(folder_id=8, name="archive", repository_id=1, parent_folder_id=None)
+        folder = SimpleNamespace(folder_id=7, name="docs", repository_id=1, parent_folder_id=None, status="active")
+        parent = SimpleNamespace(folder_id=8, name="archive", repository_id=1, parent_folder_id=None, status="active")
         folders = {7: folder, 8: parent}
         mocker.patch.object(folder_service.FolderRepository, "get_by_id", side_effect=lambda _db, i: folders[i])
         mocker.patch.object(FolderService, "get_folder_path", side_effect=lambda i, _db: folders[i].name)

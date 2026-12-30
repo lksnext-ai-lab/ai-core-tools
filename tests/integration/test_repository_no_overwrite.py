@@ -523,8 +523,10 @@ class TestDeleteMedia:
         before = snapshot(db_repos, folders=True)
         failing = mocker.patch.object(db_repos.db, "commit", side_effect=refusal())
 
-        assert delete_media(db_repos, media_id) is False
+        with pytest.raises(HTTPException) as exc:
+            delete_media(db_repos, media_id)
 
+        assert exc.value.status_code == 500
         mocker.stop(failing)
         assert snapshot(db_repos, folders=True) == before
         assert db_repos.db.get(Media, media_id) is not None

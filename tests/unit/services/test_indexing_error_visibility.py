@@ -139,7 +139,7 @@ def _media(tmp_path, embedding_service):
         embedding_service=embedding_service,
     )
     return SimpleNamespace(
-        media_id=5, silo_id=7, repository_id=1, source_type="upload", file_path=str(video),
+        media_id=5, silo_id=7, repository_id=1, folder_id=None, source_type="upload", file_path=str(video),
         forced_language=None, chunk_min_duration=None, chunk_max_duration=None, chunk_overlap=None,
         silo=silo, status="pending", error_message=None,
     )

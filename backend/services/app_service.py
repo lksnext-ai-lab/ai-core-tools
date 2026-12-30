@@ -190,7 +190,8 @@ class AppService:
                 resources = resource_service.get_resources_by_repo_id(repository.repository_id, self.db)
                 for resource in resources:
                     logger.info(f"Deleting resource {resource.resource_id}: {resource.name}")
-                    resource_service.delete_resource(resource.resource_id, self.db)
+                    # A failure is not checked: delete_repository then removes the rows and the whole collection.
+                    resource_service.delete_resource(resource.resource_id, self.db, sweep_late_chunks=False)
             
             # 5. Get domains (for later deletion; DomainUrl/CrawlPolicy/CrawlJob cascade from domain FK)
             domains = self.app_repo.get_domains_by_app_id(app_id)

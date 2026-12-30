@@ -5,12 +5,16 @@ rename, move and delete and repository deletion take the same lock.
 """
 
 import os
+import re
+import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException, status
+from models.folder import Folder
 from models.media import Media
+from repositories.folder_repository import FolderRepository
 from repositories.media_repository import MediaRepository
 from repositories.repository_repository import RepositoryRepository
 from repositories.resource_repository import ResourceRepository
@@ -33,7 +37,13 @@ MEDIA_PROCESSING_MSG = (
 MEDIA_PATH_TOO_LONG_MSG = "The path of a video or audio file would be too long. Use shorter folder names"
 # Media has no heartbeat: a task killed by a restart leaves its state behind, so an old one is ignored.
 MEDIA_PROCESSING_MAX_AGE = timedelta(hours=12)
-_FINISHED_MEDIA_STATUSES = ("ready", "error")
+FINISHED_MEDIA_STATUSES = ("ready", "error")
+
+FOLDER_BEING_DELETED_MSG = "The folder is being deleted. Try again when it has finished"
+# A folder being deleted says so in its status: "deleting:<running deletions>:<time of the last sign of life>".
+_DELETING_STATUS = re.compile(r"deleting:(\d+):(\d+)")
+# A killed process leaves its mark behind, so one that was not renewed for this long is ignored.
+FOLDER_DELETION_MAX_SILENCE_SECONDS = 600
 
 
 class RepositoryBusyError(HTTPException):
@@ -115,9 +125,37 @@ def check_media_not_processing(media_items: Iterable[Media]) -> None:
     """
     oldest_running = datetime.now() - MEDIA_PROCESSING_MAX_AGE  # create_date is local time too
     for media in media_items:
-        unfinished = media.status not in _FINISHED_MEDIA_STATUSES
+        unfinished = media.status not in FINISHED_MEDIA_STATUSES
         if unfinished and media.create_date and media.create_date > oldest_running:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MEDIA_PROCESSING_MSG)
+
+
+def folder_deletions_running(folder: Folder) -> int:
+    """How many deletions of this folder are running, as its status says."""
+    match = _DELETING_STATUS.fullmatch(str(folder.status))
+    if not match or time.time() - int(match[2]) > FOLDER_DELETION_MAX_SILENCE_SECONDS:
+        return 0
+    return int(match[1])
+
+
+def set_folder_deletions_running(folder: Folder, running: int) -> None:
+    """Write the folder's status for ``running`` deletions. The caller commits."""
+    folder.status = f"deleting:{running}:{int(time.time())}" if running > 0 else "active"
+
+
+def check_folder_not_being_deleted(folder_id: int | None, db: Session) -> None:
+    """Refuse to move something out of a folder that is being deleted. Call under the repository lock.
+
+    Raises:
+        HTTPException: 409 if the folder or one of its parents is being deleted.
+    """
+    while folder_id:
+        folder = FolderRepository.get_by_id(db, folder_id)
+        if not folder:
+            return
+        if folder_deletions_running(folder):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=FOLDER_BEING_DELETED_MSG)
+        folder_id = folder.parent_folder_id
 
 
 def check_media_path_fits(path: str) -> None:

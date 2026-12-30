@@ -691,6 +691,7 @@ class TestDeleteFolderOrder:
     def test_a_refused_commit_keeps_rows_and_files(self, db_repos, vectors, mocker):
         tree = Tree(db_repos)
         mocker.patch.object(FolderService, "_delete_all_resources_in_folder")
+        mocker.patch.object(FolderService, "_content_ids", return_value=([], []))  # as if they were deleted
         before = state(db_repos, tree)
         failing = mocker.patch.object(db_repos.db, "commit", side_effect=[None, refusal()])
 
@@ -714,7 +715,7 @@ class TestDeleteFolderOrder:
 
         delete(db_repos, tree.docs)
 
-        assert (db_repos.own / "docs" / "5.mp4").exists()
+        assert (db_repos.own / "docs").is_dir()  # its documents and media are gone, the directory is not
 
 
     def test_a_directory_with_media_of_another_folder_stays(self, db_repos, vectors):

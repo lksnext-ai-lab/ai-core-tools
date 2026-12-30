@@ -31,8 +31,9 @@ from .schemas import (
     SiloMediaListResponseSchema,
     SiloYouTubeIndexRequestSchema,
 )
-from .auth import get_api_key_auth, validate_api_key_for_app, validate_silo_ownership
+from .auth import get_api_key_auth, require_silo_access, validate_api_key_for_app, validate_silo_ownership
 from db.database import get_db
+from routers.controls.upload_bulkhead import DELETE_SLOT
 
 from schemas.silo_schemas import CreateUpdateSiloSchema, UpdateSiloSchema, SiloSearchSchema
 from utils.error_handlers import ValidationError
@@ -932,17 +933,15 @@ async def get_silo_media(
     summary="Delete media and its indexed chunks",
     tags=["Silos"],
     response_model=MessageResponseSchema,
+    dependencies=[Depends(require_silo_access), DELETE_SLOT],
 )
-async def delete_silo_media(
+def delete_silo_media(
     app_id: int,
     silo_id: int,
     media_id: int,
-    api_key: Annotated[str, Depends(get_api_key_auth)],
     db: Annotated[Session, Depends(get_db)],
 ):
     """Delete a media item indexed straight into the silo (repository media is managed from its repository)."""
-    validate_api_key_for_app(app_id, api_key, db)
-    validate_silo_ownership(db, silo_id, app_id)
     media = _silo_media_or_404(db, silo_id, media_id)
     if media.repository_id is not None:
         raise HTTPException(

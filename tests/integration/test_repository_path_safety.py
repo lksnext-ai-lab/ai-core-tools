@@ -267,7 +267,7 @@ class TestResourceWithUnsafeStoredUri:
         db_repos.db.expire_all()
         assert db_repos.db.get(Resource, unsafe_id) is None
         assert snapshot(db_repos, folders=True) == before
-        unindex.assert_called_once()
+        assert unindex.call_count == 2  # before and after the row is removed
 
 
 class TestExistingFolderNameWithSeparator:

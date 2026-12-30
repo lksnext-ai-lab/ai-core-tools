@@ -25,6 +25,11 @@ NESTED_FOLDER_MSG = (
     "Another folder keeps its files inside this one. Rename that folder first, or delete it if it is empty"
 )
 NAME_TOO_LONG_MSG = "The folder name is too long"
+CONTENT_NOT_DELETED_MSG = (
+    "Not everything in the folder could be deleted, so the folder was kept with what was left. Try again"
+)
+DELETION_TOO_SLOW_MSG = "Deleting the folder took too long, so it was kept with what was left. Try again"
+CONTENT_ADDED_MSG = "Files were added to the folder while it was being deleted, so it was kept. Try again"
 
 
 class FolderService:
@@ -250,13 +255,18 @@ class FolderService:
     def delete_folder(folder_id: int, db: Session) -> None:
         """
         Delete a folder and all its contents (files, database records, and indexed data)
+
+        The documents and media are deleted one by one, search content first; the folder's own row and
+        directory go last, so a failed deletion keeps the folder and can be repeated. While it runs the folder
+        is marked, and nothing can be moved out of it.
         
         Args:
             folder_id: Folder ID
             db: Database session
             
         Raises:
-            HTTPException: 404 folder not found, 409 repository busy or another folder stored inside this one.
+            HTTPException: 404 folder not found; 409 repository busy, another folder stored inside this one
+                or files added meanwhile; 500 something in it could not be deleted.
         """
         folder = FolderRepository.get_by_id(db, folder_id)
         if not folder:
@@ -269,12 +279,16 @@ class FolderService:
 
         repository_id = folder.repository_id
         directory = None
+        marked = deleted = False
         try:
             # A busy repository, or another folder stored inside this one, is refused before anything is removed.
             with repository_lock(db, repository_id):
                 FolderService._directory_to_remove(repository_id, folder_id, db)
+                # Set under the lock that every move takes: what is read from here on stays in the folder.
+                FolderService._change_deletion_mark(folder_id, 1, db)
+            marked = True
 
-            # First, delete all resources in this folder and its subfolders properly
+            # First, delete the documents and media of this folder and its subfolders properly
             FolderService._delete_all_resources_in_folder(folder_id, db)
             
             with repository_lock(db, repository_id):
@@ -282,7 +296,11 @@ class FolderService:
                 folder = FolderRepository.get_by_id(db, folder_id)
                 if folder:
                     directory = FolderService._directory_to_remove(repository_id, folder_id, db)
+                    # The rows' cascade would remove an item added meanwhile, but not its search content.
+                    if any(FolderService._content_ids(folder_id, db)):
+                        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CONTENT_ADDED_MSG)
                     FolderRepository.delete(db, folder)
+            deleted = True
             # Only once the rows are gone: a failed commit keeps the files.
             if directory:
                 FolderService._delete_folder_from_filesystem(repository_id, directory, db)
@@ -296,6 +314,9 @@ class FolderService:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to delete folder"
             )
+        finally:
+            if marked and not deleted:
+                FolderService._withdraw_deletion_mark(folder_id, db)
     
     @staticmethod
     def move_folder(
@@ -342,7 +363,12 @@ class FolderService:
         Under the repository's lock: claim the target directory, flush the rows, rename onto the claim, commit.
         A failure undoes only the steps done here. Search metadata is updated after the commit.
         """
-        from services.repository_storage import check_media_not_processing, check_media_path_fits, repository_lock
+        from services.repository_storage import (
+            check_folder_not_being_deleted,
+            check_media_not_processing,
+            check_media_path_fits,
+            repository_lock,
+        )
 
         renamed = False
         source = target = before = after = None
@@ -357,6 +383,8 @@ class FolderService:
                     (folder.name, new_parent_id) if new_name is None else (new_name, folder.parent_folder_id)
                 )
                 FolderService._check_destination(folder, *after, db)
+                if new_name is None:  # a rename keeps the folder where it is
+                    check_folder_not_being_deleted(folder_id, db)
 
                 source, target = FolderService._directories(repository_id, folder_id, *after, db)
                 if new_name is None and (source is None or target is None):
@@ -700,54 +728,95 @@ class FolderService:
         return all_subfolder_ids
     
     @staticmethod
-    def _delete_all_resources_in_folder(folder_id: int, db: Session) -> None:
+    def _content_ids(folder_id: int, db: Session) -> Tuple[List[int], List[int]]:
+        """Ids of the documents and of the media in the folder and its subfolders."""
+        folder_ids = [folder_id, *FolderService._get_all_subfolder_ids_recursive(folder_id, db)]
+        return (
+            ResourceRepository.get_ids_in_folders(db, folder_ids),
+            MediaRepository.get_ids_in_folders(db, folder_ids),
+        )
+
+    @staticmethod
+    def _change_deletion_mark(folder_id: int, change: int, db: Session) -> None:
+        """Add ``change`` to the running deletions of a folder; 0 renews the mark. The caller commits.
+
+        Raises:
+            HTTPException: 409 if the mark to renew has expired: something may have been moved out meanwhile.
         """
-        Delete all resources in a folder and its subfolders properly.
-        This includes deleting files from disk and indexed data from vector database.
-        
-        Args:
-            folder_id: ID of the folder to delete resources from
-            db: Database session
+        from services.repository_storage import folder_deletions_running, set_folder_deletions_running
+
+        folder = FolderRepository.get_by_id_for_update(db, folder_id)
+        if folder:
+            running = folder_deletions_running(folder)
+            if not change and not running:
+                logger.error(f"The deletion of folder {folder_id} was too slow: its mark expired, so it stops")
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DELETION_TOO_SLOW_MSG)
+            set_folder_deletions_running(folder, running + change)
+
+    @staticmethod
+    def _withdraw_deletion_mark(folder_id: int, db: Session) -> None:
+        """Take a deletion that failed off the folder's mark. Never raises: a mark that stays expires.
+
+        Only the folder's row is locked, so a busy repository does not leave the mark behind.
         """
         try:
-            from services.resource_service import ResourceService
-            
-            # Get all folder IDs recursively (including the folder itself and all subfolders)
-            all_folder_ids = FolderService._get_all_subfolder_ids_recursive(folder_id, db)
-            all_folder_ids.append(folder_id)  # Include the folder itself
-            
-            # Get all resources in these folders
-            resources_to_delete = db.query(Resource).filter(
-                Resource.folder_id.in_(all_folder_ids)
-            ).all()
-            
-            # Delete each resource properly using the existing ResourceService method
-            deleted_count = 0
-            failed_deletions = []
-            
-            for resource in resources_to_delete:
-                try:
-                    success = ResourceService.delete_resource(resource.resource_id, db)
-                    if success:
-                        deleted_count += 1
-                        logger.info(f"Successfully deleted resource {resource.resource_id}: {resource.name}")
-                    else:
-                        failed_deletions.append(resource.resource_id)
-                        logger.error(f"Failed to delete resource {resource.resource_id}: {resource.name}")
-                except Exception as resource_error:
-                    failed_deletions.append(resource.resource_id)
-                    logger.error(f"Error deleting resource {resource.resource_id}: {str(resource_error)}")
-            
-            if failed_deletions:
-                logger.warning(f"Failed to delete {len(failed_deletions)} resources: {failed_deletions}")
-            else:
-                logger.info(f"Successfully deleted {deleted_count} resources from folder {folder_id} and its subfolders")
-                
-        except Exception as e:
-            logger.error(f"Error deleting resources in folder {folder_id}: {str(e)}")
-            # Don't raise exception here to avoid breaking the folder deletion operation
-            # The folder structure will still be deleted from database
-    
+            db.rollback()
+            FolderService._change_deletion_mark(folder_id, -1, db)
+            db.commit()
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            logger.warning(f"Folder {folder_id} stays marked as being deleted until the mark expires: {e}")
+
+    @staticmethod
+    def _delete_all_resources_in_folder(folder_id: int, db: Session) -> None:
+        """Delete the documents and media of a folder and its subfolders, with their files and search content.
+
+        Args:
+            folder_id: ID of the folder
+            db: Database session
+
+        Raises:
+            HTTPException: At the first item that fails: 409 repository busy, 500 it could not be deleted. It
+                and the items not reached yet are kept.
+        """
+        from services.media_service import MediaService
+        from services.resource_service import ResourceService
+
+        def kept(kind: str, item_id: int) -> HTTPException:
+            logger.error(f"Folder {folder_id} is kept: {kind} {item_id} could not be deleted")
+            return HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=CONTENT_NOT_DELETED_MSG
+            )
+
+        def renew_mark() -> None:
+            FolderService._change_deletion_mark(folder_id, 0, db)
+            db.commit()
+
+        folder = FolderRepository.get_by_id(db, folder_id)
+        if not folder:
+            return
+        silo_id = RepositoryRepository.get_silo_id(db, folder.repository_id)
+        resource_ids, media_ids = FolderService._content_ids(folder_id, db)
+        deleted_ids = []
+        try:
+            for resource_id in resource_ids:
+                renew_mark()
+                removed = ResourceService.delete_resource(resource_id, db, sweep_late_chunks=False)
+                # False is also the answer for an item that somebody else deleted meanwhile.
+                if not removed and ResourceRepository.get_by_id(db, resource_id):
+                    raise kept("document", resource_id)
+                deleted_ids.append(resource_id)
+        finally:
+            # One removal for all the documents whose rows are gone, also when a later one failed.
+            if deleted_ids:
+                db.rollback()  # everything is committed: hold no connection during the vector call
+                ResourceService.remove_late_chunks(deleted_ids, silo_id)
+        for media_id in media_ids:
+            renew_mark()
+            media = MediaRepository.get_by_id(media_id, db)
+            if media and not MediaService.delete_media_item(media, db) and MediaRepository.get_by_id(media_id, db):
+                raise kept("media", media_id)
+
     @staticmethod
     def _delete_folder_from_filesystem(repository_id: int, directory: str, db: Session) -> None:
         """Remove the directory of a folder whose rows are deleted, unless something still uses it. Never raises."""

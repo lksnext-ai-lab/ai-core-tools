@@ -212,6 +212,31 @@ class TestIndexMediaIntoSilo:
                           headers=api_headers(fake_api_key.key))
         assert resp.status_code == 404
 
+    @pytest.mark.parametrize("caller, expected", [("no key", 401), ("wrong key", 401), ("another app", 404)])
+    def test_delete_checks_the_access(self, client, db, fake_app, fake_api_key, media_silo, caller, expected):
+        from models.silo import Silo
+        from tests.factories import AppFactory, configure_factories
+
+        configure_factories(db)
+        silo_id = media_silo.silo_id
+        if caller == "another app":
+            other = Silo(name="Other", app_id=AppFactory().app_id, silo_type="CUSTOM", status="active")
+            db.add(other)
+            db.flush()
+            silo_id = other.silo_id
+        media = Media(name="m", silo_id=silo_id, source_type="upload", status="ready")
+        db.add(media)
+        db.commit()
+        media_id = media.media_id
+        headers = {"no key": {}, "wrong key": api_headers("wrong")}.get(caller, api_headers(fake_api_key.key))
+
+        with patch("services.silo_service.SiloService.delete_media") as remove:
+            resp = client.delete(silos_url(fake_app.app_id, silo_id, f"media/{media_id}"), headers=headers)
+
+        assert resp.status_code == expected, resp.text
+        remove.assert_not_called()
+        assert db.get(Media, media_id) is not None
+
     def test_documents_are_still_indexed_synchronously(self, client, fake_app, fake_api_key, media_silo):
         with patch("services.silo_service.SiloService.index_multiple_content") as index:
             resp = client.post(

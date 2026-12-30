@@ -180,7 +180,7 @@ def test_the_request_holds_no_connection_while_indexing(server):
     [response] = post_at_once(server.url, [["a.txt"]])
 
     assert response.status_code == 201, response.text
-    assert held == [1]  # the indexing session's only
+    assert held == [0]  # not even the indexing session holds one
 
 
 def test_twenty_uploads_at_once_are_all_indexed(server, monkeypatch):
@@ -299,4 +299,4 @@ def test_a_delete_holds_no_request_connection_during_the_vector_call(server, moc
     [response] = delete_at_once([url])
 
     assert response.status_code == 200, response.text
-    assert held == [1]  # the one of the silo's own session
+    assert set(held) == {1}  # the one of the silo's own session, in every call

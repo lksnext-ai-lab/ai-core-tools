@@ -488,7 +488,7 @@ def upload(name, content=b"evil"):
 
 def stored_folder(mocker, path, folder_id=7):
     """Mock a folder row of repository 1 whose stored path is ``path`` (no database)."""
-    folder = SimpleNamespace(folder_id=folder_id, name=path, repository_id=1, parent_folder_id=None)
+    folder = SimpleNamespace(folder_id=folder_id, name=path, repository_id=1, parent_folder_id=None, status="active")
     mocker.patch.object(folder_service.FolderRepository, "get_by_id", return_value=folder)
     mocker.patch.object(FolderService, "get_folder_path", return_value=path)
     return folder

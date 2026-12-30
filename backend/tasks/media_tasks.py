@@ -1,8 +1,10 @@
 from models.media import Media
 from db.database import SessionLocal
 from services.transcription_service import TranscriptionService
-from services.silo_service import SiloService
+from services.silo_service import SiloService, remove_with_retries
 from services.video_analysis_service import VideoAnalysisService
+from services.folder_service import FolderService
+from services.repository_storage import remove_files, remove_unreferenced_files
 from services.service_health_service import ServiceHealthService
 from models.ai_service import AIService
 from models.embedding_service import EmbeddingService
@@ -17,6 +19,8 @@ from utils.service_lifecycle import (
     service_call_context,
 )
 import json
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 from contextlib import ExitStack
 import os
 import subprocess
@@ -58,6 +62,35 @@ def media_storage_folder(media: Media) -> str:
         return os.path.join(REPO_BASE_FOLDER, str(media.repository_id))
     return os.path.join(REPO_BASE_FOLDER, "silo_media", str(media.silo_id))
 
+def _media_deleted(db: Session, media_id: int) -> bool:
+    """Ask the database again: a media item can be deleted while it is processed."""
+    return db.scalar(select(Media.media_id).where(Media.media_id == media_id)) is None
+
+
+def _media_folder_location(db: Session, media: Media) -> tuple:
+    """Folder id and path of a media item as committed now."""
+    db.expire_all()
+    folder_path = FolderService.get_folder_path(media.folder_id, db) if media.folder_id else ""
+    return media.folder_id, folder_path
+
+
+def _discard_deleted_media(
+    db: Session, media_id: int, silo_id: int, repository_id: int | None, created_files: list
+) -> None:
+    """Remove the chunks and files this task wrote for a media item that was deleted meanwhile. Never raises."""
+    logger.info(f"Media {media_id} was deleted while it was being processed: removing what was written")
+    remove_with_retries(
+        lambda: SiloService.delete_media(Media(media_id=media_id, silo_id=silo_id)),
+        f"Chunks of deleted media {media_id} may remain in silo {silo_id}",
+    )
+    paths = [os.path.realpath(path) for path in created_files]
+    if repository_id:
+        repository_dir = os.path.join(REPO_BASE_FOLDER, str(repository_id))
+        remove_unreferenced_files(db, repository_id, repository_dir, lambda: paths)
+    else:
+        remove_files(paths)
+
+
 def process_media_task_sync(media_id: int):
     """
     Process media: download (if YouTube), extract audio, transcribe, chunk, index
@@ -69,9 +102,14 @@ def process_media_task_sync(media_id: int):
     4. Create chunks from transcription
     5. Index chunks in vector database
     6. Update media status
+
+    A media item can be deleted at any point: the task then stops, and removes the chunks and files it wrote.
     """
     db = SessionLocal()
     call_context = ExitStack()
+    silo_id = repository_id = None
+    created_files = []  # by this task: nobody else knows about them if the item is deleted
+    all_written = False
     
     try:
         # Fetch media
@@ -80,6 +118,7 @@ def process_media_task_sync(media_id: int):
             logger.error(f"Media {media_id} not found")
             return
         
+        silo_id, repository_id = media.silo_id, media.repository_id
         logger.info(f"Starting processing for media {media_id} ({media.source_type})")
         
         # Media services are configured on the silo the media is indexed into
@@ -124,6 +163,7 @@ def process_media_task_sync(media_id: int):
             db.commit()
             
             file_path = _download_youtube(media.source_url, media_id, media_folder)
+            created_files.append(file_path)
             media.file_path = file_path
             db.commit()
             
@@ -139,6 +179,7 @@ def process_media_task_sync(media_id: int):
                 "file that contains speech."
             )
 
+        created_files.append(audio_companion(media.file_path))  # before: a failed extraction leaves a part
         audio_path = _extract_audio(media.file_path, os.path.dirname(media.file_path))
         logger.info(f"Extracted audio for media {media_id}: {audio_path}")
         
@@ -233,8 +274,12 @@ def process_media_task_sync(media_id: int):
         if embedding_service is None:
             # index_media_chunk would skip every chunk and the media would end "ready" with nothing indexed.
             raise MediaStepError("The silo has no embedding service configured.")
+        # Only repository media can be in a folder.
+        location = _media_folder_location(db, media) if repository_id else None
         try:
             for idx, chunk_data in enumerate(chunks_data):
+                if _media_deleted(db, media_id):
+                    break
                 # Preserve chunk_index set by split_audio_visual_chunks so audio/visual
                 # pairs from the same time window share the same index for retrieval correlation.
                 chunk_data.setdefault('chunk_index', idx)
@@ -242,14 +287,26 @@ def process_media_task_sync(media_id: int):
         except Exception as e:
             error = _provider_failure(e, EmbeddingService, embedding_service, "Indexing", "Embedding service")
             raise MediaStepError(error.message) from e
+
+        # A deletion may have removed the chunks before the last ones were written.
+        if _media_deleted(db, media_id):
+            _discard_deleted_media(db, media_id, silo_id, repository_id, created_files)
+            return
         ServiceHealthService.record_success(EmbeddingService, embedding_service)
 
         logger.info(f"Indexed {len(chunks_data)} chunks for media {media_id}")
         
+        if repository_id and _media_folder_location(db, media) != location:
+            try:
+                SiloService.update_media_metadata(Media(media_id=media_id))
+            except Exception as e:
+                logger.warning(f"Search metadata of media {media_id} was not updated: {e}")
+
         # Step 6: Mark as ready
         media.status = 'ready'
         media.processed_at = datetime.utcnow()
         db.commit()
+        all_written = True
 
         # Media sent straight to a silo only feeds the vector store: like documents, nothing
         # else is kept (files and row). Repository media stays, the repository manages it.
@@ -261,6 +318,19 @@ def process_media_task_sync(media_id: int):
         logger.info(f"✅ Media {media_id} processed successfully")
         
     except Exception as e:
+        # A failed commit or a lost connection leaves the session unusable, and ``is_active`` does not always
+        # say so. Closing it drops what was not committed, and its next use starts afresh.
+        try:
+            db.close()
+        except Exception as close_error:  # expected on a dead connection: the session is reset anyway
+            logger.warning(f"Could not close the session of media {media_id}: {close_error}")
+        try:
+            # Not after all_written: the item then deletes its own row (silo media), and keeps its chunks.
+            if silo_id is not None and not all_written and _media_deleted(db, media_id):
+                _discard_deleted_media(db, media_id, silo_id, repository_id, created_files)
+                return
+        except Exception as check_error:
+            logger.error(f"Could not check whether media {media_id} was deleted: {check_error}")
         if _is_retired_failure(e):
             # The blocked call was already logged once; the message is stored on the media below.
             logger.info(f"Media {media_id} not processed: a service it needs is retired")

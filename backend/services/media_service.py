@@ -17,6 +17,8 @@ from utils.repository_files import (
 
 from repositories.media_repository import MediaRepository
 from services.repository_storage import (
+    FINISHED_MEDIA_STATUSES,
+    check_folder_not_being_deleted,
     check_media_not_processing,
     check_media_path_fits,
     check_repository_is_free,
@@ -26,9 +28,10 @@ from services.repository_storage import (
     removing_files_if_refused,
     repository_lock,
 )
-from services.silo_service import SiloService
+from services.silo_service import SiloService, remove_with_retries
 
 REPO_BASE_FOLDER = os.path.abspath(os.getenv('REPO_BASE_FOLDER'))
+DELETE_FAILED_MSG = "The video or audio file could not be deleted and is still listed. Try again"
 logger = get_logger(__name__)
 
 class MediaService:
@@ -146,6 +149,7 @@ class MediaService:
             with repository_lock(db, repository_id):
                 media = MediaService.get_repository_media(repository_id, media_id, db)
                 MediaService._validate_folder_in_repository(new_folder_id, repository_id, db)
+                check_folder_not_being_deleted(media.folder_id, db)
                 check_media_not_processing([media])
                 if not media.file_path:
                     raise ValueError(f"Could not determine current path for media {media_id}")
@@ -238,19 +242,29 @@ class MediaService:
         repository_id: int,
         db: Session
     ) -> bool:
-        """Delete media by ID"""
+        """Delete a repository's media item.
+
+        Raises:
+            HTTPException: 404 media not found, 409 repository busy, 500 it could not be deleted.
+        """
 
         logger.info(f"Delete media service called - app_id: {app_id}, repository_id: {repository_id}, media_id: {media_id}")
         
         media = MediaService.get_repository_media(repository_id, media_id, db)
-        return MediaService.delete_media_item(media, db)
+        if not MediaService.delete_media_item(media, db):
+            MediaService.get_repository_media(repository_id, media_id, db)  # 404 if it is gone
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=DELETE_FAILED_MSG)
+        return True
 
     @staticmethod
     def delete_media_item(media: Media, db: Session) -> bool:
-        """Remove a media item's vectors, row and files.
+        """Remove a media item's vectors, row and files, in that order. It may still be being processed.
 
         A repository's media is deleted under its lock, and the video and audio files are removed after the
         commit, only if no other row points at them.
+
+        Returns:
+            False if it could not be deleted: the item is kept and the deletion can be repeated.
 
         Raises:
             HTTPException: 409 if the repository stays busy.
@@ -262,6 +276,7 @@ class MediaService:
                 check_repository_is_free(db, repository_id)
             # Release the session for the vector call, keeping the media's values readable.
             db.refresh(media)
+            finished = media.status in FINISHED_MEDIA_STATUSES
             db.expunge(media)
             db.commit()
 
@@ -273,6 +288,12 @@ class MediaService:
                 MediaService._delete_repository_media(media_id, repository_id, db)
             else:
                 MediaService._delete_silo_media(media, db)
+            if not finished:
+                # Its task may have written chunks between the removal above and the commit of the row.
+                remove_with_retries(
+                    lambda: SiloService.delete_media(media),
+                    f"Media {media_id} is deleted, but chunks of it may remain",
+                )
             return True
 
         except HTTPException:
@@ -494,8 +515,9 @@ class MediaService:
         # Convert 0 to None for root folder
         if folder_id == 0:
             folder_id = None
-        MediaService._validate_folder_in_repository(folder_id, repository_id, db)
-        return MediaService._create_youtube(
+        # In a worker thread: waiting for the lock blocks. The session is not used meanwhile.
+        return await asyncio.to_thread(
+            MediaService._create_youtube,
             url, db, background_tasks,
             silo_id=MediaService._repository_silo_id(repository_id, db),
             repository_id=repository_id, folder_id=folder_id,
@@ -517,7 +539,8 @@ class MediaService:
     ) -> Media:
         """Index a YouTube video straight into a silo (no repository), asynchronously."""
         MediaService.check_silo_accepts_media(silo)
-        return MediaService._create_youtube(
+        return await asyncio.to_thread(
+            MediaService._create_youtube,
             url, db, background_tasks,
             silo_id=silo.silo_id, repository_id=None, folder_id=None, custom_metadata=metadata or None,
             forced_language=forced_language, chunk_min_duration=chunk_min_duration,
@@ -546,16 +569,6 @@ class MediaService:
         if not re.match(youtube_regex, url):
             raise ValueError("Invalid YouTube URL")
 
-        # Check for duplicate URL in the same repository (or, without one, the same silo)
-        scope = (Media.repository_id == repository_id) if repository_id else (Media.silo_id == silo_id)
-        existing_media = db.query(Media).filter(
-            and_(scope, Media.source_url == url, Media.source_type == 'youtube')
-        ).first()
-
-        if existing_media:
-            where = "repository" if repository_id else "silo"
-            raise ValueError(f"This YouTube URL already exists in this {where} (Media ID: {existing_media.media_id})")
-
         # Extract video title (basic extraction from URL)
         name = f"YouTube: {url.split('/')[-1][:30]}"
 
@@ -574,8 +587,23 @@ class MediaService:
             chunk_overlap=chunk_overlap
         )
 
-        db.add(media)
-        db.commit()
+        lock = repository_lock(db, repository_id) if repository_id else nullcontext()
+        with lock:
+            # Under the lock: a folder that was deleted meanwhile takes no new media.
+            if repository_id:
+                MediaService._validate_folder_in_repository(folder_id, repository_id, db)
+            # Check for duplicate URL in the same repository (or, without one, the same silo)
+            scope = (Media.repository_id == repository_id) if repository_id else (Media.silo_id == silo_id)
+            existing_media = db.query(Media).filter(
+                and_(scope, Media.source_url == url, Media.source_type == 'youtube')
+            ).first()
+            if existing_media:
+                where = "repository" if repository_id else "silo"
+                raise ValueError(
+                    f"This YouTube URL already exists in this {where} (Media ID: {existing_media.media_id})"
+                )
+            db.add(media)
+            db.commit()
         db.refresh(media)
 
         # Schedule background task

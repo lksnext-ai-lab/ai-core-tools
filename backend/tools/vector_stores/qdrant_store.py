@@ -281,10 +281,17 @@ class QdrantStore(VectorStoreInterface):
 
             from qdrant_client.models import FilterSelector
 
-            self.client.delete(
-                collection_name=collection_name,
-                points_selector=FilterSelector(filter=qdrant_filter),
-            )
+            try:
+                self.client.delete(
+                    collection_name=collection_name,
+                    points_selector=FilterSelector(filter=qdrant_filter),
+                )
+            except Exception:
+                # A collection that does not exist holds nothing. Ask the client, not self.collection_exists,
+                # which answers False when the server cannot be reached.
+                if self.client.collection_exists(collection_name):
+                    raise
+                return
             logger.debug(
                 "Qdrant delete_documents: issued filter-based delete on collection %s",
                 collection_name,
