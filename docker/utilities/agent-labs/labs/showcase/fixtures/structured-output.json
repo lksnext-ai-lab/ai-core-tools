@@ -1,0 +1,12 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase-classifier", "userMessage": "arrived broken"},
+      "response": {"toolCalls": [{"name": "Classification", "arguments": {"kind": "complaint", "urgent": true}}]}
+    },
+    {
+      "match": {"model": "lab-showcase-classifier"},
+      "response": {"toolCalls": [{"name": "Classification", "arguments": {"kind": "question", "urgent": false}}]}
+    }
+  ]
+}

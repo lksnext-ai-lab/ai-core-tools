@@ -1,0 +1,16 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase", "userMessage": "Write an email", "hasToolResult": false},
+      "response": {"toolCalls": [{"name": "Writer", "arguments": {"query": "Write an email to a customer"}}]}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "Write an email", "toolResultContains": "Dear customer"},
+      "response": {"content": "This is the email from the Writer agent: Dear customer, thank you for writing."}
+    },
+    {
+      "match": {"model": "lab-showcase-writer"},
+      "response": {"content": "Dear customer, thank you for writing."}
+    }
+  ]
+}

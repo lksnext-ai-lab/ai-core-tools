@@ -1,0 +1,16 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase", "userMessage": "refund for order 9", "hasToolResult": false},
+      "response": {"toolCalls": [{"name": "refund", "arguments": {"order": "9"}}]}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "refund for order 9", "toolResultContains": "REFUND-OK"},
+      "response": {"content": "The refund is done."}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "refund for order 9", "hasToolResult": true},
+      "response": {"content": "The refund was not made."}
+    }
+  ]
+}

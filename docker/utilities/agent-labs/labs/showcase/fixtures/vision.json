@@ -1,0 +1,8 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase", "userMessage": "What do you see"},
+      "response": {"content": "I see a red rectangle."}
+    }
+  ]
+}

@@ -1,0 +1,212 @@
+{
+  "metadata": {
+    "export_version": "1.0.0",
+    "export_date": "2026-12-30T00:00:00"
+  },
+  "app": {
+    "name": "Lab - Showcase"
+  },
+  "ai_services": [
+    {
+      "name": "Lab Showcase",
+      "provider": "OpenAI",
+      "model_name": "lab-showcase",
+      "endpoint": "http://lab-showcase:4010/v1"
+    },
+    {
+      "name": "Lab Showcase Writer",
+      "provider": "OpenAI",
+      "model_name": "lab-showcase-writer",
+      "endpoint": "http://lab-showcase:4010/v1"
+    },
+    {
+      "name": "Lab Showcase Classifier",
+      "provider": "OpenAI",
+      "model_name": "lab-showcase-classifier",
+      "endpoint": "http://lab-showcase:4010/v1"
+    },
+    {
+      "name": "Lab Showcase OCR",
+      "provider": "OpenAI",
+      "model_name": "lab-showcase-ocr",
+      "endpoint": "http://lab-showcase:4010/v1"
+    },
+    {
+      "name": "Lab Showcase Summary",
+      "provider": "OpenAI",
+      "model_name": "lab-showcase-summary",
+      "endpoint": "http://lab-showcase:4010/v1"
+    },
+    {
+      "name": "Lab Showcase Vision",
+      "provider": "OpenAI",
+      "model_name": "lab-showcase-vision",
+      "endpoint": "http://lab-showcase:4010/v1"
+    }
+  ],
+  "embedding_services": [
+    {
+      "name": "Lab Embeddings",
+      "provider": "Ollama",
+      "model_name": "lab-embeddings",
+      "endpoint": "http://lab-showcase:4010"
+    }
+  ],
+  "output_parsers": [
+    {
+      "name": "Classification",
+      "description": "Kind and urgency of a message",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "str",
+          "description": "complaint or question"
+        },
+        {
+          "name": "urgent",
+          "type": "bool",
+          "description": "Whether it is urgent"
+        }
+      ]
+    },
+    {
+      "name": "Invoice",
+      "description": "Data of an invoice",
+      "fields": [
+        {
+          "name": "number",
+          "type": "str",
+          "description": "Invoice number"
+        },
+        {
+          "name": "total",
+          "type": "float",
+          "description": "Total amount"
+        }
+      ]
+    }
+  ],
+  "mcp_configs": [
+    {
+      "name": "Shop",
+      "description": "Fake shop tools served by aimock",
+      "config": "{\"shop\": {\"url\": \"http://lab-showcase:4010/mcp\", \"transport\": \"streamable_http\"}}"
+    }
+  ],
+  "silos": [
+    {
+      "name": "Documentation",
+      "type": "CUSTOM",
+      "vector_db_type": "PGVECTOR",
+      "embedding_service_name": "Lab Embeddings",
+      "description": "Warranty, returns and opening hours of the shop"
+    }
+  ],
+  "middlewares": [
+    {
+      "name": "Summarize early",
+      "middleware_type": "summarization",
+      "config": {
+        "summarization_model": "agent_llm",
+        "trigger_tokens": 4000,
+        "keep_messages": 4
+      },
+      "ai_service_name": "Lab Showcase Summary"
+    },
+    {
+      "name": "Approve refunds",
+      "middleware_type": "human_in_the_loop",
+      "config": {
+        "interrupt_on": {
+          "refund": {
+            "allowed_decisions": [
+              "approve",
+              "edit",
+              "reject"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "Hide emails",
+      "middleware_type": "pii",
+      "config": {
+        "pii_types": [
+          "email"
+        ],
+        "strategy": "redact",
+        "apply_to_input": false,
+        "apply_to_output": true,
+        "apply_to_tool_results": false
+      }
+    },
+    {
+      "name": "Policies",
+      "middleware_type": "guardrails",
+      "config": {
+        "custom_prompt": "LAB-GUARDRAIL"
+      }
+    },
+    {
+      "name": "At most 6 calls",
+      "middleware_type": "model_call_limit",
+      "config": {
+        "max_calls": 6
+      }
+    }
+  ],
+  "agents": [
+    {
+      "name": "Writer",
+      "description": "Writes emails to customers",
+      "system_prompt": "You write emails.",
+      "prompt_template": "{question}",
+      "service_name": "Lab Showcase Writer",
+      "is_tool": true
+    },
+    {
+      "name": "Shop assistant",
+      "description": "Uses RAG, MCP, A2A, another agent, pictures, memory and middlewares",
+      "system_prompt": "You help the customers of a shop.",
+      "prompt_template": "{question}",
+      "service_name": "Lab Showcase",
+      "silo_name": "Documentation",
+      "agent_mcp_refs": [
+        {
+          "mcp_name": "Shop"
+        }
+      ],
+      "agent_tool_refs": [
+        {
+          "tool_agent_name": "Writer"
+        }
+      ],
+      "middleware_names": [
+        "Summarize early",
+        "Approve refunds",
+        "Hide emails",
+        "Policies",
+        "At most 6 calls"
+      ],
+      "has_memory": true
+    },
+    {
+      "name": "Classifier",
+      "description": "Returns structured data with an output parser",
+      "system_prompt": "You classify messages.",
+      "prompt_template": "{question}",
+      "service_name": "Lab Showcase Classifier",
+      "output_parser_name": "Classification"
+    },
+    {
+      "name": "Invoice reader",
+      "description": "OCR agent",
+      "service_name": "Lab Showcase OCR",
+      "vision_service_name": "Lab Showcase Vision",
+      "output_parser_name": "Invoice",
+      "vision_system_prompt": "You read invoices.",
+      "text_system_prompt": "You extract the data of the invoice."
+    }
+  ]
+}

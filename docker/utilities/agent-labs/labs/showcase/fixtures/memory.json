@@ -1,0 +1,16 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase", "userMessage": "my name is Ane"},
+      "response": {"content": "Nice to meet you, Ane."}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "What is my name"},
+      "response": {"content": "Your name is Ane."}
+    },
+    {
+      "match": {"model": "lab-showcase-summary"},
+      "response": {"content": "SUMMARY: the customer is called Ane."}
+    }
+  ]
+}

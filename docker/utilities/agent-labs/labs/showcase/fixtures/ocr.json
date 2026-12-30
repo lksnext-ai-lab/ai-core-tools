@@ -1,0 +1,12 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase-vision"},
+      "response": {"content": "{\"number\": \"INV-2026-001\", \"total\": 42.5}"}
+    },
+    {
+      "match": {"model": "lab-showcase-ocr"},
+      "response": {"content": "{\"number\": \"INV-2026-001\", \"total\": 42.5}"}
+    }
+  ]
+}

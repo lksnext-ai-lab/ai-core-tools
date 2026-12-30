@@ -1,26 +1,15 @@
-// aimock as a library: labs with fixed answers live in labs/*/fixtures.json, labs with dynamic ones in labs/*/model.mjs.
-import { existsSync, readdirSync } from "node:fs";
-import { LLMock, MCPMock } from "/app/dist/index.js";
+// Starts aimock with the files of one lab, all optional:
+// - aimock.json: the fake services (MCP tools, A2A agents...), in aimock's own format.
+// - model.mjs: the few answers that JSON cannot express. They go before the fixtures: the first match wins.
+// - fixtures/: the answers of the model.
+import { existsSync } from "node:fs";
+import { loadConfig, startFromConfig } from "/app/dist/index.js";
 
-const LABS = "/labs/labs";
-const DEFAULT_LAB = "echo";
-const mock = new LLMock({ host: "0.0.0.0", port: 4010 });
+const services = existsSync("/lab/aimock.json") ? loadConfig("/lab/aimock.json") : {};
+const { llmock } = await startFromConfig({ ...services, host: "0.0.0.0", port: 4010 });
+// The agent card must carry the name that Mattin uses, not the address that aimock listens on.
+llmock.mounts.find(({ path }) => path === "/a2a")?.handler.setBaseUrl(`http://lab-${process.env.LAB}:4010/a2a`);
 
-// The first match wins, so the default lab, which matches any model, goes last.
-const labs = readdirSync(LABS).filter((lab) => lab !== DEFAULT_LAB);
-for (const lab of [...labs, DEFAULT_LAB]) {
-  if (existsSync(`${LABS}/${lab}/fixtures.json`)) mock.loadFixtureFile(`${LABS}/${lab}/fixtures.json`);
-  if (existsSync(`${LABS}/${lab}/model.mjs`)) (await import(`${LABS}/${lab}/model.mjs`)).default(mock);
-}
-
-const mcp = new MCPMock({ serverInfo: { name: "agent-labs", version: "1.0.0" } });
-mcp.addTool({
-  name: "refund",
-  description: "Refunds an order",
-  inputSchema: { type: "object", properties: { order: { type: "string" } }, required: ["order"] },
-});
-mcp.onToolCall("refund", ({ order }) => `REFUND-OK order ${order}`);
-mock.mount("/mcp", mcp);
-
-await mock.start();
-console.log("Agent labs listening on port 4010");
+if (existsSync("/lab/model.mjs")) (await import("/lab/model.mjs")).default(llmock);
+if (existsSync("/lab/fixtures")) llmock.loadFixtureDir("/lab/fixtures");
+console.log(`Lab "${process.env.LAB}" listening on port 4010`);

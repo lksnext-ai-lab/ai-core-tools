@@ -1,0 +1,16 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase", "userMessage": "Where is my parcel", "hasToolResult": false},
+      "response": {"toolCalls": [{"name": "a2a_Courier", "arguments": {"message": "Where is my parcel?"}}]}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "Where is my parcel", "toolResultContains": "The parcel arrives tomorrow"},
+      "response": {"content": "The courier says that your parcel arrives tomorrow."}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "Where is my parcel", "hasToolResult": true},
+      "response": {"content": "I could not ask the courier."}
+    }
+  ]
+}

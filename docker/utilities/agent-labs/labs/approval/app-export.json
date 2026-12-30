@@ -1,32 +1,32 @@
 {
   "metadata": { "export_version": "1.0.0", "export_date": "2026-12-30T00:00:00" },
-  "app": { "name": "Lab - Aprobación humana" },
+  "app": { "name": "Lab - Human approval" },
   "ai_services": [
-    { "name": "Lab LLM", "provider": "OpenAI", "model_name": "lab-approval", "endpoint": "http://aimock:4010/v1" }
+    { "name": "Lab LLM", "provider": "OpenAI", "model_name": "lab-approval", "endpoint": "http://lab-approval:4010/v1" }
   ],
   "mcp_configs": [
     {
       "name": "Lab tools",
       "description": "Fake refund tool served by aimock",
-      "config": "{\"labs\": {\"url\": \"http://aimock:4010/mcp\", \"transport\": \"streamable_http\"}}"
+      "config": "{\"labs\": {\"url\": \"http://lab-approval:4010/mcp\", \"transport\": \"streamable_http\"}}"
     }
   ],
   "middlewares": [
     {
-      "name": "Aprobar reembolsos",
+      "name": "Approve refunds",
       "middleware_type": "human_in_the_loop",
       "config": { "interrupt_on": { "refund": { "allowed_decisions": ["approve", "edit", "reject"] } } }
     }
   ],
   "agents": [
     {
-      "name": "Agente de reembolsos",
-      "description": "Escribe: quiero un reembolso",
-      "system_prompt": "LAB-SYSTEM-PROMPT Gestionas reembolsos.",
+      "name": "Refund agent",
+      "description": "Write: I want a refund",
+      "system_prompt": "LAB-SYSTEM-PROMPT You handle refunds.",
       "prompt_template": "{question}",
       "service_name": "Lab LLM",
       "agent_mcp_refs": [{ "mcp_name": "Lab tools" }],
-      "middleware_names": ["Aprobar reembolsos"],
+      "middleware_names": ["Approve refunds"],
       "has_memory": true
     }
   ]

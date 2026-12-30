@@ -92,13 +92,13 @@ docker compose -f docker/utilities/qdrant-standalone/docker-compose.yaml up -d
 
 ### docker/utilities/agent-labs/
 
-Scripted OpenAI-compatible model and fake MCP tool (based on [aimock](https://github.com/CopilotKit/aimock)) for local development, to create and test agents without a real AI provider. With the stack running and `AICT_LOGIN=LOCAL`, this starts it, registers it as a platform AI service and imports a sample App:
+Scripted OpenAI-compatible model and fake MCP tool (based on [aimock](https://github.com/CopilotKit/aimock)) for local development, to create and test agents without a real AI provider. With the stack running and `AICT_LOGIN=LOCAL`, this starts it and registers it as a platform AI service, for the agents of every App:
 
 ```bash
 ./docker/utilities/agent-labs/lab.sh up
 ```
 
-The same script has `check`, `status`, `test`, `down` and `remove`, among others, and more labs, such as human approval. See its [README](../../docker/utilities/agent-labs/README.md).
+The same script has `check`, `status`, `test`, `down` and `remove`, among others, and more labs, each one with its own App and its own mock: human approval, and a showcase with every external service that can be mocked (MCP, embeddings, A2A, vision, OCR, provider failures). See its [README](../../docker/utilities/agent-labs/README.md).
 
 ## Building Images
 

@@ -1,0 +1,12 @@
+{
+  "mcp": {
+    "tools": [
+      {
+        "name": "refund",
+        "description": "Refunds an order",
+        "inputSchema": { "type": "object", "properties": { "order": { "type": "string" } }, "required": ["order"] },
+        "result": "REFUND-OK"
+      }
+    ]
+  }
+}

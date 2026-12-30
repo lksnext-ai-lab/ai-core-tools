@@ -1,0 +1,40 @@
+{
+  "mcp": {
+    "tools": [
+      {
+        "name": "order_status",
+        "description": "Status of an order",
+        "inputSchema": { "type": "object", "properties": { "order": { "type": "string" } }, "required": ["order"] },
+        "result": "SHIPPED"
+      },
+      {
+        "name": "refund",
+        "description": "Refunds an order",
+        "inputSchema": { "type": "object", "properties": { "order": { "type": "string" } }, "required": ["order"] },
+        "result": "REFUND-OK"
+      }
+    ]
+  },
+  "a2a": {
+    "agents": [
+      {
+        "name": "courier",
+        "description": "Tells where a parcel is",
+        "skills": [{ "id": "track", "name": "Track a parcel", "description": "Where is my parcel", "tags": ["delivery"] }],
+        "conversations": [
+          {
+            "turns": [
+              {
+                "pattern": "parcel",
+                "response": {
+                  "state": "TASK_STATE_COMPLETED",
+                  "artifacts": [{ "artifactId": "answer", "parts": [{ "text": "The parcel arrives tomorrow." }] }]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

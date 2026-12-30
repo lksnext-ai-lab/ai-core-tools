@@ -1,4 +1,4 @@
-// Model "lab-echo", the default one: it also answers any model name that no other lab handles.
+// Model "lab-echo". It answers any model name.
 // - Any message: a reply with the message, the size of the system prompt and the tools offered.
 // - A line "/tool_name {json args}": calls that tool, then replies with its result.
 // - Structured output: sample data generated from the JSON schema.
