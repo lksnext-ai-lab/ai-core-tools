@@ -1,0 +1,24 @@
+# aimock (https://github.com/CopilotKit/aimock): scripted LLM + fake MCP tools for the agent labs. See README.md.
+name: mattin-agent-labs
+
+services:
+  aimock:
+    image: ghcr.io/copilotkit/aimock:1.62.0
+    entrypoint: ["node", "/labs/server.mjs"]
+    command: []
+    init: true
+    volumes:
+      - ./server.mjs:/labs/server.mjs:ro
+      - ./labs:/labs/labs:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4010/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks: [mattin]
+
+networks:
+  mattin:
+    external: true
+    name: ${MATTIN_NETWORK:-docker_mattin-network}

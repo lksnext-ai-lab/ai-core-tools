@@ -1,0 +1,33 @@
+{
+  "metadata": { "export_version": "1.0.0", "export_date": "2026-12-30T00:00:00" },
+  "app": { "name": "Lab - Aprobación humana" },
+  "ai_services": [
+    { "name": "Lab LLM", "provider": "OpenAI", "model_name": "lab-approval", "endpoint": "http://aimock:4010/v1" }
+  ],
+  "mcp_configs": [
+    {
+      "name": "Lab tools",
+      "description": "Fake refund tool served by aimock",
+      "config": "{\"labs\": {\"url\": \"http://aimock:4010/mcp\", \"transport\": \"streamable_http\"}}"
+    }
+  ],
+  "middlewares": [
+    {
+      "name": "Aprobar reembolsos",
+      "middleware_type": "human_in_the_loop",
+      "config": { "interrupt_on": { "refund": { "allowed_decisions": ["approve", "edit", "reject"] } } }
+    }
+  ],
+  "agents": [
+    {
+      "name": "Agente de reembolsos",
+      "description": "Escribe: quiero un reembolso",
+      "system_prompt": "LAB-SYSTEM-PROMPT Gestionas reembolsos.",
+      "prompt_template": "{question}",
+      "service_name": "Lab LLM",
+      "agent_mcp_refs": [{ "mcp_name": "Lab tools" }],
+      "middleware_names": ["Aprobar reembolsos"],
+      "has_memory": true
+    }
+  ]
+}

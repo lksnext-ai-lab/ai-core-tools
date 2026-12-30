@@ -1,0 +1,20 @@
+{
+  "fixtures": [
+    {
+      "match": { "model": "lab-approval", "toolName": "refund", "userMessage": "reembolso", "hasToolResult": false },
+      "response": { "toolCalls": [{ "name": "refund", "arguments": { "order": "42" } }] }
+    },
+    {
+      "match": { "model": "lab-approval", "toolResultContains": "REFUND-OK" },
+      "response": { "content": "Reembolso del pedido 42 hecho." }
+    },
+    {
+      "match": { "model": "lab-approval", "hasToolResult": true },
+      "response": { "content": "No se ha hecho el reembolso." }
+    },
+    {
+      "match": { "model": "lab-approval" },
+      "response": { "content": "Soy el lab de aprobaciones. Pídeme un reembolso." }
+    }
+  ]
+}

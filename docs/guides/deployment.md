@@ -90,15 +90,15 @@ docker compose -f docker/utilities/qdrant-standalone/docker-compose.yaml up -d
 - Qdrant gRPC: `6334:6334`
 - Web UI: `6335:6335`
 
-### docker/utilities/dummy-llm/
+### docker/utilities/agent-labs/
 
-Fake OpenAI-compatible chat model for local development, to create and test agents without a real AI provider. With the stack running and `AICT_LOGIN=LOCAL`, this starts it and registers it as a platform AI service:
+Scripted OpenAI-compatible model and fake MCP tool (based on [aimock](https://github.com/CopilotKit/aimock)) for local development, to create and test agents without a real AI provider. With the stack running and `AICT_LOGIN=LOCAL`, this starts it, registers it as a platform AI service and imports a sample App:
 
 ```bash
-./docker/utilities/dummy-llm/dummy-llm.sh up
+./docker/utilities/agent-labs/lab.sh up
 ```
 
-The same script has `status`, `test`, `down` and `remove`, among others. See its [README](../../docker/utilities/dummy-llm/README.md).
+The same script has `check`, `status`, `test`, `down` and `remove`, among others, and more labs, such as human approval. See its [README](../../docker/utilities/agent-labs/README.md).
 
 ## Building Images
 
