@@ -19,8 +19,11 @@ Transaction isolation strategy:
   It will be replaced with the SA 3.0 API when that version is adopted.
 """
 
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
@@ -110,10 +113,14 @@ _validate_test_db_url(TEST_DATABASE_URL)
 # when backend.main is imported by the test client fixture.
 os.environ["SQLALCHEMY_DATABASE_URI"] = TEST_DATABASE_URL
 
-# Provide a default REPO_BASE_FOLDER before any backend import: services.silo_service
-# resolves it at module load time, so importing tools.agentTools (and anything that
-# pulls it in) fails if the variable is unset.
-os.environ.setdefault("REPO_BASE_FOLDER", "./data/repositories")
+# SAFETY: Force the file storage to an empty temporary folder BEFORE any backend import (modules
+# resolve it at load time, and load_dotenv() does not override it). Ids of the test DB also exist
+# in the dev DB, so with the developer's own folders the tests would delete real files.
+_TEST_STORAGE = tempfile.mkdtemp(prefix="mattin-test-storage-")
+atexit.register(shutil.rmtree, _TEST_STORAGE, ignore_errors=True)
+for _variable, _name in (("REPO_BASE_FOLDER", "repositories"), ("TMP_BASE_FOLDER", "tmp")):
+    os.environ[_variable] = os.path.join(_TEST_STORAGE, _name)
+    os.mkdir(os.environ[_variable])
 
 
 # ---------------------------------------------------------------------------

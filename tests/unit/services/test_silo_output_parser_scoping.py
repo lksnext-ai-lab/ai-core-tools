@@ -80,8 +80,8 @@ class TestDeleteRepositoryParser:
         db = MagicMock()
         db.get.return_value = _parser(app_id=parser_app_id)
         with patch("services.repository_service.RepositoryRepository") as rr, \
-                patch("services.repository_service.SiloService.delete_collection"):
-            rr.get_resources_by_repository_id.return_value = []
+                patch("services.repository_service.SiloService.delete_collection"), \
+                patch("services.repository_service.os.path.exists", return_value=False):  # no real directory
             RepositoryService.delete_repository(repo, db)
             return rr.delete_output_parser_by_id
 

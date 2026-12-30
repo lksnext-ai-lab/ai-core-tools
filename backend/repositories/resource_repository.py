@@ -49,6 +49,11 @@ class ResourceRepository:
         return list(db.scalars(statement))
 
     @staticmethod
+    def get_ids_in_folders(db: Session, folder_ids: List[int]) -> List[int]:
+        """Ids of the resources in any of the folders."""
+        return list(db.scalars(select(Resource.resource_id).where(Resource.folder_id.in_(folder_ids))))
+
+    @staticmethod
     def get_by_file_name(db: Session, repository_id: int, file_name: str) -> List[Resource]:
         """Rows of a repository whose ``uri`` is ``file_name``, or a stored path that ends with it."""
         statement = select(Resource).where(

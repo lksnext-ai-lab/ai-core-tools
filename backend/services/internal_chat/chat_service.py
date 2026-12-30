@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from fastapi import HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
@@ -478,7 +479,8 @@ class InternalChatService:
         agent_id, session_id = conversation.agent_id, conversation.session_id
         self._release_db_connection()
         await self._destroy_sandbox_bounded(agent_id, conversation_id)  # the row is deleted next: nothing to keep
-        ConversationService.release_conversation_resources(self.db, conversation)
+        # Off the event loop (lock of the temp repository). A busy one is left to the orphan sweep.
+        await run_in_threadpool(ConversationService.release_conversation_resources, self.db, conversation)
         try:
             set_local_timeouts(self.db, HOOK_LOCK_TIMEOUT_MS, HOOK_STATEMENT_TIMEOUT_MS)
             self.db.delete(conversation)
@@ -553,8 +555,9 @@ class InternalChatService:
         if conversation is not None:
             self._release_db_connection()
             confirmed = await self._destroy_sandbox_bounded(agent_id, conversation_id)
-            ConversationService.release_conversation_resources(
-                self.db, conversation, session_id=old_session_id, clear_sandbox_state=confirmed
+            await run_in_threadpool(
+                ConversationService.release_conversation_resources,
+                self.db, conversation, session_id=old_session_id, clear_sandbox_state=confirmed,
             )
             self.db.commit()
 

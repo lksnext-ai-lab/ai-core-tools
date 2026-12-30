@@ -17,6 +17,8 @@ from utils.repository_files import (
 
 from repositories.media_repository import MediaRepository
 from services.repository_storage import (
+    check_media_not_processing,
+    check_media_path_fits,
     check_repository_is_free,
     names_in_use,
     remove_files,
@@ -144,6 +146,7 @@ class MediaService:
             with repository_lock(db, repository_id):
                 media = MediaService.get_repository_media(repository_id, media_id, db)
                 MediaService._validate_folder_in_repository(new_folder_id, repository_id, db)
+                check_media_not_processing([media])
                 if not media.file_path:
                     raise ValueError(f"Could not determine current path for media {media_id}")
                 old_media_path = MediaService._stored_media_path(repository_path, media)
@@ -178,6 +181,7 @@ class MediaService:
                             if stored_audio != audio_name:
                                 raise ValueError(f"{audio_name} appeared while moving media {media_id}")
                     new_media_path = os.path.join(target_path, name)
+                    check_media_path_fits(new_media_path)
                     media.folder_id = new_folder_id
                     media.file_path = new_media_path
                     db.add(media)

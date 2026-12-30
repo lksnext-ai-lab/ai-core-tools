@@ -1,13 +1,16 @@
 """Coordination between a repository's rows and its files, shared by the document and media services.
 
-Callers pass the repository directory in; this module does not decide where repositories live.
+Callers pass the repository directory in; this module does not decide where repositories live. Folder create,
+rename, move and delete and repository deletion take the same lock.
 """
 
 import os
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 
 from fastapi import HTTPException, status
+from models.media import Media
 from repositories.media_repository import MediaRepository
 from repositories.repository_repository import RepositoryRepository
 from repositories.resource_repository import ResourceRepository
@@ -23,6 +26,14 @@ logger = get_logger(__name__)
 
 REPOSITORY_BUSY_MSG = "The repository is busy with another file operation. Try again in a few seconds"
 LOCK_TIMEOUT_SECONDS = 5
+
+MEDIA_PROCESSING_MSG = (
+    "A video or audio file is still being processed. Try again when it has finished, or delete the item"
+)
+MEDIA_PATH_TOO_LONG_MSG = "The path of a video or audio file would be too long. Use shorter folder names"
+# Media has no heartbeat: a task killed by a restart leaves its state behind, so an old one is ignored.
+MEDIA_PROCESSING_MAX_AGE = timedelta(hours=12)
+_FINISHED_MEDIA_STATUSES = ("ready", "error")
 
 
 class RepositoryBusyError(HTTPException):
@@ -94,6 +105,29 @@ def removing_files_if_refused(new_files: Iterable[str]) -> Iterator[None]:
             kept = [os.path.basename(path) for path in new_files]
             logger.error(f"The outcome of a commit is unknown, keeping the new files {kept}: {type(exc).__name__}")
         raise
+
+
+def check_media_not_processing(media_items: Iterable[Media]) -> None:
+    """Refuse to move media whose background task still holds its paths.
+
+    Raises:
+        HTTPException: 409 if an item created less than ``MEDIA_PROCESSING_MAX_AGE`` ago is not finished.
+    """
+    oldest_running = datetime.now() - MEDIA_PROCESSING_MAX_AGE  # create_date is local time too
+    for media in media_items:
+        unfinished = media.status not in _FINISHED_MEDIA_STATUSES
+        if unfinished and media.create_date and media.create_date > oldest_running:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MEDIA_PROCESSING_MSG)
+
+
+def check_media_path_fits(path: str) -> None:
+    """Refuse a media path that its column cannot store.
+
+    Raises:
+        HTTPException: 400.
+    """
+    if len(path) > Media.file_path.type.length:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MEDIA_PATH_TOO_LONG_MSG)
 
 
 def remove_files(paths: Iterable[str]) -> None:

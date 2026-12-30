@@ -176,7 +176,7 @@ async def update_repo(
     tags=["Repositories"],
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_repo(
+def delete_repo(
     app_id: int,
     repo_id: int,
     api_key: Annotated[str, Depends(get_api_key_auth)],

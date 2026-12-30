@@ -129,7 +129,7 @@ class AppService:
         from .resource_service import ResourceService
         from .skill_service import SkillService
         from .mcp_server_service import MCPServerService
-        from .repository_storage import RepositoryBusyError
+        from .repository_storage import RepositoryBusyError, check_repository_is_free
         
         # Get the app
         app = self.app_repo.get_by_id(app_id)
@@ -152,6 +152,11 @@ class AppService:
             api_key_service = APIKeyService()
             mcp_config_service = MCPConfigService()
             resource_service = ResourceService()
+
+            # A busy repository refuses the request before anything is removed.
+            repository_ids = [r.repository_id for r in self.app_repo.get_repositories_by_app_id(app_id)]
+            for repository_id in repository_ids:
+                check_repository_is_free(self.db, repository_id)
 
             # Delete in the correct order to respect foreign key constraints
             

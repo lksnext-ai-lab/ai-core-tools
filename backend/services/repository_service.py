@@ -8,6 +8,7 @@ from typing import Optional, List, Dict, Any
 import os
 import shutil
 from dotenv import load_dotenv
+from fastapi import HTTPException
 from services.silo_service import SiloService
 from models.silo import SiloType
 from models.media import Media
@@ -19,7 +20,6 @@ from schemas.repository_schemas import RepositoryListItemSchema, RepositoryDetai
 from utils.vector_db_immutability import assert_vector_db_type_immutable, assert_embedding_service_immutable
 from datetime import datetime
 from utils.logger import get_logger
-from utils.path_safety import UnsafePathError, repository_entry_path
 from utils.error_handlers import ValidationError
 from utils.service_lifecycle import SERVICE_KIND_EMBEDDING, RetiredServiceAssignmentError, ensure_assignable
 from services.service_lifecycle_service import ServiceLifecycleService
@@ -183,41 +183,32 @@ class RepositoryService:
         if not repository:
             return
         
+        from services.repository_storage import repository_lock
+
         # Get silo and parser info before deletion
+        repository_id = repository.repository_id
         silo = repository.silo
         parser_id = silo.metadata_definition_id if silo else None
         repository_app_id = repository.app_id
         
-        # Delete all resources first
-        resources = RepositoryRepository.get_resources_by_repository_id(db, repository.repository_id)
-        for resource in resources:
-            # Delete the physical file if exists
-            try:
-                file_path = repository_entry_path(
-                    os.path.join(REPO_BASE_FOLDER, str(repository.repository_id)), resource.uri
-                )
-            except UnsafePathError as exc:
-                logger.warning(f"Repository {repository.repository_id}: skipping a file outside its folder: {exc}")
-                continue
-            if os.path.exists(file_path):
-                try:
-                    os.remove(file_path)
-                except OSError:
-                    pass  # Ignore errors if file cannot be deleted
-        
-        # Delete all resource records
-        RepositoryRepository.delete_resources_by_repository_id(db, repository.repository_id)
-        
-        # Delete repository folder if exists
-        repo_folder = os.path.join(REPO_BASE_FOLDER, str(repository.repository_id))
-        if os.path.exists(repo_folder):
-            try:
-                shutil.rmtree(repo_folder)
-            except OSError:
-                pass  # Ignore errors if folder cannot be deleted
-            
-        # Delete repository FIRST (before silo)
-        RepositoryRepository.delete(db, repository)
+        db.commit()  # keep what the caller has not flushed: taking the lock expires it
+        # Under the lock, so that no upload commits a row between the clean-up and the repository's own row.
+        with repository_lock(db, repository_id):
+            current = RepositoryRepository.get_by_id(db, repository_id)
+            if not current:
+                return
+            RepositoryRepository.delete_resources_by_repository_id(db, repository_id)
+            # Delete repository FIRST (before silo). This commits, which releases the lock.
+            RepositoryRepository.delete(db, current)
+
+        # Files go only once the rows are gone: a failed commit keeps every file.
+        repo_folder = os.path.join(REPO_BASE_FOLDER, str(repository_id))
+        try:
+            with repository_lock(db, repository_id):
+                if os.path.exists(repo_folder):
+                    shutil.rmtree(repo_folder)
+        except Exception as exc:  # noqa: BLE001  the repository is deleted: what is left is an orphan
+            logger.warning(f"Could not remove the files of deleted repository {repository_id}: {exc}")
         
         # Delete vector collection and silo SECOND (after repository is gone)
         if silo:
@@ -584,6 +575,8 @@ class RepositoryService:
         try:
             RepositoryService.delete_repository(repository, db)
             return True
+        except HTTPException:
+            raise  # a busy repository answers 409
         except Exception as e:
             logger.error(f"Error deleting repository {repository_id}: {str(e)}")
             return False

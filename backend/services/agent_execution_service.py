@@ -2378,6 +2378,7 @@ class AgentExecutionService:
             # service is invoked.
 
             from services.conversation_service import ConversationService
+            from services.repository_storage import RepositoryBusyError
 
             conversation_id = user_context.get("conversation_id") if user_context else None
 
@@ -2472,6 +2473,8 @@ class AgentExecutionService:
                     logger.info(
                         f"Deleted conversation {conversation_id} during reset for agent {agent_id}"
                     )
+                except RepositoryBusyError:
+                    raise  # 409: the conversation and its temp media stay, already without history or files; retry
                 except Exception as e:
                     logger.error(f"Error deleting conversation during reset: {e}")
 

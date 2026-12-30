@@ -5,6 +5,7 @@ import json
 import re
 from typing import List, Optional, Dict
 from numpy import isin
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, desc, update
 from datetime import datetime
@@ -20,6 +21,9 @@ from utils.security import hash_api_key
 from lks_idprovider import AuthContext
 
 logger = get_logger(__name__)
+
+# Session.info key: temp media whose repository was busy while its conversation was being deleted.
+_BUSY_TEMP_MEDIA = "busy_temp_media"
 
 # Keeps background checkpoint deletions referenced until they finish.
 _background_cleanups: set = set()
@@ -339,24 +343,34 @@ class ConversationService:
     @staticmethod
     def release_conversation_resources(
         db: Session, conversation: Conversation, session_id: Optional[str] = None,
-        clear_sandbox_state: bool = True,
+        clear_sandbox_state: bool = True, refuse_if_busy: bool = False,
     ) -> None:
         """Drop a conversation's temp media (silo + repo + vectors) and its sandbox. Best effort.
 
         ``session_id`` overrides ``conversation.session_id`` for the temp-media lookup (the App Chat reset
         rotates the session id and must clean up the previous one).
+
+        A busy temp repository raises its 409 with ``refuse_if_busy``, before anything is released. Otherwise
+        it is remembered for :meth:`retry_busy_temp_media`.
         """
+        from services.repository_storage import RepositoryBusyError
+
         conversation_id = conversation.conversation_id
         session_id = session_id or conversation.session_id
+        temp_media = None
         try:
             from services.playground_media_service import PlaygroundMediaService
-            PlaygroundMediaService.cleanup(
-                conversation.agent.app_id, conversation.agent_id, session_id, db
-            )
+            temp_media = (conversation.agent.app_id, conversation.agent_id, session_id)
+            PlaygroundMediaService.cleanup(*temp_media, db)
             logger.info(
                 f"Cleaned up playground media for conversation {conversation_id} "
                 f"(agent {conversation.agent_id}, session {session_id})"
             )
+        except RepositoryBusyError:
+            if refuse_if_busy:
+                raise
+            logger.warning(f"Temp media of conversation {conversation_id} is busy")
+            db.info.setdefault(_BUSY_TEMP_MEDIA, []).append(temp_media)
         except Exception as e:
             logger.error(f"Error cleaning up playground media during delete: {e}")
 
@@ -370,6 +384,17 @@ class ConversationService:
                 conversation.sandbox_state = None
         except Exception as e:
             logger.error(f"Error destroying sandbox on conversation delete: {e}")
+
+    @staticmethod
+    def retry_busy_temp_media(db: Session) -> None:
+        """Try again, after the deletion was committed, the temp media whose repository was busy. Never raises."""
+        for app_id, agent_id, session_id in db.info.pop(_BUSY_TEMP_MEDIA, []):
+            try:
+                from services.playground_media_service import PlaygroundMediaService
+                PlaygroundMediaService.cleanup(app_id, agent_id, session_id, db)
+            except Exception as e:  # noqa: BLE001
+                db.rollback()
+                logger.error(f"Temp media of agent {agent_id}, session {session_id} was left behind: {e}")
 
     @staticmethod
     def release_agent_conversations(db: Session, agent_id: int) -> List[tuple]:
@@ -466,7 +491,10 @@ class ConversationService:
         if not conversation:
             return False
         
-        ConversationService.release_conversation_resources(db, conversation)
+        # Off the event loop: it can wait for the lock of the temp repository. A busy one answers 409 here.
+        await run_in_threadpool(
+            ConversationService.release_conversation_resources, db, conversation, refuse_if_busy=True
+        )
         await ConversationService.delete_conversation_history(conversation)
 
         # Delete the conversation record

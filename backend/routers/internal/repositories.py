@@ -213,7 +213,7 @@ async def update_repository(
 @repositories_router.delete("/{repository_id}", dependencies=[REPOSITORY_IN_APP],
                            summary="Delete repository",
                            tags=["Repositories"])
-async def delete_repository(
+def delete_repository(
     app_id: int,
     repository_id: int,
     db: Annotated[Session, Depends(get_db)],
@@ -224,7 +224,8 @@ async def delete_repository(
     Delete a repository and all its resources.
     """
 
-    RepositoryService.delete_repository_router(repository_id, db)
+    if not RepositoryService.delete_repository_router(repository_id, db):
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to delete repository")
     
     return {"message": "Repository deleted successfully"}
 

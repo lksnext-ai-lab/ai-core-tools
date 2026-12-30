@@ -195,7 +195,7 @@ async def get_folder_details(
                     tags=["Folders"],
                     response_model=FolderResponseSchema,
                     status_code=201)
-async def create_folder(
+def create_folder(
     app_id: int,
     repository_id: int,
     folder_data: CreateFolderSchema,
@@ -246,7 +246,7 @@ async def create_folder(
                    summary="Update folder",
                    tags=["Folders"],
                    response_model=FolderResponseSchema)
-async def update_folder(
+def update_folder(
     app_id: int,
     repository_id: int,
     folder_id: int,
@@ -351,7 +351,7 @@ def delete_folder(
                     summary="Move folder",
                     tags=["Folders"],
                     response_model=FolderResponseSchema)
-async def move_folder(
+def move_folder(
     app_id: int,
     repository_id: int,
     folder_id: int,

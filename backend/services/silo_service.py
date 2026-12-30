@@ -13,7 +13,7 @@ from db.database import db as db_obj
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from utils.logger import get_logger
-from utils.path_safety import repository_entry_path
+from utils.path_safety import UnsafePathError, repository_entry_path
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from tools.document_loaders import (
@@ -106,6 +106,15 @@ def _get_vector_store(silo: Optional[Silo] = None, vector_db_type: Optional[str]
 
     resolved_type = _resolve_vector_db_type(silo, vector_db_type)
     return VectorStoreFactory.get_vector_store(db_obj, resolved_type)
+
+
+def _forget_metadata_values(silo_id: int) -> None:
+    """Drop the cached metadata values of a silo whose chunk metadata changed. Never raises."""
+    try:
+        from services.metadata_values_cache_service import MetadataValuesCacheService  # noqa: PLC0415
+        MetadataValuesCacheService.invalidate(silo_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("metadata_values_cache: invalidation failed for silo=%d: %s", silo_id, exc)
 
 
 # Patterns produced by PDF loaders when they encounter fonts with non-standard
@@ -1061,12 +1070,35 @@ class SiloService:
                     str(resource_with_relations.repository_id), resource_with_relations.uri
                 )
 
-            updated = _get_vector_store(silo).update_documents_metadata(
+            # "source" is the loader's file path. Merged, not replaced, so that page numbers and the like stay.
+            parts = [base_metadata["folder_path"]] if base_metadata["folder_path"] else []
+            try:
+                base_metadata["source"] = repository_entry_path(
+                    os.path.join(REPO_BASE_FOLDER, str(resource_with_relations.repository_id)),
+                    *parts, resource_with_relations.uri,
+                )
+            except UnsafePathError as exc:
+                logger.warning("Resource %s keeps its old source path: %s", resource.resource_id, exc)
+
+            vector_store = _get_vector_store(silo)
+            updated = vector_store.update_documents_metadata(
                 collection_name,
                 filter_metadata={"resource_id": {"$eq": resource.resource_id}},
                 metadata_updates=base_metadata,
-                replace=True,
+                replace=False,
             )
+            # PyMuPDF repeats the path of a PDF in "file_path" (Qdrant also adds it to chunks without it).
+            if file_extension == ".pdf" and "source" in base_metadata:
+                vector_store.update_documents_metadata(
+                    collection_name,
+                    filter_metadata={
+                        "resource_id": {"$eq": resource.resource_id},
+                        "file_path": {"$ne": base_metadata["source"]},
+                    },
+                    metadata_updates={"file_path": base_metadata["source"]},
+                    replace=False,
+                )
+            _forget_metadata_values(silo.silo_id)
 
             logger.info(
                 "Updated metadata for resource %s in collection %s (%s rows)",
@@ -1118,6 +1150,16 @@ class SiloService:
                 metadata_updates["folder_id"] = None
                 metadata_updates["folder_path"] = ""
 
+            # The paths that index_media_chunk stores.
+            if media_with_relations.file_path:
+                extension = os.path.splitext(media_with_relations.file_path)[1]
+                metadata_updates["source"] = media_with_relations.file_path
+                metadata_updates["ref"] = os.path.join(
+                    str(media_with_relations.repository_id),
+                    metadata_updates["folder_path"],
+                    f"{media_with_relations.media_id}{extension}",
+                ).replace("\\", "/")
+
             updated = _get_vector_store(silo).update_documents_metadata(
                 collection_name,
                 filter_metadata={
@@ -1127,6 +1169,7 @@ class SiloService:
                 metadata_updates=metadata_updates,
                 replace=False,
             )
+            _forget_metadata_values(silo.silo_id)
 
             logger.info(
                 "Updated metadata for media %s in collection %s (%s chunks)",

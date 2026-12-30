@@ -116,7 +116,7 @@ class RepositoryRepository:
     @staticmethod
     def delete_resources_by_repository_id(db: Session, repository_id: int) -> None:
         """
-        Delete all resources for a repository using ResourceRepository
+        Delete all resources for a repository using ResourceRepository. Flushes; the caller commits.
         
         Args:
             db: Database session
@@ -126,22 +126,7 @@ class RepositoryRepository:
         resources = ResourceRepository.get_by_repository_id(db, repository_id)
         for resource in resources:
             ResourceRepository.delete(db, resource)
-        ResourceRepository.commit(db)
-    
-    @staticmethod
-    def get_resources_by_repository_id(db: Session, repository_id: int):
-        """
-        Get all resources for a repository using ResourceRepository
-        
-        Args:
-            db: Database session
-            repository_id: Repository ID
-            
-        Returns:
-            List of Resource instances for the repository
-        """
-        from repositories.resource_repository import ResourceRepository
-        return ResourceRepository.get_by_repository_id(db, repository_id)
+        db.flush()
     
     @staticmethod
     def delete_output_parser_by_id(db: Session, parser_id: int) -> bool:

@@ -107,8 +107,10 @@ class TestStoredFolders:
 
     def test_delete_ordinary_folder_still_removes_it(self, mocker, repos):
         stored_folder(mocker, "docs")
+        mocker.patch.object(FolderService, "_delete_all_resources_in_folder")
+        mocker.patch.object(folder_service.FolderRepository, "delete")
 
-        FolderService._delete_folder_from_filesystem(7, MagicMock())
+        FolderService.delete_folder(7, MagicMock())
 
         assert not (repos.base / "1" / "docs").exists()
         assert (repos.base / "1" / "keep.txt").exists()
@@ -145,7 +147,7 @@ class TestStoredFolders:
     def test_move_media_into_unsafe_folder_is_refused(self, mocker, repos):
         source = repos.base / "1" / "9.mp4"
         source.write_text("video")
-        media = SimpleNamespace(media_id=9, file_path=str(source), folder_id=None)
+        media = SimpleNamespace(media_id=9, file_path=str(source), folder_id=None, status="ready")
         mocker.patch.object(MediaService, "get_repository_media", return_value=media)
         mocker.patch.object(MediaService, "_validate_folder_in_repository")
         mocker.patch.object(FolderService, "get_folder_path", return_value="../2")
@@ -227,10 +229,6 @@ class TestFiles:
 
     def test_deleting_a_repository_leaves_the_others(self, mocker, repos):
         repos.allow_repository_delete()
-        mocker.patch.object(
-            repository_service.RepositoryRepository, "get_resources_by_repository_id",
-            return_value=[Resource(uri="../2/keep.txt", repository_id=1)],
-        )
         mocker.patch.object(repository_service.RepositoryRepository, "delete_resources_by_repository_id")
         mocker.patch.object(repository_service.RepositoryRepository, "delete")
         repository = SimpleNamespace(repository_id=1, app_id=1, silo=None, silo_id=None)
@@ -250,7 +248,7 @@ class TestOrdinaryMoves:
         mocker.patch.object(FolderService, "get_folder_path", side_effect=lambda i, _db: folders[i].name)
         mocker.patch.object(folder_service.FolderRepository, "check_circular_reference", return_value=False)
         mocker.patch.object(folder_service.FolderRepository, "check_name_conflict", return_value=False)
-        mocker.patch.object(FolderService, "_update_resources_metadata_after_folder_move")
+        mocker.patch.object(FolderService, "_update_search_metadata")
         return parent
 
     def test_folder(self, mocker, repos):
@@ -298,7 +296,7 @@ class TestOrdinaryMoves:
     def test_media(self, mocker, repos):
         source = repos.base / "1" / "9.mp4"
         source.write_text("video")
-        media = SimpleNamespace(media_id=9, file_path=str(source), folder_id=None)
+        media = SimpleNamespace(media_id=9, file_path=str(source), folder_id=None, status="ready")
         mocker.patch.object(MediaService, "get_repository_media", return_value=media)
         mocker.patch.object(MediaService, "_validate_folder_in_repository")
         mocker.patch.object(FolderService, "get_folder_path", return_value="docs")
