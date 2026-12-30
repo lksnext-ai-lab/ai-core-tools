@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **"Test connection" no longer blocks the backend** for other users while the provider answers.
+- **Provider-side tools**: several options made every answer of the agent fail. Web search now works with Anthropic (OpenAI already did), and image generation stays on OpenAI. The agent form only offers what the selected AI service supports.
+
+### Removed
+
+- **Provider-side code interpreter and file search**, and provider-side tools for Azure, Google and OpenAI services with a custom endpoint: none of them could work. Agents that have them saved need no migration, the tools are skipped with a warning. Use the Code Interpreter capability and silos instead.
 
 ## [0.6.1] - 2026-11-30
 

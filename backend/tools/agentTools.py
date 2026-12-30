@@ -32,6 +32,7 @@ import mimetypes
 from datetime import datetime
 from urllib.parse import parse_qsl, urlparse
 from utils.logger import get_logger
+from utils.server_tools import server_tool_definitions
 from utils.config import get_app_config
 from utils.mcp_auth_utils import prepare_mcp_headers, get_user_token_from_context
 from utils.mcp_ssl_utils import inject_ssl_config
@@ -676,16 +677,9 @@ async def create_agent(
     tools = []
 
     # Provider-side tools — injected from agent.server_tools using provider-specific formats
-    _SERVER_TOOL_FORMATS = {
-        "OpenAI":     {"web_search": {"type": "web_search"}, "image_generation": {"type": "image_generation"}, "code_interpreter": {"type": "code_interpreter"}, "file_search": {"type": "file_search"}},
-        "Azure":      {"web_search": {"type": "web_search"}, "image_generation": {"type": "image_generation"}, "code_interpreter": {"type": "code_interpreter"}, "file_search": {"type": "file_search"}},
-        "Anthropic":  {"web_search": {"type": "web_search_20250305"}, "code_interpreter": {"type": "codeExecution_20250825"}},
-        "Google":     {"web_search": {"type": "google_search"}, "code_interpreter": {"type": "code_execution"}},
-        "MistralAI":  {},
-        "Custom":     {},
-    }
-    provider_name = surface.ai_service.provider if surface.ai_service else None
-    provider_map = _SERVER_TOOL_FORMATS.get(provider_name, {})
+    ai_service = surface.ai_service
+    provider_name = ai_service.provider if ai_service else None
+    provider_map = server_tool_definitions(provider_name, getattr(ai_service, "endpoint", None))
     for tool_name in surface.server_tools:
         tool_def = provider_map.get(tool_name)
         if tool_def:

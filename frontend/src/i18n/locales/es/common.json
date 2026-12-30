@@ -4616,17 +4616,14 @@
     },
     "providerTools": {
       "title": "Herramientas del proveedor",
-      "description": "Estas herramientas se ejecutan en la infraestructura del proveedor de IA y no requieren configuración adicional del backend. Solo estarán activas las herramientas compatibles con el proveedor seleccionado para el agente.",
+      "description": "Estas herramientas se ejecutan en la infraestructura del proveedor de IA y no requieren configuración adicional del backend. Solo se ofrecen las que admite el servicio de IA seleccionado.",
       "webSearch": "Búsqueda web",
       "webSearchDescription": "Búsqueda en Internet en tiempo real",
       "imageGeneration": "Generación de imágenes",
       "imageGenerationDescription": "Generar imágenes con DALL-E",
-      "codeInterpreterDescription": "Ejecución de código en el sandbox del proveedor",
-      "fileSearch": "Búsqueda de archivos",
-      "fileSearchDescription": "Búsqueda vectorial en archivos cargados",
       "on": "ACTIVO",
-      "compatibilityTitle": "Compatibilidad del modelo",
-      "compatibilityMessage": "Algunas herramientas requieren modelos específicos; por ejemplo, la generación de imágenes necesita gpt-image-1 (API de OpenAI Responses). Las herramientas no compatibles con el proveedor seleccionado se ignoran sin aviso."
+      "noneAvailable": "El servicio de IA seleccionado no tiene herramientas del proveedor.",
+      "unsupported": "El servicio de IA seleccionado no la admite. Desactívala."
     },
     "media": {
       "title": "Procesamiento multimedia",

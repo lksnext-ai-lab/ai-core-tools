@@ -43,15 +43,19 @@ def _content_blocks_to_str(blocks: list) -> str:
     conversation history never shows raw Python repr of the block list.
     """
     text_parts = []
+    text = ""
     for block in blocks:
         if not isinstance(block, dict):
             continue
         block_type = block.get("type", "")
         if block_type == "text":
-            text = block.get("text", "").strip()
-            if text:
-                text_parts.append(text)
-        elif block_type == "image_generation_call":
+            # Concatenated as-is: web search citations split one sentence into several blocks.
+            text += block.get("text", "")
+            continue
+        if text.strip():
+            text_parts.append(text.strip())
+        text = ""
+        if block_type == "image_generation_call":
             block_id = block.get("id", "")
             text_parts.append(f"[IMAGE:{block_id}]" if block_id else "[Imagen generada]")
         elif block_type == "image_url":
@@ -66,6 +70,8 @@ def _content_blocks_to_str(blocks: list) -> str:
                 img_hash = _hl.sha256(_b64.b64decode(b64_data)).hexdigest()[:16]
                 text_parts.append(f"[IMAGE:{img_hash}]")
             # External-URL images are not resolved; skip silently.
+    if text.strip():
+        text_parts.append(text.strip())
     return " ".join(text_parts) if text_parts else ""
 
 class CheckpointerCacheService:

@@ -4616,17 +4616,14 @@
     },
     "providerTools": {
       "title": "Provider-side Tools",
-      "description": "These tools run on the AI provider's infrastructure; no extra backend setup is needed. Only tools supported by the agent's selected provider will be active.",
+      "description": "These tools run on the AI provider's infrastructure; no extra backend setup is needed. Only the tools supported by the selected AI service are offered.",
       "webSearch": "Web Search",
       "webSearchDescription": "Real-time internet search",
       "imageGeneration": "Image Generation",
       "imageGenerationDescription": "Generate images with DALL-E",
-      "codeInterpreterDescription": "Provider-sandboxed code execution",
-      "fileSearch": "File Search",
-      "fileSearchDescription": "Vector search over uploaded files",
       "on": "ON",
-      "compatibilityTitle": "Model compatibility",
-      "compatibilityMessage": "Some tools require specific models, for example Image Generation needs gpt-image-1 (OpenAI Responses API). Unsupported tools for the selected provider are silently ignored."
+      "noneAvailable": "The selected AI service has no provider-side tools.",
+      "unsupported": "Not supported by the selected AI service. Turn it off."
     },
     "media": {
       "title": "Media Processing",

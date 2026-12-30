@@ -54,7 +54,7 @@ class Agent(Base):
 | `temperature` | LLM sampling temperature (0.0-1.0) |
 | `marketplace_visibility` | `UNPUBLISHED` / `PRIVATE` / `PUBLIC` (default `UNPUBLISHED`) |
 | `enable_code_interpreter` | Enable code interpreter tool (default `false`). The App Chat does not use this flag: its code interpreter is an App-level switch, see [App Chat](app-chat.md#code-interpreter) |
-| `server_tools` | JSON list of server-side built-in tool configs (default `[]`) |
+| `server_tools` | JSON list of provider-side tool names (default `[]`): `web_search` (OpenAI without custom endpoint, Anthropic) and `image_generation` (OpenAI without custom endpoint). Other names or providers are skipped. Source of truth: `backend/utils/server_tools.py` |
 
 **Linked resources**:
 - `ai_service`: LLM configuration (OpenAI, Anthropic, etc.)

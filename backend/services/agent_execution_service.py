@@ -3060,23 +3060,26 @@ class AgentExecutionService:
         Extract a plain-text response from a multimodal content block list.
 
         Handles:
-        - text blocks           → concatenated as-is
+        - text blocks           → concatenated as-is (web search citations split one sentence
+                                   into several blocks)
         - generated images      → saved to working_dir (see ``_generated_image``);
                                    sync_output_files will register the file afterwards
         - anything else         → silently ignored (tool call artefacts, etc.)
         """
         text_parts = []
+        text = ""
 
         for block in blocks:
             if not isinstance(block, dict):
                 continue
             if block.get("type", "") == "text":
-                text = block.get("text", "").strip()
-                if text:
-                    text_parts.append(text)
+                text += block.get("text", "")
                 continue
             image = self._generated_image(block)
             if image:
+                if text.strip():
+                    text_parts.append(text.strip())
+                text = ""
                 b64_data, block_id = image
                 text_parts.append(
                     self._save_generated_image(b64_data, working_dir, block_id)
@@ -3084,6 +3087,8 @@ class AgentExecutionService:
                     else "[Image generated]"
                 )
 
+        if text.strip():
+            text_parts.append(text.strip())
         return " ".join(text_parts) if text_parts else str(blocks)
 
     async def _execute_agent_async(

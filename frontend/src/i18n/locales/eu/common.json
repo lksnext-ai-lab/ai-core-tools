@@ -4640,17 +4640,14 @@
     },
     "providerTools": {
       "title": "Hornitzailearen aldeko tresnak",
-      "description": "Tresna hauek AA hornitzailearen azpiegituran exekutatzen dira; ez da backend konfigurazio gehigarririk behar. Agentearen hautatutako hornitzaileak onartzen dituen tresnak soilik egongo dira aktibo.",
+      "description": "Tresna hauek AA hornitzailearen azpiegituran exekutatzen dira; ez da backend konfigurazio gehigarririk behar. Hautatutako AA zerbitzuak onartzen dituen tresnak soilik eskaintzen dira.",
       "webSearch": "Web-bilaketa",
       "webSearchDescription": "Denbora errealeko internet-bilaketa",
       "imageGeneration": "Irudien sorkuntza",
       "imageGenerationDescription": "Sortu irudiak DALL-E-rekin",
-      "codeInterpreterDescription": "Hornitzailearen sandbox-ean kodea exekutatzea",
-      "fileSearch": "Fitxategi-bilaketa",
-      "fileSearchDescription": "Igotako fitxategien gaineko bektore-bilaketa",
       "on": "AKTIBO",
-      "compatibilityTitle": "Ereduen bateragarritasuna",
-      "compatibilityMessage": "Tresna batzuek eredu espezifikoak behar dituzte, adibidez Irudien sorkuntzak gpt-image-1 behar du (OpenAI Responses API). Hautatutako hornitzaileak onartzen ez dituen tresnak isilean ez dira kontuan hartzen."
+      "noneAvailable": "Hautatutako AA zerbitzuak ez du hornitzailearen aldeko tresnarik.",
+      "unsupported": "Hautatutako AA zerbitzuak ez du onartzen. Desaktibatu."
     },
     "media": {
       "title": "Multimedia prozesamendua",

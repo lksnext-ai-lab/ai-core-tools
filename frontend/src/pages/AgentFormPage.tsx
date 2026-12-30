@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Settings, FileText, Lightbulb, Zap, Search, Image, Terminal, FolderSearch,  Target, Plus, Tv, MessageSquare, Plug, Wrench, Store } from 'lucide-react';
+import { AlertTriangle, Settings, FileText, Lightbulb, Zap, Search, Image, Target, Plus, Tv, MessageSquare, Plug, Wrench, Store } from 'lucide-react';
 import { apiService, ApiError, type ScheduledTask } from '../services/api';
 import { useApiMutation } from '../hooks/useApiMutation';
 import { errorMessage } from '../constants/messages';
@@ -93,7 +93,7 @@ interface Agent {
   media_chunk_min_duration?: number | null;
   media_chunk_max_duration?: number | null;
   media_chunk_overlap?: number | null;
-  ai_services: Array<ServiceOptionLike & { supports_video?: boolean }>;
+  ai_services: Array<ServiceOptionLike & { supports_video?: boolean; server_tools?: string[] }>;
   sandbox_services: ServiceOptionLike[];
   silos: Array<{ silo_id: number; name: string }>;
   output_parsers: Array<{ parser_id: number; name: string }>;
@@ -246,6 +246,25 @@ function ScheduledTaskReference({ appId, agentId }: { appId: number; agentId: nu
 }
 
 /** Fields validated before saving: the tab each lives in and the id of its control. */
+// Provider-side tools. Which ones an AI service supports comes from the backend (`server_tools`).
+const SERVER_TOOLS = [
+  {
+    id: 'web_search',
+    icon: <Search className="w-4 h-4" />,
+    labelKey: 'agentFormPage.providerTools.webSearch',
+    descriptionKey: 'agentFormPage.providerTools.webSearchDescription',
+    providers: ['OpenAI', 'Anthropic'],
+  },
+  {
+    id: 'image_generation',
+    icon: <Image className="w-4 h-4" />,
+    labelKey: 'agentFormPage.providerTools.imageGeneration',
+    descriptionKey: 'agentFormPage.providerTools.imageGenerationDescription',
+    providers: ['OpenAI'],
+  },
+] as const;
+const SERVER_TOOL_IDS: readonly string[] = SERVER_TOOLS.map((tool) => tool.id);
+
 const AGENT_FIELDS = {
   name: { tab: 'basic', id: 'name' },
   prompt_template: { tab: 'prompts', id: 'prompt_template' },
@@ -460,7 +479,8 @@ function AgentFormPage() {
         has_memory: response.has_memory || false,
         enable_code_interpreter: response.enable_code_interpreter || false,
         skill_router_enabled: response.skill_router_enabled || false,
-        server_tools: response.server_tools || [],
+        // Tools that were withdrawn may still be saved on the agent; they are not sent back.
+        server_tools: (response.server_tools || []).filter((tool: string) => SERVER_TOOL_IDS.includes(tool)),
         service_id: response.service_id || undefined,
         sandbox_service_id: response.sandbox_service_id || undefined,
         silo_id: response.silo_id || undefined,
@@ -884,6 +904,12 @@ function AgentFormPage() {
     ...(!isNewAgent ? [{ id: 'metrics', label: t('agentFormPage.tabs.metrics') }] : []),
   ];
 
+  const supportedServerTools =
+    agent?.ai_services?.find((service) => service.service_id === formData.service_id)?.server_tools ?? [];
+  // An unsupported tool is only shown while still selected, so it can be turned off.
+  const visibleServerTools = SERVER_TOOLS.filter(
+    (tool) => supportedServerTools.includes(tool.id) || formData.server_tools.includes(tool.id),
+  );
   const videoServiceOptions = agent?.ai_services?.filter((service) => service.supports_video);
 
   return (
@@ -1240,77 +1266,53 @@ function AgentFormPage() {
                           {t('agentFormPage.providerTools.description')}
                         </p>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {[
-                          {
-                            id: 'web_search',
-                            icon: <Search className="w-4 h-4" />,
-                            label: t('agentFormPage.providerTools.webSearch'),
-                            description: t('agentFormPage.providerTools.webSearchDescription'),
-                            providers: ['OpenAI', 'Anthropic', 'Google', 'Azure'],
-                          },
-                          {
-                            id: 'image_generation',
-                            icon: <Image className="w-4 h-4" />,
-                            label: t('agentFormPage.providerTools.imageGeneration'),
-                            description: t('agentFormPage.providerTools.imageGenerationDescription'),
-                            providers: ['OpenAI', 'Azure'],
-                          },
-                          {
-                            id: 'code_interpreter',
-                            icon: <Terminal className="w-4 h-4" />,
-                            label: t('agentFormPage.capabilities.codeInterpreter'),
-                            description: t('agentFormPage.providerTools.codeInterpreterDescription'),
-                            providers: ['OpenAI', 'Anthropic', 'Azure'],
-                          },
-                          {
-                            id: 'file_search',
-                            icon: <FolderSearch className="w-4 h-4" />,
-                            label: t('agentFormPage.providerTools.fileSearch'),
-                            description: t('agentFormPage.providerTools.fileSearchDescription'),
-                            providers: ['OpenAI', 'Azure'],
-                          },
-                        ].map((tool) => {
-                          const active = formData.server_tools.includes(tool.id);
-                          const toggle = () => handleInputChange(
-                            'server_tools',
-                            active
-                              ? formData.server_tools.filter(t => t !== tool.id)
-                              : [...formData.server_tools, tool.id]
-                          );
-                          return (
-                            <ButtonCard
-                              key={tool.id}
-                              variant="selectable"
-                              selected={active}
-                              ariaLabel={t('agentFormPage.capabilities.toggle', { item: tool.label })}
-                              onClick={toggle}
-                            >
-                              <div className="flex items-center gap-2 mb-1">
-                                <span className="text-base">{tool.icon}</span>
-                                <span className={`text-sm font-medium ${active ? 'text-fg-primary dark:text-fg-primary-dark' : 'text-fg-tertiary dark:text-fg-tertiary-dark'}`}>
-                                  {tool.label}
-                                </span>
-                                {active && (
-                                  <span className="ml-auto text-xs font-medium bg-fg dark:bg-fg-dark text-ink-on dark:text-ink-on-dark shadow-sm px-1.5 py-0.5 rounded-full">{t('agentFormPage.providerTools.on')}</span>
+                      {visibleServerTools.length === 0 ? (
+                        <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">
+                          {t('agentFormPage.providerTools.noneAvailable')}
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {visibleServerTools.map((tool) => {
+                            const active = formData.server_tools.includes(tool.id);
+                            const supported = supportedServerTools.includes(tool.id);
+                            const label = t(tool.labelKey);
+                            const toggle = () => handleInputChange(
+                              'server_tools',
+                              active
+                                ? formData.server_tools.filter(id => id !== tool.id)
+                                : [...formData.server_tools, tool.id]
+                            );
+                            return (
+                              <ButtonCard
+                                key={tool.id}
+                                variant="selectable"
+                                selected={active}
+                                ariaLabel={t('agentFormPage.capabilities.toggle', { item: label })}
+                                onClick={toggle}
+                              >
+                                <div className="flex items-center gap-2 mb-1">
+                                  <span className="text-base">{tool.icon}</span>
+                                  <span className={`text-sm font-medium ${active ? 'text-fg-primary dark:text-fg-primary-dark' : 'text-fg-tertiary dark:text-fg-tertiary-dark'}`}>
+                                    {label}
+                                  </span>
+                                  {active && (
+                                    <span className="ml-auto text-xs font-medium bg-fg dark:bg-fg-dark text-ink-on dark:text-ink-on-dark shadow-sm px-1.5 py-0.5 rounded-full">{t('agentFormPage.providerTools.on')}</span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark mb-2">{t(tool.descriptionKey)}</p>
+                                {!supported && (
+                                  <p className="text-xs text-bronze dark:text-bronze-dark mb-2">{t('agentFormPage.providerTools.unsupported')}</p>
                                 )}
-                              </div>
-                              <p className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark mb-2">{tool.description}</p>
-                              <div className="flex flex-wrap gap-1">
-                                {tool.providers.map(p => (
-                                  <ProviderBadge key={p} provider={p} />
-                                ))}
-                              </div>
-                            </ButtonCard>
-                          );
-                        })}
-                      </div>
-                      <Alert
-                        type="warning"
-                        title={t('agentFormPage.providerTools.compatibilityTitle')}
-                        className="my-1"
-                        message={t('agentFormPage.providerTools.compatibilityMessage')}
-                      />
+                                <div className="flex flex-wrap gap-1">
+                                  {tool.providers.map(p => (
+                                    <ProviderBadge key={p} provider={p} />
+                                  ))}
+                                </div>
+                              </ButtonCard>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </CardApp>
 
