@@ -19,6 +19,7 @@ from schemas.repository_schemas import RepositoryListItemSchema, RepositoryDetai
 from utils.vector_db_immutability import assert_vector_db_type_immutable, assert_embedding_service_immutable
 from datetime import datetime
 from utils.logger import get_logger
+from utils.path_safety import UnsafePathError, repository_entry_path
 from utils.error_handlers import ValidationError
 from utils.service_lifecycle import SERVICE_KIND_EMBEDDING, RetiredServiceAssignmentError, ensure_assignable
 from services.service_lifecycle_service import ServiceLifecycleService
@@ -191,7 +192,13 @@ class RepositoryService:
         resources = RepositoryRepository.get_resources_by_repository_id(db, repository.repository_id)
         for resource in resources:
             # Delete the physical file if exists
-            file_path = os.path.join(REPO_BASE_FOLDER, str(repository.repository_id), resource.uri)
+            try:
+                file_path = repository_entry_path(
+                    os.path.join(REPO_BASE_FOLDER, str(repository.repository_id)), resource.uri
+                )
+            except UnsafePathError as exc:
+                logger.warning(f"Repository {repository.repository_id}: skipping a file outside its folder: {exc}")
+                continue
             if os.path.exists(file_path):
                 try:
                     os.remove(file_path)
