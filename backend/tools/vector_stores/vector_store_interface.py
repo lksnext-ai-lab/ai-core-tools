@@ -184,6 +184,10 @@ class VectorStoreInterface(ABC):
 
         Returns:
             True if the collection exists, False otherwise
+
+        Raises:
+            Exception: The store could not be asked. Never answered as False: callers would take the content
+                for already deleted.
         """
         pass
 

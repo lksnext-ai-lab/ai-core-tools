@@ -859,6 +859,10 @@ class SiloService:
 
     @staticmethod
     def check_silo_collection_exists(silo_id: int, db: Session) -> bool:
+        """Whether the silo has a collection. Also False when the store cannot be asked.
+
+        For searches, counts and the deletion of a whole silo. To delete content use ``_has_collection``.
+        """
         collection_name = COLLECTION_PREFIX + str(silo_id)
         try:
             silo = SiloRepository.get_by_id(silo_id, db)
@@ -869,6 +873,16 @@ class SiloService:
         except Exception as exc:
             logger.error(f"Error checking collection for silo {silo_id}: {exc}")
             return False
+
+    @staticmethod
+    def _has_collection(silo_id: int, db: Session) -> bool:
+        """Whether there may be content to delete in the silo.
+
+        Raises:
+            Exception: The store could not be asked, so the content may still be found.
+        """
+        silo = SiloRepository.get_by_id(silo_id, db)
+        return bool(silo) and _get_vector_store(silo).collection_exists(COLLECTION_PREFIX + str(silo_id))
     
     @staticmethod
     def count_docs_in_silo(silo_id: int, db: Session) -> int:
@@ -1681,7 +1695,7 @@ class SiloService:
         """
         logger.info(f"Eliminando contenido {content_id} del silo {silo_id}")
         
-        if not SiloService.check_silo_collection_exists(silo_id, db):
+        if not SiloService._has_collection(silo_id, db):
             logger.warning(f"La colección para el silo {silo_id} no existe")
             return
 
@@ -1693,7 +1707,7 @@ class SiloService:
         collection_name = COLLECTION_PREFIX + str(silo_id)
         _get_vector_store(silo).delete_documents(
             collection_name,
-            filter_metadata={"id": {"$eq": content_id}},
+            ids={"id": {"$eq": content_id}},
             embedding_service=silo.embedding_service
         )
         logger.info(f"Contenido {content_id} eliminado correctamente del silo {silo_id}")
@@ -1747,7 +1761,7 @@ class SiloService:
         """
         logger.info(f"Eliminando documentos {ids} del silo {silo_id}")
         
-        if not SiloService.check_silo_collection_exists(silo_id, db):
+        if not SiloService._has_collection(silo_id, db):
             logger.warning(f"La colección para el silo {silo_id} no existe")
             return
 
@@ -1777,7 +1791,7 @@ class SiloService:
         """
         logger.info(f"Deleting all documents from silo {silo_id}")
         
-        if not SiloService.check_silo_collection_exists(silo_id, db):
+        if not SiloService._has_collection(silo_id, db):
             logger.warning(f"Collection for silo {silo_id} does not exist, nothing to delete")
             return
 
@@ -1807,10 +1821,13 @@ class SiloService:
             
         Returns:
             Number of documents deleted
+
+        Raises:
+            Exception: The vector store failed, so the documents may still be found.
         """
         logger.info(f"Deleting documents from silo {silo_id} with filter: {filter_metadata}")
         
-        if not SiloService.check_silo_collection_exists(silo_id, db):
+        if not SiloService._has_collection(silo_id, db):
             logger.warning(f"Collection for silo {silo_id} does not exist")
             return 0
 

@@ -398,12 +398,17 @@ class PGVectorStore(VectorStoreInterface):
         return vector_store.as_retriever(search_type=search_type, **kwargs)
 
     def collection_exists(self, collection_name: str) -> bool:
-        with self.engine.connect() as connection:
-            result = connection.execute(
-                text("SELECT 1 FROM langchain_pg_collection WHERE name = :name LIMIT 1"),
-                {"name": collection_name}
-            )
-            return result.scalar() is not None
+        try:
+            with self.engine.connect() as connection:
+                result = connection.execute(
+                    text("SELECT 1 FROM langchain_pg_collection WHERE name = :name LIMIT 1"),
+                    {"name": collection_name}
+                )
+                return result.scalar() is not None
+        except DBAPIError as exc:
+            if sqlstate(exc) == UNDEFINED_TABLE:
+                return False  # nothing was ever indexed in this database
+            raise
 
     def count_documents(
         self,
@@ -432,9 +437,10 @@ class PGVectorStore(VectorStoreInterface):
             with self.engine.connect() as connection:
                 row = connection.execute(sql, params).fetchone()
                 return int(row[0]) if row else 0
-        except Exception as exc:
-            logger.error("PGVector count_documents error: %s", exc)
-            return 0
+        except DBAPIError as exc:
+            if sqlstate(exc) == UNDEFINED_TABLE:
+                return 0  # nothing was ever indexed in this database
+            raise
 
     def update_documents_metadata(
         self,

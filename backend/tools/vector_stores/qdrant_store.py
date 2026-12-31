@@ -287,9 +287,8 @@ class QdrantStore(VectorStoreInterface):
                     points_selector=FilterSelector(filter=qdrant_filter),
                 )
             except Exception:
-                # A collection that does not exist holds nothing. Ask the client, not self.collection_exists,
-                # which answers False when the server cannot be reached.
-                if self.client.collection_exists(collection_name):
+                # A collection that does not exist holds nothing.
+                if self.collection_exists(collection_name):
                     raise
                 return
             logger.debug(
@@ -471,12 +470,7 @@ class QdrantStore(VectorStoreInterface):
         return vector_store.as_retriever(search_type=search_type, **kwargs)
 
     def collection_exists(self, collection_name: str) -> bool:
-        try:
-            self.client.get_collection(collection_name)
-            return True
-        except Exception as exc:
-            logger.debug(f"Qdrant collection %s not found: %s", collection_name, exc)
-            return False
+        return self.client.collection_exists(collection_name)
 
     def count_documents(
         self,
@@ -485,24 +479,20 @@ class QdrantStore(VectorStoreInterface):
         min_content_length: Optional[int] = None,
         max_content_length: Optional[int] = None,
     ) -> int:
-        try:
-            qdrant_filter = self._build_qdrant_filter(filter_metadata)
+        qdrant_filter = self._build_qdrant_filter(filter_metadata)
 
-            # Content-length filtering must be done in-memory (no native operator).
-            if min_content_length is not None or max_content_length is not None:
-                return self._count_with_content_length_filter(
-                    collection_name, qdrant_filter, min_content_length, max_content_length
-                )
-
-            response = self.client.count(
-                collection_name=collection_name,
-                count_filter=qdrant_filter,
-                exact=True,
+        # Content-length filtering must be done in-memory (no native operator).
+        if min_content_length is not None or max_content_length is not None:
+            return self._count_with_content_length_filter(
+                collection_name, qdrant_filter, min_content_length, max_content_length
             )
-            return int(response.count)
-        except Exception as exc:
-            logger.debug("Qdrant count_documents error for %s: %s", collection_name, exc)
-            return 0
+
+        response = self.client.count(
+            collection_name=collection_name,
+            count_filter=qdrant_filter,
+            exact=True,
+        )
+        return int(response.count)
 
     def update_documents_metadata(
         self,

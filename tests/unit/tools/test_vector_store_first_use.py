@@ -81,8 +81,8 @@ def test_qdrant_collection_created_by_another_thread(mocker, exists_after_the_fa
     mocker.patch("tools.vector_stores.qdrant_store.get_embeddings_model").return_value.embed_query.return_value = [1.0]
     qdrant = QdrantStore.__new__(QdrantStore)
     qdrant.client = MagicMock()
-    missing = Exception("not found")
-    qdrant.client.get_collection.side_effect = [missing, MagicMock() if exists_after_the_failure else missing]
+    qdrant.client.get_collection.side_effect = Exception("not found")
+    qdrant.client.collection_exists.return_value = exists_after_the_failure
     qdrant.client.create_collection.side_effect = RuntimeError("already exists")
     mocker.patch.object(qdrant, "_get_vector_store").return_value.add_documents.return_value = ["1"]
 
