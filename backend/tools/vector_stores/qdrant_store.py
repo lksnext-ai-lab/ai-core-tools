@@ -8,6 +8,7 @@ Note: Requires qdrant-client package to be installed:
     pip install qdrant-client
 """
 
+import math
 import logging
 from typing import List, Optional, Dict, Any
 from langchain_core.documents import Document
@@ -306,12 +307,11 @@ class QdrantStore(VectorStoreInterface):
 
         # must_not on the fresh-batch marker preserves the just-written chunks; points
         # lacking the field do not match must_not and are deleted (legacy chunks included).
-        must_not = [FieldCondition(key=f, match=MatchValue(value=v)) for f, v in exclude.items()]
-        combined = Filter(
-            must=list(base.must or []),
-            should=list(base.should or []),
-            must_not=list(base.must_not or []) + must_not,
-        )
+        must_not = [
+            FieldCondition(key=f'{self._QDRANT_METADATA_PREFIX}{f}', match=MatchValue(value=v))
+            for f, v in exclude.items()
+        ]
+        combined = Filter(must=[base], must_not=must_not)
         self.client.delete(
             collection_name=collection_name,
             points_selector=FilterSelector(filter=combined),
@@ -605,6 +605,9 @@ class QdrantStore(VectorStoreInterface):
                 continue
             seen.add(str_val)
 
+    def check_deletion_filter(self, filter_metadata: Dict[str, Any]) -> None:
+        self._build_complete_filter(filter_metadata)
+
     def _build_complete_filter(self, filter_metadata: Dict[str, Any]):
         """``_build_qdrant_filter`` for deletions and updates, which must not ignore any condition.
 
@@ -613,9 +616,35 @@ class QdrantStore(VectorStoreInterface):
         """
         if not self._is_qdrant_native_filter(filter_metadata):
             check_filter_is_complete(filter_metadata)
-        elif not any(filter_metadata.values()):
-            raise ValueError("The metadata filter has no conditions")
-        return self._build_qdrant_filter(filter_metadata)
+        try:
+            qdrant_filter = self._build_qdrant_filter(filter_metadata)
+        except ValueError as exc:  # pydantic's message is long and technical
+            raise ValueError("The metadata filter is not a valid Qdrant filter") from exc
+        self._check_native_filter_is_complete(qdrant_filter.model_dump(exclude_none=True))
+        return qdrant_filter
+
+    @classmethod
+    def _check_native_filter_is_complete(cls, node: Any) -> None:
+        """Refuse an empty condition at any depth: Qdrant takes it as "matches everything".
+
+        Empty clause lists next to other clauses (``{"must": [...], "should": []}``) are harmless.
+        """
+        if isinstance(node, list):
+            for item in node:
+                cls._check_native_filter_is_complete(item)
+        elif isinstance(node, float) and not math.isfinite(node):
+            raise ValueError("The metadata filter needs finite numbers")  # sent to the server as null
+        elif isinstance(node, dict):
+            present = {key: value for key, value in node.items() if value != []}
+            if not present or present.get("min_count", 1) < 1:
+                raise ValueError("The metadata filter has an empty condition")
+            for key, value in present.items():
+                conditions = value if isinstance(value, list) else [value]
+                if key in cls._QDRANT_NATIVE_KEYS | {"conditions"} and any(
+                    isinstance(c, dict) and c.keys() == {"key"} for c in conditions
+                ):
+                    raise ValueError("The metadata filter has a field without a condition")
+                cls._check_native_filter_is_complete(value)
 
     def _build_qdrant_filter(self, filter_metadata: Optional[Dict[str, Any]]):
         """

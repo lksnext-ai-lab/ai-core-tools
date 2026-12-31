@@ -85,7 +85,7 @@ class TestQdrantStoreDeleteByFilter:
         assert isinstance(selector, FilterSelector)
         must_not = selector.filter.must_not
         assert any(
-            getattr(c, "key", None) == "index_batch"
+            getattr(c, "key", None) == "metadata.index_batch"
             and getattr(getattr(c, "match", None), "value", None) == "abc123"
             for c in must_not
         )

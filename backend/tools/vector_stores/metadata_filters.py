@@ -16,6 +16,7 @@ parameters.  It is reserved for descriptions and enum labels embedded in LLM too
 definitions.  Applying it to filter values would silently corrupt matches.
 """
 
+import math
 import logging
 import re
 import unicodedata
@@ -168,7 +169,10 @@ def _convert_single_value(value: Any, field_type: str, field: str) -> tuple[Any,
         if field_type == "int":
             return int(value), True
         if field_type == "float":
-            return float(value), True
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError("Not a finite number")
+            return number, True
         if field_type == "bool":
             if isinstance(value, bool):
                 return value, True
@@ -179,7 +183,7 @@ def _convert_single_value(value: Any, field_type: str, field: str) -> tuple[Any,
                 return False, True
             raise ValueError(f"Cannot convert {value!r} to bool")
         return str(value) if not isinstance(value, str) else value, True
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):  # OverflowError: int(infinity)
         logger.warning(
             "metadata_filters.convert_clause_types: cannot convert value for field '%s' to type '%s'; clause discarded",
             field,

@@ -1877,6 +1877,7 @@ class SiloService:
         collection_name = COLLECTION_PREFIX + str(silo_id)
         store = _get_vector_store(silo)
 
+        store.check_deletion_filter(filter_metadata)
         # Count matches first via the vector store abstraction (faster than search).
         doc_count = store.count_documents(collection_name, filter_metadata=filter_metadata)
 
