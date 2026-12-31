@@ -508,9 +508,15 @@ export interface Repository extends IndexingDetailFields {
 
 export interface UploadResult {
   failed_files?: Array<{ filename: string; error: string }>;
-  created_resources?: unknown[];
+  /** In sending order, without the failed files. `uri` is the stored name (it may have a suffix). */
+  created_resources?: Array<{ resource_id: number; uri: string }>;
   // Uploaded but not indexed (kept; reindex once the cause is fixed)
   indexing_failures?: Array<{ resource_id: number; filename: string; error: string }>;
+}
+
+export interface MoveResourceResult {
+  /** Stored file name after the move; suffixed when the target folder already had that name. */
+  uri: string;
 }
 
 export interface DomainListItem {
@@ -2640,7 +2646,7 @@ class ApiService {
     });
   }
 
-  async moveResource(appId: number, repositoryId: number, resourceId: number, newFolderId?: number): Promise<void> {
+  async moveResource(appId: number, repositoryId: number, resourceId: number, newFolderId?: number): Promise<MoveResourceResult> {
     const formData = new FormData();
     if (newFolderId !== undefined) {
       formData.append('new_folder_id', newFolderId.toString());
