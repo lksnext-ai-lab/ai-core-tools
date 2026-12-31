@@ -700,7 +700,7 @@ class TestPendingOfferGrantsNoAccess:
     def test_pending_offer_does_not_change_owner_id(self, db):
         """AD-5: a PENDING OWNER AppCollaborator row does NOT change App.owner_id.
 
-        Role resolution (resolve_user_app_role / get_user_app_role) derives OWNER
+        Role resolution (resolve_user_app_role / AppRoleService) derives OWNER
         solely from App.owner_id, so a pending offer grants nothing until accept.
         """
         configure_factories(db)
@@ -712,7 +712,7 @@ class TestPendingOfferGrantsNoAccess:
         recipient_id = recipient.user_id
 
         from services.app_ownership_service import AppOwnershipService
-        from repositories.app_collaboration_repository import AppCollaborationRepository
+        from services.app_role_service import AppRoleService
         from models.app import App
 
         AppOwnershipService.offer(
@@ -727,14 +727,14 @@ class TestPendingOfferGrantsNoAccess:
         )
 
         # The role query must return OWNER for the original owner, not the recipient.
-        repo = AppCollaborationRepository(db)
-        original_owner_role = repo.get_user_app_role(original_owner_id, app_id)
+        roles = AppRoleService(db)
+        original_owner_role = roles.get_effective_role(original_owner_id, app_id)
         assert original_owner_role == "owner", (
             "Original owner must still resolve as 'owner' while offer is PENDING"
         )
 
         # The recipient's role must NOT be 'owner' (the PENDING row grants nothing).
-        recipient_role = repo.get_user_app_role(recipient_id, app_id)
+        recipient_role = roles.get_effective_role(recipient_id, app_id)
         assert recipient_role != "owner", (
             "AD-5: recipient must not resolve as 'owner' while offer is only PENDING"
         )
@@ -753,22 +753,22 @@ class TestPendingOfferGrantsNoAccess:
         db.commit()
 
         from services.app_ownership_service import AppOwnershipService
-        from repositories.app_collaboration_repository import AppCollaborationRepository
+        from services.app_role_service import AppRoleService
         from models.app import App
 
-        repo = AppCollaborationRepository(db)
+        roles = AppRoleService(db)
 
         # Phase 1: before any offer — original owner resolves as 'owner'.
-        assert repo.get_user_app_role(owner_id, app_id) == "owner"
-        assert repo.get_user_app_role(recipient_id, app_id) is None
+        assert roles.get_effective_role(owner_id, app_id) == "owner"
+        assert roles.get_effective_role(recipient_id, app_id) == "user"
 
         # Phase 2: offer created — original owner still 'owner', recipient is NOT 'owner'.
         offer_row = AppOwnershipService.offer(
             db, app_id=app_id, new_owner_id=recipient_id, actor_user_id=owner_id
         )
         db.expire_all()
-        assert repo.get_user_app_role(owner_id, app_id) == "owner"
-        assert repo.get_user_app_role(recipient_id, app_id) != "owner"
+        assert roles.get_effective_role(owner_id, app_id) == "owner"
+        assert roles.get_effective_role(recipient_id, app_id) != "owner"
 
         # Phase 3: accept — recipient is now owner; previous owner is ADMINISTRATOR.
         AppOwnershipService.accept(
@@ -780,14 +780,14 @@ class TestPendingOfferGrantsNoAccess:
         assert refreshed.owner_id == recipient_id
 
         # Previous owner no longer resolves as 'owner' via App.owner_id.
-        prev_owner_role = repo.get_user_app_role(owner_id, app_id)
+        prev_owner_role = roles.get_effective_role(owner_id, app_id)
         # After accept, the previous owner has an ADMINISTRATOR collaborator row, so
         # get_user_app_role returns 'administrator' (not 'owner').
         assert prev_owner_role == "administrator", (
             f"Previous owner should have 'administrator' role after accept; got {prev_owner_role!r}"
         )
 
-        new_owner_role = repo.get_user_app_role(recipient_id, app_id)
+        new_owner_role = roles.get_effective_role(recipient_id, app_id)
         assert new_owner_role == "owner", (
             f"New owner should resolve as 'owner' via App.owner_id; got {new_owner_role!r}"
         )

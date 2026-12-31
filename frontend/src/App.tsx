@@ -19,19 +19,8 @@
 import { AppRoot } from './core/AppRoot';
 import { baseTheme } from './themes/baseTheme';
 import type { AppConfig } from './core/AppConfig';
-
-// Get runtime configuration injected by container at startup
-// Falls back to build-time environment variables for local development
-const runtimeConfig = (globalThis as unknown as { __RUNTIME_CONFIG__?: Record<string, string> }).__RUNTIME_CONFIG__;
-
-const getConfig = (key: string, fallback: string = ''): string => {
-  // Uses || (not ??) so an empty placeholder value falls through. The dev
-  // public/config.js ships VITE_API_BASE_URL:"" and is served as-is by Vite in
-  // local dev; with ?? that "" resolved to an empty base URL and requests hit the
-  // Vite dev server instead of the backend. Real deployments (Docker, k8s) inject
-  // an absolute, non-empty URL, so this only affects the empty-placeholder case.
-  return runtimeConfig?.[key] || import.meta.env[key] || fallback;
-};
+import { getRuntimeConfig } from './core/runtimeConfig';
+import { parseOidcProvider } from './auth/oidcSession';
 
 const appConfig: AppConfig = {
   name: 'Mattin AI',
@@ -39,8 +28,8 @@ const appConfig: AppConfig = {
   favicon: '/favicon.ico',
 
   // Client organization chip in the header — hidden unless VITE_ORGANIZATION_NAME is set
-  organization: getConfig('VITE_ORGANIZATION_NAME')
-    ? { name: getConfig('VITE_ORGANIZATION_NAME'), logo: getConfig('VITE_ORGANIZATION_LOGO') || undefined }
+  organization: getRuntimeConfig('VITE_ORGANIZATION_NAME')
+    ? { name: getRuntimeConfig('VITE_ORGANIZATION_NAME'), logo: getRuntimeConfig('VITE_ORGANIZATION_LOGO') || undefined }
     : undefined,
 
   themeProps: {
@@ -61,18 +50,20 @@ const appConfig: AppConfig = {
   },
   
   authProps: {
-    enabled: getConfig('VITE_OIDC_ENABLED') === 'true',
+    enabled: getRuntimeConfig('VITE_OIDC_ENABLED') === 'true',
     oidc: {
-      authority: getConfig('VITE_OIDC_AUTHORITY'),
-      client_id: getConfig('VITE_OIDC_CLIENT_ID'),
+      authority: getRuntimeConfig('VITE_OIDC_AUTHORITY'),
+      client_id: getRuntimeConfig('VITE_OIDC_CLIENT_ID'),
       callbackPath: '/auth/success',
-      scope: getConfig('VITE_OIDC_SCOPE', 'openid profile email'),
-      audience: getConfig('VITE_OIDC_AUDIENCE')
+      scope: getRuntimeConfig('VITE_OIDC_SCOPE', 'openid profile email'),
+      audience: getRuntimeConfig('VITE_OIDC_AUDIENCE'),
+      provider: parseOidcProvider(getRuntimeConfig('VITE_OIDC_PROVIDER')),
+      providerName: getRuntimeConfig('VITE_OIDC_PROVIDER_NAME').trim() || undefined
     }
   },
   
   apiConfig: {
-    baseUrl: getConfig('VITE_API_BASE_URL', 'http://localhost:8000'),
+    baseUrl: getRuntimeConfig('VITE_API_BASE_URL', 'http://localhost:8000'),
     timeout: 30000,
     retries: 3
   },

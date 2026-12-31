@@ -198,9 +198,14 @@ metadata:
   name: mattin-config
 data:
   AICT_LOGIN: "OIDC"
+  # One provider: ENTRA_* or OIDC_*, never both
+  ENTRA_TENANT_ID: "00000000-0000-0000-0000-000000000000"
+  ENTRA_CLIENT_ID: "your-client-id"
   VECTOR_DB_TYPE: "PGVECTOR"
   FRONTEND_URL: "https://mattin.your-domain.com"
 ```
+
+The frontend container needs the `VITE_OIDC_*` variables at runtime (see [Frontend .env](#frontend-env)). The defaults that `docker-compose.yaml` takes from `OIDC_*` do not exist in Kubernetes, so set them all. In charts and manifests, omit `ENTRA_LEEWAY`, `ENTRA_VALIDATE_*`, `ENTRA_TOKEN_TYPE` and `ENTRA_API_VERSION` when they have no value: earlier backend images do not start with blank ones, which breaks a rollback.
 
 ### Secrets
 
@@ -396,22 +401,15 @@ SQLALCHEMY_DATABASE_URI=postgresql://mattin:password@postgres:5432/mattin_ai
 
 # Authentication
 AICT_LOGIN=OIDC
-OAUTH_PROVIDER=ENTRAID
 SECRET_KEY=production-secret-key-256-bit
 AICT_OMNIADMINS=admin@company.com
 
-# Entra ID
-ENTRA_TENANT_ID=your-tenant-id
+# Identity provider: Entra ID ...
+ENTRA_TENANT_ID=your-tenant-guid
 ENTRA_CLIENT_ID=your-client-id
-ENTRA_CLIENT_SECRET=your-client-secret
-```
-
-For Keycloak, replace `OAUTH_PROVIDER=ENTRAID` and the Entra variables with:
-
-```bash
-OAUTH_PROVIDER=KEYCLOAK
-KEYCLOAK_ISSUER=https://keycloak.example.com/realms/your-realm
-KEYCLOAK_CLIENT_ID=your-client-id
+# ... or a generic provider instead (never both)
+# OIDC_ISSUER=https://idp.example.com/realms/mattin
+# OIDC_CLIENT_ID=mattin-web
 
 # LLM API Keys
 OPENAI_API_KEY=sk-proj-...
@@ -431,18 +429,40 @@ LANGCHAIN_PROJECT=mattin-production
 ```bash
 VITE_API_BASE_URL=https://api.mattin.your-domain.com
 VITE_OIDC_ENABLED=true
+VITE_OIDC_PROVIDER=entra
 VITE_OIDC_AUTHORITY=https://login.microsoftonline.com/{tenant-id}/v2.0
 VITE_OIDC_CLIENT_ID=your-azure-client-id
-VITE_OIDC_REDIRECT_URI=https://mattin.your-domain.com/auth/success
 ```
 
-For Docker deployments, these frontend values are written at container
-startup by `frontend/generate-config.sh` into the runtime `config.js`. Runtime
-values take precedence over values compiled into the bundle. In local Vite
-development, the placeholder `frontend/public/config.js` uses empty values so
-the corresponding variables from `frontend/.env` are used. Do not set
-`VITE_OIDC_ENABLED=false` in the runtime configuration unless OIDC is
-intentionally disabled.
+The redirect address is always `<origin>/auth/success`; `VITE_OIDC_REDIRECT_URI` does not change it. Provider setup: [Authentication Guide](authentication.md#oidc-mode).
+
+In Docker, put everything in `docker/.env`. With a generic provider, `VITE_OIDC_PROVIDER`, `VITE_OIDC_AUTHORITY` and `VITE_OIDC_CLIENT_ID` follow `OIDC_*` unless set. Set `VITE_OIDC_ENABLED=true` in all cases.
+
+## Upgrading to the generic OIDC login
+
+Entra deployments with normal settings need no change.
+
+**Before upgrading**, check for values that now stop the backend. The container exits before running migrations and the error names the variable:
+
+| Setting | Stops startup when |
+|---------|--------------------|
+| `OIDC_ISSUER` and `ENTRA_TENANT_ID` | Both are set |
+| `ENTRA_TENANT_ID` | Not a GUID |
+| `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` / `OIDC_ISSUER`, `OIDC_CLIENT_ID` | Missing |
+| `ENTRA_LEEWAY`, `OIDC_LEEWAY_SECONDS` (the one for your provider) | Not a whole number from 0 to 300 |
+| `OIDC_ALLOW_INSECURE_HTTP` (both providers), `OIDC_REQUIRE_VERIFIED_EMAIL` (generic provider) | Not `true` or `false` |
+| `OIDC_DISCOVERY_URL`, `OIDC_ISSUER` | `http` on a host that is not loopback, without `OIDC_ALLOW_INSECURE_HTTP=true` |
+| `OIDC_ISSUER` | Has credentials, a query, a fragment or spaces |
+
+**Rollback**: restore these together, as they were before the upgrade:
+
+- `docker/.env`
+- `IMAGE_TAG`
+- `docker/docker-compose.yaml`
+
+Keep `ENTRA_CLIENT_SECRET` defined: earlier versions need it. Earlier versions have no generic provider. This change adds no database migration, but other changes in the same release may; check the [CHANGELOG](../../CHANGELOG.md).
+
+**Cached configuration**: nginx now serves `config.js` with `Cache-Control: no-store`, and the page requests `/config.js?v=2` to skip old cached copies. A proxy or CDN in front must not cache it.
 
 ## CI/CD
 
@@ -590,6 +610,7 @@ spec:
 | Issue | Cause | Solution |
 |-------|-------|----------|
 | Backend won't start | Database connection failed | Check `SQLALCHEMY_DATABASE_URI`, ensure PostgreSQL is running |
+| Backend won't start with `AICT_LOGIN=OIDC` | Invalid identity provider settings | The log names the variables. See [Authentication Guide](authentication.md#troubleshooting) |
 | Frontend 502 error | Backend not ready | Check backend logs, verify health endpoint |
 | Database connection timeout | Network issue | Check Kubernetes Service, DNS resolution |
 | Out of memory | Insufficient resources | Increase memory limits in deployment |

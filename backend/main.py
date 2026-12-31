@@ -58,7 +58,8 @@ from routers.mcp import mcp_router
 from routers.a2a_server import a2a_router
 from routers.scim import router as scim_router
 from services.scim_service import SCIMAuthenticationError
-from utils.provider import initialize_provider, shutdown_provider, get_provider
+from utils.provider import initialize_provider, shutdown_provider, get_provider, load_provider_settings
+from utils.oidc.errors import EmailNotVerifiedError
 from lks_idprovider_fastapi.dependencies import get_default_provider
 
 from utils.logger import get_logger
@@ -88,6 +89,10 @@ async def lifespan(app: FastAPI):
 async def _initialize_startup(app: FastAPI) -> None:
     validate_secret_key()
 
+    # Wrong OIDC settings fail startup here, before any side effect (DBOS, seeding).
+    AuthConfig.load_config()
+    oidc_settings = load_provider_settings()
+
     # A malformed A2A_CLIENT_ALLOWED_PRIVATE_HOSTS entry raises here and fails startup (AC-55),
     # before any side effect (DBOS, seeding).
     from utils.a2a_client_config import get_a2a_client_config, log_effective_a2a_client_config
@@ -95,7 +100,7 @@ async def _initialize_startup(app: FastAPI) -> None:
     log_effective_a2a_client_config(get_a2a_client_config(), AGENT_RUN_TIMEOUT_SECONDS)
 
     await _initialize_database_and_defaults(app)
-    await _initialize_authentication(app)
+    await _initialize_authentication(app, oidc_settings)
     await _initialize_runtime()
     await _start_background_workers(app)
     print("✅ Application startup complete")
@@ -133,17 +138,14 @@ async def _initialize_database_and_defaults(app: FastAPI) -> None:
         db.close()
 
 
-async def _initialize_authentication(app: FastAPI) -> None:
-    AuthConfig.load_config()
-
+async def _initialize_authentication(app: FastAPI, oidc_settings) -> None:
     if AuthConfig.LOGIN_MODE == "OIDC":
-        logger.info(
-            "🔐 Initializing %s provider for OIDC authentication",
-            AuthConfig.OAUTH_PROVIDER,
-        )
-        await initialize_provider()
+        logger.info("🔐 Initializing OIDC provider for authentication")
+        await initialize_provider(oidc_settings)
+
+        # Override the default provider dependency
         app.dependency_overrides[get_default_provider] = get_provider
-        logger.info("✅ %s provider initialized successfully", AuthConfig.OAUTH_PROVIDER)
+        logger.info("✅ OIDC provider started; signing keys load in the background")
     else:
         logger.warning(
             f"⚠️  Running in {AuthConfig.LOGIN_MODE} mode - "
@@ -314,7 +316,7 @@ async def _shutdown_shared_services() -> None:
     try:
         if AuthConfig.LOGIN_MODE == "OIDC":
             await shutdown_provider()
-            logger.info("✅ %s provider shutdown complete", AuthConfig.OAUTH_PROVIDER)
+            logger.info("✅ OIDC provider shutdown complete")
     except Exception as exc:
         logger.warning("OIDC provider shutdown failed: %s", exc, exc_info=True)
 
@@ -470,6 +472,12 @@ async def _scim_authentication_error_handler(
         headers=headers,
         media_type="application/scim+json",
     )
+
+
+@app.exception_handler(EmailNotVerifiedError)
+async def _email_not_verified_handler(_request: Request, exc: EmailNotVerifiedError) -> JSONResponse:
+    """Map an authentic token with an unverified email to 403: renewing it would not help."""
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message, "error_code": exc.error_code})
 
 
 # Mount routers - clean structure with no nesting

@@ -3,12 +3,28 @@ import type { User } from 'oidc-client-ts';
 // Tolerates small clock skew between the browser and the identity provider.
 const EXPIRY_SKEW_SECONDS = 5;
 
+const MAX_RENEWAL_LEAD_SECONDS = 60;
+
+const DEFAULT_SCOPE = 'openid profile email';
+
+/** `entra`: Microsoft Entra ID. `generic`: any other OpenID Connect provider. */
+export type OidcProviderKind = 'entra' | 'generic';
+
 type SessionTokens = Pick<User, 'expires_at' | 'profile'>;
+
+/** Reads `VITE_OIDC_PROVIDER`, ignoring case. Not set, or any unknown value, means `entra`. */
+export function parseOidcProvider(value: string | undefined): OidcProviderKind {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized || normalized === 'entra') return 'entra';
+  if (normalized === 'generic') return 'generic';
+  console.error(`Invalid VITE_OIDC_PROVIDER "${value}": expected "entra" or "generic". Using "entra".`);
+  return 'entra';
+}
 
 /**
  * Earliest expiry (epoch seconds) of the tokens the session depends on. The
- * backend authenticates with the ID token (profile.exp), whose lifetime differs
- * from the access token's (expires_at) in Entra ID.
+ * backend authenticates with the ID token (profile.exp), whose lifetime can differ
+ * from the access token's (expires_at).
  */
 export function getSessionExpiresAt(user: SessionTokens | null | undefined): number | undefined {
   if (!user) return undefined;
@@ -27,11 +43,39 @@ export function isSessionUsable(
   return expiresAt === undefined || expiresAt - EXPIRY_SKEW_SECONDS > nowSeconds;
 }
 
-/** Adds offline_access so Entra ID issues a refresh token and renewal avoids third-party-cookie iframes. */
-export function buildOidcScope(scope: string | undefined, audience: string | undefined): string {
+/**
+ * How long before `expiresAt` the session is renewed: 60 s, or half the token's lifetime when it
+ * is shorter than two minutes, so that a fresh short-lived token is not already due.
+ */
+export function getRenewalLeadSeconds(
+  user: SessionTokens,
+  expiresAt: number,
+  nowSeconds: number = Date.now() / 1000,
+): number {
+  const issuedAt = user.profile?.iat;
+  const lifetime = expiresAt - (typeof issuedAt === 'number' ? issuedAt : nowSeconds);
+  return Math.min(MAX_RENEWAL_LEAD_SECONDS, Math.max(0, lifetime) / 2);
+}
+
+/**
+ * `entra`: requests the audience's default scope when one is set, and adds offline_access
+ * so Entra ID issues a refresh token and renewal avoids third-party-cookie iframes.
+ *
+ * `generic`: sends the configured scope as written and ignores the audience. offline_access
+ * is not added: in Keycloak it creates an offline session that can outlive logout.
+ */
+export function buildOidcScope(
+  scope: string | undefined,
+  audience: string | undefined,
+  provider: OidcProviderKind,
+): string {
+  if (provider === 'generic') {
+    return scope?.trim() ? scope : DEFAULT_SCOPE;
+  }
+
   const base = audience
-    ? `${audience}/.default openid profile email`
-    : scope || 'openid profile email';
+    ? `${audience}/.default ${DEFAULT_SCOPE}`
+    : scope || DEFAULT_SCOPE;
   const scopes = base.split(/\s+/).filter(Boolean);
   if (!scopes.includes('offline_access')) {
     scopes.push('offline_access');

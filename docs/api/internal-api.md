@@ -4,11 +4,11 @@
 
 ## Overview
 
-The **Internal API** (`/internal/*`) provides endpoints for **frontend-to-backend communication** in the Mattin AI web application. All endpoints use **session-based authentication** (OIDC or LOCAL mode) and enforce **role-based access control** (RBAC).
+The **Internal API** (`/internal/*`) provides endpoints for **frontend-to-backend communication** in the Mattin AI web application. All endpoints use **user authentication** (OIDC or LOCAL mode) and enforce **role-based access control** (RBAC).
 
 **Base URL**: `http://localhost:8000/internal` (dev) or `https://your-domain.com/internal` (production)
 
-**Authentication**: Session cookie (set after OIDC login or LOCAL email+password login)
+**Authentication**: OIDC mode: `Authorization: Bearer <ID token>`. LOCAL mode: session cookie (set after email+password login).
 
 **OpenAPI Docs**: `http://localhost:8000/docs/internal`
 
@@ -16,18 +16,27 @@ The **Internal API** (`/internal/*`) provides endpoints for **frontend-to-backen
 
 ### Session-Based Auth
 
-After a successful login, session cookies are set. All Internal API requests must include these cookies. Mutating requests (POST, PUT, PATCH, DELETE) to `/internal` that are cookie-authenticated require the `X-CSRF-Token` header — read the value from the `csrf_token` cookie. The paths `/auth/login` and `/auth/set-password` are exempt (no session cookie exists yet at those points). Bearer and `X-API-KEY` requests bypass CSRF enforcement entirely.
+In LOCAL mode, session cookies are set after a successful login, and all Internal API requests must include them. Mutating requests (POST, PUT, PATCH, DELETE) to `/internal` that are cookie-authenticated require the `X-CSRF-Token` header — read the value from the `csrf_token` cookie. The paths `/auth/login` and `/auth/set-password` are exempt (no session cookie exists yet at those points). Bearer and `X-API-KEY` requests bypass CSRF enforcement entirely.
 
-**OIDC Flow**:
+**OIDC Flow** (the backend has no login or callback endpoint):
 
 ```
-1. User clicks "Login" → Redirect to /internal/auth/login
-2. Backend redirects to Azure Entra ID
-3. User authenticates with provider
-4. Provider redirects to /internal/auth/callback with auth code
-5. Backend exchanges code for tokens; user info read from id_token
-6. Session cookie set → User redirected to app
+1. The browser signs in at the identity provider (authorization code + PKCE)
+2. The browser receives the tokens
+3. Every request carries: Authorization: Bearer <ID token>
+4. The backend validates the token; the user is created on first request
 ```
+
+Only ID tokens authenticate. Access tokens are refused. See [Authentication Guide](../guides/authentication.md#oidc-mode).
+
+**OIDC mode responses**:
+
+| Status | Body | When |
+|--------|------|------|
+| 401 | `{"detail": "Authentication failed"}` | Token refused. The reason is only in the backend log. |
+| 403 | `{"detail": "Your email address is not verified in the identity provider.", "error_code": "EMAIL_NOT_VERIFIED"}` | Generic provider only: `email_verified` is not `true`. Renewing the token does not help. |
+| 403 | `{"detail": "Your account has been deactivated. Please contact support for assistance."}` | Deactivated user |
+| 503 | `{"detail": "Service temporarily unavailable, please retry shortly."}`, header `Retry-After: 5` | The token cannot be checked because the IdP keys are not available. Retry; do not end the session. |
 
 **LOCAL Mode** (email+password):
 

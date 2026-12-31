@@ -1,0 +1,32 @@
+name: mattin-oidc-lab
+
+services:
+  floci-az:
+    image: floci/floci-az:0.20.0
+    ports:
+      - "127.0.0.1:4577:4577"
+    environment:
+      FLOCI_AZ_STORAGE_MODE: memory
+      FLOCI_AZ_SERVICES_FUNCTIONS_ENABLED: "false"
+      # Same issuer as the real Entra ID, so the preset is tested unchanged.
+      FLOCI_AZ_SERVICES_ENTRA_ISSUER: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000002/v2.0
+      # Short lifetime, so that session renewal can be tested.
+      FLOCI_AZ_SERVICES_ENTRA_TOKEN_LIFETIME_SECONDS: "300"
+      FLOCI_AZ_SERVICES_ENTRA_SEED_FILE: /seed/seed.json
+    volumes:
+      - ./floci-az/seed.json:/seed/seed.json:ro
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: ["start-dev", "--import-realm"]
+    ports:
+      - "127.0.0.1:8180:8180"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HTTP_PORT: "8180"
+      # Fixed public issuer; key and token URLs follow the address of the caller.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    volumes:
+      - ./keycloak/mattin-realm.json:/opt/keycloak/data/import/mattin-realm.json:ro

@@ -30,6 +30,10 @@ or its token is rotated.
 - A Mattin administrator can use the admin UI or call Mattin's internal API.
 - The Keycloak outbound SCIM extension is installed and enabled.
 - The Keycloak realm to provision is known.
+- If users log in to Mattin with the same Keycloak, the generic OIDC login is
+  configured (`OIDC_ISSUER`, `OIDC_CLIENT_ID`) and their email is marked as
+  verified in Keycloak. Otherwise the API answers 403 `EMAIL_NOT_VERIFIED`. See
+  the [Authentication Guide](authentication.md).
 
 When Keycloak runs in Docker and Mattin runs on the host, a local development
 target commonly uses `host.docker.internal` instead of `localhost`. From

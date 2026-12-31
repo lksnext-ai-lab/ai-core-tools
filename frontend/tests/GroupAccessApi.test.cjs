@@ -18,6 +18,7 @@ const compiled = ts.transpileModule(source, {
 
 const dependencyStubs = {
   '../core/ConfigService': { configService: { getApiBaseUrl: () => '' } },
+  '../core/runtimeConfig': { getRuntimeConfig: () => 'false' },
   './auth': { authService: {} },
   './cookies': { getCsrfToken: () => null },
   '../constants/appList': { MAX_APP_LIST_PAGE_SIZE: 100 },

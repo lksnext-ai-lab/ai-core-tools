@@ -17,5 +17,7 @@ export const useAuth = () => {
     sessionError: userContext.sessionError,
     login: oidcContext?.login ?? (async () => { /* LOCAL mode signs in through the login form */ }),
     logout: userContext.logout,
+    provider: oidcContext?.provider ?? 'entra',
+    providerName: oidcContext?.providerName,
   };
 };

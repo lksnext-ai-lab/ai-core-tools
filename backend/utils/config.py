@@ -16,10 +16,6 @@ class Config:
         'DATABASE_PORT', 'DATABASE_NAME'
     ]
 
-    REQUIRED_GOOGLE_VARS = [
-        'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_DISCOVERY_URL'
-    ]
-
     DEFAULTS = {
         'LOG_LEVEL': 'INFO',
         'LOG_DIR': 'logs',
@@ -131,15 +127,6 @@ class Config:
         return Config.validate_required_vars(Config.REQUIRED_DB_VARS)
 
     @staticmethod
-    def get_google_oauth_config() -> Dict[str, str]:
-        """Return validated Google OAuth env vars.
-
-        Raises:
-            ValidationError: If any required Google OAuth variable is missing.
-        """
-        return Config.validate_required_vars(Config.REQUIRED_GOOGLE_VARS)
-
-    @staticmethod
     def get_database_url() -> str:
         """Build a synchronous PostgreSQL URL from environment variables."""
         db_config = Config.get_database_config()
@@ -203,10 +190,6 @@ class Config:
             'app': Config.get_app_config()
         }
 
-        google_vars_set = any(os.getenv(var) for var in Config.REQUIRED_GOOGLE_VARS)
-        if google_vars_set:
-            config['google_oauth'] = Config.get_google_oauth_config()
-
         logger.info("Application configuration validated successfully")
         return config
 
@@ -269,5 +252,6 @@ def is_omniadmin(email: str) -> bool:
     """
     if not email:
         return False
-    omniadmins = get_omniadmins()
-    return email.strip().lower() in omniadmins
+    normalised = email.strip().lower()
+    # Some non-ASCII letters become ASCII in lower case, such as the Kelvin sign: that is another address.
+    return normalised in get_omniadmins() and email.isascii() == normalised.isascii()

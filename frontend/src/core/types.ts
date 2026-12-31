@@ -1,4 +1,5 @@
 import React from 'react';
+import type { OidcProviderKind } from '../auth/oidcSession';
 
 export interface ClientConfig {
   clientId: string;
@@ -34,6 +35,8 @@ export interface AuthConfig {
     redirectUri: string;
     scope?: string;
     audience?: string;
+    provider?: OidcProviderKind;
+    providerName?: string;
   };
 }
 

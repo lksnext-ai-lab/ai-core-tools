@@ -210,6 +210,9 @@
     "signIn": "Sign in",
     "signingIn": "Signing in...",
     "signInWithMicrosoft": "Sign in with Microsoft",
+    "signInWith": "Sign in with {{name}}",
+    "signInWithSso": "Sign in with single sign-on",
+    "useAnotherAccount": "Use another account",
     "registerPrompt": "Don't have an account?",
     "createAccount": "Create one",
     "forgotPassword": "Forgot your password?",
@@ -243,6 +246,7 @@
   "authSuccessPage": {
     "serverUnavailable": "The server could not be reached. Please try again in a moment.",
     "authenticationFailed": "Authentication failed. Please try again.",
+    "emailNotVerified": "Your email address is not verified in the identity provider. Verify it there, or ask your administrator, and try again.",
     "completingSignIn": "Completing sign in...",
     "settingUpAccount": "Please wait while we set up your account",
     "signInFailed": "Sign in failed",

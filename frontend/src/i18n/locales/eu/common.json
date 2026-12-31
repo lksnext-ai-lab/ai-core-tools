@@ -210,6 +210,9 @@
     "signIn": "Hasi saioa",
     "signingIn": "Saioa hasten...",
     "signInWithMicrosoft": "Hasi saioa Microsoftekin",
+    "signInWith": "Hasi saioa {{name}} bidez",
+    "signInWithSso": "Sartu saio-hasiera bakarraren bidez",
+    "useAnotherAccount": "Erabili beste kontu bat",
     "registerPrompt": "Ez duzu konturik?",
     "createAccount": "Sortu bat",
     "forgotPassword": "Pasahitza ahaztu duzu?",
@@ -243,6 +246,7 @@
   "authSuccessPage": {
     "serverUnavailable": "Ezin izan da zerbitzariarekin konektatu. Saiatu berriro une batean.",
     "authenticationFailed": "Autentifikazioak huts egin du. Saiatu berriro.",
+    "emailNotVerified": "Zure helbide elektronikoa ez dago egiaztatuta identitate-hornitzailean. Egiaztatu bertan, edo eskatu laguntza zure administratzaileari, eta saiatu berriro.",
     "completingSignIn": "Saio-hasiera osatzen...",
     "settingUpAccount": "Itxaron mesedez, zure kontua prestatzen ari gara",
     "signInFailed": "Saio-hasierak huts egin du",

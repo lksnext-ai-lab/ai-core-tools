@@ -134,3 +134,9 @@ class TestIsOmniadmin:
         monkeypatch.setenv("AICT_OMNIADMINS", "admin@test.com")
         assert is_omniadmin("Admin@Test.COM") is True
         assert is_omniadmin("admin@test.com") is True
+
+    def test_letter_that_lowercases_to_ascii_is_another_address(self, monkeypatch):
+        monkeypatch.setenv("AICT_OMNIADMINS", "kim@corp.test,José@corp.test")
+        # U+212A, the Kelvin sign, is "k" in lower case.
+        assert is_omniadmin("\u212aim@corp.test") is False
+        assert is_omniadmin("JOSÉ@corp.test") is True
