@@ -80,10 +80,10 @@ def _make_subagent(db, app_id, silo_id, rag_fixed_filters=None, name="SubAgent")
         description=f"{name} description",
         system_prompt="",
         app_id=app_id,
-        silo_id=silo_id,
         is_tool=True,
         rag_fixed_filters=rag_fixed_filters,
     )
+    agent.set_silo_ids([silo_id])
     db.add(agent)
     db.flush()
     return agent

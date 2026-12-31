@@ -37,7 +37,7 @@ def agent_payload(**overrides) -> dict:
         "is_tool": False,
         "has_memory": False,
         "service_id": None,
-        "silo_id": None,
+        "silo_ids": [],
         "output_parser_id": None,
         "temperature": 0.7,
         "tool_ids": [],

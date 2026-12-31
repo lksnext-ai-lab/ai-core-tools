@@ -259,9 +259,9 @@ def _make_subagent(db, app_id, silo_id, name="SubAgent"):
         description=f"{name} description",
         system_prompt="",
         app_id=app_id,
-        silo_id=silo_id,
         is_tool=True,
     )
+    agent.set_silo_ids([silo_id])
     db.add(agent)
     db.flush()
     return agent

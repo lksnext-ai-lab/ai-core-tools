@@ -120,6 +120,11 @@ def _attached(engine):
         return {tuple(row) for row in conn.execute(text("SELECT agent_id, silo_id, position FROM agent_silos"))}
 
 
+def _can_get_files(engine):
+    with engine.connect() as conn:
+        return [value for (value,) in conn.execute(text("SELECT can_get_files FROM agent_silos"))]
+
+
 def _column(engine):
     with engine.connect() as conn:
         return dict(conn.execute(text('SELECT agent_id, silo_id FROM "Agent"')).tuples().all())
@@ -131,6 +136,7 @@ def test_every_silo_is_copied_and_the_round_trip_loses_nothing(seeded):
 
     _alembic_ok("upgrade", "agsilo001")
     assert _attached(engine) == expected and _column(engine) == agents
+    assert _can_get_files(engine) == [True] * len(expected)  # on for every migrated attachment (FR-24)
 
     _alembic_ok("downgrade", PARENT_REVISION)
     assert not inspect(engine).has_table("agent_silos") and _column(engine) == agents
@@ -163,6 +169,8 @@ def test_the_table_matches_the_model(ephemeral_db):
     }
     assert inspector.get_pk_constraint("agent_silos")["constrained_columns"] == [c.name for c in table.primary_key]
     assert {i["name"] for i in inspector.get_indexes("agent_silos")} == {i.name for i in table.indexes}
+    defaults = {c["name"]: c["default"] for c in inspector.get_columns("agent_silos")}
+    assert defaults["can_get_files"] == "true" and table.c.can_get_files.server_default.arg == "true"
     assert {k["options"].get("ondelete") for k in inspector.get_foreign_keys("agent_silos")} == {"CASCADE"}
 
 

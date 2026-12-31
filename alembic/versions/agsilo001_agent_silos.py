@@ -27,6 +27,7 @@ def upgrade():
         sa.Column("agent_id", sa.Integer(), sa.ForeignKey("Agent.agent_id", ondelete="CASCADE"), primary_key=True),
         sa.Column("silo_id", sa.Integer(), sa.ForeignKey("Silo.silo_id", ondelete="CASCADE"), primary_key=True),
         sa.Column("position", sa.Integer(), nullable=False, server_default=sa.text("0")),
+        sa.Column("can_get_files", sa.Boolean(), nullable=False, server_default=sa.true()),
     )
     op.create_index("ix_agent_silos_silo_id", "agent_silos", ["silo_id"])
 

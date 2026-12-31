@@ -161,16 +161,17 @@ def test_an_agent_cannot_be_pointed_at_the_temp_silo(client, db, request, kind):
     internal = client.post(
         f"/internal/apps/{app}/agents/{agent.agent_id}", headers=scene["alice"],
         json={"name": agent.name, "type": "agent", "description": "d", "system_prompt": "p",
-              "service_id": scene["ai_a"], "silo_id": scene["temp_silo"]},
+              "service_id": scene["ai_a"], "silo_ids": [scene["temp_silo"]]},
     )
     assert internal.status_code in (400, 404, 422), internal.text
-    assert "silo_id" in internal.text
+    assert "silo_ids" in internal.text
     public = client.put(
-        f"/public/v1/app/{app}/agents/{agent.agent_id}", headers=scene["api_key"], json={"silo_id": scene["temp_silo"]},
+        f"/public/v1/app/{app}/agents/{agent.agent_id}", headers=scene["api_key"],
+        json={"name": agent.name, "silo_ids": [scene["temp_silo"]]},
     )
-    assert public.status_code in (400, 404, 422), public.text
+    assert public.status_code == 400 and "silo_ids" in public.text, public.text
     db.expire_all()
-    assert db.get(Agent, agent.agent_id).silo_id is None
+    assert db.get(Agent, agent.agent_id).silo_ids == []
 
 
 def test_the_chat_options_never_offer_the_temp_silo(client, scene):

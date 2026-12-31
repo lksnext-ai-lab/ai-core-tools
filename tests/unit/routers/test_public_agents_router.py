@@ -28,7 +28,7 @@ def _mock_agent(agent_id=1, app_id=1, name="Test Agent", agent_type="agent"):
     agent.create_date = None
     agent.request_count = 0
     agent.service_id = None
-    agent.silo_id = None
+    agent.silo_ids = []
     agent.output_parser_id = None
     agent.memory_max_messages = 20
     agent.memory_max_tokens = 4000

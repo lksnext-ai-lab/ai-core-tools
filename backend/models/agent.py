@@ -70,6 +70,8 @@ class AgentSilo(Base):
     agent_id = Column(Integer, ForeignKey(AGENT_ID, ondelete='CASCADE'), primary_key=True)
     silo_id = Column(Integer, ForeignKey('Silo.silo_id', ondelete='CASCADE'), primary_key=True)
     position = Column(Integer, nullable=False, default=0, server_default='0')
+    # Whether the agent can fetch files of the silo's repository; search is not affected.
+    can_get_files = Column(Boolean, nullable=False, default=True, server_default='true')
 
     agent = relationship('Agent', back_populates='silo_associations')
     silo = relationship('Silo')
@@ -195,6 +197,19 @@ class Agent(Base):
     def silo_ids(self) -> list[int]:
         """The ids of the attached silos, in order."""
         return [association.silo_id for association in self.silo_associations]
+
+    def set_silo_ids(self, silo_ids: list[int]) -> None:
+        """Attach exactly ``silo_ids`` (distinct ids), in that order.
+
+        Rows that stay are only moved, so their settings survive. Until migration agsilo002 the first silo is also
+        written to ``silo_id``, which the rest of the code still reads.
+        """
+        kept = {association.silo_id: association for association in self.silo_associations}
+        associations = [kept.get(silo_id) or AgentSilo(silo_id=silo_id) for silo_id in silo_ids]
+        for position, association in enumerate(associations):
+            association.position = position
+        self.silo_associations = associations
+        self.silo_id = silo_ids[0] if silo_ids else None
 
     @property
     def is_internal_chat(self) -> bool:

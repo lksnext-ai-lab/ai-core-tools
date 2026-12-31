@@ -1,4 +1,4 @@
-from typing import Optional, List
+from typing import Optional, List, Set
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
@@ -48,6 +48,20 @@ class SiloRepository:
     def get_visible_by_id(silo_id: int, db: Session) -> Optional[Silo]:
         """A silo by id unless it is a hidden conversation temp silo (one query)."""
         return db.query(Silo).filter(Silo.silo_id == silo_id, SiloRepository.visible_clause()).first()
+
+    @staticmethod
+    def filter_visible_ids_of_app(silo_ids: Set[int], app_id: int, db: Session) -> Set[int]:
+        """The ids that are user-visible silos of the app."""
+        rows = db.query(Silo.silo_id).filter(
+            Silo.silo_id.in_(silo_ids), Silo.app_id == app_id, SiloRepository.visible_clause()
+        ).all()
+        return {silo_id for (silo_id,) in rows}
+
+    @staticmethod
+    def get_ids_with_repository(silo_ids: List[int], db: Session) -> Set[int]:
+        """The ids of the silos that belong to a repository (one query)."""
+        rows = db.query(Repository.silo_id).filter(Repository.silo_id.in_(silo_ids)).all()
+        return {silo_id for (silo_id,) in rows}
 
     @staticmethod
     def get_by_app_id(app_id: int, db: Session) -> List[Silo]:

@@ -1,8 +1,8 @@
 from typing import Optional, List, Dict, Any, Set
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 from repositories.a2a_connection_repository import A2AConnectionRepository
-from models.agent import Agent, AgentMCP, AgentTool, AgentSkill
+from models.agent import Agent, AgentMCP, AgentSilo, AgentTool, AgentSkill
 from models.middleware import AgentMiddleware
 from models.ocr_agent import OCRAgent
 from models.ai_service import AIService
@@ -113,6 +113,7 @@ class AgentRepository:
         """Get all agents for a specific app"""
         return (
             db.query(Agent)
+            .options(selectinload(Agent.silo_associations))
             .filter(Agent.app_id == app_id, AgentRepository.visible_agents_clause())
             .order_by(Agent.create_date.desc())
             .all()
@@ -131,6 +132,36 @@ class AgentRepository:
         
         return query.all()
     
+    @staticmethod
+    def lock_for_update(db: Session, agent: Agent) -> None:
+        """Lock the agent row until the transaction ends and reload the agent.
+
+        ``FOR NO KEY UPDATE``: rows that only reference the agent (e.g. a new conversation) are not blocked.
+        """
+        db.refresh(agent, with_for_update={"key_share": True})
+
+    @staticmethod
+    def get_attached_silos(db: Session, agent_id: int) -> List[AgentSilo]:
+        """The agent's silo associations in order, with what the agent form shows of each silo."""
+        return (
+            db.query(AgentSilo)
+            .options(
+                joinedload(AgentSilo.silo).joinedload(Silo.metadata_definition),
+                joinedload(AgentSilo.silo).selectinload(Silo.repository),
+            )
+            .filter(AgentSilo.agent_id == agent_id)
+            .order_by(AgentSilo.position, AgentSilo.silo_id)
+            .all()
+        )
+
+    @staticmethod
+    def get_silo_ids_of_agents(db: Session, agent_ids: List[int], app_id: Optional[int] = None) -> Set[int]:
+        """Ids of the silos attached to any of the agents; with ``app_id``, only agents of that App count."""
+        query = db.query(AgentSilo.silo_id).filter(AgentSilo.agent_id.in_(agent_ids))
+        if app_id is not None:
+            query = query.join(Agent, Agent.agent_id == AgentSilo.agent_id).filter(Agent.app_id == app_id)
+        return {silo_id for (silo_id,) in query.all()}
+
     @staticmethod
     def create(db: Session, agent: Agent) -> Agent:
         """Create a new agent"""
@@ -408,7 +439,10 @@ class AgentRepository:
 
         # Get silos
         silos = AgentRepository.get_silos_by_app_id(db, app_id)
-        silos_list = [{"silo_id": s.silo_id, "name": s.name} for s in silos]
+        with_repository = SiloRepository.get_ids_with_repository([s.silo_id for s in silos], db)
+        silos_list = [
+            {"silo_id": s.silo_id, "name": s.name, "has_repository": s.silo_id in with_repository} for s in silos
+        ]
         
         # Get output parsers
         output_parsers = AgentRepository.get_output_parsers_by_app_id(db, app_id)

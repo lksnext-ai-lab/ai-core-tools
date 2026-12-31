@@ -2,8 +2,9 @@ from typing import Union, List, Dict, Any, Optional, Set, Tuple
 from sqlalchemy.orm import Session
 from models.agent import Agent, DEFAULT_AGENT_TEMPERATURE, DEFAULT_MEMORY_SUMMARIZE_THRESHOLD, DEFAULT_PROMPT_TEMPLATE
 from models.ocr_agent import OCRAgent
-from schemas.agent_schemas import AgentListItemSchema, AgentDetailSchema
+from schemas.agent_schemas import AgentListItemSchema, AgentDetailSchema, AttachedSiloSchema
 from repositories.agent_repository import AgentRepository
+from repositories.silo_repository import SiloRepository
 from repositories.skill_repository import SkillRepository
 from services.metadata_values_cache_service import MetadataValuesCacheService
 from repositories.middleware_repository import MiddlewareRepository
@@ -11,11 +12,18 @@ from models.middleware import AgentMiddleware, MiddlewareType
 from repositories.app_repository import AppRepository
 from services.a2a_server.lifecycle_service import schedule_owner_purge
 from services.service_lifecycle_service import ServiceLifecycleService
+from tools.vector_stores.metadata_filters import (
+    SYSTEM_METADATA_FIELDS, MetadataFilterClause, convert_clause_types, ops_for_backend,
+)
 from utils import a2a_config
 from utils.logger import get_logger
 from types import SimpleNamespace
 
 logger = get_logger(__name__)
+
+
+class AgentConfigError(ValueError):
+    """Rejected silos or fixed filters. The message is meant to be shown to the client."""
 
 
 def _typed_attr(obj, name: str, expected_type, default=None):
@@ -203,7 +211,8 @@ class AgentService:
             memory_summarize_threshold=getattr(agent, 'memory_summarize_threshold', DEFAULT_MEMORY_SUMMARIZE_THRESHOLD) or DEFAULT_MEMORY_SUMMARIZE_THRESHOLD,
             service_id=getattr(agent, 'service_id', None),
             sandbox_service_id=getattr(agent, 'sandbox_service_id', None),
-            silo_id=getattr(agent, 'silo_id', None),
+            silo_ids=_typed_attr(agent, 'silo_ids', list, []),
+            attached_silos=self._get_attached_silos(db, agent_id) if agent_id != 0 else [],
             output_parser_id=getattr(agent, 'output_parser_id', None),
             temperature=agent.temperature if agent.temperature is not None else DEFAULT_AGENT_TEMPERATURE,
             tool_ids=associations['tool_ids'],
@@ -307,6 +316,22 @@ class AgentService:
         
         return AgentRepository.get_silo_with_metadata_definition(db, agent.silo_id)
 
+    def _get_attached_silos(self, db: Session, agent_id: int) -> List[AttachedSiloSchema]:
+        """The attached silos in order, each with its settings and declared metadata fields."""
+        attached = []
+        for association in AgentRepository.get_attached_silos(db, agent_id):
+            silo = association.silo
+            parser = silo.metadata_definition
+            declares_fields = parser is not None and parser.app_id == silo.app_id and parser.fields
+            attached.append(AttachedSiloSchema(
+                silo_id=silo.silo_id,
+                name=silo.name,
+                has_repository=bool(silo.repository),
+                can_get_files=association.can_get_files,
+                metadata_definition={"fields": parser.fields} if declares_fields else None,
+            ))
+        return attached
+
     def _get_output_parser_info(self, db: Session, agent) -> Optional[Dict[str, Any]]:
         """Get output parser information if agent has one"""
         if not hasattr(agent, 'output_parser_id') or not agent.output_parser_id:
@@ -334,16 +359,16 @@ class AgentService:
             raise ValueError("Agent not found")
 
     def get_available_chat_filter_fields(
-        self, db: Session, tool_ids: List[int], own_silo_id: Optional[int] = None,
+        self, db: Session, tool_ids: List[int], own_silo_ids: Optional[List[int]] = None,
         app_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """Get the union of metadata filter fields available for chat-time exposure.
 
         Aggregates ``{name, type, description}`` entries from the metadata
-        definitions of the given candidate subagent silos plus the orchestrator's
-        own silo (if any). Accepts raw candidate ``tool_ids``/``own_silo_id``
-        (not persisted ``AgentTool`` associations) so it works mid-edit, before
-        the agent (or its subagent associations) has actually been saved.
+        definitions of every silo of the given candidate subagents plus the
+        orchestrator's own silos. Accepts raw candidate ``tool_ids``/``own_silo_ids``
+        (not persisted associations) so it works mid-edit, before the agent (or
+        its subagent and silo associations) has actually been saved.
 
         On a name collision across silos the first-seen ``type`` wins. Never
         raises: a broken or missing metadata_definition for one silo simply
@@ -352,35 +377,22 @@ class AgentService:
         Args:
             db: Database session.
             tool_ids: Candidate subagent agent_ids (may include non-tool agents;
-                any without a silo are skipped).
-            own_silo_id: The orchestrator's own silo_id, if any.
-            app_id: When given (the HTTP endpoint), only agents and silos of this App count: ids of another App and
+                any without a silo adds nothing).
+            own_silo_ids: The orchestrator's own silo ids, if any.
+            app_id: When given, only agents and silos of this App count: ids of another App and
                 the hidden temp silo of a conversation are ignored.
 
         Returns:
             List of ``{"name": str, "type": str, "description": Optional[str]}``
             dicts, sorted by name.
         """
-        silo_ids: set = set()
-        if own_silo_id:
-            silo_ids.add(own_silo_id)
+        silo_ids: set = set(own_silo_ids or [])
 
         if tool_ids:
-            query = db.query(Agent.agent_id, Agent.silo_id).filter(Agent.agent_id.in_(tool_ids))
-            if app_id is not None:
-                query = query.filter(Agent.app_id == app_id)
-            for _, silo_id in query.all():
-                if silo_id:
-                    silo_ids.add(silo_id)
+            silo_ids.update(AgentRepository.get_silo_ids_of_agents(db, tool_ids, app_id))
 
         if app_id is not None and silo_ids:
-            from models.silo import Silo
-            from repositories.silo_repository import SiloRepository
-            silo_ids = {
-                sid for (sid,) in db.query(Silo.silo_id).filter(
-                    Silo.silo_id.in_(silo_ids), Silo.app_id == app_id, SiloRepository.visible_clause()
-                ).all()
-            }
+            silo_ids = SiloRepository.filter_visible_ids_of_app(silo_ids, app_id, db)
 
         fields_by_name: Dict[str, Dict[str, Any]] = {}
         for silo_id in silo_ids:
@@ -436,21 +448,15 @@ class AgentService:
         return field_to_silos
 
     def _collect_candidate_silo_ids(self, agent: Agent) -> Set[int]:
-        """Own silo_id + each direct subagent's silo_id.
+        """Own silos + each direct subagent's silos.
 
         Shared by :meth:`get_chat_filter_values` and
         :meth:`get_chat_filter_field_values` so the traversal logic lives once.
         """
-        silo_ids: Set[int] = set()
-        own_silo_id = getattr(agent, 'silo_id', None)
-        if own_silo_id:
-            silo_ids.add(own_silo_id)
+        silo_ids: Set[int] = set(getattr(agent, 'silo_ids', None) or [])
 
         for assoc in getattr(agent, 'tool_associations', None) or []:
-            tool = getattr(assoc, 'tool', None)
-            tool_silo_id = getattr(tool, 'silo_id', None) if tool else None
-            if tool_silo_id:
-                silo_ids.add(tool_silo_id)
+            silo_ids.update(getattr(getattr(assoc, 'tool', None), 'silo_ids', None) or [])
 
         return silo_ids
 
@@ -494,7 +500,7 @@ class AgentService:
         """Get the distinct values for each orchestrator-exposed chat filter field.
 
         For every field name in ``agent.exposed_chat_filters``, finds every silo
-        (the agent's own silo, plus each direct subagent's silo) whose
+        (the agent's own silos, plus each direct subagent's silos) whose
         ``metadata_definition`` declares that field, then unions the DISTINCT
         values for that field across those silos via
         :meth:`MetadataValuesCacheService.get_distinct_values` (TTL-cached, so
@@ -509,7 +515,7 @@ class AgentService:
         Args:
             db: Database session.
             agent: The orchestrator agent (its ``exposed_chat_filters``,
-                ``silo_id`` and ``tool_associations`` are read directly).
+                ``silo_ids`` and ``tool_associations`` are read directly).
 
         Returns:
             List of ``{"field_name": str, "values": List[str]}`` dicts, sorted
@@ -606,7 +612,6 @@ class AgentService:
             if agent_id else None
         )
         self._ensure_not_internal(agent)
-        previous_name = agent.name if agent else None
 
         # Defense in depth: never let an update move an existing agent into a different
         # app (the router already verifies ownership, but the service must not silently
@@ -619,6 +624,10 @@ class AgentService:
             )
 
         is_new_agent = agent is None
+        if agent:
+            # Concurrent saves of one agent run one after the other, each on the latest silos and filters.
+            AgentRepository.lock_for_update(db, agent)
+        previous_name = agent.name if agent else None
 
         if not agent:
             # Enforce per-app agent limit before creation (SaaS mode only)
@@ -633,50 +642,32 @@ class AgentService:
             else:
                 agent = Agent()
 
+        requested_silo_ids = agent_data.get('silo_ids')  # None = unchanged
+        silo_settings = agent_data.get('silo_settings') or []
+        if isinstance(agent, OCRAgent) and (requested_silo_ids or silo_settings):
+            raise AgentConfigError("OCR agents have no silos")
+
         # Reject any referenced resource id (AI service, silo, output parser, media
         # services) that doesn't belong to this app (or isn't a system-wide resource
         # where that's allowed) before persisting anything — otherwise a caller could
         # point an agent at another tenant's resource (IDOR).
         self._validate_referenced_resource_ids(db, agent_data, None if is_new_agent else agent)
 
-        # Validate rag_fixed_filters fields against the silo's metadata_definition.
-        # Fixed filters are only meaningful with a silo; reject them otherwise so a
-        # caller never persists dead, never-applied scoping config.
-        raw_fixed_filters = agent_data.get('rag_fixed_filters')
-        if raw_fixed_filters:
-            silo_id = agent_data.get('silo_id') or getattr(agent, 'silo_id', None)
-            if not silo_id:
-                raise ValueError(
-                    "rag_fixed_filters can only be set on an agent that has a silo"
-                )
-            from tools.vector_stores.metadata_filters import SYSTEM_METADATA_FIELDS
-            silo_info = AgentRepository.get_silo_with_metadata_definition(db, silo_id)
-            metadata_def = silo_info.get('metadata_definition') if silo_info else None
-            # With no metadata_definition only the system fields are filterable.
-            declared_fields = frozenset(
-                f['name'] for f in ((metadata_def or {}).get('fields') or [])
-                if isinstance(f, dict) and f.get('name')
-            ) | SYSTEM_METADATA_FIELDS
-            unknown = [
-                c['field'] for c in raw_fixed_filters
-                if isinstance(c, dict) and c.get('field') not in declared_fields
-            ]
-            if unknown:
-                raise ValueError(
-                    f"rag_fixed_filters references unknown metadata fields: {unknown}. "
-                    f"Allowed fields: {sorted(declared_fields)}"
-                )
+        silo_ids = agent.silo_ids if requested_silo_ids is None else requested_silo_ids
+        self._validate_silo_settings(db, silo_settings, silo_ids)
+        self._validate_fixed_filters(db, agent, agent_data, silo_ids)
 
         # Validate exposed_chat_filters against the union of metadata fields available
-        # from the agent's own silo + its candidate subagents' silos. Uses the raw
-        # incoming tool_ids/silo_id (not persisted associations) so it works mid-edit,
+        # from the agent's own silos + its candidate subagents' silos. Uses the raw
+        # incoming tool_ids/silo_ids (not persisted associations) so it works mid-edit,
         # before update_agent_tools() reconciles the actual M:N rows (it runs after
         # this method returns).
         raw_exposed_filters = agent_data.get('exposed_chat_filters')
         if raw_exposed_filters:
             candidate_tool_ids = agent_data.get('tool_ids') or []
-            candidate_silo_id = agent_data.get('silo_id') or getattr(agent, 'silo_id', None)
-            available = self.get_available_chat_filter_fields(db, candidate_tool_ids, candidate_silo_id)
+            available = self.get_available_chat_filter_fields(
+                db, candidate_tool_ids, silo_ids, app_id=agent_data.get('app_id')
+            )
             available_names = {f['name'] for f in available}
             unknown_chat_filters = [name for name in raw_exposed_filters if name not in available_names]
             if unknown_chat_filters:
@@ -775,12 +766,11 @@ class AgentService:
                 sandbox_service, _current('sandbox_service_id'), 'sandbox_service_id', SERVICE_KIND_SANDBOX
             )
 
-        silo_id = data.get('silo_id') or None
-        if silo_id:
-            from repositories.silo_repository import SiloRepository
-            # One query: the hidden temp silo of a conversation is not selectable (same error as a missing silo).
+        for silo_id in data.get('silo_ids') or []:
+            # The hidden temp silo of a conversation and a silo of another App give the same error as a missing one.
             silo = SiloRepository.get_visible_by_id(silo_id, db)
-            self._validate_owned_resource(silo, app_id, 'silo_id', allow_system=False)
+            if silo is None or silo.app_id != app_id:
+                raise AgentConfigError(f"silo_ids: silo {silo_id} does not exist or does not belong to this app")
 
         output_parser_id = data.get('output_parser_id') or None
         if output_parser_id:
@@ -808,6 +798,64 @@ class AgentService:
                 embedding_service, _current('media_embedding_service_id'),
                 'media_embedding_service_id', SERVICE_KIND_EMBEDDING,
             )
+
+    @staticmethod
+    def _validate_silo_settings(db: Session, settings: List[Dict[str, Any]], silo_ids: List[int]) -> None:
+        """Settings are only accepted for silos attached after the change that belong to a repository."""
+        if not settings:
+            return
+        for setting in settings:
+            if setting['silo_id'] not in silo_ids:
+                raise AgentConfigError(f"silo_settings: silo {setting['silo_id']} is not attached to this agent")
+        with_repository = SiloRepository.get_ids_with_repository([s['silo_id'] for s in settings], db)
+        for setting in settings:
+            if setting['silo_id'] not in with_repository:
+                raise AgentConfigError(f"silo_settings: silo {setting['silo_id']} has no repository")
+
+    @staticmethod
+    def _validate_fixed_filters(db: Session, agent: Agent, data: dict, silo_ids: List[int]) -> None:
+        """Check the fixed filters and silos the agent will have after this request.
+
+        A fixed filter may be what restricts access, so every attached silo must be able to apply every clause.
+        Nothing is checked when the request changes neither, so an unrelated edit is never blocked.
+
+        Raises:
+            AgentConfigError: names the silo and the field, never the filter value.
+        """
+        stored = agent.rag_fixed_filters or []
+        filters = (data['rag_fixed_filters'] or []) if 'rag_fixed_filters' in data else stored
+        filters_changed = filters != stored
+        if not filters or not (filters_changed or set(silo_ids) != set(agent.silo_ids)):
+            return
+        if not silo_ids:
+            if filters_changed:
+                raise AgentConfigError("rag_fixed_filters can only be set on an agent that has a silo")
+            return  # detaching every silo keeps the stored filters
+
+        clauses = [MetadataFilterClause(**item) for item in filters]
+        values: Dict[Tuple[str, str], Any] = {}
+        for clause in clauses:
+            # Only the first of them would be applied.
+            if values.setdefault((clause.field, clause.op), clause.value) != clause.value:
+                raise AgentConfigError(
+                    f"rag_fixed_filters: the field '{clause.field}' has two different values for '{clause.op}'"
+                )
+        for silo_id in silo_ids:
+            info = AgentRepository.get_silo_with_metadata_definition(db, silo_id)
+            definition = SimpleNamespace(fields=(info.get('metadata_definition') or {}).get('fields') or [])
+            # With no metadata_definition only the system fields are filterable.
+            declared = SYSTEM_METADATA_FIELDS | {
+                f['name'] for f in definition.fields if isinstance(f, dict) and f.get('name')
+            }
+            operators = ops_for_backend(info.get('vector_db_type'))
+            for clause in clauses:
+                where = f"rag_fixed_filters: silo '{info.get('name')}'"
+                if clause.field not in declared:
+                    raise AgentConfigError(f"{where} does not declare the field '{clause.field}'")
+                if clause.op not in operators:
+                    raise AgentConfigError(f"{where} does not support '{clause.op}' on the field '{clause.field}'")
+                if not convert_clause_types([clause], definition):
+                    raise AgentConfigError(f"{where} cannot use the value given for the field '{clause.field}'")
 
     @staticmethod
     def _resolve_prompt_template(new_value: Optional[str], current_value: Optional[str]) -> str:
@@ -844,7 +892,13 @@ class AgentService:
         agent.sandbox_service_id = sandbox_service_id
         if is_new_agent:
             agent.app_id = data['app_id']
-        agent.silo_id = data.get('silo_id') or None
+        if data.get('silo_ids') is not None:
+            agent.set_silo_ids(data['silo_ids'])
+        settings = {s['silo_id']: s['can_get_files'] for s in data.get('silo_settings') or []}
+        if settings:
+            for association in agent.silo_associations:
+                if association.silo_id in settings:
+                    association.can_get_files = settings[association.silo_id]
         # Handle has_memory field - can be boolean from API or 'on' from form
         has_memory_value = data.get('has_memory')
         if isinstance(has_memory_value, bool):

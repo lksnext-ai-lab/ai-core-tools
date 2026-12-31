@@ -858,7 +858,7 @@ class AgentImportService:
                     export_data.agent.prompt_template
                 )
                 existing_agent.service_id = service_id
-                existing_agent.silo_id = silo_id
+                existing_agent.set_silo_ids([silo_id] if silo_id else [])
                 existing_agent.output_parser_id = parser_id
                 existing_agent.has_memory = export_data.agent.has_memory
                 existing_agent.is_tool = bool(export_data.agent.is_tool)
@@ -976,7 +976,6 @@ class AgentImportService:
                 system_prompt=export_data.agent.system_prompt,
                 prompt_template=export_data.agent.prompt_template,
                 service_id=service_id,
-                silo_id=silo_id,
                 output_parser_id=parser_id,
                 has_memory=export_data.agent.has_memory,
                 skill_router_enabled=bool(export_data.agent.skill_router_enabled),
@@ -1004,7 +1003,6 @@ class AgentImportService:
                 system_prompt=export_data.agent.system_prompt,
                 prompt_template=export_data.agent.prompt_template,
                 service_id=service_id,
-                silo_id=silo_id,
                 output_parser_id=parser_id,
                 has_memory=export_data.agent.has_memory,
                 skill_router_enabled=bool(export_data.agent.skill_router_enabled),
@@ -1023,6 +1021,7 @@ class AgentImportService:
                 **_a2a_import_fields(export_data.agent),
             )
 
+        new_agent.set_silo_ids([silo_id] if silo_id else [])
         self.session.add(new_agent)
         self.session.flush()
 

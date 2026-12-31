@@ -47,7 +47,7 @@ def _create_payload(**overrides) -> dict:
         "is_tool": False,
         "has_memory": False,
         "service_id": None,
-        "silo_id": None,
+        "silo_ids": [],
         "output_parser_id": None,
         "temperature": 0.7,
         "tool_ids": [],
@@ -127,7 +127,7 @@ class TestSiloIdScoping:
 
         response = client.post(
             f"/internal/apps/{fake_app.app_id}/agents/0",
-            json=_create_payload(silo_id=other_silo.silo_id),
+            json=_create_payload(silo_ids=[other_silo.silo_id]),
             headers=headers,
         )
         assert response.status_code == 400
@@ -142,11 +142,11 @@ class TestSiloIdScoping:
 
         response = client.post(
             f"/internal/apps/{fake_app.app_id}/agents/0",
-            json=_create_payload(silo_id=same_app_silo.silo_id),
+            json=_create_payload(silo_ids=[same_app_silo.silo_id]),
             headers=headers,
         )
         assert response.status_code in (200, 201)
-        assert response.json()["silo_id"] == same_app_silo.silo_id
+        assert response.json()["silo_ids"] == [same_app_silo.silo_id]
 
 
 class TestOutputParserIdScoping:

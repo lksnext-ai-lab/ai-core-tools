@@ -28,11 +28,11 @@ class TestInternalAgentChatFilters:
 
         result = await internal_agents.get_available_chat_filter_fields(
             app_id=1, agent_id=0, auth_context=None, role=None, db=db, agent_service=service,
-            tool_ids=[4, 5], silo_id=2,
+            tool_ids=[4, 5], silo_ids=[2, 6],
         )
 
         assert result == {"fields": [{"name": "empresa"}]}
-        service.get_available_chat_filter_fields.assert_called_once_with(db, [4, 5], 2, app_id=1)
+        service.get_available_chat_filter_fields.assert_called_once_with(db, [4, 5], [2, 6], app_id=1)
 
     @pytest.mark.asyncio
     async def test_filter_values_are_scoped_to_the_app_agent(self, agent_lookup):
