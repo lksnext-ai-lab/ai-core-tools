@@ -12,7 +12,6 @@ from utils.db_errors import commit_was_refused
 from utils.logger import get_logger
 from utils.path_safety import UnsafePathError, repository_entry_path, validate_path_name
 import errno
-import shutil
 import os
 from time import monotonic
 
@@ -888,8 +887,13 @@ class FolderService:
                 if any(path == directory or path.startswith(directory + os.sep) for path in in_use):
                     logger.warning(f"Not removing {directory}: repository {repository_id} still uses it")
                 elif os.path.isdir(directory):
-                    shutil.rmtree(directory)
-                    logger.info(f"Successfully deleted folder from filesystem: {directory}")
+                    # Its own files went with their rows. Any other file may belong to a folder that an older
+                    # version renamed only in the database, so it stays.
+                    for path, _, _ in os.walk(directory, topdown=False):
+                        if not os.listdir(path):
+                            os.rmdir(path)
+                    if os.path.isdir(directory):
+                        logger.warning(f"Kept {directory} of repository {repository_id}: it has files without a row")
                 else:
                     logger.warning(f"Folder path does not exist in filesystem: {directory}")
         except Exception as e:  # noqa: BLE001  the folder is deleted: what is left is an orphan

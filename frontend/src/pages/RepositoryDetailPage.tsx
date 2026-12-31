@@ -162,6 +162,7 @@ const RepositoryDetailPage: React.FC = () => {
   const [dialogBusy, setDialogBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const dialogAlertRef = useRef<HTMLDivElement>(null);
+  const pageAlertRef = useRef<HTMLDivElement>(null);
   const latestLoadRef = useRef(0);
   const [renameNotice, setRenameNotice] = useState<string | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -231,6 +232,11 @@ const RepositoryDetailPage: React.FC = () => {
     if (dialogError) dialogAlertRef.current?.focus();
   }, [dialogError]);
 
+  // After a failed folder deletion the dialog is closed, and the tree with the button that opened it is new
+  useEffect(() => {
+    if (folderTreeVersion > 0) pageAlertRef.current?.focus();
+  }, [folderTreeVersion]);
+
   const startPolling = (mediaId: number) => {
     // A request that ends after the page was left must not start polling
     if (!mountedRef.current || pollingIntervalsRef.current.has(mediaId)) return;
@@ -279,10 +285,11 @@ const RepositoryDetailPage: React.FC = () => {
       if (clearError) setError(null);
     } catch (err) {
       console.error('Error loading repository:', err);
+      if (load !== latestLoadRef.current) return;
       // Keep the message the caller wants to stay: it says more than this one
       setError(current => (!clearError && current) || t('repositoryDetailPage.errors.loadRepository'));
     } finally {
-      setLoading(false);
+      if (load === latestLoadRef.current) setLoading(false);
     }
   };
 
@@ -753,11 +760,13 @@ const RepositoryDetailPage: React.FC = () => {
         multiple
         onChange={handleFileUpload}
         className="hidden"
-        accept=".pdf,.docx,.txt"
+        accept=".pdf,.docx,.txt,.md"
       />
 
       {/* Error Message */}
-      {error && <Alert type="error" message={error} onDismiss={() => setError(null)} className="mb-6" />}
+      <div ref={pageAlertRef} tabIndex={-1} className="focus:outline-none">
+        {error && <Alert type="error" message={error} onDismiss={() => setError(null)} className="mb-6" />}
+      </div>
       {renameNotice && <Alert type="info" message={renameNotice} onDismiss={() => setRenameNotice(null)} className="mb-6" />}
       {reindexNotice && <Alert type={reindexNotice.type} message={reindexNotice.text} onDismiss={() => setReindexNotice(null)} className="mb-6" />}
       <ServiceLifecycleAlert warnings={repository?.lifecycle_warnings} variant="full" className="mb-6" />

@@ -260,7 +260,7 @@ See the [Skills guide](../guides/skills.md) for the full package format (frontma
 
 Files can be uploaded via:
 
-1. **Internal API**: `/internal/repositories/{repo_id}/files`
+1. **Internal API**: `/internal/apps/{app_id}/repositories/{repo_id}/resources`
 2. **Public API**: `/public/v1/files`
 
 **Supported file types**:

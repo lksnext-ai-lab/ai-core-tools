@@ -222,7 +222,7 @@ REPOSITORY_UPLOAD_MAX_CONCURRENCY = _env_int('REPOSITORY_UPLOAD_MAX_CONCURRENCY'
 # How many of those slots one app may take, and how many further uploads may wait: the rest get 503 at once.
 REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP = _env_int('REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP', 2)
 REPOSITORY_UPLOAD_MAX_WAITING = _env_int('REPOSITORY_UPLOAD_MAX_WAITING', 32, minimum=0)
-# Document and media deletes removing vectors at the same time per process (about two connections each).
+# Document, media and folder deletes removing vectors at the same time per process (about two connections each).
 # One app may take half of these slots.
 REPOSITORY_DELETE_MAX_CONCURRENCY = _env_int('REPOSITORY_DELETE_MAX_CONCURRENCY', 4)
 # How long a further upload or delete waits for its turn before it is refused with 503.

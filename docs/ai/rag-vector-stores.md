@@ -268,8 +268,8 @@ Repository files live under `REPO_BASE_FOLDER/<repository_id>/`, in one director
 | Upload, move | Never overwrites. A used name gets a suffix (`report-2.pdf`) |
 | Folder rename or move | Moves the directory and updates media file paths and search metadata. Refused if the target exists or media in it is being processed |
 | Delete document or media | Removes the vectors, then the database row, then the file. If the vector store fails, the item is kept |
-| Delete folder | Deletes its documents and media one by one, the folder last. Stops at the first failure and can be repeated |
-| Delete repository | Removes the vector collection, then the database rows, then the files. If the vector store fails, the repository is kept |
+| Delete folder | Deletes its documents and media one by one, the folder last. Stops at the first failure and can be repeated. Files on disk that belong to no row are kept, and then renaming or moving another folder to that name gives `409` |
+| Delete repository | Removes the vector collection, then the database rows, then the files. If the vector store fails, the repository is kept. If the silo is not only its own (an import can reuse one), only its own content is removed |
 | Delete while processing | Allowed. What the indexing wrote meanwhile is removed |
 
 Operations that change a repository's files take a per-repository database lock, so they are safe across backend processes. A request that waits more than 5 seconds for it gets `409`. Concurrent uploads and deletions are limited per process (`REPOSITORY_*` in [Environment Variables](../reference/environment-variables.md)). Folder rename and move have no such limit and update search metadata inside the request. Error codes: [Internal API](../api/internal-api.md#file-operation-behaviour).

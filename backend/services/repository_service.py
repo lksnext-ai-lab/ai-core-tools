@@ -3,6 +3,7 @@ from models.resource import Resource
 from models.output_parser import OutputParser
 from models.embedding_service import EmbeddingService
 from db.database import SessionLocal
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from typing import Optional, List, Dict, Any
 import os
@@ -28,6 +29,8 @@ from tools.vector_store_factory import VectorStoreFactory
 load_dotenv()
 REPO_BASE_FOLDER = os.path.abspath(os.getenv("REPO_BASE_FOLDER"))
 logger = get_logger(__name__)
+
+CONTENT_REMOVED_MSG = "The search content was removed by a deletion that did not finish. Delete the repository again"
 
 _REPOSITORY_NOT_FOUND = "Repository not found"
 _RESERVED_TYPE = "This repository type is reserved"
@@ -194,32 +197,61 @@ class RepositoryService:
         
         from services.repository_storage import check_repository_is_free, repository_lock
 
-        # Get silo and parser info before deletion
         repository_id = repository.repository_id
+        repository_app_id = repository.app_id
         silo = repository.silo
         silo_id = silo.silo_id if silo else None
+        vector_db_type = silo.vector_db_type if silo else None
         parser_id = silo.metadata_definition_id if silo else None
-        repository_app_id = repository.app_id
+        store_failed = False
         
         db.commit()  # keep what the caller has not flushed: taking the lock expires it
+        shares_silo = bool(silo) and RepositoryRepository.shares_silo(db, repository)
+        content = RepositoryService._content_ids(db, repository_id) if shares_silo else None
+
+        def remove_content():
+            if shares_silo:
+                SiloService.delete_chunks_of(silo_id, vector_db_type, *content)
+            else:
+                SiloService.remove_collection(silo_id, vector_db_type)
+
         if silo:
-            # A busy repository is refused here, while its content is still searchable.
+            # A busy repository is refused here, while its content is still searchable. It commits, so no
+            # connection is held during the vector store call.
             check_repository_is_free(db, repository_id)
             try:
-                SiloService.delete_collection(silo_id, db)
+                remove_content()
             except Exception as exc:
                 if keep_if_store_fails:
                     raise
-                logger.warning(f"Deleting repository {repository_id} without its collection for now: {exc}")
+                store_failed = True
+                logger.warning(f"Deleting repository {repository_id} without its search content for now: {exc}")
 
-        # Under the lock, so that no upload commits a row between the clean-up and the repository's own row.
-        with repository_lock(db, repository_id):
-            current = RepositoryRepository.get_by_id(db, repository_id)
-            if not current:
-                return
-            RepositoryRepository.delete_resources_by_repository_id(db, repository_id)
-            # Delete repository FIRST (before silo). This commits, which releases the lock.
-            RepositoryRepository.delete(db, current)
+        try:
+            # Under the lock, so that no upload commits a row between the clean-up and the repository's own row.
+            with repository_lock(db, repository_id):
+                current = RepositoryRepository.get_by_id(db, repository_id)
+                if not current:
+                    return
+                if shares_silo:  # with what was added since the first removal
+                    content = RepositoryService._content_ids(db, repository_id)
+                RepositoryRepository.delete_resources_by_repository_id(db, repository_id)
+                # The silo goes in the same transaction: a conversation's silo is only hidden while its repository
+                # exists. This commits, which releases the lock.
+                RepositoryRepository.delete(db, current, with_silo=bool(silo) and not shares_silo)
+        except Exception:
+            if silo and not store_failed:
+                RepositoryService._show_content_as_removed(db, repository_id)
+            raise
+
+        try:
+            # Only when it belongs to the repository's app: never delete another tenant's parser.
+            parser = db.get(OutputParser, parser_id) if parser_id and not shares_silo else None
+            if parser is not None and parser.app_id == repository_app_id:
+                RepositoryRepository.delete_output_parser_by_id(db, parser_id)
+        except Exception as exc:  # noqa: BLE001  the repository is deleted: what is left is an orphan
+            db.rollback()
+            logger.warning(f"Could not remove the output parser of deleted repository {repository_id}: {exc}")
 
         # Files go only once the rows are gone: a failed commit keeps every file.
         repo_folder = os.path.join(REPO_BASE_FOLDER, str(repository_id))
@@ -229,24 +261,31 @@ class RepositoryService:
                     shutil.rmtree(repo_folder)
         except Exception as exc:  # noqa: BLE001  the repository is deleted: what is left is an orphan
             logger.warning(f"Could not remove the files of deleted repository {repository_id}: {exc}")
-        
-        # Delete the silo SECOND (after repository is gone)
+
         if silo:
-            # Once more: an indexing may have written chunks meanwhile.
+            # Once more: an indexing may have written chunks meanwhile. Nothing is held while it waits.
             remove_with_retries(
-                lambda: SiloService.delete_collection(silo_id, db),
+                remove_content,
                 f"Repository {repository_id} is deleted, but chunks may remain in the collection of silo {silo_id}",
+                retry=not store_failed,
             )
-            db.delete(silo)
-            db.commit()
-        
-        # Delete output parser LAST (after silo is deleted)
-        # (only when it belongs to the repository's app: never delete another tenant's parser)
-        if parser_id:
-            from models.output_parser import OutputParser
-            parser = db.get(OutputParser, parser_id)
-            if parser is not None and parser.app_id == repository_app_id:
-                RepositoryRepository.delete_output_parser_by_id(db, parser_id)
+
+    @staticmethod
+    def _content_ids(db: Session, repository_id: int) -> tuple[list[int], list[int]]:
+        """The ids of the documents and of the media of a repository."""
+        return (
+            [resource.resource_id for resource in ResourceRepository.get_by_repository_id(db, repository_id)],
+            list(db.scalars(select(Media.media_id).where(Media.repository_id == repository_id))),
+        )
+
+    @staticmethod
+    def _show_content_as_removed(db: Session, repository_id: int) -> None:
+        """After a deletion that stopped once the search content was gone. Never raises."""
+        try:
+            RepositoryRepository.mark_content_as_removed(db, repository_id, CONTENT_REMOVED_MSG)
+        except Exception as exc:  # noqa: BLE001  the caller raises what made it stop
+            db.rollback()
+            logger.error(f"Repository {repository_id} was kept, but its content is no longer searchable: {exc}")
 
     # ==================== ROUTER SERVICE METHODS ====================
 

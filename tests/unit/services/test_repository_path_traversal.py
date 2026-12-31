@@ -109,6 +109,7 @@ class TestStoredFolders:
         stored_folder(mocker, "docs")
         mocker.patch.object(FolderService, "_delete_all_resources_in_folder")
         mocker.patch.object(folder_service.FolderRepository, "delete")
+        (repos.base / "1" / "docs" / "inner.txt").unlink()  # the mocked removal of its documents
 
         FolderService.delete_folder(7, MagicMock())
 

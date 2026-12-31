@@ -21,9 +21,11 @@ from models.app import App
 from models.embedding_service import EmbeddingService
 from models.folder import Folder
 from models.media import Media
-from models.repository import Repository
+from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
 from models.resource import Resource
-from models.silo import Silo
+from models.silo import Silo, SiloType
+from repositories.repository_repository import RepositoryRepository
+from repositories.silo_repository import SiloRepository
 from services import folder_service, repository_storage, silo_service
 from services.app_service import AppService
 from services.folder_service import (
@@ -34,7 +36,7 @@ from services.folder_service import (
 from services.media_service import DELETE_FAILED_MSG as MEDIA_DELETE_FAILED_MSG
 from services.media_service import MediaService
 from services.playground_media_service import PlaygroundMediaService
-from services.repository_service import RepositoryService
+from services.repository_service import CONTENT_REMOVED_MSG, RepositoryService
 from services.resource_service import DELETE_FAILED_MSG, ResourceService
 from services.silo_service import COLLECTION_PREFIX, SiloService
 from sqlalchemy import create_engine, select, text
@@ -90,6 +92,7 @@ def live(test_engine, tmp_path, mocker):
         app=app,
         embedding_service_id=embedding.service_id,
         transcription_service_id=transcription.service_id,
+        silo_type=SiloType.REPO.value,
     )
     repository = Repository(name="repo", app_id=app.app_id, silo_id=silo.silo_id, type="repo", status="active")
     session.add(repository)
@@ -294,7 +297,7 @@ def test_a_deleted_folder_leaves_nothing_to_find_and_keeps_the_rest(live):
     assert rows(live, Media) == {item.kept_media}
     assert rows(live, Folder) == {item.other}
     assert files(live) == ["other/7.mp4", "other/7_audio.wav", "other/c.txt"]
-    assert not (live.own / "docs").exists()
+    assert [path.name for path in (live.own / "docs").rglob("*")] == ["inner.txt"]  # a file without a row
 
 
 # One call per document before its row, one for both afterwards, then the media.
@@ -417,26 +420,31 @@ def test_a_retired_embedding_service_does_not_block_a_deletion(live, make_item):
 
 
 @ITEMS
-def test_a_silo_without_embedding_service_skips_the_vector_call(live, mocker, make_item):
+def test_content_is_removed_from_a_silo_that_lost_its_embedding_service(live, make_item):
+    """An editor can assign a service again, which would make the deleted content searchable."""
     item_id, delete, model, _, _ = make_item(live)
+    assert chunks(live) != {}
     live.db.get(Silo, live.silo_id).embedding_service_id = None
     live.db.commit()
-    store = mocker.patch.object(PGVectorStore, "delete_documents", side_effect=STORE_DOWN)
 
     assert delete(live, item_id) is True
 
-    assert rows(live, model) == set()
-    store.assert_not_called()
+    assert rows(live, model) == set() and chunks(live) == {}
 
 
-def test_an_app_deletion_finishes_when_documents_cannot_be_removed(live, mocker):
-    add_document(live, "a.txt")
-    failing_store(mocker, on_call={1})
+def test_an_app_deletion_stops_when_the_store_fails_and_the_repeat_finishes(live, mocker):
+    document = add_document(live, "a.txt")
     live.allow_repository_delete()
+    failure = mocker.patch.object(PGVectorStore, "delete_collection", side_effect=STORE_DOWN)
 
     with SessionLocal() as session:
-        assert AppService(session).delete_app(live.ids.app) is True
+        assert AppService(session).delete_app(live.ids.app) is False
+    assert repository_exists(live) == (True, True) and rows(live, Resource) == {document}
+    assert (live.own / "a.txt").exists()
 
+    mocker.stop(failure)
+    with SessionLocal() as session:
+        assert AppService(session).delete_app(live.ids.app) is True
     assert rows(live, Resource) == set() and chunks(live) == {}
     assert not live.own.exists()
 
@@ -496,6 +504,114 @@ def test_the_files_of_a_conversation_go_even_if_the_store_fails(live, mocker, no
 
     assert repository_exists(live) == (False, False)
     assert rows(live, Resource) == set() and not live.own.exists()
+
+
+def test_the_silo_of_a_conversation_is_never_visible(live, mocker, no_retry_delay):
+    """It is hidden only while its repository exists, so both rows go together, before the store is asked again."""
+    live.db.get(Repository, live.own_id).name = "_playground_1_s"
+    live.db.get(Repository, live.own_id).type = PLAYGROUND_MEDIA_REPO_TYPE
+    live.db.commit()
+    live.allow_repository_delete()
+    visible = []
+
+    def fail(*_args, **_kwargs):
+        with SessionLocal() as other:
+            visible.append(SiloRepository.get_visible_by_id(live.silo_id, other))
+        raise STORE_DOWN
+
+    mocker.patch.object(PGVectorStore, "delete_collection", side_effect=fail)
+
+    with SessionLocal() as session:
+        assert PlaygroundMediaService.cleanup(live.ids.app, 1, "s", session) is True
+
+    assert visible == [None, None]  # and a store that has just failed is asked only once more
+    assert repository_exists(live) == (False, False)
+
+
+def test_no_connection_is_held_while_the_store_works(live, mocker):
+    add_document(live, "a.txt")
+    live.allow_repository_delete()
+    delete_collection = PGVectorStore.delete_collection
+    open_transactions = []
+
+    with SessionLocal() as session:
+        def watched(*args, **kwargs):
+            open_transactions.append(session.in_transaction())
+            delete_collection(*args, **kwargs)
+
+        mocker.patch.object(PGVectorStore, "delete_collection", watched)
+        RepositoryService.delete_repository(session.get(Repository, live.own_id), session)
+
+    assert open_transactions == [False, False]
+
+
+def test_a_repository_that_becomes_busy_shows_that_its_content_is_gone(live, mocker):
+    item = tree(live)
+    lock = RepositoryRepository.lock_repository
+    calls = []
+
+    def busy_the_second_time(*args, **kwargs):
+        calls.append(None)
+        if len(calls) == 2:
+            raise repository_storage.RepositoryBusyError()
+        return lock(*args, **kwargs)
+
+    mocker.patch.object(RepositoryRepository, "lock_repository", side_effect=busy_the_second_time)
+
+    with pytest.raises(repository_storage.RepositoryBusyError):
+        delete_repository(live)
+
+    assert repository_exists(live) == (True, True) and chunks(live) == {}
+    live.db.expire_all()
+    for resource_id in (item.document, item.nested, item.outside):
+        resource = live.db.get(Resource, resource_id)
+        assert (resource.status, resource.error_message) == ("error", CONTENT_REMOVED_MSG)
+    media = live.db.scalars(select(Media).where(Media.repository_id == live.own_id)).all()
+    assert media and {(m.status, m.error_message) for m in media} == {("error", CONTENT_REMOVED_MSG)}
+
+
+def test_a_repository_that_shares_its_silo_removes_only_its_own_content(live):
+    """Importing a repository reuses a silo with the same name."""
+    item = tree(live)
+    copy = Repository(name="copy", app_id=live.ids.app, silo_id=live.silo_id, type="repo", status="active")
+    live.db.add(copy)
+    live.db.commit()
+    copy_id, before = copy.repository_id, chunks(live)
+    found = search(live)
+    try:
+        with SessionLocal() as session:
+            RepositoryService.delete_repository(session.get(Repository, copy_id), session)
+
+        live.db.expire_all()
+        assert live.db.get(Repository, copy_id) is None and repository_exists(live) == (True, True)
+        assert chunks(live) == before and search(live) == found
+        assert rows(live, Resource) == {item.document, item.nested, item.outside}
+
+        other = Repository(name="copy", app_id=live.ids.app, silo_id=live.silo_id, type="repo", status="active")
+        live.db.add(other)
+        live.db.commit()
+        copy_id = other.repository_id
+        live.allow_repository_delete()
+        delete_repository(live)
+
+        assert repository_exists(live) == (False, True) and chunks(live) == {}
+    finally:
+        live.db.rollback()
+        live.db.query(Repository).filter(Repository.repository_id == copy_id).delete()
+        live.db.commit()
+
+
+def test_a_standalone_silo_reused_by_an_import_is_kept(live):
+    add_document(live, "a.txt")
+    live.db.get(Silo, live.silo_id).silo_type = SiloType.CUSTOM.value
+    live.db.commit()
+    SiloService.index_single_content(live.silo_id, "its own content", {"id": "own"}, live.db)
+    live.allow_repository_delete()
+
+    delete_repository(live)
+
+    assert repository_exists(live) == (False, True)
+    assert search(live) == ["its own content"]
 
 
 def test_a_silo_can_be_deleted_while_the_store_cannot_be_reached(live, mocker):

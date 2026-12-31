@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Not repaired by this upgrade**:
   - Files replaced, lost or misplaced by earlier versions are not recovered. Their entries can still be deleted, moved and renamed.
-  - Videos and audio of folders deleted by earlier versions are not removed from search or disk. They no longer appear in the interface, so the only way to remove them is to delete the whole repository.
+  - Videos and audio of folders deleted by earlier versions are not removed from search or disk. They no longer appear in the interface, so the only way to remove them is to delete the whole repository. If it shares its silo, delete the silo too.
   - Folders renamed with an earlier version still have the old directory name on disk, so their documents cannot be downloaded. Renaming the folder back in the interface answers `409`. Fix it by hand, see below.
 
 **Repairing a folder renamed with an earlier version.** Back up `REPO_BASE_FOLDER` first. Do it right after upgrading, before anyone renames, moves or deletes folders or files in that repository. The directory is `REPO_BASE_FOLDER/<repository_id>/<parent folders>/`.
@@ -43,7 +43,7 @@ Search results show the old folder name until the folder is renamed again in the
 
 ### Added
 
-- **Limits for concurrent document uploads and for deletions**, per backend process: `REPOSITORY_UPLOAD_MAX_CONCURRENCY` (4), `REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP` (2), `REPOSITORY_UPLOAD_MAX_WAITING` (32), `REPOSITORY_UPLOAD_WAIT_SECONDS` (30, also used by deletions) and `REPOSITORY_DELETE_MAX_CONCURRENCY` (4). Media uploads, YouTube adds, folder rename and move, moves of single files and repository deletion have no such limit.
+- **Limits for concurrent document uploads and for deletions**, per backend process: `REPOSITORY_UPLOAD_MAX_CONCURRENCY` (4), `REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP` (2), `REPOSITORY_UPLOAD_MAX_WAITING` (32), `REPOSITORY_UPLOAD_WAIT_SECONDS` (30, also used by deletions) and `REPOSITORY_DELETE_MAX_CONCURRENCY` (4).
 
 ### Changed
 
@@ -51,7 +51,7 @@ Search results show the old folder name until the folder is renamed again in the
 
 ### Security
 
-- **Repository folder and file names can no longer leave their repository**: unsafe folder and file names could make an operation act on files outside the repository. Such names are now rejected: HTTP 400 for folders; for uploads the file is listed in `failed_files` and the request still returns success, so API clients that send a path as the file name (with `/` or `\`) must check that list. Names already stored are never followed outside the repository: a badly named folder can be renamed or deleted, but files uploaded into it earlier stay on disk. Operators can look for `Folder.name` and `Resource.uri` values that are `.` or `..`, or contain slashes.
+- **Repository folder and file names can no longer leave their repository**: unsafe folder and file names could make an operation act on files outside the repository. Such names are now rejected: HTTP 400 for folders; for uploads the file is listed in `failed_files` and the request still returns success, so API clients that send a path as the file name must check that list. Upgrading is recommended. Names already stored are never followed outside the repository: a badly named folder can be renamed or deleted, but files uploaded into it earlier stay on disk.
 - **API keys are stored hashed**: `APIKey` now keeps a SHA-256 digest and the first 8 characters of each key instead of the key itself (migration `apikeyhash002`). Existing keys keep working and nothing changes for API clients. **Rolling back invalidates every API key**: the digests cannot be reversed, so the downgrade deactivates all keys and they must be issued again. Database backups taken before the upgrade still contain the original keys.
 - **Stored provider keys stay with their provider and URL**: AI, embedding and sandbox services (app and system) only reuse the stored API key, when testing the connection or saving, if the provider and base URL are the saved ones. If either changes, the key must be typed again. Importing a service in override mode with another provider or URL removes the stored key.
 
@@ -60,7 +60,7 @@ Search results show the old folder name until the folder is renamed again in the
 - **"Test connection" no longer blocks the backend** for other users while the provider answers.
 - **Repository files are no longer overwritten or deleted by mistake**: uploads, moves, deletions and the clean-up after a failed upload only touch their own file.
 - **Folder rename and move keep files reachable**: documents, videos and audio follow the folder. A folder rename updates the search metadata before it answers, so a large folder takes longer.
-- **Deleted content is no longer searchable**: deleting a folder now also removes its videos and audio from search and disk. Deleting a repository removes its content from search first, and keeps the repository if that fails. A document or media item deleted while it is being processed leaves nothing behind.
+- **Deleted content is no longer searchable**: deleting a folder now also removes its videos and audio from search and disk. Deleting a repository removes its content from search first, and keeps the repository if that fails. Content is also removed from silos that have lost their embedding service, and deleting a repository that shares its silo with another one keeps the other's content. A document or media item deleted while it is being processed leaves nothing behind.
 - **Abandoned temporary upload files** (`.upload-*.tmp`) older than a day are removed from repository storage by the file clean-up worker.
 
 ## [0.6.1] - 2026-11-30

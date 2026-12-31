@@ -368,12 +368,12 @@ def resolve_search_params(
 REMOVAL_RETRY_DELAYS = (0.5, 2)
 
 
-def remove_with_retries(remove: Callable[[], None], failure_message: str) -> None:
+def remove_with_retries(remove: Callable[[], None], failure_message: str, retry: bool = True) -> None:
     """Remove the chunks of an item whose row is already gone, trying again briefly. Never raises.
 
-    Blocks while it waits: call it from a worker thread.
+    Blocks while it waits: call it from a worker thread. ``retry=False`` tries once, for a store that has just failed.
     """
-    for delay in (*REMOVAL_RETRY_DELAYS, None):
+    for delay in (*(REMOVAL_RETRY_DELAYS if retry else ()), None):
         try:
             remove()
             return
@@ -1609,11 +1609,6 @@ class SiloService:
                 logger.error(f"Silo no encontrado para la media {media.media_id}")
                 return
 
-            # Check if silo has embedding service
-            if not silo.embedding_service:
-                logger.warning(f"Silo {silo.silo_id} has no embedding service, skipping vector deletion for media {media.media_id}")
-                return
-
             _get_vector_store(silo).delete_documents(
                 collection_name,
                 ids={"media_id": {"$eq": media.media_id}},
@@ -1642,11 +1637,6 @@ class SiloService:
             silo = SiloRepository.get_by_id(silo_id, session)
             if not silo:
                 logger.error(f"Silo no encontrado para el recurso {resource_id}")
-                return
-
-            # Check if silo has embedding service
-            if not silo.embedding_service:
-                logger.warning(f"Silo {silo.silo_id} has no embedding service, skipping vector deletion for resource {resource_id}")
                 return
 
             SiloService._delete_resource_chunks(resource_id, collection_name, silo)
@@ -1725,13 +1715,30 @@ class SiloService:
         if not silo:
             return
 
-        collection_name = COLLECTION_PREFIX + str(silo_id)
-        _get_vector_store(silo).delete_collection(collection_name, silo.embedding_service)
-        try:
-            from services.metadata_values_cache_service import MetadataValuesCacheService
-            MetadataValuesCacheService.invalidate(silo_id)
-        except Exception as _cache_exc:
-            logger.warning("metadata_values_cache: invalidation failed after delete_collection for silo=%d: %s", silo_id, _cache_exc)
+        SiloService.remove_collection(silo_id, silo.vector_db_type)
+
+    @staticmethod
+    def delete_chunks_of(silo_id: int, vector_db_type: Optional[str], resource_ids: List[int], media_ids: List[int]):
+        """Delete the chunks of these documents and media, and keep the rest of the collection.
+
+        Raises:
+            Exception: The vector store failed.
+        """
+        store = _get_vector_store(vector_db_type=vector_db_type)
+        for key, ids in (("resource_id", resource_ids), ("media_id", media_ids)):
+            if ids:
+                store.delete_documents(COLLECTION_PREFIX + str(silo_id), ids={key: {"$in": ids}})
+        _forget_metadata_values(silo_id)
+
+    @staticmethod
+    def remove_collection(silo_id: int, vector_db_type: Optional[str]) -> None:
+        """``delete_collection`` for a silo whose row may be gone. Needs no database session.
+
+        Raises:
+            Exception: The vector store failed.
+        """
+        _get_vector_store(vector_db_type=vector_db_type).delete_collection(COLLECTION_PREFIX + str(silo_id))
+        _forget_metadata_values(silo_id)
 
     @staticmethod
     def delete_docs_in_collection(silo_id: int, ids: List[str], db: Session):

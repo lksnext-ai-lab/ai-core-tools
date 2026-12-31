@@ -55,7 +55,7 @@ db_repos = storage.db_repos  # the guarded fixture
 @pytest.fixture
 def vectors(mocker):
     """No embedding or vector store calls."""
-    methods = ("index_resource", "delete_resource", "delete_media", "delete_collection",
+    methods = ("index_resource", "delete_resource", "delete_media", "remove_collection",
                "update_resource_metadata", "update_media_metadata")
     return {name: mocker.patch.object(silo_service.SiloService, name) for name in methods}
 
@@ -694,6 +694,7 @@ class TestDeleteSharedDirectory:
 class TestDeleteFolderOrder:
     def test_removes_the_rows_and_the_directory(self, db_repos, vectors):
         tree = Tree(db_repos)
+        (db_repos.own / "docs" / "inner.txt").unlink()  # it has no row, so it would stay
 
         delete(db_repos, tree.docs)
 
@@ -743,6 +744,23 @@ class TestDeleteFolderOrder:
 
         assert not folder_exists(db_repos, new) and folder_exists(db_repos, tree.docs)
         assert (db_repos.own / "docs" / "5.mp4").exists()
+
+    def test_documents_of_a_folder_renamed_by_an_older_version_stay(self, db_repos, vectors):
+        """Only its row was renamed, so they are still in ``docs``, which a new folder then took."""
+        tree = Tree(db_repos)
+        for media in db_repos.db.scalars(select(Media)).all():
+            db_repos.db.delete(media)
+        db_repos.db.get(Folder, tree.docs).name = "papers"
+        db_repos.db.flush()
+        new = db_repos.add_folder("docs").folder_id
+        db_repos.db.commit()
+        (db_repos.own / "docs" / "empty").mkdir()
+        files = {path for path in (db_repos.own / "docs").rglob("*") if path.is_file()}
+
+        delete(db_repos, new)
+
+        assert files and all(path.exists() for path in files)
+        assert not (db_repos.own / "docs" / "empty").exists()
 
 
 class TestDeleteFolder:
@@ -796,7 +814,7 @@ class TestDeleteRepository:
         assert "busy" in response.json()["detail"]
         assert snapshot(db_repos, folders=True) == before
         assert db_repos.db.get(Repository, repository_id) is not None
-        vectors["delete_collection"].assert_not_called()
+        vectors["remove_collection"].assert_not_called()
 
     def test_a_failed_deletion_is_not_reported_as_success(self, client, db_repos, owner_headers, mocker):
         mocker.patch.object(RepositoryService, "delete_repository", side_effect=RuntimeError("secret"))
@@ -1217,7 +1235,7 @@ def test_an_upload_waits_for_a_rename_and_goes_to_the_new_directory(committed, m
 
 def test_a_repository_deletion_waits_for_an_upload_and_deletes_it_too(committed, mocker):
     mocker.patch.object(SiloService, "index_resource")
-    mocker.patch.object(SiloService, "delete_collection")
+    mocker.patch.object(SiloService, "remove_collection")
     committed.allow_repository_delete()
     commit = ResourceRepository.commit
     uploading = threading.Event()

@@ -197,6 +197,8 @@ describe('Repository page: refused operations', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to delete folder completely');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.activeElement).toContainElement(screen.getByRole('alert'));
+    expect(document.body).not.toHaveFocus();
     // Still on screen while the reload runs
     expect(screen.getByText('report')).toBeInTheDocument();
     await waitFor(() => expect(apiMock.getFolderTree).toHaveBeenCalledTimes(2));
@@ -217,7 +219,7 @@ describe('Repository page: refused operations', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Failed to delete folder completely');
   });
 
-  it('ignores a slow reload that ends after a newer one', async () => {
+  it.each(['succeeds', 'fails'])('ignores a slow reload that %s after a newer one', async (outcome) => {
     const view = await setup();
     apiMock.deleteFolder.mockRejectedValue(serverError(500, 'Failed to delete folder completely'));
     const dialog = await openFolderDialog(view, 'deleteFolder');
@@ -232,8 +234,9 @@ describe('Repository page: refused operations', () => {
     await view.user.click(button(deletion, 'delete'));
     await waitFor(() => expect(screen.queryByText('report')).not.toBeInTheDocument());
 
-    await act(async () => slow.resolve(repository()));
+    await act(async () => (outcome === 'fails' ? slow.reject(new Error('down')) : slow.resolve(repository())));
     expect(screen.queryByText('report')).not.toBeInTheDocument();
+    expect(screen.queryByText(tr('repositoryDetailPage.errors.loadRepository'))).not.toBeInTheDocument();
   });
 
   it('goes back to the root when the selected folder is gone after a reload', async () => {

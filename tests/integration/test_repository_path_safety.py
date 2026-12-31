@@ -76,6 +76,7 @@ class TestFoldersStoredWithUnsafeNames:
     def test_delete_of_an_ordinary_folder_removes_it_from_disk(self, client, db_repos, owner_headers):
         folder_id = db_repos.add_folder("docs").folder_id
 
+        (db_repos.own / "docs" / "inner.txt").unlink()  # it has no row, so it would stay
         response = client.delete(repository_url(db_repos, f"/folders/{folder_id}"), headers=owner_headers)
 
         assert response.status_code == 200, response.text
