@@ -1,4 +1,4 @@
-from typing import Any, Optional, List
+from typing import Optional, List
 from sqlalchemy.orm import Session
 from models.app import App
 from repositories.app_repository import AppRepository
@@ -29,10 +29,15 @@ class AppService:
         """Get all apps."""
         return self.app_repo.get_all()
 
-    def get_apps(self, user_id: int) -> List[App]:
-        """Get apps accessible through any current app role."""
+    def get_apps(self, user_id: int, include_blocked: bool = False) -> List[App]:
+        """Get apps accessible through any current app role.
+
+        Admin-blocked apps are excluded unless ``include_blocked`` is True.
+        """
         apps, _, _ = self.get_apps_with_roles(user_id)
-        return apps
+        if include_blocked:
+            return apps
+        return [app for app in apps if not app.is_admin_blocked]
 
     def get_apps_with_roles(
         self, user_id: int, limit: Optional[int] = None, offset: int = 0
@@ -140,7 +145,11 @@ class AppService:
         from .sandbox_service_service import SandboxServiceService
         from .api_key_service import APIKeyService
         from .mcp_config_service import MCPConfigService
+        from .middleware_service import MiddlewareService
+        from repositories.middleware_repository import MiddlewareRepository
         from .resource_service import ResourceService
+        from .skill_service import SkillService
+        from .mcp_server_service import MCPServerService
         
         # Get the app
         app = self.app_repo.get_by_id(app_id)
@@ -314,105 +323,3 @@ class AppService:
             # Rollback the transaction
             self.db.rollback()
             return False
-
-    def _delete_app_agents_and_integrations(
-        self, app_id: int, agent_service: Any
-    ) -> None:
-        from .middleware_service import MiddlewareService
-        from .mcp_server_service import MCPServerService
-        from .skill_service import SkillService
-        from repositories.middleware_repository import MiddlewareRepository
-
-        # Delete agents before the services, silos, parsers, and integrations they reference.
-        for agent in self.app_repo.get_agents_by_app_id(app_id):
-            logger.info(f"Deleting agent {agent.agent_id}: {agent.name}")
-            if not agent_service.delete_agent(self.db, agent.agent_id):
-                raise RuntimeError(f"agent {agent.agent_id} could not be deleted")
-
-        for middleware in MiddlewareRepository.get_all_by_app_id(self.db, app_id):
-            logger.info(f"Deleting middleware {middleware.middleware_id}: {middleware.name}")
-            MiddlewareService.delete_middleware(self.db, app_id, middleware.middleware_id)
-
-        for skill in self.app_repo.get_skills_by_app_id(app_id):
-            logger.info(f"Deleting skill {skill.skill_id}: {skill.name}")
-            SkillService.delete_skill(self.db, app_id, skill.skill_id)
-
-        for server in self.app_repo.get_mcp_servers_by_app_id(app_id):
-            logger.info(f"Deleting MCP server {server.server_id}: {server.name}")
-            MCPServerService.delete_mcp_server(self.db, app_id, server.server_id)
-
-    def _delete_app_content(
-        self,
-        app_id: int,
-        resource_service: Any,
-        repository_service: Any,
-        domain_service: Any,
-        silo_service: Any,
-    ) -> None:
-        from repositories.sharepoint_source_repository import SharePointSourceRepository
-
-        repositories = self.app_repo.get_repositories_by_app_id(app_id)
-        for repository in repositories:
-            resources = resource_service.get_resources_by_repo_id(
-                repository.repository_id, self.db
-            )
-            for resource in resources:
-                logger.info(f"Deleting resource {resource.resource_id}: {resource.name}")
-                resource_service.delete_resource(resource.resource_id, self.db)
-
-        domains = self.app_repo.get_domains_by_app_id(app_id)
-
-        for sp_source in SharePointSourceRepository.list_by_app(app_id, self.db):
-            logger.info(f"Deleting SharePoint source {sp_source.id}: {sp_source.name}")
-            silo_id = sp_source.silo_id
-            # SharePointFile rows cascade-delete via FK; vectors are orphaned (acceptable for app deletion)
-            self.db.delete(sp_source)
-            self.db.flush()
-            if silo_id:
-                silo_service.delete_silo(silo_id, self.db)
-
-        for repository in repositories:
-            logger.info(f"Deleting repository {repository.repository_id}: {repository.name}")
-            repository_service.delete_repository(repository, self.db)
-
-        for domain in domains:
-            logger.info(f"Deleting domain {domain.domain_id}: {domain.name}")
-            domain_service.delete_domain(domain.domain_id, self.db)
-
-        for silo in self.app_repo.get_silos_by_app_id(app_id):
-            logger.info(f"Deleting silo {silo.silo_id}: {silo.name}")
-            silo_service.delete_silo(silo.silo_id, self.db)
-
-    def _delete_app_services(
-        self,
-        app_id: int,
-        output_parser_service: Any,
-        mcp_config_service: Any,
-        api_key_service: Any,
-        ai_service_service: Any,
-        embedding_service_service: Any,
-        sandbox_service_service: Any,
-    ) -> None:
-        for parser in self.app_repo.get_output_parsers_by_app_id(app_id):
-            logger.info(f"Deleting output parser {parser.parser_id}: {parser.name}")
-            output_parser_service.delete_output_parser(self.db, app_id, parser.parser_id)
-
-        for config in self.app_repo.get_mcp_configs_by_app_id(app_id):
-            logger.info(f"Deleting MCP config {config.config_id}: {config.name}")
-            mcp_config_service.delete_mcp_config(self.db, app_id, config.config_id)
-
-        for api_key in self.app_repo.get_api_keys_by_app_id(app_id):
-            logger.info(f"Deleting API key {api_key.key_id}: {api_key.name}")
-            api_key_service.delete_api_key(self.db, app_id, api_key.key_id)
-
-        for service in self.app_repo.get_ai_services_by_app_id(app_id):
-            logger.info(f"Deleting AI service {service.service_id}: {service.name}")
-            ai_service_service.delete_ai_service(self.db, app_id, service.service_id)
-
-        for service in self.app_repo.get_embedding_services_by_app_id(app_id):
-            logger.info(f"Deleting embedding service {service.service_id}: {service.name}")
-            embedding_service_service.delete_embedding_service(self.db, app_id, service.service_id)
-
-        for service in self.app_repo.get_sandbox_services_by_app_id(app_id):
-            logger.info(f"Deleting sandbox service {service.service_id}: {service.name}")
-            sandbox_service_service.delete_sandbox_service(self.db, app_id, service.service_id)

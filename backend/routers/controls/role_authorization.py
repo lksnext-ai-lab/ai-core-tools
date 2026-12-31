@@ -1,10 +1,11 @@
 from enum import Enum
-from typing import Dict, List, Optional, Set
+from typing import Optional, Set
 from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from lks_idprovider import AuthContext
 
 from db.database import get_db
+from models.app import App
 from routers.internal.auth_utils import get_current_user_oauth
 from services.app_role_service import AppRoleService, ROLE_HIERARCHY as ROLE_NAMES
 from utils.logger import get_logger
@@ -25,12 +26,30 @@ ROLE_HIERARCHY = [AppRole(role) for role in ROLE_NAMES]
 def get_role_level(role: AppRole) -> int:
     return ROLE_HIERARCHY.index(role)
 
+def _app_blocked_error(app: App) -> HTTPException:
+    """The 403 an owner or member of an administratively blocked app gets."""
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "code": "APP_ADMIN_BLOCKED",
+            "message": (
+                "This app has been blocked by an administrator. "
+                "Please contact the administrator for more information."
+            ),
+            # Shown to the app's owner and members; who blocked it is kept for admins.
+            "block_reason": app.block_reason,
+            "blocked_at": app.blocked_at.isoformat() if app.blocked_at else None,
+        },
+    )
+
 def resolve_user_app_role(
     db: Session,
     app_id: int,
     user_id: Optional[int] = None,
 ) -> Optional[AppRole]:
     """Resolve the current app role from ownership, collaboration, and group policy.
+
+    Raises a 403 ``APP_ADMIN_BLOCKED`` for members of an administratively blocked app.
 
     Platform privileges are independent: this resolver does not elevate platform
     roles or grant platform administration rights. Returns ``None`` if the app
@@ -39,24 +58,22 @@ def resolve_user_app_role(
     if not user_id:
         return AppRole.GUEST
 
-    return resolve_user_app_roles(db, [app_id], user_id).get(app_id)
+    access = AppRoleService(db).get_app_access(user_id, app_id)
+    if access is None:
+        return None
 
+    app, role_name = access
+    try:
+        role = AppRole(role_name)
+    except ValueError:
+        logger.warning("Unknown effective app role: %s", role_name)
+        role = AppRole.USER
 
-def resolve_user_app_roles(
-    db: Session,
-    app_ids: List[int],
-    user_id: int,
-) -> Dict[int, AppRole]:
-    """Resolve effective roles for several apps using batched data access."""
-    role_names = AppRoleService(db).get_effective_roles(user_id, app_ids)
-    resolved: Dict[int, AppRole] = {}
-    for app_id, role_name in role_names.items():
-        try:
-            resolved[app_id] = AppRole(role_name)
-        except ValueError:
-            logger.warning("Unknown effective app role: %s", role_name)
-            resolved[app_id] = AppRole.USER
-    return resolved
+    if app.is_admin_blocked:
+        if role is AppRole.USER:
+            return None
+        raise _app_blocked_error(app)
+    return role
 
 def has_min_role(user_role: AppRole, required_role: AppRole) -> bool:
     return get_role_level(user_role) >= get_role_level(required_role)
@@ -116,7 +133,7 @@ def require_min_role(role: AppRole | str):
         role = AppRole(role)
     return RoleChecker(required_min_role=role)
 
-def require_any_role(roles: Set[AppRole | str]):
+def require_any_role(roles: set[AppRole | str]):
     resolved_roles = set()
     for r in roles:
         if isinstance(r, str):

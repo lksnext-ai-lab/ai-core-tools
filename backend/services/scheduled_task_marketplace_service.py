@@ -17,6 +17,7 @@ from schemas.scheduled_task_schemas import (
     MarketplaceScheduledTaskCardSchema, MarketplaceScheduledTaskCatalogSchema,
 )
 from services.marketplace_service import MarketplaceService
+from utils.app_block import app_not_blocked_clause
 
 
 class ScheduledTaskMarketplaceService:
@@ -32,7 +33,10 @@ class ScheduledTaskMarketplaceService:
         return self._app_ids
 
     def _visible(self, query, my_apps_only: bool = False):
-        query = query.filter(ScheduledTask.marketplace_visibility != MarketplaceVisibility.UNPUBLISHED)
+        query = query.filter(
+            ScheduledTask.marketplace_visibility != MarketplaceVisibility.UNPUBLISHED,
+            app_not_blocked_clause(ScheduledTask.app_id),
+        )
         if my_apps_only:
             return query.filter(ScheduledTask.app_id.in_(self.app_ids)) if self.app_ids else None
         if self.app_ids:

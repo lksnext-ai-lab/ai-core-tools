@@ -56,6 +56,7 @@ import SkillFormPage from '../pages/settings/SkillFormPage';
 import MiddlewaresPage from '../pages/settings/MiddlewaresPage';
 import DataStructuresPage from '../pages/settings/DataStructuresPage';
 import UsersPage from '../pages/admin/UsersPage';
+import UserDetailPage from '../pages/admin/UserDetailPage';
 import StatsPage from '../pages/admin/StatsPage';
 import AdminMetricsPage from '../pages/admin/AdminMetricsPage';
 import SystemSettingsPage from '../pages/admin/SystemSettingsPage';
@@ -387,7 +388,6 @@ export const AppRoot: React.FC<AppRootProps> = ({ config }) => {
                       <AppMetricsPage />
                   </ProtectedLayoutRoute>
                 } />
-
                 <Route path="/apps/:appId/mcp-servers" element={
                   <ProtectedLayoutRoute {...commonLayoutProps}>
                       <MCPServersPage />
@@ -513,7 +513,11 @@ export const AppRoot: React.FC<AppRootProps> = ({ config }) => {
                     <UsersPage />
                   </AdminLayoutRoute>
                 } />
-
+                <Route path="/admin/users/:userId" element={
+                  <AdminLayoutRoute {...commonLayoutProps}>
+                    <UserDetailPage />
+                  </AdminLayoutRoute>
+                } />
                 <Route path="/admin/stats" element={
                   <AdminLayoutRoute {...commonLayoutProps}>
                     <StatsPage />

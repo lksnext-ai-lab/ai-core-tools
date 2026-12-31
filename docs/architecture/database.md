@@ -523,18 +523,21 @@ Indexes of `"Conversation"` added by `ichat004` (plain `CREATE INDEX IF NOT EXIS
 
 ### APIKey
 
-**Table**: `api_keys`  
-**Purpose**: API keys for public API access
+**Table**: `APIKey`  
+**Purpose**: API keys for public API, MCP and A2A access
 
 | Column | Type | Description |
 |--------|------|-------------|
 | `key_id` | Integer (PK) | Unique key identifier |
-| `app_id` | Integer (FK → App) | Owning app |
+| `key_hash` | String(64), unique | SHA-256 digest of the key. The key itself is never stored |
+| `key_prefix` | String(8) | First 8 characters, shown in the UI to recognise the key |
 | `name` | String(255) | Key name/description |
-| `key_hash` | String(255) | Hashed API key |
-| `rate_limit` | Integer | Rate limit (requests/minute) |
-| `status` | String(45) | Key status (active, revoked) |
-| `create_date` | DateTime | Key creation timestamp |
+| `app_id` | Integer (FK → App) | Owning app |
+| `user_id` | Integer (FK → User) | User who owns the key |
+| `created_at` | DateTime | Key creation timestamp |
+| `last_used_at` | DateTime | Last successful use |
+| `is_active` | Boolean | Whether the key is accepted |
+| `disabled_by_app` | Boolean | Disabled because its app was blocked |
 
 **Relationships**:
 - `app` → Owning app

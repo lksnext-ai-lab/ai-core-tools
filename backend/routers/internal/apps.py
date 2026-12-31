@@ -630,8 +630,9 @@ def list_apps(
     )
     if limit is not None:
         response.headers["X-Has-More"] = str(has_more).lower()
+    # Blocked apps are listed (disabled) but their contents are not counted.
     app_counts = calculate_app_entity_counts_for_apps(
-        [app.app_id for app in apps], db, app_service
+        [app.app_id for app in apps if not app.is_admin_blocked], db, app_service
     )
     image_versions = StoredImageService.app_images(db).get_versions(app.app_id for app in apps)
     app_list = []
@@ -655,6 +656,9 @@ def list_apps(
             agent_rate_limit=app.agent_rate_limit or DEFAULT_AGENT_RATE_LIMIT,
             max_file_size_mb=app.max_file_size_mb or DEFAULT_MAX_FILE_SIZE_MB,
             agent_cors_origins=app.agent_cors_origins,
+            is_admin_blocked=bool(app.is_admin_blocked),
+            block_reason=app.block_reason if app.is_admin_blocked else None,
+            blocked_at=app.blocked_at if app.is_admin_blocked else None,
             image_updated_at=image_versions.get(app.app_id),
             **counts
         )

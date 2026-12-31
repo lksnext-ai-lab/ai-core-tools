@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
+from sqlalchemy import text
 
 from models.conversation import Conversation
 from utils.security import hash_api_key
@@ -43,6 +44,10 @@ def _md5(key):
 
 @pytest.fixture
 def legacy_conversations(db, fake_agent, fake_api_key):
+    # At this revision APIKey still had the raw key (apikeyhash002 replaced it).
+    db.execute(text('ALTER TABLE "APIKey" ADD COLUMN key VARCHAR(64)'))
+    db.execute(text('UPDATE "APIKey" SET key = :key WHERE key_id = :id'),
+               {"key": fake_api_key.key, "id": fake_api_key.key_id})
     known = Conversation(agent_id=fake_agent.agent_id, session_id="apikeyhash001-known",
                          api_key_hash=_md5(fake_api_key.key))
     orphan = Conversation(agent_id=fake_agent.agent_id, session_id="apikeyhash001-orphan",

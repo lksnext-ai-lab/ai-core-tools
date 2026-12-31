@@ -23,6 +23,10 @@ except ImportError:  # Keeps unit tests and local tooling usable before dependen
 
 
 SERVICE_RETIRED_CODE = "SERVICE_RETIRED"
+# Runs that can never succeed on retry: fail them with the reason instead of letting DBOS retry.
+APP_ADMIN_BLOCKED_CODE = "APP_ADMIN_BLOCKED"
+_TERMINAL_ERROR_CODES = frozenset({SERVICE_RETIRED_CODE, APP_ADMIN_BLOCKED_CODE})
+BLOCKED_APP_RUN_ERROR = "The app is blocked by an administrator"
 
 
 async def _invoke_agent(
@@ -36,6 +40,7 @@ async def _invoke_agent(
     from models.hitl_approval import ApprovalChannel
     from services.agent_execution_service import AgentExecutionService
     from services.hitl_approval_service import ApprovalNotSupportedError
+    from utils.app_block import AppAdminBlockedError
     from utils.service_lifecycle import ServiceRetiredError
 
     context = input_context or {}
@@ -50,6 +55,12 @@ async def _invoke_agent(
             db=db,
             channel=ApprovalChannel.SCHEDULED,
         )
+    except AppAdminBlockedError:
+        # The app was blocked after the run started: never retry it.
+        return {
+            "response": None, "files": [],
+            "error": BLOCKED_APP_RUN_ERROR, "error_code": APP_ADMIN_BLOCKED_CODE,
+        }
     except HTTPException as exc:
         # Nobody can approve a tool during a scheduled run; the pause was already
         # rejected, so record why instead of retrying a run that would pause again.
@@ -144,6 +155,18 @@ async def _run_scheduled_task(scheduled_time: datetime, task_id: int):
             ScheduledTaskRun.scheduled_task_id == task.id,
             ScheduledTaskRun.orchestrator_run_id == run_id,
         ).one_or_none()
+        from utils.app_block import is_app_blocked
+        if is_app_blocked(db, task.app_id):
+            # Blocked apps run nothing: no conversation, no run row, no LLM call, no delivery.
+            logger.info("Scheduled task %s belongs to blocked app %s; skipping run", task_id, task.app_id)
+            if run is not None and run.status == "running":
+                # A recovered workflow whose app was blocked meanwhile: close it instead of
+                # leaving it "running" forever.
+                run.status = "failed"
+                run.finished_at = datetime.now(timezone.utc)
+                run.error_summary = BLOCKED_APP_RUN_ERROR
+                db.commit()
+            return None
         if run is None:
             conversation_id = _conversation_for_run(db, task, scheduled_time)
             run = ScheduledTaskRun(
@@ -162,8 +185,8 @@ async def _run_scheduled_task(scheduled_time: datetime, task_id: int):
 
         context = task.input if isinstance(task.input, dict) else {"input": task.input}
         result = await invoke_agent_step(task.agent_id, context, run.conversation_id, task_user_context(task))
-        if (result or {}).get("error_code") == SERVICE_RETIRED_CODE:
-            # A retired service cannot succeed on retry: fail the run with the reason,
+        if (result or {}).get("error_code") in _TERMINAL_ERROR_CODES:
+            # A retired service or a blocked app cannot succeed on retry: fail the run with the reason,
             # deliver nothing, and do not re-raise (DBOS would recover the workflow).
             run.status = "failed"
             run.finished_at = datetime.now(timezone.utc)

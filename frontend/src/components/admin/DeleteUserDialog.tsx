@@ -194,7 +194,7 @@ function DeleteUserDialog({
               className="focus:outline-none"
             >
               <UserPicker
-                label={t('deleteUserDialog.transferAppsTo')}
+                label={t('deleteUserDialog.transferAppsTo', { app: `${appCount} ${appWord}` })}
                 value={transferTarget}
                 onSelect={setTransferTarget}
                 onClear={() => setTransferTarget(null)}

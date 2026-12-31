@@ -14,6 +14,8 @@ from datetime import datetime
 from unittest.mock import MagicMock
 
 from services.api_key_service import APIKeyService
+from tests.factories import build_api_key
+from utils.security import hash_api_key
 
 
 # ---------------------------------------------------------------------------
@@ -28,16 +30,17 @@ def make_key_record(
     is_active=True,
     key="abcdefgh12345678",  # pragma: allowlist secret
 ):
-    """Build a mock APIKey ORM object."""
-    record = MagicMock()
-    record.key_id = key_id
-    record.app_id = app_id
-    record.user_id = user_id
-    record.name = name
-    record.is_active = is_active
-    record.key = key
-    record.created_at = datetime(2024, 1, 1, 12, 0, 0)
-    record.last_used_at = None
+    """Build an unsaved APIKey."""
+    record = build_api_key(
+        key,
+        key_id=key_id,
+        app_id=app_id,
+        user_id=user_id,
+        name=name,
+        is_active=is_active,
+        created_at=datetime(2024, 1, 1, 12, 0, 0),
+        last_used_at=None,
+    )
     return record
 
 
@@ -143,8 +146,8 @@ class TestGetApiKeyDetail:
 class TestCreateApiKey:
     def test_creates_key_with_correct_attributes(self, mocker):
         repo = mocker.MagicMock()
-        created = make_key_record(key_id=1, name="New Key", key="generatedkey123456")
-        repo.create.return_value = created
+        repo.create.return_value = make_key_record(key_id=1, name="New Key")
+        mocker.patch.object(APIKeyService, "generate_api_key", return_value="generatedkey123456")
 
         svc = APIKeyService(api_key_repository=repo)
         result = svc.create_api_key(
@@ -157,13 +160,19 @@ class TestCreateApiKey:
 
     def test_key_value_is_returned_once_on_creation(self, mocker):
         repo = mocker.MagicMock()
-        repo.create.return_value = make_key_record(key="secretkey1234567")
+        repo.create.side_effect = lambda db, api_key: (setattr(api_key, "key_id", 1), api_key)[1]
+        mocker.patch.object(APIKeyService, "generate_api_key", return_value="secretkey1234567")
 
         svc = APIKeyService(api_key_repository=repo)
         result = svc.create_api_key(
             db=MagicMock(), app_id=10, user_id=5, name="Key"
         )
         assert result.key_value == "secretkey1234567"
+        assert result.key_preview == "secretke..."
+
+        stored = repo.create.call_args.args[1]
+        assert stored.key_hash == hash_api_key("secretkey1234567")
+        assert stored.key_prefix == "secretke"
 
     def test_repository_create_is_called_once(self, mocker):
         repo = mocker.MagicMock()
@@ -175,11 +184,8 @@ class TestCreateApiKey:
         repo.create.assert_called_once()
 
     def test_generated_key_is_alphanumeric_32_chars(self, mocker):
-        """The service generates a key and passes it to the repo — verify format."""
-        captured = {}
-
+        """The service generates a key and returns it — verify format."""
         def capture_create(db, api_key_obj):
-            captured["key"] = api_key_obj.key
             api_key_obj.key_id = 1
             return api_key_obj
 
@@ -187,11 +193,11 @@ class TestCreateApiKey:
         repo.create.side_effect = capture_create
 
         svc = APIKeyService(api_key_repository=repo)
-        svc.create_api_key(db=MagicMock(), app_id=10, user_id=5, name="Key")
+        result = svc.create_api_key(db=MagicMock(), app_id=10, user_id=5, name="Key")
 
-        assert len(captured["key"]) == 32
+        assert len(result.key_value) == 32
         valid_chars = set(string.ascii_letters + string.digits)
-        assert all(c in valid_chars for c in captured["key"])
+        assert all(c in valid_chars for c in result.key_value)
 
 
 # ---------------------------------------------------------------------------

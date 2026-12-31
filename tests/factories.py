@@ -160,6 +160,18 @@ class AgentFactory(BaseFactory):
 # APIKey
 # ---------------------------------------------------------------------------
 
+def build_api_key(raw_key, **fields):
+    """An unsaved APIKey for `raw_key`.
+
+    The model only stores a hash, so the raw value is kept on this instance as a plain
+    `key` attribute (not a column) for tests to send in the X-API-KEY header.
+    """
+    api_key = APIKey(**fields)
+    api_key.set_key(raw_key)
+    api_key.key = raw_key
+    return api_key
+
+
 class APIKeyFactory(BaseFactory):
     class Meta:
         model = APIKey
@@ -178,6 +190,17 @@ class APIKeyFactory(BaseFactory):
     @factory.lazy_attribute
     def user_id(self):
         return self.user.user_id if self.user else None
+
+    @classmethod
+    def _build(cls, model_class, *args, key, **kwargs):
+        return build_api_key(key, **kwargs)
+
+    @classmethod
+    def _save(cls, model_class, session, args, kwargs):
+        api_key = cls._build(model_class, **kwargs)
+        session.add(api_key)
+        session.flush()
+        return api_key
 
 
 # ---------------------------------------------------------------------------

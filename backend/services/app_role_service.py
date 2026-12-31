@@ -31,6 +31,16 @@ class AppRoleService:
         sources = self.repository.get_app_role_sources(user_id, scoped_app_ids)
         return self._combine_role_sources(user_id, sources)
 
+    def get_app_access(self, user_id: int, app_id: int) -> Optional[tuple[App, str]]:
+        """Return the app and the user's effective role, or ``None`` if the app does not exist."""
+        if not user_id or user_id <= 0 or app_id <= 0:
+            return None
+
+        sources = self.repository.get_app_role_sources(user_id, [app_id])
+        if not sources:
+            return None
+        return sources[0].app, self._combine_role_sources(user_id, sources)[app_id]
+
     def get_accessible_apps_with_roles(
         self, user_id: int, limit: Optional[int] = None, offset: int = 0
     ) -> tuple[list[App], dict[int, str], bool]:

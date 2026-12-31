@@ -25,6 +25,8 @@ import { SidePanel } from "../components/ui/SidePanel";
 import ScheduledTaskDetailPage from "./ScheduledTaskDetailPage";
 import BackgroundImage from "../components/ui/BackgroundImage";
 import { useConfirm } from "../contexts/ConfirmContext";
+import { useAppRole } from '../hooks/useAppRole';
+import { AppRole } from '../types/roles';
 import { formatDateTime as formatYmdHm } from '../utils/dateFormat';
 
 export default function ScheduledTasksPage() {
@@ -131,6 +133,11 @@ export default function ScheduledTasksPage() {
         size="sm"
         actions={[
           {
+            label: t("scheduledTasksPage.actions.viewResults"),
+            onClick: () => navigate(`/apps/${appId}/scheduled-tasks/${task.id}`),
+            icon: <FileText className="h-4 w-4" />,
+          },
+          {
             label: t("scheduledTasksPage.actions.edit"),
             onClick: () => navigate(`/apps/${appId}/scheduled-tasks/${task.id}/edit`),
             icon: <Pencil className="h-4 w-4" />,
@@ -233,54 +240,7 @@ export default function ScheduledTasksPage() {
         />
       ),
     },
-    {
-      header: t("scheduledTasksPage.columns.actions"),
-      sticky: 'right',
-      headerClassName: "text-right",
-      className: "px-5 py-4 text-right ",
-      render: (task) => (
-        <ActionDropdown
-          triggerText={t("scheduledTasksPage.actions.trigger")}
-          triggerAriaLabel={t("scheduledTasksPage.actions.forTask", { name: task.name })}
-          size="sm"
-          actions={[
-            {
-              label: t("scheduledTasksPage.actions.viewResults"),
-              onClick: () => navigate(`/apps/${appId}/scheduled-tasks/${task.id}`),
-              icon: <FileText className="h-4 w-4" />,
-            },
-            {
-              label: t("scheduledTasksPage.actions.edit"),
-              onClick: () => navigate(`/apps/${appId}/scheduled-tasks/${task.id}/edit`),
-              icon: <Pencil className="h-4 w-4" />,
-            },
-            ...(task.status === "active"
-              ? [{
-                  label: t("scheduledTasksPage.actions.runNow"),
-                  onClick: () => { void runNow(task); },
-                  icon: runningTaskId === task.id
-                    ? <LoaderCircle className="h-4 w-4 animate-spin" />
-                    : <PlayCircle className="h-4 w-4" />,
-                  disabled: runningTaskId === task.id,
-                }]
-              : []),
-            {
-              label: task.status === "active" ? t("scheduledTasksPage.actions.pause") : t("scheduledTasksPage.actions.resume"),
-              onClick: () => { void toggle(task); },
-              icon: task.status === "active"
-                ? <Pause className="h-4 w-4" />
-                : <Play className="h-4 w-4" />,
-            },
-            {
-              label: t("scheduledTasksPage.actions.delete"),
-              onClick: () => { void remove(task); },
-              icon: <Trash2 className="h-4 w-4" />,
-              variant: "danger",
-            },
-          ]}
-        />
-      ),
-    },
+    ...(canEdit ? [actionsColumn] : []),
   ];
 
   return (

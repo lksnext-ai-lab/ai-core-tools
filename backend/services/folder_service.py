@@ -5,6 +5,7 @@ from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 from utils.logger import get_logger
+from utils.path_safety import UnsafePathError, repository_entry_path, validate_path_name
 import shutil
 import os
 
@@ -12,10 +13,22 @@ logger = get_logger(__name__)
 
 # Constants
 FOLDER_NOT_FOUND_MSG = "Folder not found"
+UNSAFE_FOLDER_MSG = "The folder or one of its parents has an invalid name. Rename it and try again"
 
 
 class FolderService:
-    
+
+    @staticmethod
+    def _validated_name(name: str) -> str:
+        """Stripped folder name; HTTP 400 when it could point outside its parent folder."""
+        try:
+            return validate_path_name(name.strip())
+        except UnsafePathError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid folder name: {exc}"
+            ) from exc
+
     @staticmethod
     def get_folder_by_id(folder_id: int, db: Session) -> Optional[Folder]:
         """
@@ -137,7 +150,7 @@ class FolderService:
                 detail="Folder name cannot be empty"
             )
         
-        name = name.strip()
+        name = FolderService._validated_name(name)
         
         # Check for name conflicts
         if FolderRepository.check_name_conflict(db, repository_id, name, parent_folder_id):
@@ -215,7 +228,7 @@ class FolderService:
                 detail="Folder name cannot be empty"
             )
         
-        name = name.strip()
+        name = FolderService._validated_name(name)
         
         # Check for name conflicts (excluding current folder)
         if FolderRepository.check_name_conflict(
@@ -372,6 +385,11 @@ class FolderService:
             FolderService._update_resources_metadata_after_folder_move(folder_id, db)
             
             return updated_folder
+        except UnsafePathError as e:
+            # Raised before anything is moved: there are no files to put back.
+            FolderRepository.rollback(db)
+            logger.warning(f"Refused to move folder {folder_id}: {e}")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=UNSAFE_FOLDER_MSG) from e
         except Exception as e:
             # Rollback filesystem changes if database update failed
             if old_folder_path and new_folder_path:
@@ -379,8 +397,8 @@ class FolderService:
                     from services.resource_service import REPO_BASE_FOLDER
                     
                     repository_path = os.path.join(REPO_BASE_FOLDER, str(folder.repository_id))
-                    old_full_path = os.path.join(repository_path, old_folder_path)
-                    new_full_path = os.path.join(repository_path, new_folder_path)
+                    old_full_path = repository_entry_path(repository_path, old_folder_path)
+                    new_full_path = repository_entry_path(repository_path, new_folder_path)
                     
                     # Move folder back to original location
                     if os.path.exists(new_full_path) and os.path.exists(os.path.dirname(old_full_path)):
@@ -581,7 +599,12 @@ class FolderService:
             
             # Build the full filesystem path
             repository_path = os.path.join(REPO_BASE_FOLDER, str(folder.repository_id))
-            full_folder_path = os.path.join(repository_path, folder_path)
+            try:
+                full_folder_path = repository_entry_path(repository_path, folder_path)
+            except UnsafePathError as exc:
+                # The folder row can still be deleted: that is how a badly named folder is removed.
+                logger.warning(f"Folder {folder_id} of repository {folder.repository_id}: not deleting files from disk: {exc}")
+                return
             
             logger.info(f"Deleting folder from filesystem: {full_folder_path}")
             
@@ -627,8 +650,8 @@ class FolderService:
             
             # Build full filesystem paths
             repository_path = os.path.join(REPO_BASE_FOLDER, str(folder.repository_id))
-            old_full_path = os.path.join(repository_path, old_folder_path)
-            new_full_path = os.path.join(repository_path, new_folder_path)
+            old_full_path = repository_entry_path(repository_path, old_folder_path)
+            new_full_path = repository_entry_path(repository_path, new_folder_path)
             
             logger.info(f"Moving entire folder from {old_full_path} to {new_full_path}")
             

@@ -38,6 +38,7 @@ from schemas.marketplace_schemas import (
 )
 from schemas.conversation_schemas import ConversationWithHistoryResponse, MarketplaceConversationResponse
 from schemas.chat_schemas import ChatResponseSchema
+from utils.app_block import is_app_blocked
 from utils.logger import get_logger
 from utils.service_lifecycle import ServiceRetiredError
 
@@ -47,6 +48,7 @@ marketplace_router = APIRouter(prefix="/marketplace", tags=["Marketplace"])
 
 CONVERSATION_NOT_FOUND = "Conversation not found"
 AGENT_NOT_FOUND = "Agent not found"
+AGENT_UNAVAILABLE = "This agent is no longer available in the marketplace"
 
 
 def _auth_context_to_dict(auth_context: AuthContext) -> Dict:
@@ -290,6 +292,9 @@ async def get_marketplace_conversation(
     # Verify conversation is a marketplace conversation
     if getattr(conversation, "source", None) != ConversationSource.MARKETPLACE:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=CONVERSATION_NOT_FOUND)
+    agent = AgentService().get_agent(db=db, agent_id=conversation.agent_id)
+    if agent is not None:
+        _ensure_marketplace_app_not_blocked(db, agent.app_id)
 
     try:
         history = await ConversationService.get_conversation_history(
@@ -328,12 +333,19 @@ def _get_marketplace_conversation(
 
 
 def _get_agent_or_404(db: Session, agent_id: int) -> Agent:
-    """Load agent via service layer and raise 404 when missing."""
+    """Load agent via service layer: 404 when missing, 403 when its app is blocked by an administrator."""
     agent_service = AgentService()
     agent = agent_service.get_agent(db=db, agent_id=agent_id)
     if not agent:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=AGENT_NOT_FOUND)
+    _ensure_marketplace_app_not_blocked(db, agent.app_id)
     return agent
+
+
+def _ensure_marketplace_app_not_blocked(db: Session, app_id: int) -> None:
+    """Agents of a blocked app are unavailable in the marketplace (chat, files, history)."""
+    if is_app_blocked(db, app_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=AGENT_UNAVAILABLE)
 
 
 def _build_file_user_context(auth_context: AuthContext, app_id: int) -> Dict:
@@ -592,7 +604,7 @@ def _validate_marketplace_agent(
     if not agent or agent.marketplace_visibility == MarketplaceVisibility.UNPUBLISHED:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="This agent is no longer available in the marketplace",
+            detail=AGENT_UNAVAILABLE,
         )
 
 

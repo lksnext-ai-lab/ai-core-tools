@@ -12,6 +12,17 @@ from models.app import App
 from models.user import User
 from models.app_collaborator import AppCollaborator, CollaborationRole, CollaborationStatus
 from repositories.app_collaboration_repository import AppCollaborationRepository
+from services.admin_action_log_service import (
+    APP_OWNERSHIP_ACCEPT,
+    APP_OWNERSHIP_DECLINE,
+    APP_OWNERSHIP_OFFER,
+    APP_OWNERSHIP_OFFER_CANCEL,
+    AppRef,
+    UserRef,
+    discard_pending_admin_actions,
+    record_admin_action,
+    user_ref,
+)
 from services.app_ownership_errors import (
     AppNotFoundError,
     NotOfferRecipientError,
@@ -80,16 +91,35 @@ class AppOwnershipService:
 
         # Remove any pre-existing collaborator row for the new owner (FR-C5).
         collab_repo = AppCollaborationRepository(db)
-        existing_collab: AppCollaborator | None = (
-            collab_repo.get_collaboration_by_app_and_user(app.app_id, new_owner_id)
+        existing_collaborations = collab_repo.get_collaborations_by_app_and_user(
+            app.app_id, new_owner_id
         )
-        if existing_collab is not None:
+        for existing_collab in existing_collaborations:
             logger.info(
                 f"transfer_owner: removing pre-existing collaborator row "
                 f"collab_id={existing_collab.id} app_id={app.app_id} "
                 f"user_id={new_owner_id} actor_user_id={actor_user_id}"
             )
             db.delete(existing_collab)
+
+        # Cancel every other pending ownership offer of this app: it was made by the
+        # previous owner and must not be able to undo this change later.
+        stale_offers = db.execute(
+            select(AppCollaborator)
+            .where(
+                AppCollaborator.app_id == app.app_id,
+                AppCollaborator.user_id != new_owner_id,
+                AppCollaborator.role == CollaborationRole.OWNER,
+                AppCollaborator.status == CollaborationStatus.PENDING,
+            )
+            .with_for_update()
+        ).scalars().all()
+        for stale_offer in stale_offers:
+            logger.info(
+                f"transfer_owner: cancelling stale ownership offer collab_id={stale_offer.id} "
+                f"app_id={app.app_id} recipient={stale_offer.user_id} actor_user_id={actor_user_id}"
+            )
+            db.delete(stale_offer)
 
         logger.info(
             f"transfer_owner: staged owner_id={new_owner_id} for app_id={app.app_id} "
@@ -233,6 +263,14 @@ class AppOwnershipService:
                 f"User {new_owner_id} is already the owner of app {app_id}."
             )
 
+        record_admin_action(
+            db,
+            APP_OWNERSHIP_OFFER,
+            actor=user_ref(db, actor_user_id),
+            target=UserRef(user_id=recipient.user_id, email=recipient.email),
+            app=AppRef(app_id=app.app_id, name=app.name),
+        )
+
         try:
             # Load all pending OWNER offers under a lock. Refresh the one for this
             # recipient (idempotent); delete any offer for a different recipient so
@@ -290,6 +328,7 @@ class AppOwnershipService:
                 )
         except Exception:
             db.rollback()
+            discard_pending_admin_actions(db)
             logger.error(
                 f"offer: rollback app_id={app_id} new_owner_id={new_owner_id} "
                 f"actor_user_id={actor_user_id}",
@@ -352,7 +391,20 @@ class AppOwnershipService:
         if app is None:
             raise AppNotFoundError(app_id)
 
+        # Only an offer made by the current owner can be accepted. One made by a previous
+        # owner (the app changed hands since) answers like a missing offer.
+        if offer.invited_by is None or int(offer.invited_by) != int(app.owner_id):
+            raise OwnershipOfferNotFoundError(collaboration_id=collaboration_id)
+
         previous_owner_id: int = app.owner_id
+        record_admin_action(
+            db,
+            APP_OWNERSHIP_ACCEPT,
+            actor=user_ref(db, actor_user_id),
+            target=user_ref(db, recipient_id),
+            related=user_ref(db, previous_owner_id),
+            app=AppRef(app_id=app.app_id, name=app.name),
+        )
 
         try:
             # _reassign_owner's collaborator-hygiene step will find and db.delete()
@@ -369,23 +421,27 @@ class AppOwnershipService:
             )
 
             if prev_owner_collab is not None:
+                now = datetime.now()
                 prev_owner_collab.role = CollaborationRole.ADMINISTRATOR
                 prev_owner_collab.status = CollaborationStatus.ACCEPTED
-                prev_owner_collab.accepted_at = datetime.now()
+                prev_owner_collab.accepted_at = now
+                prev_owner_collab.role_granted_at = now
                 db.add(prev_owner_collab)
                 logger.info(
                     f"accept: updated previous owner row collab_id={prev_owner_collab.id} "
                     f"to ADMINISTRATOR/ACCEPTED app_id={app_id} user_id={previous_owner_id}"
                 )
             else:
+                now = datetime.now()
                 demoted_collab = AppCollaborator(
                     app_id=app_id,
                     user_id=previous_owner_id,
                     role=CollaborationRole.ADMINISTRATOR,
                     status=CollaborationStatus.ACCEPTED,
                     invited_by=actor_user_id,
-                    invited_at=datetime.now(),
-                    accepted_at=datetime.now(),
+                    invited_at=now,
+                    accepted_at=now,
+                    role_granted_at=now,
                 )
                 db.add(demoted_collab)
                 logger.info(
@@ -397,6 +453,7 @@ class AppOwnershipService:
             db.refresh(app)
         except Exception:
             db.rollback()
+            discard_pending_admin_actions(db)
             logger.error(
                 f"accept: rollback collaboration_id={collaboration_id} "
                 f"actor_user_id={actor_user_id}",
@@ -444,12 +501,23 @@ class AppOwnershipService:
         if int(offer.user_id) != int(actor_user_id):
             raise NotOfferRecipientError(actor_user_id, collaboration_id)
 
+        app = db.get(App, offer.app_id)
+        record_admin_action(
+            db,
+            APP_OWNERSHIP_DECLINE,
+            actor=user_ref(db, actor_user_id),
+            target=user_ref(db, actor_user_id),
+            related=user_ref(db, offer.invited_by),
+            app=AppRef(app_id=offer.app_id, name=app.name if app else None),
+        )
+
         try:
             offer.status = CollaborationStatus.DECLINED
             db.add(offer)
             db.commit()
         except Exception:
             db.rollback()
+            discard_pending_admin_actions(db)
             logger.error(
                 f"decline: rollback collaboration_id={collaboration_id} "
                 f"actor_user_id={actor_user_id}",
@@ -494,12 +562,23 @@ class AppOwnershipService:
         if not offers:
             raise OwnershipOfferNotFoundError(app_id=app_id)
 
+        app = db.get(App, app_id)
+        for off in offers:
+            record_admin_action(
+                db,
+                APP_OWNERSHIP_OFFER_CANCEL,
+                actor=user_ref(db, actor_user_id),
+                target=user_ref(db, off.user_id),
+                app=AppRef(app_id=app_id, name=app.name if app else None),
+            )
+
         try:
             for off in offers:
                 db.delete(off)
             db.commit()
         except Exception:
             db.rollback()
+            discard_pending_admin_actions(db)
             logger.error(
                 f"cancel: rollback app_id={app_id} actor_user_id={actor_user_id}",
                 exc_info=True,

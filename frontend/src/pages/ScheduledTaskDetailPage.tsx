@@ -211,6 +211,9 @@ export default function ScheduledTaskDetailPage({ taskId: taskIdProp, variant = 
   const [runs, setRuns] = useState<ScheduledTaskRun[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const [loadedRouteKey, setLoadedRouteKey] = useState<string | null>(null);
+  const requestGeneration = useRef(0);
+  const routeKey = `${numericAppId}:${numericTaskId}`;
   const [searchParams, setSearchParams] = useSearchParams();
   const pageTab = searchParams.get('tab') === 'info' ? 'info' : 'runs';
   const selectedRunId = Number.parseInt(searchParams.get('run') ?? '', 10) || null;
@@ -222,9 +225,18 @@ export default function ScheduledTaskDetailPage({ taskId: taskIdProp, variant = 
     }, { replace: true });
   };
 
-  const loadRuns = useCallback(() => apiService.getScheduledTaskRuns(numericAppId, numericTaskId, 1, MAX_RUNS_RETAINED)
-    .then((result) => setRuns(result.items))
-    .catch(() => setRuns([])), [numericAppId, numericTaskId]);
+  const loadRuns = useCallback(async (
+    generation: number,
+    targetAppId: number,
+    targetTaskId: number,
+  ) => {
+    try {
+      const result = await apiService.getScheduledTaskRuns(targetAppId, targetTaskId, 1, MAX_RUNS_RETAINED);
+      if (requestGeneration.current === generation) setRuns(result.items);
+    } catch {
+      if (requestGeneration.current === generation) setRuns([]);
+    }
+  }, []);
 
   useEffect(() => {
     const generation = ++requestGeneration.current;

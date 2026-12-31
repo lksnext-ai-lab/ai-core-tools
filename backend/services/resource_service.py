@@ -1,10 +1,11 @@
 from models.resource import Resource, RESOURCE_STATUS_ERROR
 from repositories.resource_repository import ResourceRepository
-from services.folder_service import FolderService
+from services.folder_service import UNSAFE_FOLDER_MSG, FolderService
 from typing import List, Tuple, Optional
 import os
 from services.silo_service import SiloService
 from utils.logger import get_logger
+from utils.path_safety import UnsafePathError, repository_entry_path, validate_path_name
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status, UploadFile
 
@@ -90,9 +91,9 @@ class ResourceService:
             repository_path = os.path.join(REPO_BASE_FOLDER, str(repository_id))
             if new_folder_id:
                 folder_path = FolderService.get_folder_path(new_folder_id, db)
-                new_path = os.path.join(repository_path, folder_path, resource.uri)
+                new_path = repository_entry_path(repository_path, folder_path, resource.uri)
             else:
-                new_path = os.path.join(repository_path, resource.uri)
+                new_path = repository_entry_path(repository_path, resource.uri)
             
             # Create target directory if it doesn't exist
             os.makedirs(os.path.dirname(new_path), exist_ok=True)
@@ -121,6 +122,9 @@ class ResourceService:
                 "new_path": new_path
             }
             
+        except UnsafePathError as e:
+            logger.warning(f"Refused to move resource {resource_id}: {e}")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=UNSAFE_FOLDER_MSG) from e
         except Exception as e:
             logger.error(f"Error moving resource {resource_id}: {str(e)}")
             raise ValueError(f"Failed to move resource: {str(e)}")
@@ -148,10 +152,16 @@ class ResourceService:
             logger.info(f"Resource {resource_id} deleted from silo")
             
             # Delete file from disk
-            file_path = os.path.join(REPO_BASE_FOLDER, str(resource.repository_id), resource.uri)
-            if os.path.exists(file_path):
-                os.remove(file_path)
-                logger.info(f"File {file_path} deleted from disk")
+            try:
+                file_path = repository_entry_path(
+                    os.path.join(REPO_BASE_FOLDER, str(resource.repository_id)), resource.uri
+                )
+            except UnsafePathError as exc:
+                logger.warning(f"Resource {resource_id} of repository {resource.repository_id}: not deleting its file from disk: {exc}")
+            else:
+                if os.path.exists(file_path):
+                    os.remove(file_path)
+                    logger.info(f"File {file_path} deleted from disk")
             
             # Delete from database
             ResourceRepository.delete(db, resource)
@@ -182,12 +192,15 @@ class ResourceService:
             return None
         
         # Build path including folder structure
+        repository_path = os.path.join(REPO_BASE_FOLDER, str(resource.repository_id))
+        parts = [resource.uri]
         if resource.folder_id:
-            folder_path = FolderService.get_folder_path(resource.folder_id, db)
-            return os.path.join(REPO_BASE_FOLDER, str(resource.repository_id), folder_path, resource.uri)
-        else:
-            # Resource is at root level
-            return os.path.join(REPO_BASE_FOLDER, str(resource.repository_id), resource.uri)
+            parts.insert(0, FolderService.get_folder_path(resource.folder_id, db))
+        try:
+            return repository_entry_path(repository_path, *parts)
+        except UnsafePathError as exc:
+            logger.warning(f"Resource {resource_id} has an unsafe path: {exc}")
+            return None
     
     @staticmethod
     def create_multiple_resources(files: List, repository_id: int, db: Session, custom_names: dict = None, folder_id: Optional[int] = None) -> Tuple[List[Resource], List[dict]]:
@@ -225,7 +238,10 @@ class ResourceService:
         repository_path = os.path.join(REPO_BASE_FOLDER, str(repository_id))
         if folder_id:
             folder_path = FolderService.get_folder_path(folder_id, db)
-            target_path = os.path.join(repository_path, folder_path)
+            try:
+                target_path = repository_entry_path(repository_path, folder_path)
+            except UnsafePathError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=UNSAFE_FOLDER_MSG) from exc
             logger.info(f"Building path for folder: repository_path={repository_path}, folder_path={folder_path}, target_path={target_path}")
         else:
             target_path = repository_path
@@ -297,7 +313,12 @@ class ResourceService:
         else:
             name = os.path.splitext(file.filename)[0]
             save_filename = file.filename
-        
+
+        try:
+            validate_path_name(save_filename)
+        except UnsafePathError as exc:
+            return {'filename': file.filename, 'error': f"Invalid file name: {exc}"}
+
         try:
             resource = Resource(
                 name=name, 
@@ -362,7 +383,10 @@ class ResourceService:
     @staticmethod
     def _cleanup_files(resources: List[Resource], repository_path: str):
         for resource in resources:
-            file_path = os.path.join(repository_path, resource.uri)
+            try:
+                file_path = repository_entry_path(repository_path, resource.uri)
+            except UnsafePathError:
+                continue
             if os.path.exists(file_path):
                 try:
                     os.remove(file_path)
