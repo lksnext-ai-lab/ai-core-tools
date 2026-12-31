@@ -348,36 +348,67 @@ Content-Type: application/json
 
 ### Repositories
 
-**Base**: `/internal/repositories`
+**Base**: `/internal/apps/{app_id}/repositories`
 
 | Method | Endpoint | Purpose | Min Role |
 |--------|----------|---------|----------|
 | GET | `/` | List repositories in app | viewer |
 | POST | `/` | Create new repository | editor |
-| GET | `/{repo_id}` | Get repository details | viewer |
-| PUT | `/{repo_id}` | Update repository | editor |
-| DELETE | `/{repo_id}` | Delete repository | editor |
-| POST | `/{repo_id}/files` | Upload file to repository | editor |
-| DELETE | `/{repo_id}/files/{file_id}` | Delete file | editor |
+| GET | `/{repository_id}` | Get repository details | viewer |
+| PUT | `/{repository_id}` | Update repository | editor |
+| DELETE | `/{repository_id}` | Delete repository | editor |
+| POST | `/{repository_id}/resources` | Upload documents (`files`, optional `folder_id`) | editor |
+| POST | `/{repository_id}/resources/{resource_id}/move` | Move document (form `new_folder_id`; omit for the root) | editor |
+| DELETE | `/{repository_id}/resources/{resource_id}` | Delete document | editor |
+| GET | `/{repository_id}/resources/{resource_id}/download` | Download document | viewer |
+| GET | `/{repository_id}/media` | List media | viewer |
+| POST | `/{repository_id}/media` | Upload video or audio | editor |
+| POST | `/{repository_id}/media/youtube` | Add a YouTube video | editor |
+| GET | `/{repository_id}/media/{media_id}` | Get media status | viewer |
+| POST | `/{repository_id}/media/{media_id}/move` | Move media (form `new_folder_id`) | editor |
+| DELETE | `/{repository_id}/media/{media_id}` | Delete media | editor |
+| POST | `/{repository_id}/search` | Search the repository | viewer |
 
-**Example: Upload File**
+**Example: Upload a document**
+
+`report.pdf` already exists in the folder, so the new file is stored as `report-2.pdf`.
 
 ```http
-POST /internal/repositories/5/files?app_id=1
+POST /internal/apps/1/repositories/5/resources
 Cookie: session=...
 Content-Type: multipart/form-data
 
-file=@document.pdf
-folder_id=null
+files=@report.pdf
 
 Response:
 {
-  "resource_id": 42,
-  "filename": "document.pdf",
-  "file_size": 1024000,
-  "status": "processing"
+  "message": "Successfully uploaded 1 files to repository 5",
+  "created_resources": [
+    { "resource_id": 42, "uri": "report-2.pdf", "original_filename": "report.pdf", "repository_id": 5, "content_type": ".pdf", "status": "indexed", "error_message": null, "create_date": "...", "size": null }
+  ],
+  "failed_files": [],
+  "indexing_failures": []
 }
 ```
+
+#### File operation behaviour
+
+- Uploads and moves never overwrite. A used name gets a suffix (`-2`, `-3`, ...). The stored name is `created_resources[].uri` on upload (`original_filename` is the name you sent) and `uri` in a document move response.
+- A deletion removes the content from search first. If that fails, the item is kept.
+- Accepted document types: `.pdf`, `.docx`, `.txt`, `.md`. Other files are listed in `failed_files`, as are files deleted while they were being indexed.
+
+| Status | Meaning | What to do |
+|--------|---------|------------|
+| `400` | Invalid name, invalid stored path, a folder name longer than 255 bytes, or a media path that would be too long (folder rename and move, media move) | Use another or a shorter name |
+| `409` | Repository busy (document upload, move, delete; media move, delete, YouTube add; folder operations; repository deletion) | Retry after a few seconds |
+| `409` | A video or audio item is still being processed (media move, folder rename or move) | Retry when it has finished, or delete the item |
+| `409` | The folder is being deleted (moving something out of it) | Retry when the deletion has ended (up to 10 minutes if the backend was killed) |
+| `500` | The item or repository could not be deleted, for example because the vector store is down | Repeat the deletion later |
+| `503` | No free slot (document upload; document, media and folder deletion) | Wait the `Retry-After` seconds and retry |
+
+A media file upload does not answer `409` when the repository is busy: the file is listed in `failed_files`. Deleting or resetting a conversation, and deleting an app or a user, can also answer `409` "repository busy". Retry them. While the vector store is down, deleting an app that has repositories, or a user together with such an app, answers `500`; part of the app may already be deleted, so repeat the deletion. Slot limits: see [Environment Variables](../reference/environment-variables.md).
+
+After a `409` or `500` on a deletion, an item can still be listed but no longer be searchable. Repeat the deletion.
 
 ### Domains
 
@@ -686,13 +717,28 @@ See [Database Schema — SystemSetting](../architecture/database.md) for the ful
 
 ### Folders
 
-**Base**: `/internal/folders`
+**Base**: `/internal/apps/{app_id}/repositories/{repository_id}/folders`
 
 | Method | Endpoint | Purpose | Min Role |
 |--------|----------|---------|----------|
-| GET | `/` | List folders in repository | viewer |
-| POST | `/` | Create new folder | editor |
-| DELETE | `/{folder_id}` | Delete folder | editor |
+| GET | `/` | List root folders | viewer |
+| GET | `/tree` | Folder tree | viewer |
+| GET | `/{folder_id}` | Folder details | viewer |
+| POST | `/` | Create folder (`name`, `parent_folder_id`) | editor |
+| PUT | `/{folder_id}` | Rename folder (`name`) | editor |
+| POST | `/{folder_id}/move` | Move folder (`new_parent_folder_id`) | editor |
+| DELETE | `/{folder_id}` | Delete folder with its subfolders, documents and media | editor |
+
+Rename and move take the files on disk along. In addition to the answers in [File operation behaviour](#file-operation-behaviour):
+
+| Status | Meaning | What to do |
+|--------|---------|------------|
+| `409` | The name is already used there, or the target directory exists on disk | Use another name or destination |
+| `409` | Another folder keeps its files inside this one (rename, move, delete) | Rename that folder first, or delete it if it is empty |
+| `409` | Delete: files were added meanwhile, or one item took about 10 minutes or more. The folder is kept | Repeat the deletion |
+| `500` | Delete: something could not be deleted. The folder is kept with what was left | Repeat the deletion later |
+
+A folder deletion stops at the first problem. What was already deleted stays deleted, so reload the list. While a deletion runs, the folder's `status` starts with `deleting:`. If the backend was killed the value can stay: ignore it after 10 minutes.
 
 ### API Keys
 
@@ -1005,8 +1051,9 @@ Response:
 | 401 | Unauthorized (not authenticated) |
 | 403 | Forbidden (insufficient permissions) |
 | 404 | Not Found |
-| 409 | Conflict (duplicate resource) |
+| 409 | Conflict (duplicate resource, or a resource that is busy: see [Repositories](#repositories)) |
 | 500 | Internal Server Error |
+| 503 | Busy, retry after `Retry-After` seconds |
 
 ## Pagination
 

@@ -236,7 +236,7 @@ class Repository(Base):
 
 ### File Processing
 
-1. **Upload file** to repository via `/internal/repositories/{repo_id}/files`
+1. **Upload file** to repository via `/internal/apps/{app_id}/repositories/{repository_id}/resources` (or the [public API](../api/public-api.md#resources))
 2. **Extract text** from file:
    - **PDF**: `extract_text_from_pdf()` or OCR if no text layer
    - **DOCX**: Text extraction via `python-docx`
@@ -258,6 +258,21 @@ splitter = RecursiveCharacterTextSplitter(
 )
 chunks = splitter.split_text(extracted_text)
 ```
+
+### Files, Folders and Deletion
+
+Repository files live under `REPO_BASE_FOLDER/<repository_id>/`, in one directory per folder.
+
+| Operation | Behaviour |
+|-----------|-----------|
+| Upload, move | Never overwrites. A used name gets a suffix (`report-2.pdf`) |
+| Folder rename or move | Moves the directory and updates media file paths and search metadata. Refused if the target exists or media in it is being processed |
+| Delete document or media | Removes the vectors, then the database row, then the file. If the vector store fails, the item is kept |
+| Delete folder | Deletes its documents and media one by one, the folder last. Stops at the first failure and can be repeated |
+| Delete repository | Removes the vector collection, then the database rows, then the files. If the vector store fails, the repository is kept |
+| Delete while processing | Allowed. What the indexing wrote meanwhile is removed |
+
+Operations that change a repository's files take a per-repository database lock, so they are safe across backend processes. A request that waits more than 5 seconds for it gets `409`. Concurrent uploads and deletions are limited per process (`REPOSITORY_*` in [Environment Variables](../reference/environment-variables.md)). Folder rename and move have no such limit and update search metadata inside the request. Error codes: [Internal API](../api/internal-api.md#file-operation-behaviour).
 
 ### Embedding Generation
 
