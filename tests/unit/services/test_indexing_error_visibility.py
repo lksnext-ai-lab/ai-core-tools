@@ -230,7 +230,8 @@ class TestUploadResponse:
             return resource_service.ResourceService.upload_resources_to_repository(1, 80, ["f"], db)
 
     def test_indexing_failures_are_reported(self):
-        failed = SimpleNamespace(resource_id=2, uri="b.pdf", repository_id=80, create_date=None, type=".pdf",
+        failed = SimpleNamespace(resource_id=2, uri="b.pdf", original_filename="b.pdf", repository_id=80,
+                                 create_date=None, type=".pdf",
                                  status=RESOURCE_STATUS_ERROR, error_message="key rejected")
 
         result = self._upload([failed])
@@ -240,7 +241,8 @@ class TestUploadResponse:
         assert result["created_resources"][0]["status"] == RESOURCE_STATUS_ERROR
 
     def test_clean_upload_keeps_the_success_message(self):
-        ok = SimpleNamespace(resource_id=1, uri="a.pdf", repository_id=80, create_date=None, type=".pdf",
+        ok = SimpleNamespace(resource_id=1, uri="a.pdf", original_filename="a.pdf", repository_id=80,
+                             create_date=None, type=".pdf",
                              status=RESOURCE_STATUS_INDEXED, error_message=None)
 
         result = self._upload([ok])

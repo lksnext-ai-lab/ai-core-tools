@@ -1,7 +1,7 @@
 import asyncio
 import os
 from contextlib import nullcontext
-from typing import List, Tuple, Optional
+from typing import Callable, List, Tuple, Optional
 from fastapi import HTTPException, UploadFile, BackgroundTasks, status
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
@@ -257,11 +257,14 @@ class MediaService:
         return True
 
     @staticmethod
-    def delete_media_item(media: Media, db: Session) -> bool:
+    def delete_media_item(
+        media: Media, db: Session, *, before_row_removal: Optional[Callable[[], None]] = None
+    ) -> bool:
         """Remove a media item's vectors, row and files, in that order. It may still be being processed.
 
         A repository's media is deleted under its lock, and the video and audio files are removed after the
-        commit, only if no other row points at them.
+        commit, only if no other row points at them. ``before_row_removal`` is called under that lock; an
+        HTTPException it raises keeps the item.
 
         Returns:
             False if it could not be deleted: the item is kept and the deletion can be repeated.
@@ -285,7 +288,7 @@ class MediaService:
             logger.info(f"Media {media_id} deleted from silo")
 
             if repository_id:
-                MediaService._delete_repository_media(media_id, repository_id, db)
+                MediaService._delete_repository_media(media_id, repository_id, db, before_row_removal)
             else:
                 MediaService._delete_silo_media(media, db)
             if not finished:
@@ -304,13 +307,17 @@ class MediaService:
             return False
 
     @staticmethod
-    def _delete_repository_media(media_id: int, repository_id: int, db: Session) -> None:
+    def _delete_repository_media(
+        media_id: int, repository_id: int, db: Session, before_row_removal: Optional[Callable[[], None]]
+    ) -> None:
         repository_path = os.path.join(REPO_BASE_FOLDER, str(repository_id))
         with repository_lock(db, repository_id):
             # Read again: a move may have changed its path while we waited.
             media = MediaRepository.get_by_id(media_id, db)
             if not media:
                 return
+            if before_row_removal:
+                before_row_removal()
             paths = []
             if media.file_path:
                 try:

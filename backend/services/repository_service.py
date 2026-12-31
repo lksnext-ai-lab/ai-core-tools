@@ -9,7 +9,7 @@ import os
 import shutil
 from dotenv import load_dotenv
 from fastapi import HTTPException
-from services.silo_service import SiloService
+from services.silo_service import SiloService, remove_with_retries
 from models.silo import SiloType
 from models.media import Media
 from services.output_parser_service import OutputParserService
@@ -172,26 +172,46 @@ class RepositoryService:
         return RepositoryRepository.update(db, repository)
     
     @staticmethod
-    def delete_repository(repository: Repository, db: Session):
+    def delete_repository(repository: Repository, db: Session, keep_if_store_fails: bool = True):
         """
         Delete a repository and all its associated resources and data
+
+        The searchable content goes first: if the vector store fails, the repository is kept and the deletion
+        can be repeated.
         
         Args:
             repository: Repository instance to delete
             db: Database session
+            keep_if_store_fails: False deletes the rest anyway, leaving chunks in the store without a silo to
+                search them with. For repositories the user cannot see, so could not delete again.
+
+        Raises:
+            HTTPException: 409 if the repository stays busy.
+            Exception: The database failed, or the vector store did with ``keep_if_store_fails``.
         """
         if not repository:
             return
         
-        from services.repository_storage import repository_lock
+        from services.repository_storage import check_repository_is_free, repository_lock
 
         # Get silo and parser info before deletion
         repository_id = repository.repository_id
         silo = repository.silo
+        silo_id = silo.silo_id if silo else None
         parser_id = silo.metadata_definition_id if silo else None
         repository_app_id = repository.app_id
         
         db.commit()  # keep what the caller has not flushed: taking the lock expires it
+        if silo:
+            # A busy repository is refused here, while its content is still searchable.
+            check_repository_is_free(db, repository_id)
+            try:
+                SiloService.delete_collection(silo_id, db)
+            except Exception as exc:
+                if keep_if_store_fails:
+                    raise
+                logger.warning(f"Deleting repository {repository_id} without its collection for now: {exc}")
+
         # Under the lock, so that no upload commits a row between the clean-up and the repository's own row.
         with repository_lock(db, repository_id):
             current = RepositoryRepository.get_by_id(db, repository_id)
@@ -210,9 +230,13 @@ class RepositoryService:
         except Exception as exc:  # noqa: BLE001  the repository is deleted: what is left is an orphan
             logger.warning(f"Could not remove the files of deleted repository {repository_id}: {exc}")
         
-        # Delete vector collection and silo SECOND (after repository is gone)
+        # Delete the silo SECOND (after repository is gone)
         if silo:
-            SiloService.delete_collection(silo.silo_id, db)
+            # Once more: an indexing may have written chunks meanwhile.
+            remove_with_retries(
+                lambda: SiloService.delete_collection(silo_id, db),
+                f"Repository {repository_id} is deleted, but chunks may remain in the collection of silo {silo_id}",
+            )
             db.delete(silo)
             db.commit()
         

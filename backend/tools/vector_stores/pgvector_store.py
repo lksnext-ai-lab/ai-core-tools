@@ -237,14 +237,22 @@ class PGVectorStore(VectorStoreInterface):
         embedding_service=None
     ) -> None:
         """
-        Delete an entire collection from PGVector.
+        Delete an entire collection from PGVector. One that does not exist is not an error.
         
         Args:
             collection_name: Name of the collection to delete
-            embedding_service: Service used for embeddings
+            embedding_service: Not used: a deletion must not depend on the embedding provider
         """
-        vector_store = self._get_vector_store(collection_name, embedding_service)
-        vector_store.delete_collection()
+        try:
+            with self.engine.begin() as connection:
+                # Its chunks go with it (ON DELETE CASCADE).
+                connection.execute(
+                    text("DELETE FROM langchain_pg_collection WHERE name = :name"), {"name": collection_name}
+                )
+        except DBAPIError as exc:
+            if sqlstate(exc) == UNDEFINED_TABLE:
+                return  # nothing was ever indexed in this database
+            raise
     
     def search_similar_documents(
         self,

@@ -470,6 +470,19 @@ class TestRename:
         assert exc.value.status_code == 400
         assert state(db_repos, tree) == before
 
+    @pytest.mark.parametrize("name", ["a" * 256, "ñ" * 128])
+    def test_a_too_long_name_is_refused_without_a_directory_too(self, db_repos, vectors, name):
+        folder_id = db_repos.add_folder("empty").folder_id
+        db_repos.db.commit()
+
+        for change in (
+            lambda: rename(db_repos, folder_id, name),
+            lambda: FolderService.create_folder(db_repos.repository.repository_id, name, None, db_repos.db),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                change()
+            assert (exc.value.status_code, exc.value.detail) == (400, "The folder name is too long")
+
 
 def test_move_into_a_folder_without_a_directory_leaves_none_behind_on_failure(db_repos, vectors, mocker):
     tree = Tree(db_repos)
@@ -831,7 +844,7 @@ class TestDeleteRepository:
         Tree(db_repos)
         repository = db_repos.db.get(Repository, db_repos.repository.repository_id)
         before = snapshot(db_repos, folders=True)
-        mocker.patch.object(db_repos.db, "commit", side_effect=[None, refusal()])
+        mocker.patch.object(db_repos.db, "commit", side_effect=[None, None, refusal()])
 
         with pytest.raises(IntegrityError):
             RepositoryService.delete_repository(repository, db_repos.db)

@@ -14,6 +14,7 @@ from utils.path_safety import UnsafePathError, repository_entry_path, validate_p
 import errno
 import shutil
 import os
+from time import monotonic
 
 logger = get_logger(__name__)
 
@@ -25,11 +26,62 @@ NESTED_FOLDER_MSG = (
     "Another folder keeps its files inside this one. Rename that folder first, or delete it if it is empty"
 )
 NAME_TOO_LONG_MSG = "The folder name is too long"
+MAX_NAME_BYTES = 255
 CONTENT_NOT_DELETED_MSG = (
     "Not everything in the folder could be deleted, so the folder was kept with what was left. Try again"
 )
-DELETION_TOO_SLOW_MSG = "Deleting the folder took too long, so it was kept with what was left. Try again"
+DELETION_TOO_SLOW_MSG = "Deleting the folder took too long and was stopped. Check what is left and try again"
 CONTENT_ADDED_MSG = "Files were added to the folder while it was being deleted, so it was kept. Try again"
+
+
+class _DeletionMark:
+    """The mark of one deletion on its folder: while it is there, nothing can be moved out of the folder.
+
+    The mark only counts deletions, so each one also times itself: its own part may have expired although
+    another deletion has marked the folder since.
+    """
+
+    def __init__(self, folder_id: int, db: Session) -> None:
+        self._folder_id = folder_id
+        self._db = db
+
+    def place(self) -> None:
+        """Call under the repository lock, which commits."""
+        self._last_sign = monotonic()
+        FolderService._change_deletion_mark(self._folder_id, 1, self._db)
+
+    def check(self) -> None:
+        """Stop the deletion if its mark has expired: something may have been moved out meanwhile.
+
+        Raises:
+            HTTPException: 409.
+        """
+        if self._expired():
+            self._stop()
+
+    def renew(self) -> None:
+        """Commit a new sign of life. Raises like :meth:`check`."""
+        self.check()
+        now = monotonic()
+        if not FolderService._change_deletion_mark(self._folder_id, 0, self._db):
+            self._stop()  # expired for the others only: the clock jumped, or the machine was suspended
+        self._db.commit()
+        self._last_sign = now
+
+    def _stop(self) -> None:
+        logger.error(f"The deletion of folder {self._folder_id} was too slow: its mark expired, so it stops")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DELETION_TOO_SLOW_MSG)
+
+    def withdraw(self) -> None:
+        """Take a deletion that failed off the mark, unless it expired: what is there is then not its own."""
+        if not self._expired():
+            FolderService._withdraw_deletion_mark(self._folder_id, self._db)
+
+    def _expired(self) -> bool:
+        from services.repository_storage import FOLDER_DELETION_MAX_SILENCE_SECONDS
+
+        # A little earlier than for the others, who read a time in whole seconds.
+        return monotonic() - self._last_sign > FOLDER_DELETION_MAX_SILENCE_SECONDS - 10
 
 
 class FolderService:
@@ -38,12 +90,16 @@ class FolderService:
     def _validated_name(name: str) -> str:
         """Stripped folder name; HTTP 400 when it could point outside its parent folder."""
         try:
-            return validate_path_name(name.strip())
+            name = validate_path_name(name.strip())
         except UnsafePathError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid folder name: {exc}"
             ) from exc
+        # The column holds 255 characters and a directory name 255 bytes; bytes are never fewer.
+        if len(name.encode("utf-8", "surrogatepass")) > MAX_NAME_BYTES:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=NAME_TOO_LONG_MSG)
+        return name
 
     @staticmethod
     def get_folder_by_id(folder_id: int, db: Session) -> Optional[Folder]:
@@ -265,8 +321,8 @@ class FolderService:
             db: Database session
             
         Raises:
-            HTTPException: 404 folder not found; 409 repository busy, another folder stored inside this one
-                or files added meanwhile; 500 something in it could not be deleted.
+            HTTPException: 404 folder not found; 409 repository busy, another folder stored inside this one,
+                files added meanwhile or the deletion took too long; 500 something in it could not be deleted.
         """
         folder = FolderRepository.get_by_id(db, folder_id)
         if not folder:
@@ -280,16 +336,17 @@ class FolderService:
         repository_id = folder.repository_id
         directory = None
         marked = deleted = False
+        mark = _DeletionMark(folder_id, db)
         try:
             # A busy repository, or another folder stored inside this one, is refused before anything is removed.
             with repository_lock(db, repository_id):
                 FolderService._directory_to_remove(repository_id, folder_id, db)
                 # Set under the lock that every move takes: what is read from here on stays in the folder.
-                FolderService._change_deletion_mark(folder_id, 1, db)
-            marked = True
+                mark.place()
+            marked = True  # only now is it committed
 
             # First, delete the documents and media of this folder and its subfolders properly
-            FolderService._delete_all_resources_in_folder(folder_id, db)
+            FolderService._delete_all_resources_in_folder(folder_id, db, mark)
             
             with repository_lock(db, repository_id):
                 # Read again: it may have been renamed, moved or deleted meanwhile.
@@ -316,7 +373,7 @@ class FolderService:
             )
         finally:
             if marked and not deleted:
-                FolderService._withdraw_deletion_mark(folder_id, db)
+                mark.withdraw()
     
     @staticmethod
     def move_folder(
@@ -737,11 +794,11 @@ class FolderService:
         )
 
     @staticmethod
-    def _change_deletion_mark(folder_id: int, change: int, db: Session) -> None:
+    def _change_deletion_mark(folder_id: int, change: int, db: Session) -> bool:
         """Add ``change`` to the running deletions of a folder; 0 renews the mark. The caller commits.
 
-        Raises:
-            HTTPException: 409 if the mark to renew has expired: something may have been moved out meanwhile.
+        Returns:
+            False if there was no mark to renew (it expired).
         """
         from services.repository_storage import folder_deletions_running, set_folder_deletions_running
 
@@ -749,9 +806,9 @@ class FolderService:
         if folder:
             running = folder_deletions_running(folder)
             if not change and not running:
-                logger.error(f"The deletion of folder {folder_id} was too slow: its mark expired, so it stops")
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DELETION_TOO_SLOW_MSG)
+                return False
             set_folder_deletions_running(folder, running + change)
+        return True
 
     @staticmethod
     def _withdraw_deletion_mark(folder_id: int, db: Session) -> None:
@@ -768,16 +825,17 @@ class FolderService:
             logger.warning(f"Folder {folder_id} stays marked as being deleted until the mark expires: {e}")
 
     @staticmethod
-    def _delete_all_resources_in_folder(folder_id: int, db: Session) -> None:
+    def _delete_all_resources_in_folder(folder_id: int, db: Session, mark: _DeletionMark) -> None:
         """Delete the documents and media of a folder and its subfolders, with their files and search content.
 
         Args:
             folder_id: ID of the folder
             db: Database session
+            mark: The mark of this deletion, renewed before each item
 
         Raises:
-            HTTPException: At the first item that fails: 409 repository busy, 500 it could not be deleted. It
-                and the items not reached yet are kept.
+            HTTPException: At the first item that fails: 409 repository busy or too slow, 500 it could not be
+                deleted. It and the items not reached yet are kept.
         """
         from services.media_service import MediaService
         from services.resource_service import ResourceService
@@ -788,10 +846,6 @@ class FolderService:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=CONTENT_NOT_DELETED_MSG
             )
 
-        def renew_mark() -> None:
-            FolderService._change_deletion_mark(folder_id, 0, db)
-            db.commit()
-
         folder = FolderRepository.get_by_id(db, folder_id)
         if not folder:
             return
@@ -800,8 +854,10 @@ class FolderService:
         deleted_ids = []
         try:
             for resource_id in resource_ids:
-                renew_mark()
-                removed = ResourceService.delete_resource(resource_id, db, sweep_late_chunks=False)
+                mark.renew()
+                removed = ResourceService.delete_resource(
+                    resource_id, db, sweep_late_chunks=False, before_row_removal=mark.check
+                )
                 # False is also the answer for an item that somebody else deleted meanwhile.
                 if not removed and ResourceRepository.get_by_id(db, resource_id):
                     raise kept("document", resource_id)
@@ -812,9 +868,10 @@ class FolderService:
                 db.rollback()  # everything is committed: hold no connection during the vector call
                 ResourceService.remove_late_chunks(deleted_ids, silo_id)
         for media_id in media_ids:
-            renew_mark()
+            mark.renew()
             media = MediaRepository.get_by_id(media_id, db)
-            if media and not MediaService.delete_media_item(media, db) and MediaRepository.get_by_id(media_id, db):
+            removed = not media or MediaService.delete_media_item(media, db, before_row_removal=mark.check)
+            if not removed and MediaRepository.get_by_id(media_id, db):
                 raise kept("media", media_id)
 
     @staticmethod

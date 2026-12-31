@@ -12,7 +12,7 @@ from services.repository_storage import (
     repository_lock,
     stored_path,
 )
-from typing import List, Tuple, Optional
+from typing import Callable, List, Tuple, Optional
 import os
 import shutil
 from services.silo_service import SiloService, remove_with_retries
@@ -194,7 +194,13 @@ class ResourceService:
         return target_path, new_uri, new_copies
 
     @staticmethod
-    def delete_resource(resource_id: int, db: Session, *, sweep_late_chunks: bool = True) -> bool:
+    def delete_resource(
+        resource_id: int,
+        db: Session,
+        *,
+        sweep_late_chunks: bool = True,
+        before_row_removal: Optional[Callable[[], None]] = None,
+    ) -> bool:
         """
         Delete a resource completely (file, database record, and silo indexing)
 
@@ -207,6 +213,7 @@ class ResourceService:
             db: Database session
             sweep_late_chunks: False if the caller removes, for several resources at once, the chunks that an
                 indexing may have written meanwhile (``remove_late_chunks``).
+            before_row_removal: Called under the repository lock; an HTTPException it raises keeps the resource.
             
         Returns:
             True if the resource is gone, False if it was not found or could not be deleted (it is kept).
@@ -236,6 +243,8 @@ class ResourceService:
                 resource = ResourceRepository.get_by_id(db, resource_id)
                 if not resource:
                     return True  # another request deleted it while we waited
+                if before_row_removal:
+                    before_row_removal()
                 folder_id, uri = resource.folder_id, resource.uri
                 ResourceRepository.delete(db, resource)
                 ResourceRepository.commit(db)
@@ -442,6 +451,7 @@ class ResourceService:
                 type=file_extension  # Set the file type based on extension
             )
             ResourceRepository.create(db, resource)
+            resource.original_filename = file.filename  # not a column: only for the upload's answer
             return resource
 
         except Exception as e:
@@ -549,6 +559,7 @@ class ResourceService:
                 {
                     "resource_id": r.resource_id,
                     "uri": r.uri,
+                    "original_filename": r.original_filename,
                     "repository_id": r.repository_id,
                     "create_date": r.create_date,
                     "size": None,

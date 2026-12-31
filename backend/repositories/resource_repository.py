@@ -51,7 +51,8 @@ class ResourceRepository:
     @staticmethod
     def get_ids_in_folders(db: Session, folder_ids: List[int]) -> List[int]:
         """Ids of the resources in any of the folders."""
-        return list(db.scalars(select(Resource.resource_id).where(Resource.folder_id.in_(folder_ids))))
+        statement = select(Resource.resource_id).where(Resource.folder_id.in_(folder_ids))
+        return list(db.scalars(statement.order_by(Resource.resource_id)))
 
     @staticmethod
     def get_by_file_name(db: Session, repository_id: int, file_name: str) -> List[Resource]:

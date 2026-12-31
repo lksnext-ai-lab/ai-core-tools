@@ -118,6 +118,7 @@ class TestUpload:
 
         created = body["created_resources"]
         assert [r["uri"] for r in created] == ["report.txt", "report-2.txt"]
+        assert [r["original_filename"] for r in created] == ["report.txt", "report.txt"]
         assert [content_of(client, api, db_repos, r["resource_id"]) for r in created] == [b"one", b"two"]
         assert [db_repos.db.get(Resource, r["resource_id"]).name for r in created] == ["report", "report-2"]
 

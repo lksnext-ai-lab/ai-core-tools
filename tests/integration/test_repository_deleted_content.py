@@ -17,13 +17,14 @@ from db.database import SessionLocal
 from fastapi import HTTPException
 from langchain_core.embeddings import Embeddings
 from models.ai_service import AIService
+from models.app import App
 from models.embedding_service import EmbeddingService
 from models.folder import Folder
 from models.media import Media
 from models.repository import Repository
 from models.resource import Resource
 from models.silo import Silo
-from services import repository_storage, silo_service
+from services import folder_service, repository_storage, silo_service
 from services.app_service import AppService
 from services.folder_service import (
     CONTENT_ADDED_MSG,
@@ -32,11 +33,14 @@ from services.folder_service import (
 )
 from services.media_service import DELETE_FAILED_MSG as MEDIA_DELETE_FAILED_MSG
 from services.media_service import MediaService
+from services.playground_media_service import PlaygroundMediaService
+from services.repository_service import RepositoryService
 from services.resource_service import DELETE_FAILED_MSG, ResourceService
 from services.silo_service import COLLECTION_PREFIX, SiloService
 from sqlalchemy import create_engine, select, text
 from tasks import media_tasks
 from tools.vector_stores.pgvector_store import PGVectorStore
+from tools.vector_stores.qdrant_store import QdrantStore
 
 from tests import _repository_storage as storage
 from tests._repository_storage import snapshot
@@ -435,6 +439,113 @@ def test_an_app_deletion_finishes_when_documents_cannot_be_removed(live, mocker)
 
     assert rows(live, Resource) == set() and chunks(live) == {}
     assert not live.own.exists()
+
+
+# ----- repository deletion -----
+
+
+def delete_repository(live):
+    with SessionLocal() as session:
+        RepositoryService.delete_repository(session.get(Repository, live.own_id), session)
+
+
+def repository_exists(live):
+    with SessionLocal() as session:
+        return session.get(Repository, live.own_id) is not None, session.get(Silo, live.silo_id) is not None
+
+
+def test_a_deleted_repository_leaves_nothing_to_find(live):
+    tree(live)
+    live.allow_repository_delete()
+
+    delete_repository(live)
+
+    assert repository_exists(live) == (False, False)
+    assert chunks(live) == {} and not live.own.exists()
+
+
+def test_a_store_failure_keeps_the_repository_and_the_repeat_deletes_it(live, mocker):
+    item = tree(live)
+    live.allow_repository_delete()
+    before, found = snapshot(live, folders=True), search(live)
+    failure = mocker.patch.object(PGVectorStore, "delete_collection", side_effect=STORE_DOWN)
+
+    with pytest.raises(ConnectionError):
+        delete_repository(live)
+
+    assert repository_exists(live) == (True, True)
+    assert rows(live, Resource) == {item.document, item.nested, item.outside}
+    assert snapshot(live, folders=True) == before and search(live) == found
+
+    mocker.stop(failure)
+    delete_repository(live)
+    assert repository_exists(live) == (False, False)
+    assert chunks(live) == {} and not live.own.exists()
+
+
+def test_the_files_of_a_conversation_go_even_if_the_store_fails(live, mocker, no_retry_delay):
+    """Its temporary repository is hidden, so nobody could repeat the deletion."""
+    add_document(live, "a.txt")
+    live.db.get(Repository, live.own_id).name = "_playground_1_s"
+    live.db.commit()
+    live.allow_repository_delete()
+    mocker.patch.object(PGVectorStore, "delete_collection", side_effect=STORE_DOWN)
+
+    with SessionLocal() as session:
+        assert PlaygroundMediaService.cleanup(live.ids.app, 1, "s", session) is True
+
+    assert repository_exists(live) == (False, False)
+    assert rows(live, Resource) == set() and not live.own.exists()
+
+
+def test_a_silo_can_be_deleted_while_the_store_cannot_be_reached(live, mocker):
+    """Domains and SharePoint sources are already gone when they delete their silo."""
+    session = live.db
+    silo = SiloFactory(app=session.get(App, live.ids.app), embedding_service_id=live.ids.embedding)
+    session.commit()
+    silo_id = silo.silo_id
+    mocker.patch.object(PGVectorStore, "collection_exists", side_effect=STORE_DOWN)
+    mocker.patch.object(PGVectorStore, "delete_collection", side_effect=STORE_DOWN)
+
+    with SessionLocal() as other:
+        SiloService.delete_silo(silo_id, other)
+
+    session.expire_all()
+    assert session.get(Silo, silo_id) is None
+
+
+def test_an_unreachable_qdrant_keeps_the_repository(live, mocker):
+    """The real client on a closed port: "cannot be asked" is not "there is no collection"."""
+    document = add_document(live, "a.txt")
+    unreachable = QdrantStore(MagicMock(), url="http://127.0.0.1:1", prefer_grpc=False)
+    mocker.patch.object(silo_service, "_get_vector_store", return_value=unreachable)
+
+    with pytest.raises(Exception, match="refused"):
+        delete_repository(live)
+
+    assert repository_exists(live) == (True, True)
+    assert rows(live, Resource) == {document} and (live.own / "a.txt").exists()
+
+
+def test_chunks_written_during_the_repository_deletion_are_removed(live, mocker):
+    document = add_document(live, "a.txt", indexed=False)
+    live.allow_repository_delete()
+    delete_collection = PGVectorStore.delete_collection
+    calls = []
+
+    def delete_then_index(store, *args, **kwargs):
+        delete_collection(store, *args, **kwargs)
+        calls.append(None)
+        if len(calls) == 1:
+            SiloService.index_resource(document)
+            assert chunks(live) != {}
+
+    mocker.patch.object(PGVectorStore, "delete_collection", delete_then_index)
+
+    delete_repository(live)
+
+    assert len(calls) == 2
+    assert repository_exists(live) == (False, False) and chunks(live) == {}
 
 
 # ----- documents deleted or moved while they are indexed -----
@@ -883,49 +994,158 @@ def test_a_failed_second_deletion_does_not_let_things_out_of_the_first(live, moc
     assert outcome == [409]
 
 
-def during_the_first_removal(live, mocker, docs, seconds_ago):
-    """Delete ``docs`` as if its last sign of life, at the end of its first document, was ``seconds_ago``."""
+def after_the_first_removal(mocker, happens, seconds=0):
+    """Run ``happens`` when the first document's search content is removed, which takes ``seconds``."""
     remove = SiloService.delete_resource
-    marks = []
+    late = [0]
+    mocker.patch.object(folder_service, "monotonic", side_effect=lambda: time.monotonic() + late[0])
 
-    def age_the_mark(*args):
+    def then(*args):
         remove(*args)
-        with SessionLocal() as session:
-            folder = session.get(Folder, docs)
-            marks.append(folder and folder.status)
-            if len(marks) == 1:
-                folder.status = f"deleting:1:{int(time.time()) - seconds_ago}"
-                session.commit()
+        if not late[0]:
+            late[0] = seconds or 1
+            happens()
 
-    mocker.patch.object(SiloService, "delete_resource", side_effect=age_the_mark)
-    return marks
+    mocker.patch.object(SiloService, "delete_resource", side_effect=then)
+
+
+def set_mark(folder_id, value):
+    with SessionLocal() as session:
+        session.get(Folder, folder_id).status = value
+        session.commit()
 
 
 def test_a_long_folder_deletion_renews_its_mark(live, mocker):
     docs = add_folder(live, "docs")
     add_document(live, "a.txt", docs)
     add_document(live, "b.txt", docs)
-    marks = during_the_first_removal(live, mocker, docs, seconds_ago=500)
+    after_the_first_removal(mocker, lambda: set_mark(docs, f"deleting:1:{int(time.time()) - 500}"), seconds=500)
+    marks = []
+    delete = ResourceService.delete_resource
+
+    def record(*args, **kwargs):
+        with SessionLocal() as session:
+            marks.append(session.get(Folder, docs).status)
+        return delete(*args, **kwargs)
+
+    mocker.patch.object(ResourceService, "delete_resource", side_effect=record)
 
     delete_folder(live, docs)
 
-    assert int(marks[1].split(":")[2]) > time.time() - 100
+    assert len(marks) == 2 and int(marks[1].split(":")[2]) > time.time() - 100
 
 
-def test_a_folder_deletion_whose_mark_expired_stops(live, mocker):
-    """The first document took longer than a mark lasts, and the second one may have been moved out."""
+def test_a_folder_deletion_may_take_longer_than_a_mark_lasts(live, mocker):
+    docs = add_folder(live, "docs")
+    for n in range(4):
+        add_document(live, f"{n}.txt", docs)
+    late = [0]
+    mocker.patch.object(folder_service, "monotonic", side_effect=lambda: time.monotonic() + late[0])
+    remove = SiloService.delete_resource
+
+    def slow(*args):
+        remove(*args)
+        late[0] += 300
+
+    mocker.patch.object(SiloService, "delete_resource", side_effect=slow)
+
+    delete_folder(live, docs)
+
+    assert rows(live, Folder) == rows(live, Resource) == set()
+
+
+def test_a_mark_that_expired_only_for_the_others_stops_the_deletion(live, mocker):
+    """The clock jumped, or the machine was suspended: the deletion itself did not see the time pass."""
     docs = add_folder(live, "docs")
     add_document(live, "a.txt", docs)
     second = add_document(live, "b.txt", docs)
-    during_the_first_removal(live, mocker, docs, seconds_ago=1000)
+
+    def meanwhile():
+        set_mark(docs, "deleting:1:1000")
+        assert attempt(lambda s: ResourceService.move_resource_to_folder(second, live.own_id, None, s)) == "moved"
+
+    after_the_first_removal(mocker, meanwhile)
 
     with pytest.raises(HTTPException) as exc:
         delete_folder(live, docs)
 
     assert exc.value.status_code == 409
     live.db.expire_all()
-    assert live.db.get(Folder, docs).status == "active"
     assert live.db.get(Resource, second) and search(live) == [document_text("b.txt")]
+    assert live.db.get(Folder, docs).status == "active"
+
+
+@pytest.mark.parametrize("other", ["none", "running", "finished"])
+def test_a_folder_deletion_whose_mark_expired_stops(live, mocker, other):
+    """The first document took longer than a mark lasts, and the second one was moved out. Meanwhile another
+    deletion of the folder may have marked it again, or finished."""
+    docs = add_folder(live, "docs")
+    add_document(live, "a.txt", docs)
+    second = add_document(live, "b.txt", docs)
+    marks = {"none": "deleting:1:1000", "running": f"deleting:1:{int(time.time())}"}
+
+    def meanwhile():
+        set_mark(docs, "deleting:1:1000")
+        assert attempt(lambda s: ResourceService.move_resource_to_folder(second, live.own_id, None, s)) == "moved"
+        if other == "finished":
+            with SessionLocal() as session:
+                session.execute(text('DELETE FROM "Resource" WHERE folder_id = :id'), {"id": docs})
+                session.delete(session.get(Folder, docs))
+                session.commit()
+        else:
+            set_mark(docs, marks[other])
+
+    after_the_first_removal(mocker, meanwhile, seconds=1000)
+
+    with pytest.raises(HTTPException) as exc:
+        delete_folder(live, docs)
+
+    assert exc.value.status_code == 409
+    live.db.expire_all()
+    assert live.db.get(Resource, second) and search(live) == [document_text("b.txt")]
+    if other != "finished":  # the mark is not its own any more
+        assert live.db.get(Folder, docs).status == marks[other]
+
+
+@pytest.mark.parametrize("make", [_move_document, _move_media, _move_subfolder], ids=["document", "media", "subfolder"])
+def test_the_slow_item_itself_is_kept_if_it_was_moved_out(live, mocker, make):
+    """Its search content is gone already, but the row and the file in the new place stay."""
+    docs = add_folder(live, "docs")
+    _, (method, target), move, model, target_id, path, _ = make(live, docs)
+    remove = getattr(SiloService, method)
+    late, outcome = [0], []
+    mocker.patch.object(folder_service, "monotonic", side_effect=lambda: time.monotonic() + late[0])
+
+    def slow(*args):
+        remove(*args)
+        if not outcome and _is_about(args, target):
+            late[0] = 1000
+            set_mark(docs, "deleting:1:1000")
+            outcome.append(attempt(move))
+
+    mocker.patch.object(SiloService, method, side_effect=slow)
+
+    with pytest.raises(HTTPException) as exc:
+        delete_folder(live, docs)
+
+    assert outcome == ["moved"] and exc.value.status_code == 409
+    assert target_id in rows(live, model)
+    assert any(found.endswith(Path(path).name) for found in files(live))
+
+
+def test_a_deletion_that_could_not_mark_the_folder_leaves_the_mark_of_another(live, mocker):
+    docs = add_folder(live, "docs")
+    add_document(live, "a.txt", docs)
+    mark = f"deleting:1:{int(time.time())}"
+    set_mark(docs, mark)
+    mocker.patch.object(folder_service._DeletionMark, "place", side_effect=RuntimeError("no connection"))
+
+    with pytest.raises(HTTPException) as exc:
+        delete_folder(live, docs)
+
+    assert exc.value.status_code == 500
+    live.db.expire_all()
+    assert live.db.get(Folder, docs).status == mark
 
 
 def test_a_mark_left_by_a_killed_deletion_expires(live):
@@ -1234,7 +1454,9 @@ def test_deleting_where_pgvector_never_created_its_tables_is_not_an_error(test_e
         connection.execute(text(f'CREATE SCHEMA "{schema}"'))
     empty = create_engine(test_engine.url, connect_args={"options": f"-csearch_path={schema}"})
     try:
-        PGVectorStore(SimpleNamespace(engine=empty)).delete_documents("silo_1", ids={"resource_id": {"$eq": 1}})
+        store = PGVectorStore(SimpleNamespace(engine=empty))
+        store.delete_documents("silo_1", ids={"resource_id": {"$eq": 1}})
+        store.delete_collection("silo_1")
     finally:
         empty.dispose()
         with test_engine.begin() as connection:

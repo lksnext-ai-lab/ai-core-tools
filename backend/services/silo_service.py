@@ -829,7 +829,9 @@ class SiloService:
             metadata_definition_id = silo.metadata_definition_id
             silo_app_id = silo.app_id
             
-            SiloService.delete_collection(silo.silo_id, db)
+            # When the store cannot be asked, go on: callers such as domains have already deleted what used the silo.
+            if SiloService.check_silo_collection_exists(silo.silo_id, db):
+                SiloService.delete_collection(silo.silo_id, db)
             
             silo.embedding_service_id = None
             db.add(silo)
@@ -1713,10 +1715,11 @@ class SiloService:
 
     @staticmethod
     def delete_collection(silo_id: int, db: Session):
-        """Delete a collection using its silo's embedding service"""
-        if not SiloService.check_silo_collection_exists(silo_id, db):
-            return
+        """Delete a silo's whole collection. One that does not exist is not an error.
 
+        Raises:
+            Exception: The vector store failed, so the content may still be found: the caller must keep the silo.
+        """
         # Get silo within the session to ensure relationships are loaded
         silo = SiloRepository.get_by_id(silo_id, db)
         if not silo:
