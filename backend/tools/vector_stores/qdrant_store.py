@@ -138,14 +138,19 @@ class QdrantStore(VectorStoreInterface):
             
             from qdrant_client.models import Distance, VectorParams
             
-            self.client.create_collection(
-                collection_name=collection_name,
-                vectors_config=VectorParams(
-                    size=vector_size,
-                    distance=Distance.COSINE
+            try:
+                self.client.create_collection(
+                    collection_name=collection_name,
+                    vectors_config=VectorParams(
+                        size=vector_size,
+                        distance=Distance.COSINE
+                    )
                 )
-            )
-            logger.info(f"Created collection {collection_name} with vector size {vector_size}")
+                logger.info(f"Created collection {collection_name} with vector size {vector_size}")
+            except Exception:
+                # Another upload may have created it between the check and here.
+                if not self.collection_exists(collection_name):
+                    raise
         
         # Always use the same method to get vector store
         vector_store = self._get_vector_store(collection_name, embedding_service)
@@ -276,10 +281,16 @@ class QdrantStore(VectorStoreInterface):
 
             from qdrant_client.models import FilterSelector
 
-            self.client.delete(
-                collection_name=collection_name,
-                points_selector=FilterSelector(filter=qdrant_filter),
-            )
+            try:
+                self.client.delete(
+                    collection_name=collection_name,
+                    points_selector=FilterSelector(filter=qdrant_filter),
+                )
+            except Exception:
+                # A collection that does not exist holds nothing.
+                if self.collection_exists(collection_name):
+                    raise
+                return
             logger.debug(
                 "Qdrant delete_documents: issued filter-based delete on collection %s",
                 collection_name,
@@ -459,12 +470,7 @@ class QdrantStore(VectorStoreInterface):
         return vector_store.as_retriever(search_type=search_type, **kwargs)
 
     def collection_exists(self, collection_name: str) -> bool:
-        try:
-            self.client.get_collection(collection_name)
-            return True
-        except Exception as exc:
-            logger.debug(f"Qdrant collection %s not found: %s", collection_name, exc)
-            return False
+        return self.client.collection_exists(collection_name)
 
     def count_documents(
         self,
@@ -473,24 +479,20 @@ class QdrantStore(VectorStoreInterface):
         min_content_length: Optional[int] = None,
         max_content_length: Optional[int] = None,
     ) -> int:
-        try:
-            qdrant_filter = self._build_qdrant_filter(filter_metadata)
+        qdrant_filter = self._build_qdrant_filter(filter_metadata)
 
-            # Content-length filtering must be done in-memory (no native operator).
-            if min_content_length is not None or max_content_length is not None:
-                return self._count_with_content_length_filter(
-                    collection_name, qdrant_filter, min_content_length, max_content_length
-                )
-
-            response = self.client.count(
-                collection_name=collection_name,
-                count_filter=qdrant_filter,
-                exact=True,
+        # Content-length filtering must be done in-memory (no native operator).
+        if min_content_length is not None or max_content_length is not None:
+            return self._count_with_content_length_filter(
+                collection_name, qdrant_filter, min_content_length, max_content_length
             )
-            return int(response.count)
-        except Exception as exc:
-            logger.debug("Qdrant count_documents error for %s: %s", collection_name, exc)
-            return 0
+
+        response = self.client.count(
+            collection_name=collection_name,
+            count_filter=qdrant_filter,
+            exact=True,
+        )
+        return int(response.count)
 
     def update_documents_metadata(
         self,

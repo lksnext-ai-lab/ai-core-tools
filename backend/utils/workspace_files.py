@@ -34,7 +34,12 @@ def unique_name(name: str, used: set) -> str:
     return chosen
 
 
-_NO_HARDLINK_ERRNOS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK})
+_NO_HARDLINK_ERRNOS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK, errno.ENOSYS})
+
+
+def hard_links_unsupported(exc: OSError) -> bool:
+    """True when ``os.link`` failed because the filesystem cannot make hard links (not because the name exists)."""
+    return not isinstance(exc, FileExistsError) and exc.errno in _NO_HARDLINK_ERRNOS
 
 
 def _write_direct(dest: str, data: bytes) -> None:
@@ -102,7 +107,7 @@ def write_new_file(
                     try:
                         os.link(tmp, dest, follow_symlinks=False)
                     except OSError as exc:
-                        if isinstance(exc, FileExistsError) or exc.errno not in _NO_HARDLINK_ERRNOS:
+                        if not hard_links_unsupported(exc):
                             raise
                         use_link = False
                         if on_link_fallback is not None:

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, PendingRollbackError
 
 FOREIGN_KEY_VIOLATION = "23503"
 UNIQUE_VIOLATION = "23505"
 LOCK_NOT_AVAILABLE = "55P03"
 DEADLOCK_DETECTED = "40P01"
+STATEMENT_COMPLETION_UNKNOWN = "40003"
+DUPLICATE_TABLE = "42P07"
+UNDEFINED_TABLE = "42P01"
 
 
 def sqlstate(exc: DBAPIError) -> str | None:
@@ -44,3 +47,18 @@ def is_lock_timeout(exc: DBAPIError) -> bool:
 
 def is_deadlock(exc: DBAPIError) -> bool:
     return sqlstate(exc) == DEADLOCK_DETECTED
+
+
+def commit_was_refused(exc: BaseException) -> bool:
+    """True only if the server certainly rolled the transaction back when ``commit()`` raised ``exc``.
+
+    Otherwise the outcome is unknown, and the transaction may be committed: a dropped connection, a driver
+    error without SQLSTATE, class 08 (connection), 57P (server shutdown) or 40003 (completion unknown).
+    A ``PendingRollbackError`` is a refusal too: the session sent no commit.
+    """
+    if isinstance(exc, PendingRollbackError):
+        return True
+    if not isinstance(exc, DBAPIError) or exc.connection_invalidated:
+        return False
+    state = sqlstate(exc)
+    return bool(state) and not state.startswith(("08", "57P")) and state != STATEMENT_COMPLETION_UNKNOWN

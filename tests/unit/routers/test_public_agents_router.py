@@ -287,8 +287,7 @@ class TestUpdateAgent:
 # ---------------------------------------------------------------------------
 
 class TestDeleteAgent:
-    @pytest.mark.asyncio
-    async def test_delete_agent_happy_path(self, mocker):
+    def test_delete_agent_happy_path(self, mocker):
         _patch_auth(mocker)
         mocker.patch.object(
             agents_module, "validate_agent_ownership", return_value=_mock_agent()
@@ -296,13 +295,12 @@ class TestDeleteAgent:
         svc = _patch_agent_service(mocker)
         svc.delete_agent.return_value = True
 
-        result = await agents_module.delete_agent(
+        result = agents_module.delete_agent(
             app_id=1, agent_id=1, api_key="key", db=MagicMock()
         )
         assert result is None  # 204 No Content
 
-    @pytest.mark.asyncio
-    async def test_delete_agent_not_found(self, mocker):
+    def test_delete_agent_not_found(self, mocker):
         _patch_auth(mocker)
         mocker.patch.object(
             agents_module,
@@ -311,13 +309,12 @@ class TestDeleteAgent:
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            await agents_module.delete_agent(
+            agents_module.delete_agent(
                 app_id=1, agent_id=999, api_key="key", db=MagicMock()
             )
         assert exc_info.value.status_code == 404
 
-    @pytest.mark.asyncio
-    async def test_delete_agent_failure(self, mocker):
+    def test_delete_agent_failure(self, mocker):
         _patch_auth(mocker)
         mocker.patch.object(
             agents_module, "validate_agent_ownership", return_value=_mock_agent()
@@ -326,7 +323,7 @@ class TestDeleteAgent:
         svc.delete_agent.return_value = False
 
         with pytest.raises(HTTPException) as exc_info:
-            await agents_module.delete_agent(
+            agents_module.delete_agent(
                 app_id=1, agent_id=1, api_key="key", db=MagicMock()
             )
         assert exc_info.value.status_code == 400

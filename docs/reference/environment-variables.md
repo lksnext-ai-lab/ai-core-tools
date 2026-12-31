@@ -222,6 +222,11 @@ Sizing: the Chat's middleware chain costs about 3 graph steps per tool-using mod
 | `FRONTEND_URL` | No | `http://localhost:5173` | Frontend URL (for CORS, redirects) |
 | `AICT_MODE` | No | `SELF-HOSTED` | Deployment mode |
 | `REPO_BASE_FOLDER` | No | `./data/repositories` | File repository storage path |
+| `REPOSITORY_UPLOAD_MAX_CONCURRENCY` | No | `4` | Document uploads saved and indexed at the same time per backend process. Each takes about three database connections while indexing, so keep it well below `DB_POOL_SIZE + DB_MAX_OVERFLOW` |
+| `REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP` | No | `2` | How many of those upload slots one app may take |
+| `REPOSITORY_UPLOAD_MAX_WAITING` | No | `32` | Further uploads that may wait for a slot (`0` = none); beyond it they are refused at once with HTTP 503 and `Retry-After` |
+| `REPOSITORY_UPLOAD_WAIT_SECONDS` | No | `30` | How long a waiting upload or delete waits for its turn before it is refused with HTTP 503 and `Retry-After` |
+| `REPOSITORY_DELETE_MAX_CONCURRENCY` | No | `4` | Document, media (repository or silo) and folder deletes processed at the same time per backend process (about two database connections each). One app may take half of them |
 | `TMP_BASE_FOLDER` | No | `./data/tmp` | Temporary files path |
 
 **Example**:

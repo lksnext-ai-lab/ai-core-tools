@@ -471,7 +471,6 @@ class TestRepositoryDeleteOwnership:
         delete.assert_not_called()
 
     def test_own_app_delete_proceeds(self):
-        import asyncio
         from routers.internal import repositories as repo_router
         from routers.controls import repository_scope
 
@@ -481,5 +480,5 @@ class TestRepositoryDeleteOwnership:
             repo_router.RepositoryService, "delete_repository_router"
         ) as delete:
             repository_scope.require_repository_in_app(10, 5, MagicMock(), MagicMock())
-            asyncio.run(repo_router.delete_repository(10, 5, MagicMock(), MagicMock(), MagicMock()))
+            repo_router.delete_repository(10, 5, MagicMock(), MagicMock(), MagicMock())
         delete.assert_called_once()

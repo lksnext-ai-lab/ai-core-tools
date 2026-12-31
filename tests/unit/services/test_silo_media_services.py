@@ -67,7 +67,7 @@ class TestIndexMediaChunk:
         silo = SimpleNamespace(silo_id=7, embedding_service=object())
         values = dict(media_id=5, silo_id=7, silo=silo, repository_id=None, folder_id=None, name="demo",
                       source_type="upload", source_url=None, language="es", file_path="/data/silo_media/7/5.mp4",
-                      processing_mode="basic", duration=60.0,
+                      processing_mode="basic", duration=60.0, status="ready",
                       custom_metadata={"doc_id": "42", "media_id": "spoofed"})
         values.update(overrides)
         return SimpleNamespace(**values)
@@ -266,7 +266,7 @@ class TestDeleteMediaItem:
         video, audio = tmp_path / "5.mp4", tmp_path / "5_audio.wav"
         video.write_bytes(b"v")
         audio.write_bytes(b"a")
-        media = SimpleNamespace(media_id=5, file_path=str(video))
+        media = SimpleNamespace(media_id=5, repository_id=None, file_path=str(video), status="ready")
         with patch("services.media_service.SiloService.delete_media") as delete_vectors, \
                 patch("services.media_service.MediaRepository") as repo:
             assert MediaService.delete_media_item(media, MagicMock()) is True
@@ -276,7 +276,7 @@ class TestDeleteMediaItem:
         assert not audio.exists()
 
     def test_failure_rolls_back(self):
-        media = SimpleNamespace(media_id=5, file_path=None)
+        media = SimpleNamespace(media_id=5, repository_id=None, file_path=None, status="ready")
         with patch("services.media_service.SiloService.delete_media", side_effect=RuntimeError("boom")), \
                 patch("services.media_service.MediaRepository") as repo:
             assert MediaService.delete_media_item(media, MagicMock()) is False

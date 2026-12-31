@@ -118,14 +118,15 @@ class TestResourceIndexingStatus:
 
 
 class TestUploadReportsIndexingFailures:
-    def test_only_failed_resources_are_reported(self):
+    def test_every_resource_that_is_not_indexed_is_reported(self):
         from services.resource_service import ResourceService
         ok = SimpleNamespace(resource_id=1, uri="a.pdf", status=RESOURCE_STATUS_INDEXED, error_message=None)
         failed = SimpleNamespace(resource_id=2, uri="b.pdf", status=RESOURCE_STATUS_ERROR, error_message="key rejected")
-        legacy = SimpleNamespace(resource_id=3, uri="c.pdf", status=None, error_message=None)
+        unrecorded = SimpleNamespace(resource_id=3, uri="c.pdf", status=None, error_message=None)
 
-        assert ResourceService.indexing_failures([ok, failed, legacy]) == [
-            {"resource_id": 2, "filename": "b.pdf", "error": "key rejected"}
+        assert ResourceService.indexing_failures([ok, failed, unrecorded]) == [
+            {"resource_id": 2, "filename": "b.pdf", "error": "key rejected"},
+            {"resource_id": 3, "filename": "c.pdf", "error": "Indexing failed"},
         ]
 
 
@@ -138,7 +139,7 @@ def _media(tmp_path, embedding_service):
         embedding_service=embedding_service,
     )
     return SimpleNamespace(
-        media_id=5, silo_id=7, repository_id=1, source_type="upload", file_path=str(video),
+        media_id=5, silo_id=7, repository_id=1, folder_id=None, source_type="upload", file_path=str(video),
         forced_language=None, chunk_min_duration=None, chunk_max_duration=None, chunk_overlap=None,
         silo=silo, status="pending", error_message=None,
     )
@@ -229,7 +230,8 @@ class TestUploadResponse:
             return resource_service.ResourceService.upload_resources_to_repository(1, 80, ["f"], db)
 
     def test_indexing_failures_are_reported(self):
-        failed = SimpleNamespace(resource_id=2, uri="b.pdf", repository_id=80, create_date=None, type=".pdf",
+        failed = SimpleNamespace(resource_id=2, uri="b.pdf", original_filename="b.pdf", repository_id=80,
+                                 create_date=None, type=".pdf",
                                  status=RESOURCE_STATUS_ERROR, error_message="key rejected")
 
         result = self._upload([failed])
@@ -239,7 +241,8 @@ class TestUploadResponse:
         assert result["created_resources"][0]["status"] == RESOURCE_STATUS_ERROR
 
     def test_clean_upload_keeps_the_success_message(self):
-        ok = SimpleNamespace(resource_id=1, uri="a.pdf", repository_id=80, create_date=None, type=".pdf",
+        ok = SimpleNamespace(resource_id=1, uri="a.pdf", original_filename="a.pdf", repository_id=80,
+                             create_date=None, type=".pdf",
                              status=RESOURCE_STATUS_INDEXED, error_message=None)
 
         result = self._upload([ok])

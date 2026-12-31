@@ -1,13 +1,11 @@
 """Folder and file names must never make a repository operation leave its own folder.
 
-SAFETY: these cases describe deletes and moves of paths such as ``/``. The ``repos`` fixture replaces the
-destructive calls with guarded ones that refuse (and report) anything outside repository 1 of the test's
+SAFETY: these cases describe deletes and moves of paths such as ``/``. The ``repos`` fixture (see
+``tests/_repository_storage.py``) refuses and reports any destructive call outside repository 1 of the test's
 temp directory, so a regression fails the test instead of deleting real files. Keep every case on it.
 """
 
-import io
 import os
-import shutil
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -16,7 +14,6 @@ from fastapi import HTTPException
 from models.resource import Resource
 from services import (
     folder_service,
-    media_service,
     repository_service,
     resource_service,
     silo_service,
@@ -24,67 +21,18 @@ from services import (
 from services.folder_service import FolderService
 from services.media_service import MediaService
 from services.repository_service import RepositoryService
+from services.repository_storage import remove_files
 from services.resource_service import ResourceService
 from utils.path_safety import UnsafePathError, repository_entry_path
+
+from tests import _repository_storage as storage
+from tests._repository_storage import snapshot, stored_folder, upload
+
+repos = storage.repos  # the guarded fixture
 
 UNSAFE_NAMES = ["..", ".", "/", "../2", "a/b", "/abs", "a\\b", "..\\2", "a\x00b", "a\nb"]
 # Paths as Folder.get_path() returns them for names stored before they were validated.
 UNSAFE_STORED_PATHS = ["..", ".", "/", "../2", "docs/..", "docs/../../2", "docs//", "/abs"]
-
-
-@pytest.fixture
-def repos(tmp_path, monkeypatch):
-    """Repositories 1 (used by the tests) and 2 (another app's), each with files."""
-    base = tmp_path / "repositories"
-    for repo_id in ("1", "2"):
-        (base / repo_id / "docs").mkdir(parents=True)
-        (base / repo_id / "keep.txt").write_text(f"original {repo_id}")
-        (base / repo_id / "docs" / "inner.txt").write_text(f"inner {repo_id}")
-    for module in (resource_service, repository_service, media_service, silo_service):
-        monkeypatch.setattr(module, "REPO_BASE_FOLDER", str(base))
-
-    own = os.path.realpath(base / "1")
-    violations = []
-
-    def guarded(function, path_count, allow_root=False):
-        def call(*args, **kwargs):
-            for path in args[:path_count]:
-                real = os.path.realpath(path)
-                if not (real.startswith(own + os.sep) or (allow_root and real == own)):
-                    violations.append((function.__name__, str(path)))
-                    raise AssertionError(f"{function.__name__} outside the repository: {path}")
-            return function(*args, **kwargs)
-        return call
-
-    # Deleting the repository itself is legitimate only in delete_repository (repository_service).
-    monkeypatch.setattr(shutil, "rmtree", guarded(shutil.rmtree, 1))
-    monkeypatch.setattr(shutil, "move", guarded(shutil.move, 2))
-    monkeypatch.setattr(os, "remove", guarded(os.remove, 1))
-    base_info = SimpleNamespace(
-        base=base, allow_repository_delete=lambda: monkeypatch.setattr(
-            repository_service, "shutil", SimpleNamespace(rmtree=guarded(_REAL_RMTREE, 1, allow_root=True))
-        ),
-    )
-    yield base_info
-    assert violations == []
-
-
-_REAL_RMTREE = shutil.rmtree
-
-
-def snapshot(repos):
-    return {str(p.relative_to(repos.base)): p.read_text() for p in repos.base.rglob("*") if p.is_file()}
-
-
-def upload(name, content=b"evil"):
-    return SimpleNamespace(filename=name, file=io.BytesIO(content))
-
-
-def stored_folder(mocker, path, folder_id=7):
-    folder = SimpleNamespace(folder_id=folder_id, name=path, repository_id=1, parent_folder_id=None)
-    mocker.patch.object(folder_service.FolderRepository, "get_by_id", return_value=folder)
-    mocker.patch.object(FolderService, "get_folder_path", return_value=path)
-    return folder
 
 
 class TestRepositoryEntryPath:
@@ -104,6 +52,7 @@ class TestRepositoryEntryPath:
         assert repository_entry_path(str(tmp_path), "docs/2026", "a..b.txt") == expected
 
 
+@pytest.mark.usefixtures("repos")
 class TestFolderNames:
     @pytest.mark.parametrize("name", UNSAFE_NAMES)
     def test_create_rejects_unsafe_name(self, mocker, name):
@@ -118,16 +67,18 @@ class TestFolderNames:
         create.assert_not_called()
 
     @pytest.mark.parametrize("name", UNSAFE_NAMES)
-    def test_rename_rejects_unsafe_name(self, mocker, name):
+    def test_rename_rejects_unsafe_name(self, mocker, repos, name):
         folder = stored_folder(mocker, "docs")
         mocker.patch.object(folder_service.FolderRepository, "check_name_conflict", return_value=False)
         mocker.patch.object(folder_service.FolderRepository, "update")
+        before = snapshot(repos, folders=True)
 
         with pytest.raises(HTTPException) as exc:
             FolderService.update_folder(7, name, MagicMock())
 
         assert exc.value.status_code == 400
         assert folder.name == "docs"
+        assert snapshot(repos, folders=True) == before
 
     @pytest.mark.parametrize("name", ["Informes 2026", "año.v1", "..hidden", "a..b", "Ñandú (1)"])
     def test_create_accepts_ordinary_name(self, mocker, name):
@@ -156,8 +107,11 @@ class TestStoredFolders:
 
     def test_delete_ordinary_folder_still_removes_it(self, mocker, repos):
         stored_folder(mocker, "docs")
+        mocker.patch.object(FolderService, "_delete_all_resources_in_folder")
+        mocker.patch.object(folder_service.FolderRepository, "delete")
+        (repos.base / "1" / "docs" / "inner.txt").unlink()  # the mocked removal of its documents
 
-        FolderService._delete_folder_from_filesystem(7, MagicMock())
+        FolderService.delete_folder(7, MagicMock())
 
         assert not (repos.base / "1" / "docs").exists()
         assert (repos.base / "1" / "keep.txt").exists()
@@ -194,7 +148,7 @@ class TestStoredFolders:
     def test_move_media_into_unsafe_folder_is_refused(self, mocker, repos):
         source = repos.base / "1" / "9.mp4"
         source.write_text("video")
-        media = SimpleNamespace(media_id=9, file_path=str(source), folder_id=None)
+        media = SimpleNamespace(media_id=9, file_path=str(source), folder_id=None, status="ready")
         mocker.patch.object(MediaService, "get_repository_media", return_value=media)
         mocker.patch.object(MediaService, "_validate_folder_in_repository")
         mocker.patch.object(FolderService, "get_folder_path", return_value="../2")
@@ -208,7 +162,9 @@ class TestStoredFolders:
 
 
 class TestFiles:
-    @pytest.mark.parametrize("name", ["../2/keep.txt", "../../x.txt", "docs/inner.txt", "a\\b.txt"])
+    @pytest.mark.parametrize(
+        "name", ["../2/keep.txt", "../../x.txt", "docs/inner.txt", "a\\b.txt", "a\nb.txt", "a\x00b.txt", "a\x7fb.txt"]
+    )
     def test_upload_rejects_unsafe_filename(self, mocker, repos, name):
         create = mocker.patch.object(resource_service.ResourceRepository, "create")
         before = snapshot(repos)
@@ -262,19 +218,18 @@ class TestFiles:
         assert (repos.base / "2" / "keep.txt").exists()
         delete.assert_called_once()
 
-    def test_cleanup_ignores_unsafe_uri(self, repos):
-        ResourceService._cleanup_files(
-            [Resource(uri="../2/keep.txt", repository_id=1)], str(repos.base / "1")
-        )
+    def test_cleanup_removes_only_the_paths_it_is_given(self, repos):
+        created = repos.own / "created.txt"
+        created.write_text("new")
+        before = snapshot(repos)
+        del before["1/created.txt"]
 
-        assert (repos.base / "2" / "keep.txt").exists()
+        remove_files([str(created)])
+
+        assert snapshot(repos) == before
 
     def test_deleting_a_repository_leaves_the_others(self, mocker, repos):
         repos.allow_repository_delete()
-        mocker.patch.object(
-            repository_service.RepositoryRepository, "get_resources_by_repository_id",
-            return_value=[Resource(uri="../2/keep.txt", repository_id=1)],
-        )
         mocker.patch.object(repository_service.RepositoryRepository, "delete_resources_by_repository_id")
         mocker.patch.object(repository_service.RepositoryRepository, "delete")
         repository = SimpleNamespace(repository_id=1, app_id=1, silo=None, silo_id=None)
@@ -287,14 +242,14 @@ class TestFiles:
 
 class TestOrdinaryMoves:
     def _movable_folder(self, mocker):
-        folder = SimpleNamespace(folder_id=7, name="docs", repository_id=1, parent_folder_id=None)
-        parent = SimpleNamespace(folder_id=8, name="archive", repository_id=1, parent_folder_id=None)
+        folder = SimpleNamespace(folder_id=7, name="docs", repository_id=1, parent_folder_id=None, status="active")
+        parent = SimpleNamespace(folder_id=8, name="archive", repository_id=1, parent_folder_id=None, status="active")
         folders = {7: folder, 8: parent}
         mocker.patch.object(folder_service.FolderRepository, "get_by_id", side_effect=lambda _db, i: folders[i])
         mocker.patch.object(FolderService, "get_folder_path", side_effect=lambda i, _db: folders[i].name)
         mocker.patch.object(folder_service.FolderRepository, "check_circular_reference", return_value=False)
         mocker.patch.object(folder_service.FolderRepository, "check_name_conflict", return_value=False)
-        mocker.patch.object(FolderService, "_update_resources_metadata_after_folder_move")
+        mocker.patch.object(FolderService, "_update_search_metadata")
         return parent
 
     def test_folder(self, mocker, repos):
@@ -342,7 +297,7 @@ class TestOrdinaryMoves:
     def test_media(self, mocker, repos):
         source = repos.base / "1" / "9.mp4"
         source.write_text("video")
-        media = SimpleNamespace(media_id=9, file_path=str(source), folder_id=None)
+        media = SimpleNamespace(media_id=9, file_path=str(source), folder_id=None, status="ready")
         mocker.patch.object(MediaService, "get_repository_media", return_value=media)
         mocker.patch.object(MediaService, "_validate_folder_in_repository")
         mocker.patch.object(FolderService, "get_folder_path", return_value="docs")

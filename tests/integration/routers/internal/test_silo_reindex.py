@@ -19,6 +19,7 @@ from models.silo import Silo
 from models.repository import Repository
 from models.resource import Resource
 from models.embedding_service import EmbeddingService
+from repositories.resource_repository import ResourceRepository
 
 
 @pytest.fixture
@@ -314,6 +315,26 @@ class TestReindexIdempotency:
 
 
 class TestReindexAuthorization:
+
+    def test_reindex_answers_409_while_another_one_runs(
+        self, client, db, test_engine, fake_app, owner_headers, reindex_silo, reindex_resource, reindex_session_patch,
+    ):
+        db.flush()
+        resource_id = reindex_resource.resource_id
+        fake_store = MagicMock()
+
+        with patch("services.silo_service._get_vector_store", return_value=fake_store), test_engine.connect() as other:
+            assert ResourceRepository.try_lock_reindex(other, resource_id)
+            try:
+                resp = client.post(
+                    _reindex_url(fake_app.app_id, reindex_silo.silo_id, resource_id), headers=owner_headers
+                )
+            finally:
+                ResourceRepository.unlock_reindex(other, resource_id)
+
+        assert resp.status_code == 409
+        assert "already being reindexed" in resp.json()["detail"]
+        fake_store.index_documents.assert_not_called()
 
     def test_reindex_requires_authentication(
         self, client, fake_app, reindex_silo, reindex_resource, db

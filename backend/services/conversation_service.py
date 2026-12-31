@@ -5,6 +5,7 @@ import json
 import re
 from typing import List, Optional, Dict
 from numpy import isin
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, desc, update
 from datetime import datetime
@@ -21,8 +22,24 @@ from lks_idprovider import AuthContext
 
 logger = get_logger(__name__)
 
+# Session.info key: temp media whose repository was busy while its conversation was being deleted.
+_BUSY_TEMP_MEDIA = "busy_temp_media"
+
 # Keeps background checkpoint deletions referenced until they finish.
 _background_cleanups: set = set()
+
+
+def _keep_cleanup(deletion, names: List[str]) -> None:
+    """Keep a background deletion (a task or a thread-safe future) referenced and log if it fails."""
+    def report(done) -> None:
+        _background_cleanups.discard(done)
+        if done.cancelled():
+            logger.error(f"Deletion of chat histories was cancelled, some may remain: {names}")
+        elif done.exception() is not None:
+            logger.error(f"Deletion of chat histories failed, some may remain: {names}: {done.exception()!r}")
+
+    _background_cleanups.add(deletion)
+    deletion.add_done_callback(report)
 
 
 async def _resolve_image_placeholders(
@@ -326,24 +343,34 @@ class ConversationService:
     @staticmethod
     def release_conversation_resources(
         db: Session, conversation: Conversation, session_id: Optional[str] = None,
-        clear_sandbox_state: bool = True,
+        clear_sandbox_state: bool = True, refuse_if_busy: bool = False,
     ) -> None:
         """Drop a conversation's temp media (silo + repo + vectors) and its sandbox. Best effort.
 
         ``session_id`` overrides ``conversation.session_id`` for the temp-media lookup (the App Chat reset
         rotates the session id and must clean up the previous one).
+
+        A busy temp repository raises its 409 with ``refuse_if_busy``, before anything is released. Otherwise
+        it is remembered for :meth:`retry_busy_temp_media`.
         """
+        from services.repository_storage import RepositoryBusyError
+
         conversation_id = conversation.conversation_id
         session_id = session_id or conversation.session_id
+        temp_media = None
         try:
             from services.playground_media_service import PlaygroundMediaService
-            PlaygroundMediaService.cleanup(
-                conversation.agent.app_id, conversation.agent_id, session_id, db
-            )
+            temp_media = (conversation.agent.app_id, conversation.agent_id, session_id)
+            PlaygroundMediaService.cleanup(*temp_media, db)
             logger.info(
                 f"Cleaned up playground media for conversation {conversation_id} "
                 f"(agent {conversation.agent_id}, session {session_id})"
             )
+        except RepositoryBusyError:
+            if refuse_if_busy:
+                raise
+            logger.warning(f"Temp media of conversation {conversation_id} is busy")
+            db.info.setdefault(_BUSY_TEMP_MEDIA, []).append(temp_media)
         except Exception as e:
             logger.error(f"Error cleaning up playground media during delete: {e}")
 
@@ -359,6 +386,17 @@ class ConversationService:
             logger.error(f"Error destroying sandbox on conversation delete: {e}")
 
     @staticmethod
+    def retry_busy_temp_media(db: Session) -> None:
+        """Try again, after the deletion was committed, the temp media whose repository was busy. Never raises."""
+        for app_id, agent_id, session_id in db.info.pop(_BUSY_TEMP_MEDIA, []):
+            try:
+                from services.playground_media_service import PlaygroundMediaService
+                PlaygroundMediaService.cleanup(app_id, agent_id, session_id, db)
+            except Exception as e:  # noqa: BLE001
+                db.rollback()
+                logger.error(f"Temp media of agent {agent_id}, session {session_id} was left behind: {e}")
+
+    @staticmethod
     def release_agent_conversations(db: Session, agent_id: int) -> List[tuple]:
         """Free the media and sandboxes of every conversation of an agent.
 
@@ -372,7 +410,11 @@ class ConversationService:
 
     @staticmethod
     def delete_thread_histories_in_background(threads: List[tuple]) -> None:
-        """Delete the checkpoints of ``(agent_id, session_id)`` threads without blocking a sync caller."""
+        """Delete the checkpoints of ``(agent_id, session_id)`` threads without blocking a sync caller.
+
+        The deletion runs on the event loop of the shared checkpointer, also when called from a worker
+        thread. Without a checkpointer pool (scripts) it runs on the caller's loop, or inline.
+        """
         if not threads:
             return
 
@@ -381,13 +423,29 @@ class ConversationService:
                 await ConversationService.delete_thread_history(agent_id, session_id)
 
         try:
-            loop = asyncio.get_running_loop()
+            running = asyncio.get_running_loop()
         except RuntimeError:
+            running = None
+        owner = CheckpointerCacheService.owner_loop() or running
+        if owner is None:
             asyncio.run(_delete_all())
             return
-        task = loop.create_task(_delete_all())
-        _background_cleanups.add(task)
-        task.add_done_callback(_background_cleanups.discard)
+
+        names = [f"thread_{agent_id}_{session_id}" for agent_id, session_id in threads]
+        if owner is running:
+            _keep_cleanup(running.create_task(_delete_all()), names)
+            return
+        if owner.is_closed() or not owner.is_running():
+            logger.error(f"Chat histories not deleted, the checkpointer's event loop is not running: {names}")
+            return
+        deletion = _delete_all()
+        try:
+            future = asyncio.run_coroutine_threadsafe(deletion, owner)
+        except RuntimeError as exc:  # the loop closed meanwhile
+            deletion.close()
+            logger.error(f"Chat histories not deleted ({exc}): {names}")
+            return
+        _keep_cleanup(future, names)
 
     @staticmethod
     async def delete_conversation_history(conversation: Conversation) -> None:
@@ -398,8 +456,13 @@ class ConversationService:
     async def delete_thread_history(agent_id: int, session_id: str) -> None:
         """Delete the checkpoints of thread_{agent_id}_{session_id}. Best effort."""
         try:
-            await CheckpointerCacheService.invalidate_checkpointer_async(agent_id=agent_id, session_id=session_id)
-            logger.info(f"Deleted chat history thread_{agent_id}_{session_id}")
+            deleted = await CheckpointerCacheService.invalidate_checkpointer_async(
+                agent_id=agent_id, session_id=session_id
+            )
+            if deleted:
+                logger.info(f"Deleted chat history thread_{agent_id}_{session_id}")
+            else:
+                logger.error(f"Chat history thread_{agent_id}_{session_id} was not deleted")
         except Exception as e:
             logger.error(f"Error deleting chat history: {e}")
 
@@ -428,7 +491,10 @@ class ConversationService:
         if not conversation:
             return False
         
-        ConversationService.release_conversation_resources(db, conversation)
+        # Off the event loop: it can wait for the lock of the temp repository. A busy one answers 409 here.
+        await run_in_threadpool(
+            ConversationService.release_conversation_resources, db, conversation, refuse_if_busy=True
+        )
         await ConversationService.delete_conversation_history(conversation)
 
         # Delete the conversation record

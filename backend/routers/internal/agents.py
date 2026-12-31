@@ -492,7 +492,7 @@ async def create_or_update_agent(
 @agents_router.delete("/{agent_id}",
                      summary="Delete agent",
                      tags=["Agents"])
-async def delete_agent(
+def delete_agent(
     app_id: int,
     agent_id: int,
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
@@ -1511,7 +1511,7 @@ async def list_playground_media(
     summary="Delete playground temp repository and media",
     tags=["Agents"],
 )
-async def delete_playground_media(
+def delete_playground_media(
     app_id: int,
     agent_id: int,
     session_id: str,

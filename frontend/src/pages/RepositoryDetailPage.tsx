@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Clapperboard, Mic, FolderOpen, Folder, Home, ChevronRight, Video, FileText, ArrowDownToLine, ArrowLeftRight, Trash2, Tv, Search, RefreshCw } from 'lucide-react';
-import { apiService } from '../services/api';
+import { ApiError, apiService } from '../services/api';
 import Modal from '../components/ui/Modal';
 import FolderTree from '../components/FolderTree';
 import { StatusBadge, type StatusType } from '../components/ui/Badge';
@@ -87,6 +87,11 @@ function getMediaStatusBadgeType(status: string): StatusType {
   return 'inactive';
 }
 
+// The server's reason for a refused or failed operation, when it sent one
+function getServerMessage(err: unknown, fallback: string): string {
+  return err instanceof ApiError && typeof err.detail === 'string' && err.detail.trim() ? err.detail : fallback;
+}
+
 function filterByFolder<T extends { folder_id?: number | null }>(
   items: T[] | undefined,
   selectedFolderId: number | null
@@ -153,6 +158,13 @@ const RepositoryDetailPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Request of the open dialog, and its failure. Both belong to that dialog only
+  const [dialogBusy, setDialogBusy] = useState(false);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const dialogAlertRef = useRef<HTMLDivElement>(null);
+  const pageAlertRef = useRef<HTMLDivElement>(null);
+  const latestLoadRef = useRef(0);
+  const [renameNotice, setRenameNotice] = useState<string | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [resourceToDelete, setResourceToDelete] = useState<Resource | null>(null);
   const [showMoveModal, setShowMoveModal] = useState(false);
@@ -164,6 +176,7 @@ const RepositoryDetailPage: React.FC = () => {
   // Folder-related state
   const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
   const [selectedFolderPath, setSelectedFolderPath] = useState<string>('');
+  const [folderTreeVersion, setFolderTreeVersion] = useState(0);
   const [showCreateFolderModal, setShowCreateFolderModal] = useState(false);
   const [showRenameFolderModal, setShowRenameFolderModal] = useState(false);
   const [showDeleteFolderModal, setShowDeleteFolderModal] = useState(false);
@@ -182,6 +195,7 @@ const RepositoryDetailPage: React.FC = () => {
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [uploadType, setUploadType] = useState<'file' | 'youtube'>('file');
   const pollingIntervalsRef = useRef<Map<number, NodeJS.Timeout>>(new Map());
+  const mountedRef = useRef(true);
   const [mediaConfig, setMediaConfig] = useState({
     forced_language: '',
     chunk_min_duration: 30,
@@ -204,13 +218,28 @@ const RepositoryDetailPage: React.FC = () => {
   }, [appId, repositoryId]);
 
   useEffect(() => {
+    const intervals = pollingIntervalsRef.current;
+    mountedRef.current = true; // again after StrictMode's extra mount and unmount
     return () => {
-      pollingIntervalsRef.current.forEach(interval => clearInterval(interval));
+      mountedRef.current = false;
+      intervals.forEach(interval => clearInterval(interval));
+      intervals.clear();
     };
   }, []);
 
+  // The clicked button lost the focus when it was disabled: keep it inside the dialog
+  useEffect(() => {
+    if (dialogError) dialogAlertRef.current?.focus();
+  }, [dialogError]);
+
+  // After a failed folder deletion the dialog is closed, and the tree with the button that opened it is new
+  useEffect(() => {
+    if (folderTreeVersion > 0) pageAlertRef.current?.focus();
+  }, [folderTreeVersion]);
+
   const startPolling = (mediaId: number) => {
-    if (pollingIntervalsRef.current.has(mediaId)) return;
+    // A request that ends after the page was left must not start polling
+    if (!mountedRef.current || pollingIntervalsRef.current.has(mediaId)) return;
     
     const interval = setInterval(async () => {
       try {
@@ -236,11 +265,15 @@ const RepositoryDetailPage: React.FC = () => {
     }
   };
 
-  const loadRepository = async (clearError: boolean = true) => {
+  const loadRepository = async (clearError: boolean = true, showLoading: boolean = true) => {
+    const load = ++latestLoadRef.current;
     try {
-      setLoading(true);
+      if (showLoading) setLoading(true);
       const data = await apiService.getRepository(Number.parseInt(appId!), Number.parseInt(repositoryId!));
+      if (load !== latestLoadRef.current) return; // a newer load has, or will bring, newer data
       setRepository(data);
+      // Back to the root if the selected folder is gone
+      setSelectedFolderId(current => (data.folders?.some(f => f.folder_id === current) ? current : null));
       
       // Start polling for processing media
       data.media?.forEach((m: Media) => {
@@ -252,10 +285,35 @@ const RepositoryDetailPage: React.FC = () => {
       if (clearError) setError(null);
     } catch (err) {
       console.error('Error loading repository:', err);
-      setError(t('repositoryDetailPage.errors.loadRepository'));
+      if (load !== latestLoadRef.current) return;
+      // Keep the message the caller wants to stay: it says more than this one
+      setError(current => (!clearError && current) || t('repositoryDetailPage.errors.loadRepository'));
     } finally {
-      setLoading(false);
+      if (load === latestLoadRef.current) setLoading(false);
     }
+  };
+
+  // While a dialog's request runs, its buttons are disabled and it cannot be closed
+  const runInDialog = (request: () => Promise<void>) => async () => {
+    setDialogBusy(true);
+    setDialogError(null);
+    try {
+      await request();
+    } finally {
+      setDialogBusy(false);
+    }
+  };
+
+  // A closed dialog forgets its failure
+  const dismissDialog = (close: () => void) => () => {
+    if (dialogBusy) return;
+    setDialogError(null);
+    close();
+  };
+
+  const showRenamedFiles = (files: Array<{ original: string; stored: string }>) => {
+    if (files.length === 0) return;
+    setRenameNotice(files.map(file => t('repositoryDetailPage.renamed.savedAs', { ...file })).join('\n'));
   };
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -265,6 +323,7 @@ const RepositoryDetailPage: React.FC = () => {
     try {
       setUploading(true);
       setError(null);
+      setRenameNotice(null);
 
       const formData = new FormData();
       Array.from(files).forEach(file => {
@@ -291,19 +350,21 @@ const RepositoryDetailPage: React.FC = () => {
       if (problems.length > 0) {
         setError(problems.join('\n\n'));
       }
+      showRenamedFiles((result.created_resources ?? [])
+        .filter(resource => resource.original_filename && resource.uri !== resource.original_filename)
+        .map(resource => ({ original: resource.original_filename, stored: resource.uri })));
       
       // Reload repository to get updated file list (even if some files failed)
       // Don't clear error if we just set one for failed files
       await loadRepository(false);
-      
-      // Clear file input
+    } catch (err) {
+      console.error('Error uploading files:', err);
+      setError(getServerMessage(err, t('repositoryDetailPage.errors.uploadFiles')));
+    } finally {
+      // Lets the same files be picked again, e.g. after a refused upload
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
-    } catch (err: any) {
-      console.error('Error uploading files:', err);
-      setError(err.message || t('repositoryDetailPage.errors.uploadFiles'));
-    } finally {
       setUploading(false);
     }
   };
@@ -342,8 +403,8 @@ const RepositoryDetailPage: React.FC = () => {
       setMediaFiles([]);
       setYoutubeUrl('');
       await loadRepository(false);
-    } catch (err: any) {
-      setError(err.message || t('repositoryDetailPage.errors.uploadMedia'));
+    } catch (err) {
+      setDialogError(getServerMessage(err, t('repositoryDetailPage.errors.uploadMedia')));
     } finally {
       setUploading(false);
     }
@@ -391,10 +452,9 @@ const RepositoryDetailPage: React.FC = () => {
       setShowCreateFolderModal(false);
       setNewFolderName('');
       await loadRepository();
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error creating folder:', err);
-      const errorMessage = err?.response?.data?.detail || err?.message || t('repositoryDetailPage.errors.createFolder');
-      setError(errorMessage);
+      setDialogError(getServerMessage(err, t('repositoryDetailPage.errors.createFolder')));
     }
   };
 
@@ -411,10 +471,9 @@ const RepositoryDetailPage: React.FC = () => {
       setShowRenameFolderModal(false);
       setNewFolderName('');
       await loadRepository();
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error renaming folder:', err);
-      const errorMessage = err?.response?.data?.detail || err?.message || t('repositoryDetailPage.errors.renameFolder');
-      setError(errorMessage);
+      setDialogError(getServerMessage(err, t('repositoryDetailPage.errors.renameFolder')));
     }
   };
 
@@ -434,10 +493,13 @@ const RepositoryDetailPage: React.FC = () => {
         setSelectedFolderPath('');
       }
       await loadRepository();
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error deleting folder:', err);
-      const errorMessage = err?.response?.data?.detail || err?.message || t('repositoryDetailPage.errors.deleteFolder');
-      setError(errorMessage);
+      setShowDeleteFolderModal(false);
+      setError(getServerMessage(err, t('repositoryDetailPage.errors.deleteFolder')));
+      // Part of the content may already be deleted. No full-page loading state; the tree reloads itself
+      void loadRepository(false, false);
+      setFolderTreeVersion(version => version + 1);
     }
   };
 
@@ -454,10 +516,9 @@ const RepositoryDetailPage: React.FC = () => {
       setShowMoveFolderModal(false);
       setNewParentFolderId(null);
       await loadRepository();
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error moving folder:', err);
-      const errorMessage = err?.response?.data?.detail || err?.message || t('repositoryDetailPage.errors.moveFolder');
-      setError(errorMessage);
+      setDialogError(getServerMessage(err, t('repositoryDetailPage.errors.moveFolder')));
     }
   };
 
@@ -549,20 +610,24 @@ const RepositoryDetailPage: React.FC = () => {
       setResourceToDelete(null);
     } catch (err) {
       console.error('Error deleting resource:', err);
-      setError(t('repositoryDetailPage.errors.deleteFile'));
+      setDialogError(getServerMessage(err, t('repositoryDetailPage.errors.deleteFile')));
     }
   };
 
   const confirmMoveResource = async () => {
     if (!resourceToMove) return;
 
+    setRenameNotice(null);
     try {
-      await apiService.moveResource(
+      const moved = await apiService.moveResource(
         Number.parseInt(appId!),
         Number.parseInt(repositoryId!),
         resourceToMove.resource_id,
         moveToFolderId || undefined
       );
+      
+      const original = resourceToMove.uri.split('/').pop() ?? resourceToMove.uri;
+      showRenamedFiles(moved.uri === original ? [] : [{ original, stored: moved.uri }]);
       
       // Reload repository to get updated file list
       await loadRepository();
@@ -572,7 +637,7 @@ const RepositoryDetailPage: React.FC = () => {
       setMoveToFolderId(null);
     } catch (err) {
       console.error('Error moving resource:', err);
-      setError(t('repositoryDetailPage.errors.moveFile'));
+      setDialogError(getServerMessage(err, t('repositoryDetailPage.errors.moveFile')));
     }
   };
 
@@ -597,7 +662,9 @@ const RepositoryDetailPage: React.FC = () => {
       setMediaToDelete(null);
     } catch (err) {
       console.error(err);
-      setError(t('repositoryDetailPage.errors.deleteMedia'));
+      setDialogError(getServerMessage(err, t('repositoryDetailPage.errors.deleteMedia')));
+      // The media is kept: resume following its progress
+      if (!isTerminalMediaStatus(mediaToDelete.status)) startPolling(mediaToDelete.media_id);
     }
   };
 
@@ -623,7 +690,7 @@ const RepositoryDetailPage: React.FC = () => {
       setMoveMediaToFolderId(null);
     } catch (err) {
       console.error(err);
-      setError(t('repositoryDetailPage.errors.moveMedia'));
+      setDialogError(getServerMessage(err, t('repositoryDetailPage.errors.moveMedia')));
     }
   };
 
@@ -652,6 +719,12 @@ const RepositoryDetailPage: React.FC = () => {
       </div>
     );
   }
+
+  const dialogAlert = dialogError && (
+    <div ref={dialogAlertRef} tabIndex={-1} className="mb-4 focus:outline-none">
+      <Alert type="error" message={dialogError} />
+    </div>
+  );
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -687,11 +760,14 @@ const RepositoryDetailPage: React.FC = () => {
         multiple
         onChange={handleFileUpload}
         className="hidden"
-        accept=".pdf,.docx,.txt"
+        accept=".pdf,.docx,.txt,.md"
       />
 
       {/* Error Message */}
-      {error && <Alert type="error" message={error} onDismiss={() => setError(null)} className="mb-6" />}
+      <div ref={pageAlertRef} tabIndex={-1} className="focus:outline-none">
+        {error && <Alert type="error" message={error} onDismiss={() => setError(null)} className="mb-6" />}
+      </div>
+      {renameNotice && <Alert type="info" message={renameNotice} onDismiss={() => setRenameNotice(null)} className="mb-6" />}
       {reindexNotice && <Alert type={reindexNotice.type} message={reindexNotice.text} onDismiss={() => setReindexNotice(null)} className="mb-6" />}
       <ServiceLifecycleAlert warnings={repository?.lifecycle_warnings} variant="full" className="mb-6" />
       {repository?.service_warnings?.map((warning) => (
@@ -709,6 +785,7 @@ const RepositoryDetailPage: React.FC = () => {
         {/* Folder Tree Sidebar */}
         <div className="bg-surface-tint border-b border-line rounded-t-lg lg:border-b-0 lg:border-r lg:rounded-tr-none lg:rounded-l-lg dark:bg-surface-tint-dark dark:border-line-dark">
           <FolderTree
+            key={folderTreeVersion}
             appId={Number.parseInt(appId!)}
             repositoryId={Number.parseInt(repositoryId!)}
             selectedFolderId={selectedFolderId ?? undefined}
@@ -829,7 +906,7 @@ const RepositoryDetailPage: React.FC = () => {
                 <tbody className="divide-y divide-line text-sm text-fg dark:divide-line-dark dark:text-fg-dark">
                   {/* SUBFOLDERS (double-click to open) */}
                   {subfolders.map((folder) => {
-                    const folderPath = selectedFolderPath ? `${selectedFolderPath}/${folder.name}` : folder.name;
+                    const folderPath = selectedFolderId !== null && selectedFolderPath ? `${selectedFolderPath}/${folder.name}` : folder.name;
                     const itemCount = countFolderItems(folder.folder_id);
                     return (
                       <tr
@@ -990,29 +1067,32 @@ const RepositoryDetailPage: React.FC = () => {
       {/* Delete Confirmation Modal */}
       <Modal
         isOpen={showDeleteModal}
-        onClose={() => {
+        onClose={dismissDialog(() => {
           setShowDeleteModal(false);
           setResourceToDelete(null);
-        }}
+        })}
         title={t('repositoryDetailPage.modals.deleteFile.title')}
       >
         <div className="p-6">
+          {dialogAlert}
           <p className="text-fg dark:text-fg-dark mb-6">
             {t('repositoryDetailPage.modals.deleteFile.message', { name: resourceToDelete?.name })}
           </p>
           <div className="flex justify-end gap-3">
             <ButtonApp
               label={t('repositoryDetailPage.actions.cancel')}
-              onClick={() => {
+              onClick={dismissDialog(() => {
                 setShowDeleteModal(false);
                 setResourceToDelete(null);
-              }}
+              })}
+              disabled={dialogBusy}
               variant="secondary"
               size="medium"
             />
             <ButtonApp
               label={t('repositoryDetailPage.actions.delete')}
-              onClick={confirmDeleteResource}
+              onClick={runInDialog(confirmDeleteResource)}
+              loading={dialogBusy}
               variant="dangerSolid"
               size="medium"
             />
@@ -1023,10 +1103,11 @@ const RepositoryDetailPage: React.FC = () => {
       {/* Create Folder Modal */}
       <Modal
         isOpen={showCreateFolderModal}
-        onClose={() => setShowCreateFolderModal(false)}
+        onClose={dismissDialog(() => setShowCreateFolderModal(false))}
         title={t('repositoryDetailPage.modals.createFolder.title')}
       >
         <div className="space-y-4">
+          {dialogAlert}
           <FormField
             label={t('repositoryDetailPage.modals.folderName')}
             id="create-folder-name"
@@ -1040,13 +1121,15 @@ const RepositoryDetailPage: React.FC = () => {
               label={t('repositoryDetailPage.actions.cancel')}
               variant="secondary"
               size="medium"
-              onClick={() => setShowCreateFolderModal(false)}
+              onClick={dismissDialog(() => setShowCreateFolderModal(false))}
+              disabled={dialogBusy}
             />
             <ButtonApp
               label={t('repositoryDetailPage.actions.create')}
               variant="primary"
               size="medium"
-              onClick={createFolder}
+              onClick={runInDialog(createFolder)}
+              loading={dialogBusy}
               disabled={!newFolderName.trim()}
             />
           </div>
@@ -1056,10 +1139,11 @@ const RepositoryDetailPage: React.FC = () => {
       {/* Rename Folder Modal */}
       <Modal
         isOpen={showRenameFolderModal}
-        onClose={() => setShowRenameFolderModal(false)}
+        onClose={dismissDialog(() => setShowRenameFolderModal(false))}
         title={t('repositoryDetailPage.modals.renameFolder.title')}
       >
         <div className="space-y-4">
+          {dialogAlert}
           <FormField
             label={t('repositoryDetailPage.modals.folderName')}
             id="rename-folder-name"
@@ -1073,13 +1157,15 @@ const RepositoryDetailPage: React.FC = () => {
               label={t('repositoryDetailPage.actions.cancel')}
               variant="secondary"
               size="medium"
-              onClick={() => setShowRenameFolderModal(false)}
+              onClick={dismissDialog(() => setShowRenameFolderModal(false))}
+              disabled={dialogBusy}
             />
             <ButtonApp
               label={t('repositoryDetailPage.actions.rename')}
               variant="primary"
               size="medium"
-              onClick={renameFolder}
+              onClick={runInDialog(renameFolder)}
+              loading={dialogBusy}
               disabled={!newFolderName.trim()}
             />
           </div>
@@ -1089,23 +1175,26 @@ const RepositoryDetailPage: React.FC = () => {
       {/* Delete Folder Modal */}
       <Modal
         isOpen={showDeleteFolderModal}
-        onClose={() => setShowDeleteFolderModal(false)}
+        onClose={dismissDialog(() => setShowDeleteFolderModal(false))}
         title={t('repositoryDetailPage.modals.deleteFolder.title')}
       >
         <div className="space-y-4">
+          {dialogAlert}
           <p className="text-fg dark:text-fg-dark">
             {t('repositoryDetailPage.modals.deleteFolder.message', { name: folderActionData.folderName })}
           </p>
           <div className="flex justify-end space-x-3">
             <ButtonApp
               label={t('repositoryDetailPage.actions.cancel')}
-              onClick={() => setShowDeleteFolderModal(false)}
+              onClick={dismissDialog(() => setShowDeleteFolderModal(false))}
+              disabled={dialogBusy}
               variant="secondary"
               size="medium"
             />
             <ButtonApp
               label={t('repositoryDetailPage.actions.delete')}
-              onClick={deleteFolder}
+              onClick={runInDialog(deleteFolder)}
+              loading={dialogBusy}
               variant="dangerSolid"
               size="medium"
             />
@@ -1116,26 +1205,29 @@ const RepositoryDetailPage: React.FC = () => {
       {/* Delete Media Modal */}
       <Modal
         isOpen={showDeleteMediaModal}
-        onClose={() => {
+        onClose={dismissDialog(() => {
           setShowDeleteMediaModal(false);
           setMediaToDelete(null);
-        }}
+        })}
         title={t('repositoryDetailPage.modals.deleteMedia.title')}
       >
         <div className="p-6">
+          {dialogAlert}
           <p className="text-fg dark:text-fg-dark mb-6">
             {t('repositoryDetailPage.modals.deleteMedia.message', { name: mediaToDelete?.name })}
           </p>
           <div className="flex justify-end gap-3">
             <ButtonApp
               label={t('repositoryDetailPage.actions.cancel')}
-              onClick={() => setShowDeleteMediaModal(false)}
+              onClick={dismissDialog(() => setShowDeleteMediaModal(false))}
+              disabled={dialogBusy}
               variant="secondary"
               size="medium"
             />
             <ButtonApp
               label={t('repositoryDetailPage.actions.delete')}
-              onClick={confirmDeleteMedia}
+              onClick={runInDialog(confirmDeleteMedia)}
+              loading={dialogBusy}
               variant="dangerSolid"
               size="medium"
             />
@@ -1146,10 +1238,11 @@ const RepositoryDetailPage: React.FC = () => {
       {/* Move Folder Modal */}
       <Modal
         isOpen={showMoveFolderModal}
-        onClose={() => setShowMoveFolderModal(false)}
+        onClose={dismissDialog(() => setShowMoveFolderModal(false))}
         title={t('repositoryDetailPage.modals.moveFolder.title')}
       >
         <div className="space-y-4">
+          {dialogAlert}
           <FormSelect
             id="move-folder-destination"
             label={t('repositoryDetailPage.modals.moveTo', { name: folderActionData.folderName })}
@@ -1166,13 +1259,15 @@ const RepositoryDetailPage: React.FC = () => {
           <div className="flex justify-end space-x-3">
             <ButtonApp
               label={t('repositoryDetailPage.actions.cancel')}
-              onClick={() => setShowMoveFolderModal(false)}
+              onClick={dismissDialog(() => setShowMoveFolderModal(false))}
+              disabled={dialogBusy}
               variant="secondary"
               size="medium"
             />
             <ButtonApp
               label={t('repositoryDetailPage.actions.move')}
-              onClick={moveFolder}
+              onClick={runInDialog(moveFolder)}
+              loading={dialogBusy}
               variant="primary"
               size="medium"
             />
@@ -1183,10 +1278,11 @@ const RepositoryDetailPage: React.FC = () => {
       {/* Move Media Modal */}
       <Modal
         isOpen={showMoveMediaModal}
-        onClose={() => setShowMoveMediaModal(false)}
+        onClose={dismissDialog(() => setShowMoveMediaModal(false))}
         title={t('repositoryDetailPage.modals.moveMedia.title')}
       >
         <div className="space-y-4">
+          {dialogAlert}
           <FormSelect
             id="move-media-destination"
             label={t('repositoryDetailPage.modals.moveTo', { name: mediaToMove?.name })}
@@ -1206,13 +1302,15 @@ const RepositoryDetailPage: React.FC = () => {
           <div className="flex justify-end gap-3">
             <ButtonApp
               label={t('repositoryDetailPage.actions.cancel')}
-              onClick={() => setShowMoveMediaModal(false)}
+              onClick={dismissDialog(() => setShowMoveMediaModal(false))}
+              disabled={dialogBusy}
               variant="secondary"
               size="medium"
             />
             <ButtonApp
               label={t('repositoryDetailPage.actions.move')}
-              onClick={confirmMoveMedia}
+              onClick={runInDialog(confirmMoveMedia)}
+              loading={dialogBusy}
               variant="primary"
               size="medium"
             />
@@ -1223,10 +1321,11 @@ const RepositoryDetailPage: React.FC = () => {
       {/* Move File Modal */}
       <Modal
         isOpen={showMoveModal}
-        onClose={() => setShowMoveModal(false)}
+        onClose={dismissDialog(() => setShowMoveModal(false))}
         title={t('repositoryDetailPage.modals.moveFile.title')}
       >
         <div className="space-y-4">
+          {dialogAlert}
           <FormSelect
             id="move-file-destination"
             label={t('repositoryDetailPage.modals.moveTo', { name: resourceToMove?.name })}
@@ -1245,13 +1344,15 @@ const RepositoryDetailPage: React.FC = () => {
           <div className="flex justify-end space-x-3">
             <ButtonApp
               label={t('repositoryDetailPage.actions.cancel')}
-              onClick={() => setShowMoveModal(false)}
+              onClick={dismissDialog(() => setShowMoveModal(false))}
+              disabled={dialogBusy}
               variant="secondary"
               size="medium"
             />
             <ButtonApp
               label={t('repositoryDetailPage.actions.move')}
-              onClick={confirmMoveResource}
+              onClick={runInDialog(confirmMoveResource)}
+              loading={dialogBusy}
               variant="primary"
               size="medium"
             />
@@ -1262,18 +1363,20 @@ const RepositoryDetailPage: React.FC = () => {
       {/* Media Upload Modal */}
       <Modal
         isOpen={showMediaUploadModal}
-        onClose={() => {
+        onClose={dismissDialog(() => {
           setShowMediaUploadModal(false);
           setMediaFiles([]);
           setYoutubeUrl('');
-        }}
+        })}
         title={t('repositoryDetailPage.modals.uploadMedia.title')}
       >
         <div className="space-y-5">
+          {dialogAlert}
           {/* Upload Type */}
           <div className="grid grid-cols-2 gap-3">
             <button
               onClick={() => setUploadType('file')}
+              disabled={dialogBusy}
               aria-pressed={uploadType === 'file'}
               className={`flex items-center gap-3 p-3 rounded-lg border text-left text-sm transition-colors ${
                 uploadType === 'file'
@@ -1286,6 +1389,7 @@ const RepositoryDetailPage: React.FC = () => {
             </button>
             <button
               onClick={() => setUploadType('youtube')}
+              disabled={dialogBusy}
               aria-pressed={uploadType === 'youtube'}
               className={`flex items-center gap-3 p-3 rounded-lg border text-left text-sm transition-colors ${
                 uploadType === 'youtube'
@@ -1412,12 +1516,14 @@ const RepositoryDetailPage: React.FC = () => {
             <ButtonApp
               label={t('repositoryDetailPage.actions.cancel')}
               variant="secondary"
-              onClick={() => setShowMediaUploadModal(false)}
+              onClick={dismissDialog(() => setShowMediaUploadModal(false))}
+              disabled={dialogBusy}
             />
             <ButtonApp
               label={uploading ? t('repositoryDetailPage.upload.uploading') : t('repositoryDetailPage.upload.upload')}
               variant="primary"
-              onClick={handleMediaUpload}
+              onClick={runInDialog(handleMediaUpload)}
+              loading={dialogBusy}
               disabled={
                 !repository?.transcription_service_id ||
                 (uploadType === 'file' ? mediaFiles.length === 0 : !youtubeUrl)

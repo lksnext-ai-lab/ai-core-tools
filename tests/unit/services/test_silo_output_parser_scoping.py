@@ -75,13 +75,13 @@ class TestDeleteRepositoryParser:
     def _delete(self, parser_app_id):
         from services.repository_service import RepositoryService
 
-        silo = SimpleNamespace(silo_id=9, app_id=1, metadata_definition_id=5)
+        silo = SimpleNamespace(silo_id=9, app_id=1, metadata_definition_id=5, vector_db_type="PGVECTOR")
         repo = SimpleNamespace(repository_id=3, app_id=1, silo=silo, name="r")
         db = MagicMock()
         db.get.return_value = _parser(app_id=parser_app_id)
-        with patch("services.repository_service.RepositoryRepository") as rr, \
-                patch("services.repository_service.SiloService.delete_collection"):
-            rr.get_resources_by_repository_id.return_value = []
+        with patch("services.repository_service.RepositoryRepository", **{"shares_silo.return_value": False}) as rr, \
+                patch("services.repository_service.SiloService.remove_collection"), \
+                patch("services.repository_service.os.path.exists", return_value=False):  # no real directory
             RepositoryService.delete_repository(repo, db)
             return rr.delete_output_parser_by_id
 

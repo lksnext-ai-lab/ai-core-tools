@@ -320,7 +320,7 @@ async def update_ocr_agent(
     tags=["Agents"],
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_agent(
+def delete_agent(
     app_id: int,
     agent_id: int,
     api_key: Annotated[str, Depends(get_api_key_auth)],

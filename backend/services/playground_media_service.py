@@ -503,7 +503,8 @@ class PlaygroundMediaService:
             agent_id,
             session_id,
         )
-        RepositoryService.delete_repository(repo, db)
+        # The caller deletes the conversation too: the user's files must go even if the vector store is down.
+        RepositoryService.delete_repository(repo, db, keep_if_store_fails=False)
 
         return True
 

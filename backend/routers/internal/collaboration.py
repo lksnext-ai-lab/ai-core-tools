@@ -243,7 +243,7 @@ async def update_collaborator_role(
                             summary="Remove collaborator",
                             tags=["Collaboration"],
                             response_model=MessageResponseSchema)
-async def remove_collaborator(
+def remove_collaborator(
     app_id: int,
     user_id: int,
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],

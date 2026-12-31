@@ -1264,6 +1264,7 @@ class AgentService:
         threads = ConversationService.release_agent_conversations(db, agent_id)
         if not AgentRepository.delete_by_id(db, agent_id):
             return False
+        ConversationService.retry_busy_temp_media(db)
         if a2a_app_id is not None:
             schedule_owner_purge(a2a_app_id, agent_id=agent_id)  # FR-22: sync, never raises
         # Only once the rows are gone: checkpoints and files are not transactional.

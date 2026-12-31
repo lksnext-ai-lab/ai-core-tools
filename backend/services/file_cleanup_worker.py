@@ -46,6 +46,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from typing import List
 
@@ -107,11 +108,13 @@ def _protected_output_paths(tmp_base: str) -> set[str]:
     return protected
 
 
-def _collect_expired_files(root: str, cutoff: float) -> List[str]:
-    """Return paths under ``root`` whose mtime is older than ``cutoff``."""
+def _collect_expired_files(root: str, cutoff: float, name_pattern: re.Pattern | None = None) -> List[str]:
+    """Return paths under ``root`` older than ``cutoff``, only reading the date of names matching the pattern."""
     victims: List[str] = []
     for dirpath, _dirnames, filenames in os.walk(root):
         for filename in filenames:
+            if name_pattern and not name_pattern.fullmatch(filename):
+                continue
             full = os.path.join(dirpath, filename)
             try:
                 if os.path.getmtime(full) < cutoff:
@@ -180,6 +183,20 @@ def _purge_tree_older_than(root: str, ttl_seconds: int, *, label: str, protected
         return 0
 
 
+# The temporary file of utils.repository_files.place_new_file: only a killed process leaves one behind.
+_STAGED_UPLOAD_NAME = re.compile(r"\.upload-[0-9a-f]{32}\.tmp")
+STAGED_UPLOAD_MAX_AGE_SECONDS = 86400
+
+
+def _remove_stale_staged_uploads(repositories_root: str) -> int:
+    """Remove old temporary upload files from repository storage, and nothing else."""
+    if not os.path.isdir(repositories_root):
+        return 0
+    cutoff = time.time() - STAGED_UPLOAD_MAX_AGE_SECONDS
+    victims = _collect_expired_files(repositories_root, cutoff, _STAGED_UPLOAD_NAME)
+    return _remove_files(victims, "staged-uploads")
+
+
 ORPHAN_TEMP_REPO_BATCH = 20
 ORPHAN_TEMP_REPO_GRACE_MINUTES = 15
 
@@ -225,11 +242,17 @@ def sweep_orphan_chat_temp_repositories(batch: int = ORPHAN_TEMP_REPO_BATCH, ses
 
 
 def _run_one_sweep_sync() -> None:
-    """Single pass over both ephemeral and persistent trees (blocking)."""
+    """Single pass over the temporary trees and the leftovers of repository storage (blocking)."""
     cfg = _config()
     if not cfg.get('TMP_CLEANUP_ENABLED', True):
         logger.debug("file_cleanup_worker: cleanup disabled via TMP_CLEANUP_ENABLED=false")
         return
+
+    repositories_root = os.getenv("REPO_BASE_FOLDER")
+    if repositories_root:
+        removed = _remove_stale_staged_uploads(os.path.abspath(repositories_root))
+        if removed:
+            logger.info("file_cleanup_worker: removed %d abandoned upload file(s)", removed)
 
     tmp_base = cfg['TMP_BASE_FOLDER']
     ephemeral_root = os.path.join(tmp_base, "ephemeral")

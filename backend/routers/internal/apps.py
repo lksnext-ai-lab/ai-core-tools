@@ -928,7 +928,7 @@ async def test_langsmith_connection(
 @apps_router.delete("/{app_id}",
                    summary="Delete app",
                    tags=["Apps"])
-async def delete_app(
+def delete_app(
     app_id: int,
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
     db: Annotated[Session, Depends(get_db)],
@@ -1019,7 +1019,7 @@ async def validate_langsmith_key(
                  summary="Leave app collaboration",
                  tags=["Apps"],
                  response_model=MessageResponseSchema)
-async def leave_app(
+def leave_app(
     app_id: int,
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
     db: Annotated[Session, Depends(get_db)],

@@ -1733,6 +1733,9 @@
       "uploading": "Igotzen...",
       "upload": "Igo"
     },
+    "renamed": {
+      "savedAs": "\"{{original}}\" fitxategia \"{{stored}}\" izenarekin gorde da."
+    },
     "errors": {
       "loadRepository": "Ezin izan da biltegia kargatu",
       "uploadFailed": "Igotzeak huts egin du:\n{{messages}}",

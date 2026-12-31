@@ -7,17 +7,24 @@ wrapping LangChain's PGVector functionality while conforming to our abstract int
 
 import json
 import logging
+import threading
 import numpy as np
 from typing import List, Optional, Dict, Any
 from sqlalchemy import text
 from langchain_core.documents import Document
 from langchain_core.vectorstores.base import VectorStoreRetriever
-from langchain_postgres.vectorstores import PGVector
+from langchain_postgres.vectorstores import PGVector, _get_embedding_collection_store
+from sqlalchemy.exc import DBAPIError
 
 from tools.vector_stores.vector_store_interface import VectorStoreInterface
 from tools.embeddingTools import get_embeddings_model
+from utils.db_errors import DUPLICATE_TABLE, UNDEFINED_TABLE, is_unique_violation, sqlstate
 
 logger = logging.getLogger(__name__)
+
+# The library declares its two tables on first use, in a module global without a lock: two threads doing it
+# at once fail with "Table is already defined".
+_CLASS_SETUP_LOCK = threading.Lock()
 
 
 # PGVector-style operator -> SQL fragment for numeric comparisons
@@ -117,12 +124,22 @@ class PGVectorStore(VectorStoreInterface):
         """
         connection = self.async_engine if (use_async and self.async_engine) else self.engine
         
-        return PGVector(
-            embeddings=get_embeddings_model(embedding_service),
-            collection_name=collection_name,
-            connection=connection,
-            use_jsonb=True,
-        )
+        options = {
+            "embeddings": get_embeddings_model(embedding_service),
+            "collection_name": collection_name,
+            "connection": connection,
+            "use_jsonb": True,
+        }
+        with _CLASS_SETUP_LOCK:
+            _get_embedding_collection_store()
+        try:
+            return PGVector(**options)
+        except DBAPIError as exc:
+            # The constructor creates the tables and the collection row after checking they are missing.
+            # Losing that race to another thread or process is fine: they exist now.
+            if not is_unique_violation(exc) and sqlstate(exc) != DUPLICATE_TABLE:
+                raise
+            return PGVector(**options)
     
     def index_documents(
         self, 
@@ -209,6 +226,8 @@ class PGVectorStore(VectorStoreInterface):
                     "PGVector filtered delete on %s removed %s rows", collection_name, result.rowcount
                 )
         except Exception as exc:
+            if isinstance(exc, DBAPIError) and sqlstate(exc) == UNDEFINED_TABLE:
+                return  # nothing was ever indexed in this database
             logger.error("PGVector delete_documents error: %s", exc)
             raise
 
@@ -218,14 +237,22 @@ class PGVectorStore(VectorStoreInterface):
         embedding_service=None
     ) -> None:
         """
-        Delete an entire collection from PGVector.
+        Delete an entire collection from PGVector. One that does not exist is not an error.
         
         Args:
             collection_name: Name of the collection to delete
-            embedding_service: Service used for embeddings
+            embedding_service: Not used: a deletion must not depend on the embedding provider
         """
-        vector_store = self._get_vector_store(collection_name, embedding_service)
-        vector_store.delete_collection()
+        try:
+            with self.engine.begin() as connection:
+                # Its chunks go with it (ON DELETE CASCADE).
+                connection.execute(
+                    text("DELETE FROM langchain_pg_collection WHERE name = :name"), {"name": collection_name}
+                )
+        except DBAPIError as exc:
+            if sqlstate(exc) == UNDEFINED_TABLE:
+                return  # nothing was ever indexed in this database
+            raise
     
     def search_similar_documents(
         self,
@@ -371,12 +398,17 @@ class PGVectorStore(VectorStoreInterface):
         return vector_store.as_retriever(search_type=search_type, **kwargs)
 
     def collection_exists(self, collection_name: str) -> bool:
-        with self.engine.connect() as connection:
-            result = connection.execute(
-                text("SELECT 1 FROM langchain_pg_collection WHERE name = :name LIMIT 1"),
-                {"name": collection_name}
-            )
-            return result.scalar() is not None
+        try:
+            with self.engine.connect() as connection:
+                result = connection.execute(
+                    text("SELECT 1 FROM langchain_pg_collection WHERE name = :name LIMIT 1"),
+                    {"name": collection_name}
+                )
+                return result.scalar() is not None
+        except DBAPIError as exc:
+            if sqlstate(exc) == UNDEFINED_TABLE:
+                return False  # nothing was ever indexed in this database
+            raise
 
     def count_documents(
         self,
@@ -405,9 +437,10 @@ class PGVectorStore(VectorStoreInterface):
             with self.engine.connect() as connection:
                 row = connection.execute(sql, params).fetchone()
                 return int(row[0]) if row else 0
-        except Exception as exc:
-            logger.error("PGVector count_documents error: %s", exc)
-            return 0
+        except DBAPIError as exc:
+            if sqlstate(exc) == UNDEFINED_TABLE:
+                return 0  # nothing was ever indexed in this database
+            raise
 
     def update_documents_metadata(
         self,

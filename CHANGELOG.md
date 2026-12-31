@@ -7,15 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **Uploading a name again no longer replaces the file**: a document whose name is already used in that folder is stored as a copy (`report-2.pdf`, `report-3.pdf`, ...), and both stay searchable. Very long names are shortened. API clients that upload a name again to replace a file must delete the old document first, and must read the stored name from `created_resources[].uri` (new: `original_filename` is the name that was sent). Moving a document onto a used name adds a suffix too.
+- **Deletions fail while the vector store is down**: deleting a document, media item, folder or repository now answers `500` and keeps what could not be removed from search. Before, it reported success and the content could still be found. Repeat the deletion when the store is back. Deleting an app that has repositories, or a user together with such an app, answers `500` too; part of the app, such as its agents, may already be deleted, and repeating the deletion finishes it. Deleting a conversation still removes its files. Silos, conversations, domains and SharePoint sources work as before: their deletion can leave content in the store.
+- **Deleting silo content fails while the vector store is down**: deleting silo documents by id, by metadata, or all of them now answers an error (`400` in the public API, `500` in the internal one). Before, it could answer `200` while the content could still be found.
+- **One reindex per document at a time**: reindexing a document that is already being reindexed answers `409`. Before, two at once could leave the document without searchable content.
+- **New error answers** on repository operations:
+
+| Answer | When | What a client should do |
+|--------|------|-------------------------|
+| `503` with `Retry-After` | No free slot for a document upload, or for a document, media or folder deletion (also public silo media deletion) | Wait the `Retry-After` seconds and send the request again |
+| `409` repository busy | Another file operation holds the repository: document upload, move and delete; media move, delete and YouTube add; folder create, rename, move and delete; repository, app and user deletion; conversation delete and reset. A media file upload lists the file in `failed_files` instead | Retry after a few seconds |
+| `409` name in use | The folder name is already used there (create, rename, move), or the target directory exists on disk (rename, move) | Use another name or destination |
+| `409` media processing | Moving a video or audio item, or renaming or moving its folder, before processing ends. An item whose processing was cut off, for example by a restart, blocks this for up to 12 hours | Retry when it has finished, or delete the item |
+| `409` folder being deleted | Moving a folder, document or media item out of a folder that is being deleted | Retry when the deletion has ended. If the backend was killed, this lasts up to 10 minutes |
+| `409` folder deletion stopped | Files were added meanwhile, or one item took about 10 minutes or more | Repeat the deletion. What was already deleted stays deleted |
+| `409` folder inside another | Another folder keeps its files inside this one (names with `/` from older versions) | Rename that folder first, or delete it if it is empty |
+| `500` deletion failed | The content could not be removed, for example because the vector store is down | Repeat the deletion later |
+| `400` name too long | The folder name is longer than 255 bytes (create, rename), or a rename or move would make the path of a video or audio file too long | Use shorter folder names |
+
+  After a `409` or `500` on a deletion, an item can still be listed but no longer be searchable. Repeat the deletion.
+
+- **Not repaired by this upgrade**:
+  - Files replaced, lost or misplaced by earlier versions are not recovered. Their entries can still be deleted, moved and renamed.
+  - Videos and audio of folders deleted by earlier versions are not removed from search or disk. They no longer appear in the interface, so the only way to remove them is to delete the whole repository. If it shares its silo, delete the silo too.
+  - Folders renamed with an earlier version still have the old directory name on disk, so their documents cannot be downloaded. Renaming the folder back in the interface answers `409`. Fix it by hand, see below.
+
+**Repairing a folder renamed with an earlier version.** Back up `REPO_BASE_FOLDER` first. Do it right after upgrading, before anyone renames, moves or deletes folders or files in that repository. The directory is `REPO_BASE_FOLDER/<repository_id>/<parent folders>/`.
+
+First check in the interface whether another folder now has the old name. If so, both folders share the old directory: use step 2, and move only the files that the interface lists in the renamed folder and its subfolders. Leave the rest. A file listed in both folders belongs to the folder that now has the old name: leave it there, and upload the other one again.
+
+1. If no other folder has the old name, every file in the old directory is listed in the renamed folder or its subfolders, the old directory and its subdirectories contain no video or audio files, and there is no directory with the new name: rename the old directory to the new name.
+2. Otherwise, create the directory with the new name if it is missing and move only the documents (`.pdf`, `.docx`, `.txt`, `.md`, in upper or lower case) into it, keeping the subfolders. Do not overwrite existing files (`mv -n`); a file that stays behind because its name is taken must be uploaded again under another name. Leave video and audio files where they are: their location is saved in the database.
+
+Search results show the old folder name until the folder is renamed again in the interface.
+
+### Added
+
+- **Limits for concurrent document uploads and for deletions**, per backend process: `REPOSITORY_UPLOAD_MAX_CONCURRENCY` (4), `REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP` (2), `REPOSITORY_UPLOAD_MAX_WAITING` (32), `REPOSITORY_UPLOAD_WAIT_SECONDS` (30, also used by deletions) and `REPOSITORY_DELETE_MAX_CONCURRENCY` (4).
+
+### Changed
+
+- **`langchain-postgres` is pinned to `0.0.17`**.
+
 ### Security
 
-- **Repository folder and file names can no longer leave their repository**: a folder named `..` (or containing slashes) could make a folder delete or move act on other repositories' files, of any app, and an upload with a path in its file name could write into another repository. Such names are now rejected: HTTP 400 for folders; for uploads the file is listed in `failed_files` and the request still returns success, so API clients that send a path as the file name (with `/` or `\`) must check that list. Names already stored are never followed outside the repository: a badly named folder can be renamed or deleted, but files uploaded into it earlier stay on disk. Operators can look for `Folder.name` and `Resource.uri` values that are `.` or `..`, or contain slashes.
+- **Repository folder and file names can no longer leave their repository**: unsafe folder and file names could make an operation act on files outside the repository. Such names are now rejected: HTTP 400 for folders; for uploads the file is listed in `failed_files` and the request still returns success, so API clients that send a path as the file name must check that list. Upgrading is recommended. Names already stored are never followed outside the repository: a badly named folder can be renamed or deleted, but files uploaded into it earlier stay on disk.
 - **API keys are stored hashed**: `APIKey` now keeps a SHA-256 digest and the first 8 characters of each key instead of the key itself (migration `apikeyhash002`). Existing keys keep working and nothing changes for API clients. **Rolling back invalidates every API key**: the digests cannot be reversed, so the downgrade deactivates all keys and they must be issued again. Database backups taken before the upgrade still contain the original keys.
 - **Stored provider keys stay with their provider and URL**: AI, embedding and sandbox services (app and system) only reuse the stored API key, when testing the connection or saving, if the provider and base URL are the saved ones. If either changes, the key must be typed again. Importing a service in override mode with another provider or URL removes the stored key.
 
 ### Fixed
 
 - **"Test connection" no longer blocks the backend** for other users while the provider answers.
+- **Repository files are no longer overwritten or deleted by mistake**: uploads, moves, deletions and the clean-up after a failed upload only touch their own file.
+- **Folder rename and move keep files reachable**: documents, videos and audio follow the folder. A folder rename updates the search metadata before it answers, so a large folder takes longer.
+- **Deleted content is no longer searchable**: deleting a folder now also removes its videos and audio from search and disk. Deleting a repository removes its content from search first, and keeps the repository if that fails. Content is also removed from silos that have lost their embedding service, and deleting a repository that shares its silo with another one keeps the other's content. A document or media item deleted while it is being processed leaves nothing behind.
+- **Abandoned temporary upload files** (`.upload-*.tmp`) older than a day are removed from repository storage by the file clean-up worker.
 
 ## [0.6.1] - 2026-11-30
 

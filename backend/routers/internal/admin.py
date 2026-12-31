@@ -654,7 +654,9 @@ async def delete_user(
     transfer_recipient = user_ref(db, effective_transfer_to) if effective_mode == "transfer_apps" else None
 
     try:
-        UserService.delete_user(
+        # Off the loop: deleting owned apps can wait for a repository lock.
+        await run_in_threadpool(
+            UserService.delete_user,
             db,
             user_id,
             actor_user_id=actor_user_id,

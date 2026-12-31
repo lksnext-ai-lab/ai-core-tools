@@ -47,12 +47,12 @@ Three distinct router groups handle different authentication and use cases:
 | **conversations** | `/internal/conversations` | Conversation history management |
 | **domains** | `/internal/domains` | Domain management for RAG |
 | **embedding_services** | `/internal/embedding_services` | Embedding service config |
-| **folders** | `/internal/folders` | Folder management for repositories |
+| **folders** | `/internal/apps/{app_id}/repositories/{repository_id}/folders` | Folder management for repositories |
 | **mcp_configs** | `/internal/mcp_configs` | MCP configuration CRUD |
 | **mcp_servers** | `/internal/mcp_servers` | MCP server management |
 | **ocr** | `/internal/ocr` | OCR operations |
 | **output_parsers** | `/internal/output_parsers` | Output parser CRUD |
-| **repositories** | `/internal/repositories` | Repository CRUD, file operations |
+| **repositories** | `/internal/apps/{app_id}/repositories` | Repository CRUD, file operations |
 | **silos** | `/internal/silos` | Silo (vector store) CRUD |
 | **skills** | `/internal/skills` | Skill management (legacy) |
 | **user** | `/internal/user` | User profile |
@@ -85,8 +85,8 @@ async def get_agent(
 | **chat** | `/public/v1/chat` | Agent chat execution (streaming SSE) |
 | **files** | `/public/v1/files` | File upload and management |
 | **ocr** | `/public/v1/ocr` | OCR operations |
-| **repositories** | `/public/v1/repositories` | Repository operations |
-| **resources** | `/public/v1/resources` | Resource management |
+| **repositories** | `/public/v1/app/{app_id}/repositories` | Repository operations |
+| **resources** | `/public/v1/app/{app_id}/resources` | Resource management |
 | **silos** | `/public/v1/silos` | Silo operations |
 
 **Common pattern**:

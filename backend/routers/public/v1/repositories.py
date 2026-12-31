@@ -23,6 +23,7 @@ from .auth import (
     validate_api_key_for_app,
     validate_repository_ownership,
     validate_media_ownership,
+    require_repository_access,
 )
 
 from models.repository import Repository
@@ -30,6 +31,7 @@ from services.repository_service import RepositoryService
 from services.silo_service import SiloService
 from services.media_service import MediaService
 from db.database import get_db
+from routers.controls.upload_bulkhead import DELETE_SLOT
 
 from utils.logger import get_logger
 from utils.service_lifecycle import ServiceRetiredError
@@ -174,7 +176,7 @@ async def update_repo(
     tags=["Repositories"],
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_repo(
+def delete_repo(
     app_id: int,
     repo_id: int,
     api_key: Annotated[str, Depends(get_api_key_auth)],
@@ -448,7 +450,7 @@ async def get_media_status(
     tags=["Media"],
     response_model=MessageResponseSchema,
 )
-async def move_media(
+def move_media(
     app_id: int,
     repo_id: int,
     media_id: int,
@@ -491,17 +493,15 @@ async def move_media(
     summary="Delete media",
     tags=["Media"],
     response_model=MessageResponseSchema,
+    dependencies=[Depends(require_repository_access), DELETE_SLOT],
 )
-async def delete_media(
+def delete_media(
     app_id: int,
     repo_id: int,
     media_id: int,
-    api_key: Annotated[str, Depends(get_api_key_auth)],
     db: Annotated[Session, Depends(get_db)],
 ):
     """Delete a media file and all derived data (chunks, transcripts, embeddings)."""
-    validate_api_key_for_app(app_id, api_key, db)
-    validate_repository_ownership(db, repo_id, app_id)
     validate_media_ownership(db, media_id, repo_id)
 
     try:

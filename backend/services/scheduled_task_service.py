@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from croniter import croniter
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from models.agent import Agent, MarketplaceVisibility
@@ -199,7 +200,8 @@ class ScheduledTaskService:
     async def delete(self, task_id: int, app_id: int) -> None:
         """Delete a task with its schedule, conversations, history, files and temp silos."""
         task = self._task(task_id, app_id)
-        for agent_id, session_id in self._purge(task):
+        # Off the event loop: it can wait for the lock of a temp repository.
+        for agent_id, session_id in await run_in_threadpool(self._purge, task):
             await _delete_history(agent_id, session_id)
 
     def purge_for_agent(self, agent_id: int) -> None:
@@ -224,6 +226,8 @@ class ScheduledTaskService:
         threads = [self._release_conversation(task, conversation) for conversation in conversations]
         self.db.delete(task)
         self.db.commit()
+        from services.conversation_service import ConversationService
+        ConversationService.retry_busy_temp_media(self.db)
         return threads
 
     def _release_conversation(self, task: ScheduledTask, conversation: Conversation) -> tuple:
@@ -275,7 +279,7 @@ class ScheduledTaskService:
         for run in stale:
             conversation = self.db.get(Conversation, run.conversation_id) if run.conversation_id else None
             if conversation is not None and conversation.conversation_id not in kept_conversations:
-                threads.append(self._release_conversation(task, conversation))
+                threads.append(await run_in_threadpool(self._release_conversation, task, conversation))
             elif conversation is not None and run.output_files:
                 # Continuous mode: the conversation lives on, only this run's files go.
                 await files.remove_files(
@@ -284,6 +288,8 @@ class ScheduledTaskService:
                 )
             self.db.delete(run)
         self.db.commit()
+        from services.conversation_service import ConversationService
+        await run_in_threadpool(ConversationService.retry_busy_temp_media, self.db)
         for agent_id, session_id in threads:
             await _delete_history(agent_id, session_id)
         return len(stale)
