@@ -5,8 +5,11 @@ extraction. Every test runs on the guarded storage of ``tests/_repository_storag
 """
 
 import asyncio
+import contextlib
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -40,9 +43,11 @@ from services.repository_service import CONTENT_REMOVED_MSG, RepositoryService
 from services.resource_service import DELETE_FAILED_MSG, ResourceService
 from services.silo_service import COLLECTION_PREFIX, SiloService
 from sqlalchemy import create_engine, select, text
+from sqlalchemy.exc import DBAPIError
 from tasks import media_tasks
 from tools.vector_stores.pgvector_store import PGVectorStore
 from tools.vector_stores.qdrant_store import QdrantStore
+from utils.error_handlers import ConflictError
 
 from tests import _repository_storage as storage
 from tests._repository_storage import snapshot
@@ -1577,3 +1582,70 @@ def test_deleting_where_pgvector_never_created_its_tables_is_not_an_error(test_e
         empty.dispose()
         with test_engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema}"'))
+
+
+# ----- one reindex per document at a time -----
+
+
+def reindex(resource_id):
+    SiloService.reindex_resource(SimpleNamespace(resource_id=resource_id))
+
+
+def test_two_reindexes_at_once_keep_the_document_searchable(live, mocker):
+    """Both used to write their chunks and then delete those of the other."""
+    resource_id = add_document(live, "a.txt")
+    both_written = threading.Barrier(2, timeout=10)
+    index_documents = PGVectorStore.index_documents
+
+    def index_then_wait(*args, **kwargs):
+        index_documents(*args, **kwargs)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_written.wait()
+
+    mocker.patch.object(PGVectorStore, "index_documents", index_then_wait)
+
+    def run():
+        try:
+            reindex(resource_id)
+            return "done"
+        except ConflictError:
+            both_written.abort()  # the other run is alone
+            return "refused"
+
+    with ThreadPoolExecutor(2) as pool:
+        outcomes = sorted(run.result() for run in [pool.submit(run) for _ in range(2)])
+
+    assert search(live) == [document_text("a.txt")]
+    assert outcomes == ["done", "refused"]
+
+
+def test_a_document_can_be_reindexed_again_after_a_success_or_a_failure(live, mocker):
+    resource_id = add_document(live, "a.txt")
+    reindex(resource_id)
+    index_documents = mocker.patch.object(PGVectorStore, "index_documents", side_effect=STORE_DOWN)
+    with pytest.raises(silo_service.ResourceIndexingError):
+        reindex(resource_id)
+    mocker.stop(index_documents)
+
+    reindex(resource_id)
+
+    assert search(live) == [document_text("a.txt")]
+
+
+def test_a_reindex_that_lost_its_turn_deletes_nothing(live):
+    """Without the lock another run may be writing: duplicates are better than no chunks."""
+    resource_id = add_document(live, "a.txt")
+
+    def drop_the_lock():
+        with SessionLocal() as session:
+            session.execute(text(
+                "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = :id "
+                "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+            ), {"id": resource_id})
+
+    live.embeddings.after(1, drop_the_lock)
+
+    with pytest.raises(DBAPIError):
+        reindex(resource_id)
+
+    assert search(live) == [document_text("a.txt")] * 2

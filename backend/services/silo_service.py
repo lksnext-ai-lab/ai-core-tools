@@ -1,9 +1,9 @@
 from typing import Optional, List, Dict, Any
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 import os
 import re
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import uuid
 from models.media import Media
 from models.silo import Silo
@@ -34,7 +34,7 @@ from models.silo import SiloType
 from services.output_parser_service import OutputParserService
 from langchain_core.vectorstores.base import VectorStoreRetriever
 from utils.error_handlers import (
-    handle_database_errors, NotFoundError, ValidationError,
+    ConflictError, handle_database_errors, NotFoundError, ValidationError,
     validate_required_fields
 )
 from utils.vector_db_immutability import assert_vector_db_type_immutable, assert_embedding_service_immutable
@@ -382,6 +382,34 @@ def remove_with_retries(remove: Callable[[], None], failure_message: str, retry:
                 logger.error(f"{failure_message}: {exc}")
             else:
                 time.sleep(delay)
+
+
+REINDEX_RUNNING_MSG = "This document is already being reindexed. Try again when it has finished"
+
+
+@contextmanager
+def _only_reindex_of(resource_id: int) -> Iterator[Callable[[], None]]:
+    """Allow one reindex of a document at a time, across all workers.
+
+    Yields a check to call before deleting the previous chunks: it raises if the lock was lost, because
+    another run may be writing. The lock needs its own connection, which stays idle (outside a transaction)
+    while the document is indexed.
+
+    Raises:
+        ConflictError: the document is already being reindexed.
+    """
+    with db_obj.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        if not ResourceRepository.try_lock_reindex(connection, resource_id):
+            raise ConflictError(REINDEX_RUNNING_MSG)
+        try:
+            yield lambda: ResourceRepository.check_connection(connection)
+        finally:
+            try:
+                ResourceRepository.unlock_reindex(connection, resource_id)
+            except Exception as exc:  # noqa: BLE001
+                # Closing the connection releases the lock: it must not go back to the pool with it.
+                logger.warning(f"Could not release the reindex lock of resource {resource_id}: {exc}")
+                connection.invalidate()
 
 
 class SiloService:
@@ -1465,22 +1493,30 @@ class SiloService:
         The fresh batch is written first; only after it succeeds are the resource's
         other chunks deleted. If indexing fails, the previous chunks are untouched
         (worst case: transient duplicates that the next successful reindex resolves —
-        never zero chunks).
+        never zero chunks). Two runs at once would each delete the other's chunks, so only one is allowed.
 
         Raises:
+            ConflictError: The document is already being reindexed.
             ValueError: If the silo has no embedding service configured.
             Exception: If the vector-store delete/index fails.
         """
+        resource_id = resource.resource_id
+        with _only_reindex_of(resource_id) as check_lock_is_held:
+            SiloService._reindex_resource(resource_id, check_lock_is_held)
+
+    @staticmethod
+    def _reindex_resource(resource_id: int, check_lock_is_held: Callable[[], None]) -> None:
+        """Body of ``reindex_resource`` (runs with the document's reindex lock)."""
         session = SessionLocal()
         try:
             resource_with_relations = session.scalars(
-                select(Resource).where(Resource.resource_id == resource.resource_id)
+                select(Resource).where(Resource.resource_id == resource_id)
             ).first()
 
             if not resource_with_relations:
                 logger.warning(
                     "reindex_resource: resource %s not found in database; aborting",
-                    resource.resource_id,
+                    resource_id,
                 )
                 return
 
@@ -1498,16 +1534,17 @@ class SiloService:
             session.close()
 
         # 1) Write the fresh batch first — previous chunks remain searchable meanwhile.
-        new_batch = SiloService.index_resource(resource)
+        new_batch = SiloService.index_resource(resource_id)
 
         # 2) Swap: drop this resource's chunks that are not the fresh batch.
         logger.info(
             "reindex_resource: swapping stale chunks for resource %s in collection %s (batch %s)",
-            resource.resource_id, collection_name, new_batch,
+            resource_id, collection_name, new_batch,
         )
+        check_lock_is_held()
         vector_store.delete_documents_excluding(
             collection_name,
-            filter_metadata={"resource_id": {"$eq": resource.resource_id}},
+            filter_metadata={"resource_id": {"$eq": resource_id}},
             exclude={INDEX_BATCH_FIELD: new_batch},
             embedding_service=embedding_service,
         )

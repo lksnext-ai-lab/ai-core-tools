@@ -20,7 +20,7 @@ from schemas.import_schemas import ConflictMode, ImportResponseSchema
 from schemas.export_schemas import SiloExportFileSchema
 from .auth_utils import get_current_user_oauth
 from routers.controls.role_authorization import require_min_role, AppRole
-from utils.error_handlers import ValidationError
+from utils.error_handlers import ConflictError, ValidationError
 from utils.vector_db_immutability import assert_vector_db_type_immutable, assert_embedding_service_immutable
 
 from db.database import get_db
@@ -513,7 +513,7 @@ async def count_silo_documents(
     "/{silo_id}/resources/{resource_id}/reindex",
     summary="Reindex a single repository resource into this silo",
     tags=["Silos"],
-    responses={409: {"description": "A service used by this resource was retired"}},
+    responses={409: {"description": "A service used by this resource was retired, or it is already being reindexed"}},
 )
 async def reindex_silo_resource(
     app_id: int,
@@ -545,6 +545,8 @@ async def reindex_silo_resource(
     except ServiceRetiredError:
         # Mapped to 409 by the global handler; already logged once by the lifecycle guard.
         raise
+    except ConflictError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     except ValueError as e:
         # Includes ResourceNotIndexableError (no text / no embedding service): previous chunks are kept.
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))

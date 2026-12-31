@@ -1,12 +1,30 @@
-from sqlalchemy import or_, select
+from sqlalchemy import Connection, func, or_, select
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
 from models.resource import Resource
 from models.repository import Repository
 from typing import List, Optional
 
+# Namespace (first int4 key) of the per-document reindex advisory lock: 'REIX'.
+_REINDEX_LOCK_NAMESPACE = 0x52454958
+
 
 class ResourceRepository:
+
+    @staticmethod
+    def try_lock_reindex(connection: Connection, resource_id: int) -> bool:
+        """Take the document's reindex lock without waiting. It lasts as long as the connection or until
+        ``unlock_reindex``; a commit or rollback does not release it."""
+        return connection.scalar(select(func.pg_try_advisory_lock(_REINDEX_LOCK_NAMESPACE, resource_id)))
+
+    @staticmethod
+    def unlock_reindex(connection: Connection, resource_id: int) -> None:
+        connection.execute(select(func.pg_advisory_unlock(_REINDEX_LOCK_NAMESPACE, resource_id)))
+
+    @staticmethod
+    def check_connection(connection: Connection) -> None:
+        """Raise a ``DBAPIError`` if the connection, and so any lock it held, is gone."""
+        connection.execute(select(1))
     
     @staticmethod
     def get_by_repository_id(db: Session, repository_id: int) -> List[Resource]:

@@ -260,7 +260,7 @@ data: {"type":"done"}
 | GET | `/{silo_id}/metadata/{field}/values` | Distinct values for a metadata field (autocomplete) | viewer |
 | POST | `/{silo_id}/documents/count` | Count documents matching a filter (dry-run) | editor |
 | DELETE | `/{silo_id}/documents` | Bulk delete by document IDs | editor |
-| POST | `/{silo_id}/resources/{resource_id}/reindex` | Reindex a repository resource | editor |
+| POST | `/{silo_id}/resources/{resource_id}/reindex` | Reindex a repository resource (`409` if it is already being reindexed) | editor |
 
 **Example: Semantic Search**
 
