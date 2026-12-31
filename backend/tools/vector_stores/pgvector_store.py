@@ -16,7 +16,7 @@ from langchain_core.vectorstores.base import VectorStoreRetriever
 from langchain_postgres.vectorstores import PGVector, _get_embedding_collection_store
 from sqlalchemy.exc import DBAPIError
 
-from tools.vector_stores.vector_store_interface import VectorStoreInterface
+from tools.vector_stores.vector_store_interface import VectorStoreInterface, check_filter_is_complete
 from tools.embeddingTools import get_embeddings_model
 from utils.db_errors import DUPLICATE_TABLE, UNDEFINED_TABLE, is_unique_violation, sqlstate
 
@@ -185,6 +185,7 @@ class PGVectorStore(VectorStoreInterface):
             if not ids:
                 logger.warning("No metadata filter provided for PGVector deletion; skipping")
                 return
+            check_filter_is_complete(ids)
             params: Dict[str, Any] = {"name": collection_name}
             where_extra = self._build_filter_sql(ids, params)
             self._execute_filtered_delete(collection_name, where_extra, params)
@@ -198,6 +199,7 @@ class PGVectorStore(VectorStoreInterface):
     ) -> None:
         if not filter_metadata:
             raise ValueError("filter_metadata is required for delete_documents_excluding")
+        check_filter_is_complete(filter_metadata)
 
         params: Dict[str, Any] = {"name": collection_name}
         where_extra = self._build_filter_sql(filter_metadata, params)
@@ -451,6 +453,7 @@ class PGVectorStore(VectorStoreInterface):
     ) -> int:
         if not filter_metadata:
             raise ValueError("filter_metadata is required for update_documents_metadata")
+        check_filter_is_complete(filter_metadata)
 
         params: Dict[str, Any] = {
             "name": collection_name,

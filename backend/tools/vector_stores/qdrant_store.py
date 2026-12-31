@@ -13,7 +13,7 @@ from typing import List, Optional, Dict, Any
 from langchain_core.documents import Document
 from langchain_core.vectorstores.base import VectorStoreRetriever
 
-from tools.vector_stores.vector_store_interface import VectorStoreInterface
+from tools.vector_stores.vector_store_interface import VectorStoreInterface, check_filter_is_complete
 from tools.embeddingTools import get_embeddings_model
 
 logger = logging.getLogger(__name__)
@@ -267,17 +267,11 @@ class QdrantStore(VectorStoreInterface):
         else:
             # Native filter-based delete removes all matching points atomically
             # regardless of collection size (no scroll/page-size limit).
-            if ids is None:
+            if not ids:
                 logger.warning("No valid metadata filter provided for Qdrant deletion; skipping")
                 return
 
-            qdrant_filter = self._build_qdrant_filter(ids)
-            if qdrant_filter is None:
-                logger.warning(
-                    "Qdrant delete_documents: filter translated to None for collection %s; skipping",
-                    collection_name,
-                )
-                return
+            qdrant_filter = self._build_complete_filter(ids)
 
             from qdrant_client.models import FilterSelector
 
@@ -308,13 +302,7 @@ class QdrantStore(VectorStoreInterface):
 
         from qdrant_client.models import Filter, FieldCondition, MatchValue, FilterSelector
 
-        base = self._build_qdrant_filter(filter_metadata)
-        if base is None:
-            logger.warning(
-                "Qdrant delete_documents_excluding: filter translated to None for %s; skipping",
-                collection_name,
-            )
-            return
+        base = self._build_complete_filter(filter_metadata)
 
         # must_not on the fresh-batch marker preserves the just-written chunks; points
         # lacking the field do not match must_not and are deleted (legacy chunks included).
@@ -504,9 +492,7 @@ class QdrantStore(VectorStoreInterface):
         if not filter_metadata:
             raise ValueError("filter_metadata is required for update_documents_metadata")
 
-        qdrant_filter = self._build_qdrant_filter(filter_metadata)
-        if qdrant_filter is None:
-            return 0
+        qdrant_filter = self._build_complete_filter(filter_metadata)
 
         updated = 0
         for batch in self._iter_filtered_points(collection_name, qdrant_filter):
@@ -618,6 +604,18 @@ class QdrantStore(VectorStoreInterface):
             if contains and contains.lower() not in str_val.lower():
                 continue
             seen.add(str_val)
+
+    def _build_complete_filter(self, filter_metadata: Dict[str, Any]):
+        """``_build_qdrant_filter`` for deletions and updates, which must not ignore any condition.
+
+        Raises:
+            ValueError: A condition would be ignored.
+        """
+        if not self._is_qdrant_native_filter(filter_metadata):
+            check_filter_is_complete(filter_metadata)
+        elif not any(filter_metadata.values()):
+            raise ValueError("The metadata filter has no conditions")
+        return self._build_qdrant_filter(filter_metadata)
 
     def _build_qdrant_filter(self, filter_metadata: Optional[Dict[str, Any]]):
         """

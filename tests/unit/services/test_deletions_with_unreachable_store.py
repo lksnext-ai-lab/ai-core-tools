@@ -79,6 +79,54 @@ def test_only_the_requested_chunks_are_deleted(store, deletion, left):
     assert points(store) == left
 
 
+def test_deleting_by_metadata_needs_no_embedding_service(store, mocker):
+    """The silo may have lost it: the matching chunks would be searchable again with a new one."""
+    silo = SimpleNamespace(silo_id=SILO_ID, embedding_service=None, vector_db_type="QDRANT")
+    mocker.patch.object(silo_service.SiloRepository, "get_by_id", return_value=silo)
+
+    assert DELETIONS["by metadata"]() == 2
+    assert points(store) == [3]
+
+
+INCOMPLETE_FILTERS = [
+    {"author": {"$foo": 1}}, {"author": {}}, {"author": {"$in": []}}, {"author": {"$eq": "ana", "$nin": ["b"]}},
+    {"author": {"$eq": "ana"}, "id": {"$like": "a"}},
+]
+
+
+@pytest.mark.parametrize("filter_metadata", [*INCOMPLETE_FILTERS, {"must": []}], ids=str)
+def test_a_filter_that_would_be_partly_ignored_deletes_and_changes_nothing(store, filter_metadata):
+    """Ignoring a condition would delete more than was asked for, up to the whole silo."""
+    with pytest.raises(ValueError, match="filter"):
+        SiloService.delete_docs_by_metadata(SILO_ID, filter_metadata, MagicMock())
+    with pytest.raises(ValueError, match="filter"):
+        SiloService.update_docs_metadata(SILO_ID, filter_metadata, {"author": "eve"}, MagicMock())
+
+    left = store.client.scroll(COLLECTION)[0]
+    assert [point.payload["metadata"]["author"] for point in left] == ["ana", "ana", "jon"]
+
+
+@pytest.mark.parametrize("filter_metadata", INCOMPLETE_FILTERS, ids=str)
+def test_pgvector_refuses_the_same_filters_before_any_sql(filter_metadata):
+    pg = PGVectorStore(SimpleNamespace(engine=MagicMock()))
+
+    with pytest.raises(ValueError, match="filter"):
+        pg.delete_documents(COLLECTION, filter_metadata)
+    with pytest.raises(ValueError, match="filter"):
+        pg.delete_documents_excluding(COLLECTION, filter_metadata, {"index_batch": "x"})
+    with pytest.raises(ValueError, match="filter"):
+        pg.update_documents_metadata(COLLECTION, filter_metadata, {"author": "eve"})
+    pg.engine.begin.assert_not_called()
+
+
+def test_pgvector_deletes_by_metadata_without_an_embedding_service():
+    pg = PGVectorStore(SimpleNamespace(engine=MagicMock()))
+
+    pg.delete_documents(COLLECTION, ONE_AUTHOR, embedding_service=None)
+
+    pg.engine.begin.assert_called_once()
+
+
 def test_a_failed_count_is_not_reported_as_nothing_to_delete(store, mocker):
     mocker.patch.object(store.client, "count", side_effect=ConnectionError("down"))
 

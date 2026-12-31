@@ -11,6 +11,28 @@ from typing import List, Optional, Dict, Any
 from langchain_core.documents import Document
 from langchain_core.vectorstores.base import VectorStoreRetriever
 
+_FILTER_OPERATORS = {"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in"}
+
+
+def check_filter_is_complete(filter_metadata: Dict[str, Any]) -> None:
+    """Refuse a filter with a condition the stores would ignore. Call it before deleting or updating by filter.
+
+    Ignoring a condition makes a search return more results, but a deletion remove documents nobody asked for,
+    up to the whole collection.
+
+    Raises:
+        ValueError: The filter is empty, or has an unknown operator, no operator or an empty ``$in``.
+    """
+    if not filter_metadata:
+        raise ValueError("The metadata filter is empty")
+    for field, condition in filter_metadata.items():
+        if not isinstance(condition, dict):
+            continue  # plain equality
+        if not condition or not condition.keys() <= _FILTER_OPERATORS:
+            raise ValueError(f"The metadata filter of '{field}' needs one of: {', '.join(sorted(_FILTER_OPERATORS))}")
+        if "$in" in condition and not (isinstance(condition["$in"], list) and condition["$in"]):
+            raise ValueError(f"The metadata filter of '{field}' needs a list with values for $in")
+
 
 class VectorStoreInterface(ABC):
     """

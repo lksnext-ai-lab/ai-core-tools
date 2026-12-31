@@ -1874,10 +1874,6 @@ class SiloService:
             logger.error(f"Silo {silo_id} not found")
             return 0
 
-        if not silo.embedding_service:
-            logger.warning(f"Silo {silo_id} has no embedding service configured")
-            return 0
-
         collection_name = COLLECTION_PREFIX + str(silo_id)
         store = _get_vector_store(silo)
 
