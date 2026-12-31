@@ -1,10 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, configure, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import RepositoryDetailPage from '../../src/pages/RepositoryDetailPage';
 import { apiMock } from './apiMock';
-import { renderWithProviders, tr } from './testUtils';
+import { deferred, renderWithProviders, tr, trPattern } from './testUtils';
 
 const { ApiError } = await vi.importActual<typeof import('../../src/services/api')>('../../src/services/api');
 
@@ -56,16 +56,24 @@ function repository(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function setup(data = repository()) {
+function mockApi(data: ReturnType<typeof repository>) {
   apiMock.getApp.mockResolvedValue({ app_id: 7, name: 'Demo', user_role: 'owner' } as never);
   apiMock.getRepository.mockResolvedValue(data as never);
   apiMock.getFolderTree.mockResolvedValue({ folders: [folder(1, 'HR'), folder(2, 'Legal')] } as never);
-  const view = renderWithProviders(
+}
+
+function renderPage() {
+  return renderWithProviders(
     <Routes>
       <Route path="/apps/:appId/repositories/:repositoryId" element={<RepositoryDetailPage />} />
     </Routes>,
     { path: '/apps/7/repositories/5' },
   );
+}
+
+async function setup(data = repository()) {
+  mockApi(data);
+  const view = renderPage();
   await screen.findByRole('button', { name: tr('repositoryDetailPage.actions.uploadFiles') });
   await screen.findAllByRole('button', { name: tr('folderTree.actions') });
   return view;
@@ -83,13 +91,14 @@ const findNotice = () => waitFor(() => {
   return notices()[0];
 });
 
-async function upload(view: View, names: string[], stored: string[], failed: string[] = []) {
+// `created` holds [name the server received, stored name] pairs
+async function upload(view: View, created: Array<[string, string]>, failed: string[] = []) {
   apiMock.uploadResources.mockResolvedValue({
-    created_resources: stored.map((uri, index) => ({ resource_id: 10 + index, uri })),
+    created_resources: created.map(([original_filename, uri], index) => ({ resource_id: 10 + index, uri, original_filename })),
     failed_files: failed.map((filename) => ({ filename, error: 'Broken file' })),
     indexing_failures: [],
   } as never);
-  await view.user.upload(fileInput(view), names.map(pdf));
+  await view.user.upload(fileInput(view), [...created.map(([name]) => name), ...failed].map(pdf));
   await waitFor(() => expect(apiMock.getRepository).toHaveBeenCalledTimes(2));
   await screen.findByRole('button', { name: tr('repositoryDetailPage.actions.uploadFiles') });
 }
@@ -107,13 +116,13 @@ const button = (container: HTMLElement, key: string) =>
 describe('Repository page: stored names', () => {
   it('tells when an uploaded file was stored under another name', async () => {
     const view = await setup();
-    await upload(view, ['report.pdf'], ['report-2.pdf']);
+    await upload(view, [['report.pdf', 'report-2.pdf']]);
     expect(await findNotice()).toHaveTextContent(savedAs('report.pdf', 'report-2.pdf'));
   });
 
   it('lists every renamed file', async () => {
     const view = await setup();
-    await upload(view, ['report.pdf', 'plan.pdf', 'report.pdf'], ['report-2.pdf', 'plan.pdf', 'report-3.pdf']);
+    await upload(view, [['report.pdf', 'report-2.pdf'], ['plan.pdf', 'plan.pdf'], ['report.pdf', 'report-3.pdf']]);
     const notice = await findNotice();
     expect(notice).toHaveTextContent(savedAs('report.pdf', 'report-2.pdf'));
     expect(notice).toHaveTextContent(savedAs('report.pdf', 'report-3.pdf'));
@@ -122,13 +131,13 @@ describe('Repository page: stored names', () => {
 
   it('shows no notice when names are kept', async () => {
     const view = await setup();
-    await upload(view, ['new.pdf'], ['new.pdf']);
+    await upload(view, [['new.pdf', 'new.pdf']]);
     expect(notices()).toHaveLength(0);
   });
 
-  it('matches the stored names when another file failed', async () => {
+  it('uses the name the server received, with a failed file in the same upload', async () => {
     const view = await setup();
-    await upload(view, ['bad.pdf', 'report.pdf'], ['report-2.pdf'], ['bad.pdf']);
+    await upload(view, [['report.pdf', 'report-2.pdf']], ['bad.pdf']);
     expect(await findNotice()).toHaveTextContent(savedAs('report.pdf', 'report-2.pdf'));
     expect(notices()[0]).not.toHaveTextContent('bad.pdf');
     expect(screen.getByRole('alert')).toHaveTextContent('bad.pdf: Broken file');
@@ -154,7 +163,7 @@ describe('Repository page: stored names', () => {
 });
 
 describe('Repository page: refused operations', () => {
-  it('shows why a folder cannot be renamed, in the dialog and then on the page', async () => {
+  it('shows why a folder cannot be renamed, in that dialog only', async () => {
     const view = await setup();
     apiMock.updateFolder.mockRejectedValue(serverError(409, 'A folder with this name already exists'));
     const dialog = await openFolderDialog(view, 'renameFolder');
@@ -163,7 +172,7 @@ describe('Repository page: refused operations', () => {
 
     await view.user.click(button(dialog, 'cancel'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('A folder with this name already exists');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     // Opening a dialog again starts clean
     const reopened = await openFolderDialog(view, 'renameFolder');
@@ -178,22 +187,67 @@ describe('Repository page: refused operations', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('A video or audio file is being processed');
   });
 
-  it('reloads both lists after a failed folder deletion', async () => {
+  it('reloads both lists after a failed folder deletion, without replacing the page', async () => {
     const view = await setup();
     apiMock.deleteFolder.mockRejectedValue(serverError(500, 'Failed to delete folder completely'));
     const dialog = await openFolderDialog(view, 'deleteFolder');
-    // Answering after a tick, like the network does: the page shows its loading state and remounts the tree
-    apiMock.getRepository.mockImplementation((async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      return repository({ resources: [] });
-    }) as never);
+    const reload = deferred<ReturnType<typeof repository>>();
+    apiMock.getRepository.mockReturnValue(reload.promise as never);
     await view.user.click(button(dialog, 'delete'));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to delete folder completely');
-    await waitFor(() => expect(apiMock.getFolderTree).toHaveBeenCalledTimes(2));
-    expect(apiMock.getRepository).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText('report')).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // Still on screen while the reload runs
+    expect(screen.getByText('report')).toBeInTheDocument();
+    await waitFor(() => expect(apiMock.getFolderTree).toHaveBeenCalledTimes(2));
+    reload.resolve(repository({ resources: [] }));
+    await waitFor(() => expect(screen.queryByText('report')).not.toBeInTheDocument());
+  });
+
+  it('keeps the reason of the failed deletion when the reload fails too', async () => {
+    const view = await setup();
+    apiMock.deleteFolder.mockRejectedValue(serverError(500, 'Failed to delete folder completely'));
+    const dialog = await openFolderDialog(view, 'deleteFolder');
+    const reload = deferred<ReturnType<typeof repository>>();
+    apiMock.getRepository.mockReturnValue(reload.promise as never);
+    await view.user.click(button(dialog, 'delete'));
+    await screen.findByRole('alert');
+    await act(async () => reload.reject(new Error('down')));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to delete folder completely');
+  });
+
+  it('ignores a slow reload that ends after a newer one', async () => {
+    const view = await setup();
+    apiMock.deleteFolder.mockRejectedValue(serverError(500, 'Failed to delete folder completely'));
+    const dialog = await openFolderDialog(view, 'deleteFolder');
+    const slow = deferred<ReturnType<typeof repository>>();
+    apiMock.getRepository.mockReturnValue(slow.promise as never);
+    await view.user.click(button(dialog, 'delete'));
+    await screen.findByRole('alert');
+
+    apiMock.deleteResource.mockResolvedValue(undefined as never);
+    apiMock.getRepository.mockResolvedValue(repository({ resources: [] }) as never);
+    const deletion = await openRow(view, fileButton('deleteFile'), 'deleteFile');
+    await view.user.click(button(deletion, 'delete'));
+    await waitFor(() => expect(screen.queryByText('report')).not.toBeInTheDocument());
+
+    await act(async () => slow.resolve(repository()));
+    expect(screen.queryByText('report')).not.toBeInTheDocument();
+  });
+
+  it('goes back to the root when the selected folder is gone after a reload', async () => {
+    const view = await setup();
+    apiMock.deleteFolder.mockRejectedValue(serverError(500, 'Failed to delete folder completely'));
+    await view.user.click(screen.getAllByRole('button', { name: 'HR' })[0]); // the tree's one
+    expect(screen.queryByText('report')).not.toBeInTheDocument();
+    const dialog = await openFolderDialog(view, 'deleteFolder');
+    apiMock.getRepository.mockResolvedValue(repository({ folders: [] }) as never);
+    await view.user.click(button(dialog, 'delete'));
+
+    expect(await screen.findByText('report')).toBeInTheDocument();
+    const breadcrumb = screen.getByRole('navigation', { name: tr('repositoryDetailPage.folderPath') });
+    expect(within(breadcrumb).getByRole('button', { name: tr('repositoryDetailPage.root') })).toHaveAttribute('aria-current', 'page');
   });
 
   it('keeps a document that could not be deleted and shows why', async () => {
@@ -216,20 +270,25 @@ describe('Repository page: refused operations', () => {
   });
 });
 
-describe('Repository page: media that could not be deleted', () => {
+const deleteButtonOfMedia = () =>
+  // Icon buttons of a media row: move, delete
+  within(screen.getByRole('row', { name: /interview/ })).getAllByRole('button')[1];
+
+const withMedia = () => repository({ resources: [], media: [media('processing')] });
+
+describe('Repository page: media polling', () => {
   afterEach(() => {
     vi.useRealTimers();
+    configure({ reactStrictMode: false });
   });
 
-  it('is kept, shows why and is polled again', async () => {
+  it('keeps a media item that could not be deleted and polls it again', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     apiMock.getMediaStatus.mockResolvedValue(media('processing') as never);
-    const view = await setup(repository({ resources: [], media: [media('processing')] }));
+    const view = await setup(withMedia());
     apiMock.deleteMedia.mockRejectedValue(serverError(500, 'The video or audio file could not be deleted'));
 
-    const row = screen.getByRole('row', { name: /interview/ });
-    // Icon buttons of a media row: move, delete
-    await view.user.click(within(row).getAllByRole('button')[1]);
+    await view.user.click(deleteButtonOfMedia());
     const dialog = screen.getByRole('dialog', { name: tr('repositoryDetailPage.modals.deleteMedia.title') });
     await view.user.click(button(dialog, 'delete'));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('The video or audio file could not be deleted');
@@ -238,6 +297,185 @@ describe('Repository page: media that could not be deleted', () => {
     apiMock.getMediaStatus.mockClear();
     await vi.advanceTimersByTimeAsync(3000);
     expect(apiMock.getMediaStatus).toHaveBeenCalledWith(7, 5, 3);
+  });
+
+  it('does not restart polling when the deletion fails after the page is left', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const view = await setup(withMedia());
+    const deletion = deferred<void>();
+    apiMock.deleteMedia.mockReturnValue(deletion.promise as never);
+    await view.user.click(deleteButtonOfMedia());
+    await view.user.click(button(screen.getByRole('dialog'), 'delete'));
+
     view.unmount();
+    deletion.reject(serverError(500, 'late'));
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(apiMock.getMediaStatus).not.toHaveBeenCalled();
+  });
+
+  it('does not start polling when the repository arrives after the page is left', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockApi(withMedia());
+    const load = deferred<ReturnType<typeof repository>>();
+    apiMock.getRepository.mockReturnValue(load.promise as never);
+    const view = renderPage();
+
+    view.unmount();
+    load.resolve(withMedia());
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(apiMock.getMediaStatus).not.toHaveBeenCalled();
+  });
+
+  it('still polls in StrictMode', async () => {
+    configure({ reactStrictMode: true }); // mounts, unmounts and mounts again
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    apiMock.getMediaStatus.mockResolvedValue(media('processing') as never);
+    mockApi(withMedia());
+    renderPage();
+    await screen.findByRole('row', { name: /interview/ });
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(apiMock.getMediaStatus).toHaveBeenCalledWith(7, 5, 3);
+  });
+});
+
+type DialogCase = {
+  readonly title: string;
+  readonly method: string;
+  readonly confirmKey: string;
+  readonly fallbackKey: string;
+  readonly open: (view: View) => Promise<HTMLElement>;
+  /** The folder deletion closes its dialog and reports on the page. */
+  readonly onPage?: boolean;
+};
+
+const openDialog = (modal: string) => screen.getByRole('dialog', { name: tr(`repositoryDetailPage.modals.${modal}.title`) });
+
+async function openRow(view: View, name: string | HTMLElement, modal: string) {
+  await view.user.click(typeof name === 'string' ? screen.getByRole('button', { name }) : name);
+  return openDialog(modal);
+}
+
+const fileButton = (action: 'moveFile' | 'deleteFile') => tr(`repositoryDetailPage.actions.${action}`, { name: 'report' });
+const mediaButtons = () => within(screen.getByRole('row', { name: /interview/ })).getAllByRole('button');
+
+const DIALOGS: DialogCase[] = [
+  {
+    title: 'create folder', method: 'createFolder', confirmKey: 'actions.create', fallbackKey: 'createFolder',
+    open: async (view) => {
+      await view.user.click(screen.getByRole('button', { name: tr('folderTree.createFolder') }));
+      const dialog = openDialog('createFolder');
+      await view.user.type(within(dialog).getByRole('textbox'), 'New');
+      return dialog;
+    },
+  },
+  {
+    title: 'rename folder', method: 'updateFolder', confirmKey: 'actions.rename', fallbackKey: 'renameFolder',
+    open: (view) => openFolderDialog(view, 'renameFolder'),
+  },
+  {
+    title: 'move folder', method: 'moveFolder', confirmKey: 'actions.move', fallbackKey: 'moveFolder',
+    open: (view) => openFolderDialog(view, 'moveFolder'),
+  },
+  {
+    title: 'delete folder', method: 'deleteFolder', confirmKey: 'actions.delete', fallbackKey: 'deleteFolder', onPage: true,
+    open: (view) => openFolderDialog(view, 'deleteFolder'),
+  },
+  {
+    title: 'delete file', method: 'deleteResource', confirmKey: 'actions.delete', fallbackKey: 'deleteFile',
+    open: (view) => openRow(view, fileButton('deleteFile'), 'deleteFile'),
+  },
+  {
+    title: 'move file', method: 'moveResource', confirmKey: 'actions.move', fallbackKey: 'moveFile',
+    open: (view) => openRow(view, fileButton('moveFile'), 'moveFile'),
+  },
+  {
+    title: 'delete media', method: 'deleteMedia', confirmKey: 'actions.delete', fallbackKey: 'deleteMedia',
+    open: (view) => openRow(view, mediaButtons()[1], 'deleteMedia'),
+  },
+  {
+    title: 'move media', method: 'moveMedia', confirmKey: 'actions.move', fallbackKey: 'moveMedia',
+    open: (view) => openRow(view, mediaButtons()[0], 'moveMedia'),
+  },
+  {
+    title: 'upload media', method: 'addYouTube', confirmKey: 'upload.upload', fallbackKey: 'uploadMedia',
+    open: async (view) => {
+      const dialog = await openRow(view, tr('repositoryDetailPage.actions.uploadMedia'), 'uploadMedia');
+      await view.user.click(within(dialog).getByRole('button', { name: tr('repositoryDetailPage.upload.youtubeUrl') }));
+      await view.user.type(within(dialog).getByRole('textbox', { name: trPattern('repositoryDetailPage.upload.youtubeUrl') }), 'https://youtu.be/x');
+      return dialog;
+    },
+  },
+];
+
+const everything = () =>
+  repository({
+    media: [media('ready')],
+    transcription_service_id: 4,
+    ai_services: [{ service_id: 4, name: 'Whisper' }],
+  });
+
+describe.each(DIALOGS)('Repository page: a failure in the $title dialog', (dialogCase) => {
+  async function fail(detail: string) {
+    const view = await setup(everything());
+    apiMock[dialogCase.method].mockRejectedValue(serverError(409, detail) as never);
+    const dialog = await dialogCase.open(view);
+    await view.user.click(within(dialog).getByRole('button', { name: tr(`repositoryDetailPage.${dialogCase.confirmKey}`) }));
+    const alert = await screen.findByText(detail.trim() || tr(`repositoryDetailPage.errors.${dialogCase.fallbackKey}`));
+    return { view, dialog, alert };
+  }
+
+  it('shows the server message', async () => {
+    const { dialog, alert } = await fail('The repository is busy');
+    if (dialogCase.onPage) expect(dialog).not.toBeInTheDocument();
+    else {
+      expect(dialog).toContainElement(alert);
+      // Disabling the button dropped the focus; it must not leave the dialog
+      expect(document.activeElement).not.toBe(dialog);
+      expect(document.activeElement).toContainElement(alert);
+      expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    }
+  });
+
+  it('uses the translated message for a blank one', async () => {
+    const { alert } = await fail('  ');
+    expect(alert).toBeInTheDocument();
+  });
+});
+
+describe('Repository page: a running dialog request', () => {
+  it('cannot be repeated or dismissed, and its failure stays in that dialog', async () => {
+    const view = await setup();
+    const deletion = deferred<void>();
+    apiMock.deleteResource.mockReturnValue(deletion.promise as never);
+    const dialog = await openRow(view, fileButton('deleteFile'), 'deleteFile');
+    await view.user.click(button(dialog, 'delete'));
+
+    expect(button(dialog, 'delete')).toBeDisabled();
+    expect(button(dialog, 'cancel')).toBeDisabled();
+    await view.user.click(button(dialog, 'delete'));
+    await view.user.keyboard('{Escape}');
+    await view.user.click(within(dialog).getByRole('button', { name: tr('close') }));
+    expect(dialog).toBeInTheDocument();
+    expect(apiMock.deleteResource).toHaveBeenCalledTimes(1);
+
+    deletion.reject(serverError(409, 'The repository is busy'));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The repository is busy');
+
+    // Read in the dialog: not repeated on the page, nor in another dialog
+    await view.user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const other = await openRow(view, fileButton('moveFile'), 'moveFile');
+    expect(within(other).queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('Repository page: refused document upload', () => {
+  it('uses the translated message for a blank one', async () => {
+    const view = await setup();
+    apiMock.uploadResources.mockRejectedValue(serverError(503, ''));
+    await view.user.upload(fileInput(view), pdf('report.pdf'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(tr('repositoryDetailPage.errors.uploadFiles'));
   });
 });

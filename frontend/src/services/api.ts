@@ -508,8 +508,8 @@ export interface Repository extends IndexingDetailFields {
 
 export interface UploadResult {
   failed_files?: Array<{ filename: string; error: string }>;
-  /** In sending order, without the failed files. `uri` is the stored name (it may have a suffix). */
-  created_resources?: Array<{ resource_id: number; uri: string }>;
+  /** `original_filename` is the name the server received; `uri` the stored one (it may have a suffix). */
+  created_resources?: Array<{ resource_id: number; uri: string; original_filename: string }>;
   // Uploaded but not indexed (kept; reindex once the cause is fixed)
   indexing_failures?: Array<{ resource_id: number; filename: string; error: string }>;
 }
