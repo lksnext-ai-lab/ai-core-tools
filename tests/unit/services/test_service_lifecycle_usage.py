@@ -163,7 +163,7 @@ def test_move_sandbox_usage_rejects_target_from_another_app(queries):
 
 def agent_row(**kw):
     base = dict(agent_id=1, name="a", app_id=1, app_name="App", service_id=None, vision_service_id=None,
-                transcription_service_id=None, video_ai_service_id=None, media_embedding_service_id=None, silo_id=None)
+                transcription_service_id=None, video_ai_service_id=None, media_embedding_service_id=None, silo_ids=())
     return SimpleNamespace(**{**base, **kw})
 
 
@@ -173,7 +173,7 @@ def test_ai_agent_roles_aggregated():
 
 
 def test_embedding_agent_roles():
-    row = agent_row(media_embedding_service_id=5, silo_id=3)
+    row = agent_row(media_embedding_service_id=5, silo_ids=(3,))
     assert ServiceLifecycleService.agent_roles(row, "embedding", 5, {3}) == ["media_embedding", "silo_embedding"]
     assert ServiceLifecycleService.agent_roles(row, "embedding", 5, set()) == ["media_embedding"]
 
@@ -230,7 +230,7 @@ def test_get_usage_embedding_silo_embedding_role(usage_env):
     usage_env.embedding_silos.return_value = [
         UsageSiloRow(3, "silo", 1, "App", 5, None, None)
     ]
-    usage_env.embedding_agents.return_value = [agent_row(silo_id=3)]
+    usage_env.embedding_agents.return_value = [agent_row(silo_ids=(3,))]
     result = ServiceLifecycleService.get_usage(MagicMock(), "embedding", 5, 1)
     assert result.agents[0].roles == ["silo_embedding"]
     assert result.silos[0].roles == ["embedding"]

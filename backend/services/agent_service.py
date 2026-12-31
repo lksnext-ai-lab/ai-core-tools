@@ -164,7 +164,8 @@ class AgentService:
         associations = self._get_agent_associations(db, agent_id)
         
         # Get related information
-        silo_info = self._get_silo_info(db, agent) if agent_id != 0 else None
+        attached_silos = self._get_attached_silos(db, agent_id) if agent_id != 0 else []
+        silo_info = self._get_silo_info(attached_silos)
         output_parser_info = self._get_output_parser_info(db, agent) if agent_id != 0 else None
 
         media_transcription_service_id = _typed_attr(
@@ -211,8 +212,8 @@ class AgentService:
             memory_summarize_threshold=getattr(agent, 'memory_summarize_threshold', DEFAULT_MEMORY_SUMMARIZE_THRESHOLD) or DEFAULT_MEMORY_SUMMARIZE_THRESHOLD,
             service_id=getattr(agent, 'service_id', None),
             sandbox_service_id=getattr(agent, 'sandbox_service_id', None),
-            silo_ids=_typed_attr(agent, 'silo_ids', list, []),
-            attached_silos=self._get_attached_silos(db, agent_id) if agent_id != 0 else [],
+            silo_ids=[silo.silo_id for silo in attached_silos],
+            attached_silos=attached_silos,
             output_parser_id=getattr(agent, 'output_parser_id', None),
             temperature=agent.temperature if agent.temperature is not None else DEFAULT_AGENT_TEMPERATURE,
             tool_ids=associations['tool_ids'],
@@ -309,12 +310,11 @@ class AgentService:
         """Get agent's current associations"""
         return AgentRepository.get_agent_associations_dict(db, agent_id)
 
-    def _get_silo_info(self, db: Session, agent) -> Optional[Dict[str, Any]]:
-        """Get silo information if agent has one"""
-        if not hasattr(agent, 'silo_id') or not agent.silo_id:
+    def _get_silo_info(self, attached_silos: List[AttachedSiloSchema]) -> Optional[Dict[str, Any]]:
+        """The first attached silo as the ``silo`` object the playground reads until step_012."""
+        if not attached_silos:
             return None
-        
-        return AgentRepository.get_silo_with_metadata_definition(db, agent.silo_id)
+        return attached_silos[0].model_dump(include={'silo_id', 'name', 'vector_db_type', 'metadata_definition'})
 
     def _get_attached_silos(self, db: Session, agent_id: int) -> List[AttachedSiloSchema]:
         """The attached silos in order, each with its settings and declared metadata fields."""
@@ -326,6 +326,7 @@ class AgentService:
             attached.append(AttachedSiloSchema(
                 silo_id=silo.silo_id,
                 name=silo.name,
+                vector_db_type=silo.vector_db_type,
                 has_repository=bool(silo.repository),
                 can_get_files=association.can_get_files,
                 metadata_definition={"fields": parser.fields} if declares_fields else None,

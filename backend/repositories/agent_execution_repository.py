@@ -3,7 +3,7 @@ from typing import Optional
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 from models.middleware import AgentMiddleware
-from models.agent import Agent, AgentTool, AgentSkill, AgentMCP
+from models.agent import Agent, AgentSilo, AgentTool, AgentSkill, AgentMCP
 from models.ocr_agent import OCRAgent
 from models.silo import Silo
 from models.output_parser import OutputParser
@@ -14,11 +14,23 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+def _with_silo_details(associations):
+    """Extend a ``selectinload`` of ``Agent.silo_associations`` with what the search and file tools read of a silo.
+
+    Only selectinload on the collections, so that several silos add no cartesian product.
+    """
+    return associations.joinedload(AgentSilo.silo).options(
+        joinedload(Silo.embedding_service),
+        joinedload(Silo.metadata_definition),
+        selectinload(Silo.repository),
+    )
+
+
 class AgentExecutionRepository:
     """Repository class for Agent Execution database operations"""
     
     @staticmethod
-    def get_agent_with_relationships(db: Session, agent_id: int) -> Optional[Agent]:
+    def get_agent_with_relationships(db: Session, agent_id: int, with_silos: bool = True) -> Optional[Agent]:
         """
         Get agent with all necessary relationships for execution.
         
@@ -28,10 +40,20 @@ class AgentExecutionRepository:
         - Lazy loading issues in async contexts
         
         This is critical when agents use other agents as tools, as the tool agents
-        also need their relationships (ai_service, silo, tool_associations,
+        also need their relationships (ai_service, silos, tool_associations,
         mcp_associations) loaded.
+
+        ``with_silos=False`` skips the attached silos: a Chat turn brings its own silo and its hidden agent has
+        none, so reading them would only cost queries.
         """
+        silo_loads = (
+            _with_silo_details(selectinload(Agent.silo_associations)),
+            _with_silo_details(
+                selectinload(Agent.tool_associations).joinedload(AgentTool.tool).selectinload(Agent.silo_associations)
+            ),
+        ) if with_silos else ()
         agent = db.query(Agent).options(
+            *silo_loads,
             # Main agent relationships
             joinedload(Agent.silo).joinedload(Silo.embedding_service),
             joinedload(Agent.mcp_associations).joinedload(AgentMCP.mcp),

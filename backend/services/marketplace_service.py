@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import or_, func, case, desc, asc, Text, cast
 from typing import List, Optional, Tuple
 from datetime import datetime, timezone
@@ -135,6 +135,8 @@ class MarketplaceService:
             db.query(Agent, AgentMarketplaceProfile, App)
             .join(AgentMarketplaceProfile, Agent.agent_id == AgentMarketplaceProfile.agent_id)
             .join(App, Agent.app_id == App.app_id)
+            # One extra query for the whole page (has_knowledge_base).
+            .options(selectinload(Agent.silo_associations))
             .filter(
                 Agent.is_tool == False,  # noqa: E712
                 Agent.marketplace_visibility != MarketplaceVisibility.UNPUBLISHED,
@@ -178,7 +180,7 @@ class MarketplaceService:
                     icon_url=profile.icon_url,
                     app_name=app.name,
                     app_id=app.app_id,
-                    has_knowledge_base=agent.silo_id is not None,
+                    has_knowledge_base=bool(agent.silo_associations),
                     published_at=profile.published_at,
                     conversation_count=profile.conversation_count,
                     rating_avg=profile.rating_avg,
@@ -243,7 +245,7 @@ class MarketplaceService:
             cover_image_url=profile.cover_image_url,
             app_name=agent.app.name,
             app_id=agent.app.app_id,
-            has_knowledge_base=agent.silo_id is not None,
+            has_knowledge_base=bool(agent.silo_associations),
             has_memory=bool(agent.has_memory),
             published_at=profile.published_at,
             conversation_count=profile.conversation_count,

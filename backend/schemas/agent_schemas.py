@@ -205,6 +205,7 @@ class AttachedSiloSchema(BaseModel):
 
     silo_id: int
     name: Optional[str] = None
+    vector_db_type: Optional[str] = None
     has_repository: bool
     can_get_files: bool
     metadata_definition: Optional[Dict[str, Any]] = None  # {"fields": [...]}
@@ -387,7 +388,7 @@ class AgentDetailSchema(BaseModel):
     media_chunk_min_duration: int = 30
     media_chunk_max_duration: int = 120
     media_chunk_overlap: int = 5
-    # Silo information for playground
+    # First attached silo, for the playground until it reads attached_silos (step_012)
     silo: Optional[Dict[str, Any]] = None
     # Output parser information for playground
     output_parser: Optional[Dict[str, Any]] = None

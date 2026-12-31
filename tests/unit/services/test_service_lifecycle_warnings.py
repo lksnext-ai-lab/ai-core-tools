@@ -16,7 +16,7 @@ def _snap(service_id, name, days=None, notice=None):
 def _agent(**kwargs):
     base = dict(
         agent_id=1, service_id=None, vision_service_id=None, transcription_service_id=None,
-        video_ai_service_id=None, media_embedding_service_id=None, silo_id=None,
+        video_ai_service_id=None, media_embedding_service_id=None, silo_ids=(),
     )
     base.update(kwargs)
     return AgentRefs(**base)
@@ -40,7 +40,7 @@ class TestWarningsForAgent:
             embedding=[_snap(2, "emb", days=-1)],
             silos=[SiloRefs(7, "Docs", 2, None, None)],
         )
-        warnings = ServiceLifecycleService.warnings_for_agent(_agent(service_id=1, silo_id=7), ctx)
+        warnings = ServiceLifecycleService.warnings_for_agent(_agent(service_id=1, silo_ids=(7,)), ctx)
 
         assert [(w.role, w.lifecycle_status, w.via) for w in warnings] == [
             ("silo_embedding", "retired", "Docs"),
@@ -49,10 +49,20 @@ class TestWarningsForAgent:
         assert warnings[1].deprecation_notice == "move to gpt-5"
         assert warnings[1].kind == "ai" and warnings[0].kind == "embedding"
 
+    def test_every_silo_counts_and_a_shared_service_warns_once(self):
+        ctx = _ctx(
+            embedding=[_snap(2, "emb", days=-1), _snap(3, "other", days=-2)],
+            silos=[SiloRefs(7, "Docs", 2, None, None), SiloRefs(8, "More", 2, None, None),
+                   SiloRefs(9, "Extra", 3, None, None)],
+        )
+        warnings = ServiceLifecycleService.warnings_for_agent(_agent(silo_ids=(8, 7, 9)), ctx)
+
+        assert [(w.service_id, w.via) for w in warnings] == [(3, "Extra"), (2, "More")]
+
     def test_active_services_produce_nothing(self):
         ctx = _ctx(ai=[_snap(1, "gpt", days=365), _snap(2, "other")], embedding=[_snap(3, "emb")],
                    silos=[SiloRefs(7, "Docs", 3, None, None)])
-        assert ServiceLifecycleService.warnings_for_agent(_agent(service_id=1, silo_id=7), ctx) == []
+        assert ServiceLifecycleService.warnings_for_agent(_agent(service_id=1, silo_ids=(7,)), ctx) == []
         assert ServiceLifecycleService.warnings_for_agent(_agent(service_id=2), ctx) == []
 
     def test_dependency_only_through_middleware(self):
@@ -87,7 +97,7 @@ class TestWarningsForAgent:
         assert len(ServiceLifecycleService.warnings_for_agent(_agent(service_id=1), ctx)) == 1
 
     def test_unknown_or_foreign_service_id_is_skipped(self):
-        assert ServiceLifecycleService.warnings_for_agent(_agent(service_id=99, silo_id=99), _ctx()) == []
+        assert ServiceLifecycleService.warnings_for_agent(_agent(service_id=99, silo_ids=(99,)), _ctx()) == []
 
     def test_none_row_gives_empty_list(self):
         assert ServiceLifecycleService.warnings_for_agent(None, _ctx()) == []
