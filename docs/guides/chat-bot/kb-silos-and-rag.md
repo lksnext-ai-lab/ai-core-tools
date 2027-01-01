@@ -55,13 +55,9 @@ A **Domain** is a web source whose pages are crawled and indexed into a Silo.
 
 Pages discovered during the crawl are vectorized and stored in the Silo. You can re-crawl a Domain to pick up updated content.
 
-## Linking a Silo to an Agent
+## Linking Silos to an Agent
 
-1. Open the agent configuration.
-2. Set the **Silo** field to the Silo you want the agent to search.
-3. Save.
-
-The agent will now automatically search the Silo for relevant content when answering questions.
+Open the agent's **Knowledge** tab, add one or more Silos and save. The agent will search them when answering questions. See [Agents](kb-agents.md#linking-a-knowledge-base-rag) for the settings.
 
 ## RAG in Practice
 

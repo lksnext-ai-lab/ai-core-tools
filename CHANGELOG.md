@@ -7,7 +7,136 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Before you upgrade:** this release changes the agent API (`silo_id` is now `silo_ids`) and the database. Read [Agents can have several silos](#agents-can-have-several-silos-silo_id-is-now-silo_ids) and [Upgrading and rolling back the database](#upgrading-and-rolling-back-the-database).
+
 ### Breaking Changes
+
+#### Agents can have several silos: `silo_id` is now `silo_ids`
+
+This affects the agent endpoints of the public and internal API. The silo, repository and App Chat endpoints keep their own `silo_id`.
+
+Old request:
+
+```http
+PUT /public/v1/app/1/agents/10
+X-API-KEY: <key>
+
+{ "name": "Support bot", "service_id": 1, "silo_id": 2 }
+```
+
+New request:
+
+```http
+PUT /public/v1/app/1/agents/10
+X-API-KEY: <key>
+
+{ "name": "Support bot", "service_id": 1, "silo_ids": [2, 5] }
+```
+
+Response of `GET` and of create and update (other fields not shown):
+
+```jsonc
+// before
+{ "agent": { "agent_id": 10, "name": "Support bot", "silo_id": 2 } }
+// now
+{ "agent": { "agent_id": 10, "name": "Support bot", "silo_ids": [2, 5] } }
+```
+
+| `silo_ids` in a create or update | Result |
+|----------------------------------|--------|
+| `[2, 5]` | Exactly these silos, in this order |
+| `[]` | Detaches all silos |
+| Omitted | Silos do not change (a new agent gets none) |
+| `null`, or a repeated id | `422` |
+
+- **Leaving the field out no longer detaches the silo**: before, an update without `silo_id`, or with `silo_id: null`, removed it. To detach all silos now, send `"silo_ids": []`.
+- **Sending `silo_id` fails**: any create or update with the key `silo_id`, even `null` or next to `silo_ids`, answers `422` (`silo_id is no longer accepted: use silo_ids (a list of silo ids)`). OCR agents answer `OCR agents have no silos: remove silo_id`.
+- **Reading `silo_id` does not fail**: agent responses no longer have it. A client that only reads it gets no error, just a missing value, so search your integrations for `silo_id`.
+- **A public update still resets other omitted fields**, as before: `name` is required, and `description`, `system_prompt`, `service_id`, `output_parser_id`, `temperature`, `is_tool` and `has_memory` go back to empty or their default if you leave them out. Send the whole agent.
+- **Internal API**: the agent detail returns `silo_ids` and `attached_silos` and no longer returns `silo` or `silo_id`; the agent list returns `silo_ids`; `available-chat-filter-fields` takes a repeated `silo_ids` parameter instead of `silo_id`. The import preview returns `silos[]` and no longer returns `silo`, `silo_embedding_service` or `silo_output_parser`. Details: [Internal API](docs/api/internal-api.md#agents).
+
+#### Fixed filters are applied completely or not at all
+
+**Review agents that have fixed filters after the upgrade.** Before, a condition that could not be applied was ignored. Now the agent's search in that silo returns no documents, and the backend logs a `WARNING` with the agent, silo and field names.
+
+- A filter cannot be applied to a silo when: the silo does not declare the field; a range operator (`$gt`, `$gte`, `$lt`, `$lte`) has neither a number nor an ISO 8601 date on a field that can take it; a number with decimals is used on an `int` field; or there are two different values for one field and operator.
+- Saving such a filter, or attaching a silo that cannot apply a stored one, is now rejected and names the silo and the field.
+- Filters on boolean fields must now be written as `true` or `false`.
+- The values offered for chat filters now respect the fixed filters.
+- The internal API keeps the stored filters when `rag_fixed_filters` is omitted (before, that cleared them). Changing them on an existing agent needs `silo_ids` in the same request (`409` otherwise).
+
+#### Metadata filters mean the same in PGVector and Qdrant
+
+- `$ne` never matches documents without the field, nor lists that contain the value. This applies to search, count, and update and delete by metadata.
+- Date ranges now work in the public update and delete by metadata on PGVector. Before, they answered an error; now they change or remove documents.
+
+#### Upgrading and rolling back the database
+
+The migrations `agsilo001` and `agsilo002` move each agent's silo to the new table `agent_silos` and drop the column `Agent.silo_id`. The backend runs them when it starts.
+
+**To upgrade:**
+
+1. **Back up the database** (use your `DATABASE_USER` and `DATABASE_NAME`):
+
+   ```bash
+   docker compose exec -T postgres pg_dump -U mattin -d mattin_ai -Fc > backup.dump
+   ```
+
+2. If you have your own views or reports that use `Agent.silo_id`, change them to use `agent_silos` first.
+3. **Stop every backend process, then start the new version.** Do not do a rolling update: the old code fails once the column is gone.
+   - Docker Compose: set `IMAGE_TAG` in `.env` to the new version, then `docker compose pull backend frontend && docker compose stop backend && docker compose up -d`. If you build from source, use `docker compose build backend frontend` instead of `pull`.
+   - Kubernetes: scale the backend to 0, change the image, start one replica, wait until it is ready, then scale up. See the [Deployment Guide](docs/guides/deployment.md#backend-deployment).
+
+**If the migration stops:**
+
+- **Lock timeout** (`canceling statement due to lock timeout`): close the other sessions that use the database and start again, or raise `ALEMBIC_LOCK_TIMEOUT` (default `5s`, for example `60s`).
+- **It lists agents** whose `silo_id` is not one of their attached silos (only possible if the database already ran a development build): nothing was changed by this step. Open `psql`:
+
+  ```bash
+  docker compose exec postgres psql -U mattin -d mattin_ai   # use your DATABASE_USER and DATABASE_NAME
+  ```
+
+  For each listed agent run **one** of these, then start the backend again:
+
+  ```sql
+  -- Keep only the silos already attached
+  UPDATE "Agent" SET silo_id = NULL WHERE agent_id = <agent_id>;
+
+  -- Or attach silo_id too. The agent can then also get that silo's repository files.
+  INSERT INTO agent_silos (agent_id, silo_id, position)
+  SELECT <agent_id>, <silo_id>, max(position) + 1 FROM agent_silos WHERE agent_id = <agent_id>;
+  ```
+
+- If you apply a script made with `alembic ... --sql`, run it with `psql -v ON_ERROR_STOP=1`.
+
+**To roll back:** the old image does not start on the new database, so downgrade the database **with the new image** first.
+
+1. Back up the database, and export the attachments:
+
+   ```bash
+   docker compose exec -T postgres psql -U mattin -d mattin_ai \
+     -c '\copy agent_silos TO STDOUT CSV HEADER' > agent_silos.csv
+   ```
+
+2. Stop the backend: `docker compose stop backend`.
+3. With the new image still configured, run **both** commands, in this order, and keep the output:
+
+   ```bash
+   docker compose run --rm --no-deps -T -w / backend alembic downgrade siloidx001 2>&1 | tee downgrade.log
+   docker compose run --rm --no-deps -T -w / backend alembic downgrade collabuni001@-1 2>&1 | tee -a downgrade.log
+   ```
+
+   Both are needed to reach the database of v0.6.1: after the first one alone, one later migration is still applied and v0.6.1 does not start. The downgrade prints the attachments it cannot keep.
+
+4. Check that the output ends without errors. Only then set the old image (`IMAGE_TAG=0.6.1`, without `v`) and run `docker compose up -d`.
+
+On Kubernetes: scale the backend to 0, run the same `alembic downgrade` commands from `/` in a one-off pod with the **new** image and the backend's environment variables, then deploy the old image.
+
+This rollback loses every silo after the first, the "get files" settings, **all API keys** (they are deactivated and must be issued again), the A2A client connections and the admin action log. **Blocked Apps become usable again**, because v0.6.1 cannot block Apps: write down which ones are blocked before you start.
+
+If you come from a development build made just before this change, run `alembic downgrade apikeyhash002` instead of both. You then lose only the silos after the first and the "get files" settings.
+
+#### Repository and silo content
 
 - **Uploading a name again no longer replaces the file**: a document whose name is already used in that folder is stored as a copy (`report-2.pdf`, `report-3.pdf`, ...), and both stay searchable. Very long names are shortened. API clients that upload a name again to replace a file must delete the old document first, and must read the stored name from `created_resources[].uri` (new: `original_filename` is the name that was sent). Moving a document onto a used name adds a suffix too.
 - **Deletions fail while the vector store is down**: deleting a document, media item, folder or repository now answers `500` and keeps what could not be removed from search. Before, it reported success and the content could still be found. Repeat the deletion when the store is back. Deleting an app that has repositories, or a user together with such an app, answers `500` too; part of the app, such as its agents, may already be deleted, and repeating the deletion finishes it. Deleting a conversation still removes its files. Silos, conversations, domains and SharePoint sources work as before: their deletion can leave content in the store.
@@ -46,11 +175,16 @@ Search results show the old folder name until the folder is renamed again in the
 
 ### Added
 
+- **Several silos per agent**: an agent searches each attached silo with its own search tool. The search limit per turn (`rag_max_retrieval_calls`) is shared by all of them. "Get files from the repository" can be turned on or off per silo (on by default, also for existing agents).
+- **Knowledge tab** in the agent form: silos and their order, search settings, fixed filters and chat filters.
+- **Import and export of several silos**, with a way to choose a silo for each one the App does not have. See [App Export and Import](docs/guides/app-export-import.md#agent-export-and-import).
 - **Limits for concurrent document uploads and for deletions**, per backend process: `REPOSITORY_UPLOAD_MAX_CONCURRENCY` (4), `REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP` (2), `REPOSITORY_UPLOAD_MAX_WAITING` (32), `REPOSITORY_UPLOAD_WAIT_SECONDS` (30, also used by deletions) and `REPOSITORY_DELETE_MAX_CONCURRENCY` (4).
 
 ### Changed
 
-- **Metadata filters compare values, not JSON types**: public `$eq` and `$in` now also match elements of list fields in PGVector, and the same value stored with another JSON type (`5`, `5.0` and `"5"`; `true` and `"true"`). This applies to searching, counting and deleting by metadata, so a request can select more documents than before. It also applies to updating by metadata and listing field values. On Qdrant, `$ne` leaves out documents without the field, an empty `$in` matches nothing, and long lists may not find whole numbers stored as decimals.
+- **Metadata filters compare values, not JSON types**: public `$eq` and `$in` now also match elements of list fields in PGVector, and the same value stored with another JSON type (`5`, `5.0` and `"5"`; `true` and `"true"`). This applies to searching, counting and deleting by metadata, so a request can select more documents than before. It also applies to updating by metadata and listing field values. On Qdrant, an empty `$in` matches nothing, and long lists may not find whole numbers stored as decimals.
+- **`get_repository_file` covers every attached repository** that has "get files" on. Fixed filters limit searches, not which files can be fetched.
+- **Imports of agents carry on after a silo fails**: silos that cannot be found or created are reported and the others are attached. An override import keeps the agent's fixed filters and attaches no silo if they cannot be applied to all the silos of the file. A full App import with errors keeps the App and what was imported.
 - **`langchain-postgres` is pinned to `0.0.17`**.
 
 ### Security
@@ -62,6 +196,7 @@ Search results show the old folder name until the folder is renamed again in the
 ### Fixed
 
 - **Reindexing a document in a Qdrant silo no longer removes it from search**: since v0.5.0, the new chunks were deleted together with the old ones. Documents reindexed in Qdrant silos with an affected version need to be reindexed again. PGVector silos were not affected.
+- **"Test against agent"** now shows up in the silo playground.
 - **"Test connection" no longer blocks the backend** for other users while the provider answers.
 - **Repository files are no longer overwritten or deleted by mistake**: uploads, moves, deletions and the clean-up after a failed upload only touch their own file.
 - **Folder rename and move keep files reachable**: documents, videos and audio follow the folder. A folder rename updates the search metadata before it answers, so a large folder takes longer.

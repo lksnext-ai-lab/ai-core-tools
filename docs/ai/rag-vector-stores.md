@@ -391,31 +391,33 @@ docs = store.search_similar_documents(
 
 ### Retriever Integration with Agent Execution
 
-Agents use silos for RAG via the `silo_id` foreign key:
+An agent can have several silos, kept in order in the `agent_silos` table (see [Database Schema](../architecture/database.md#agentsilo)). For each one `agentTools.py` builds a search tool, `search_<silo name>_<silo id>`, and the model calls the ones it needs. Search settings, the shared call limit and `get_repository_file` are described in [Agent System](agent-system.md#rag-context).
 
-```python
-class Agent(Base):
-    silo_id = Column(Integer, ForeignKey('Silo.silo_id'))
-    silo = relationship('Silo')
-```
+### Fixed filters of an agent
 
-**Agent execution flow with RAG**:
+`rag_fixed_filters` is a list of `{field, op, value}` conditions added to every search of the agent, in every attached silo. The model and API callers cannot remove them. They are **applied completely or not at all**: if one condition cannot be applied to a silo, the search there returns no documents and a `WARNING` is logged (agent, silo and field names, never values). Saving such a filter is rejected.
 
-1. **User sends message** to agent
-2. **Agent checks for silo** association
-3. **If silo exists**, perform similarity search to retrieve context
-4. **Augment prompt** with retrieved documents
-5. **Send to LLM** with full context
+A condition cannot be applied when:
 
-**In code** (`agentTools.py`):
-```python
-if agent.silo_id:
-    retriever = get_vector_store_retriever(agent.silo, k=agent.silo.retrieval_count)
-    # Add retriever as a tool to the agent
-    tools.append(create_retriever_tool(retriever, name="knowledge_base"))
-```
+- the silo does not declare the field (`page`, `name`, `url` and `file_type` always count), or the operator is not one of `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`;
+- a range is neither on a numeric field nor an ISO 8601 date on a `date` or `str` field;
+- the value cannot be converted exactly to the field's type (for example a fraction on an `int` field), a list is used with an operator other than `$in`, or an `$in` list is empty;
+- one field and operator have two different values;
+- on PGVector, the field name starts with `$`;
+- on Qdrant, the field name contains `.`, `[`, `]`, `\` or `"`, or is `must`, `should`, `must_not` or `min_should`.
 
-The LLM can then invoke the `knowledge_base` tool to retrieve relevant context on demand.
+When saving, a filter on a `bool` field must be `true` or `false`. Older filters written as `yes` or `1` still apply and log a `WARNING`: correct and save them.
+
+`$ne` never matches documents without the field, nor lists that contain the value. This is the same in both stores, also for update and delete by metadata.
+
+Fixed filters limit searches only, not which files `get_repository_file` can fetch.
+
+**Known limits of filters on Qdrant:**
+
+- Range filters (`$gt`, `$lt`...) with limits of 16 digits or more may be off by one, also when deleting.
+- `$eq` can miss very small decimals and very large whole numbers stored as decimals.
+- Very long lists of decimals are slow.
+- `$ne` also returns documents whose field holds an object or a nested list (PGVector leaves them out).
 
 **Important**: `SiloService.get_silo_retriever` passes `search_type` as a top-level argument to LangChain's `as_retriever()`, not inside `search_kwargs`. This ensures MMR and threshold modes work correctly for production agents (a latent bug where `search_type` was silently ignored has been fixed).
 

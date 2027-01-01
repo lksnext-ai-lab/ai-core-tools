@@ -155,6 +155,41 @@ component_selection_json={"ai_service":["GPT-4 Service"],"agent":["Support Bot"]
 api_keys_json={"GPT-4 Service":"sk-..."}
 ```
 
+If some components cannot be imported, the new app and everything that could be imported are kept. Agents that fail are listed in `summary.total_warnings`, and `success` can still be `true`. Other failures are listed in `summary.total_errors`, with `success: false`. Read both lists, then open the app and fix the problems instead of importing the file again.
+
+## Agent export and import
+
+Agents can be exported and imported one by one (agent list in the web interface, or the [Internal API](../api/internal-api.md#agents)), and are part of a full app export.
+
+### Silos in the file
+
+| Field | Content |
+|-------|---------|
+| `agent.silo_names` | Names of the silos, in order |
+| `agent.silo_can_get_files` | "Get files from the repository" of each one, in the same order |
+| `agent.silo_name` | First silo only, for older versions |
+| `agent.has_fixed_filters` | The agent had fixed filters |
+| `silos` (agent file) | Bundled silos: `name`, `silo`, `embedding_service`, `output_parser` |
+| `silo`, `silo_embedding_service`, `silo_output_parser` (agent file) | The first bundled silo, for older versions |
+| `warnings` | What the export left out |
+
+The export version is still `1.0.0`, and files made before this change import with their one silo.
+
+### How silos are imported
+
+Each silo of the file is handled on its own: the silo you chose, else the bundled one (created in the app), else the silo with the same name. A silo that cannot be found or created is reported as a warning and the others are still attached. In the import wizard you can choose a silo of the app for each one that is missing.
+
+- **Get files**: taken from the file. If the file does not say, a new attachment has it on and an override keeps the current value.
+- **OCR agents** are imported without silos.
+- **Agents used as tools**: the file has only the names of their silos. On import they get the silos of the app with the same names, if there are any. Check them, because their fixed filters are not in the file.
+- **Override** replaces the agent's silos.
+
+### Fixed filters, search settings and chat filters are not exported
+
+> **An imported agent has no access filter.** If the original agent had fixed filters, set them again before using it. The export and the import warn you about this.
+
+An override import keeps the fixed filters the agent already has. If they cannot be applied to every silo of the file, **no silo is attached** and the import says which silo and field do not fit. Overriding also links new copies of the agent's tool agents, which have none of the fixed filters of the ones they replace; read the warnings.
+
 ## Security and Data Handling Notes
 
 - Export files use **name-based references** instead of database IDs.

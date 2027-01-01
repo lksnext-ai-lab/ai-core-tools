@@ -106,31 +106,80 @@ Content-Type: application/json
 
 ## Endpoints
 
-### Agent Execution
+### Agents
 
-**Base**: `/public/v1/agents`
+**Base**: `/public/v1/app/{app_id}/agents`
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/` | List agents in app |
 | GET | `/{agent_id}` | Get agent details |
+| POST | `/` | Create an agent (`201`) |
+| POST | `/ocr` | Create an OCR agent (`201`) |
+| PUT | `/{agent_id}` | Update an agent |
+| PUT | `/ocr/{agent_id}` | Update an OCR agent |
+| DELETE | `/{agent_id}` | Delete an agent (`204`) |
+| GET | `/{agent_id}/chat-filters/{field_name}` | Values of one chat filter |
 
 **Example: List Agents**
 
 ```http
-GET /public/v1/agents?app_id=1
+GET /public/v1/app/1/agents/
 X-API-Key: mattin_...
 
 Response:
-[
-  {
+{
+  "agents": [
+    {
+      "agent_id": 10,
+      "name": "Customer Support Bot",
+      "type": "agent",
+      "is_tool": false,
+      "request_count": 3,
+      "silo_ids": [2, 5]
+    }
+  ]
+}
+```
+
+#### Silos of an agent (`silo_ids`)
+
+An agent can have several silos. `silo_ids` is the ordered list, in responses and in requests. It replaces `silo_id`: see the [migration note](../../CHANGELOG.md#agents-can-have-several-silos-silo_id-is-now-silo_ids).
+
+```http
+PUT /public/v1/app/1/agents/10
+X-API-Key: mattin_...
+Content-Type: application/json
+
+{
+  "name": "Customer Support Bot",
+  "system_prompt": "You are a helpful support agent.",
+  "service_id": 1,
+  "silo_ids": [2, 5]
+}
+
+Response:
+{
+  "agent": {
     "agent_id": 10,
     "name": "Customer Support Bot",
-    "description": "Answers customer questions",
-    "type": "agent"
+    "service_id": 1,
+    "silo_ids": [2, 5],
+    "rag_max_retrieval_calls": 4,
+    "rag_fixed_filters": null
   }
-]
+}
 ```
+
+The response is shortened. In requests:
+
+- `silo_ids` omitted keeps the silos; `[]` detaches all; `null` or a repeated id is `422`.
+- `silo_id` is rejected with `422`, whatever its value.
+- Each silo must belong to the App (`400` otherwise). OCR agents have no silos.
+- `rag_fixed_filters` must apply to every attached silo. Otherwise the request is `400` and `detail` names the silo and the field, and nothing changes.
+- The "get files" setting of each silo is not part of the public API. Updates keep it.
+
+**A `PUT` is not a partial update** for most fields: `name` is required, and `description`, `system_prompt`, `service_id`, `output_parser_id`, `temperature`, `is_tool` and `has_memory` are reset when omitted. Settings that only the web interface has (code interpreter, sandbox service, server tools) are cleared too. `silo_ids`, `prompt_template`, the `rag_*` fields and the memory limits are kept.
 
 ### Chat
 

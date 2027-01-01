@@ -124,7 +124,7 @@ docker compose down -v           # Parar y borrar volúmenes
 
 | Entity | Purpose |
 |--------|---------|
-| **Agent** | Core AI agent. Configured with system prompt, LLM (AIService), optional RAG (Silo), memory settings, output parser, skills, and MCP tool configs. Agents with `is_tool=True` can be used as tools by other agents. |
+| **Agent** | Core AI agent. Configured with system prompt, LLM (AIService), optional RAG (any number of Silos, ordered, table `agent_silos` / `AgentSilo`; one search tool per silo, shared retrieval budget; `can_get_files` per silo gates `get_repository_file`; API field `silo_ids`, `silo_id` is rejected), memory settings, output parser, skills, and MCP tool configs. Agents with `is_tool=True` can be used as tools by other agents. |
 | **OCRAgent** | Agent subclass (STI via `type` column). Dual-LLM: vision model for scanned pages + text model for structuring output. |
 | **AIService** | LLM provider config (OpenAI, Anthropic, MistralAI, Azure, Google, Custom). |
 | **EmbeddingService** | Embedding model config for vector stores. Providers: OpenAI, MistralAI, Ollama, Custom/HuggingFace, Azure OpenAI, Google AI Studio, Google Cloud Vertex AI. |
@@ -149,7 +149,7 @@ App ──has──► Agent, Silo, Repository, Domain, AIService, EmbeddingServ
              OutputParser, Skill, MCPServer, MCPConfig, APIKey (all 1:N)
 
 Agent ──uses──► AIService (N:1)
-Agent ──links──► Silo (N:1, optional)
+Agent ◄──► Silo (M:N via agent_silos: position, can_get_files)
 Agent ──uses──► OutputParser (N:1, optional)
 Agent ◄──► Skill, MCPConfig, Agent (M:N — agent-as-tool composition)
 
