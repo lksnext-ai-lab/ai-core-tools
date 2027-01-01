@@ -665,9 +665,7 @@ def test_the_preview_describes_every_silo(world):
         ("output_parser", "A metadata", True, False),
     ]
     assert [d.depends_on_name for d in preview.dependencies if d.depends_on_type == "silo"] == ["B", "A"]
-    assert preview.silo.component_name == "B" and preview.silo.has_conflict
-    assert preview.silo_embedding_service.component_name == "Test Embedding Service"
-    assert preview.silo_output_parser.component_name == "B metadata"
+    assert [d.component_name for d in preview.silos[0].dependencies] == ["Test Embedding Service", "B metadata"]
 
 
 # ==================== FILES OF BEFORE ====================

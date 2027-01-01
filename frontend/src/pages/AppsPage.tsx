@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { apiService } from '../services/api';
 import { useUser } from '../contexts/UserContext';
 import { Download, Bot, Settings, Upload, LogOut, Trash2 } from 'lucide-react';
@@ -7,6 +7,8 @@ import AppForm from '../components/forms/AppForm';
 import ActionDropdown, { type ActionItem } from '../components/ui/ActionDropdown';
 import Alert from '../components/ui/Alert';
 import AppImportStepper from '../components/import/AppImportStepper';
+import ExportWarningsAlert from '../components/ExportWarningsAlert';
+import { readExportWarnings } from '../utils/exportWarnings';
 import Title from '../components/ui/Title';
 import ButtonCard from '../components/ui/ButtonCard';
 import { Badge } from '../components/ui/Badge';
@@ -61,6 +63,10 @@ function AppsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [exportWarnings, setExportWarnings] = useState<string[]>([]);
+  /** Where the focus goes when the export warnings are dismissed: the button, or the header without one. */
+  const newAppButtonRef = useRef<HTMLButtonElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const { t } = useTranslation('common');
@@ -96,6 +102,7 @@ function AppsPage() {
   async function handleExportApp(app: App) {
     try {
       setError(null);
+      setExportWarnings([]);
       const blob = await apiService.exportFullApp(app.app_id);
       const url = globalThis.URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -108,6 +115,7 @@ function AppsPage() {
       link.remove();
       globalThis.URL.revokeObjectURL(url);
       setSuccess(t('appsPage.appExportedSuccessfully', { name: app.name }));
+      setExportWarnings(await readExportWarnings(blob));
     } catch (err) {
       setError(err instanceof Error ? err.message : t('appsPage.appExportFailed', { name: app.name }));
     }
@@ -163,11 +171,13 @@ function AppsPage() {
   }
 
   // Function to handle import completion
-  function handleImportComplete() {
-    setShowImportModal(false);
-    setSuccess(t('appsPage.appImportedSuccessfully'));
+  function handleImportComplete({ hasErrors, keepOpen }: { hasErrors: boolean; keepOpen: boolean }) {
+    if (!keepOpen) setShowImportModal(false);
+    if (!hasErrors) {
+      setSuccess(t('appsPage.appImportedSuccessfully'));
+      setTimeout(() => setSuccess(null), 5000);
+    }
     void refreshApps();
-    setTimeout(() => setSuccess(null), 5000);
   }
 
   // Show loading spinner while fetching data
@@ -182,9 +192,16 @@ function AppsPage() {
     <div className="space-y-6">
       {success && <Alert type="success" message={success} onDismiss={() => setSuccess(null)} />}
       {error && <Alert type="error" message={error} onDismiss={() => setError(null)} />}
+      <ExportWarningsAlert
+        warnings={exportWarnings}
+        onDismiss={() => {
+          setExportWarnings([]);
+          (newAppButtonRef.current ?? headerRef.current)?.focus();
+        }}
+      />
 
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div ref={headerRef} tabIndex={-1} className="flex items-center justify-between">
         <Title
           titulo={t('appsPage.title')}
           subtitulo={t('appsPage.subtitle')}
@@ -201,6 +218,7 @@ function AppsPage() {
               onClick={() => setShowImportModal(true)}
             />
             <ButtonApp
+              ref={newAppButtonRef}
               label={`+ ${t('appsPage.newApp')}`}
               variant="primary"
               size="spacious"

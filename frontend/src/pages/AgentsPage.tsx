@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Bot, ArrowUp, ArrowDownToLine, Gamepad2, Pencil, Trash2, FileText, ArrowUpRight } from 'lucide-react';
@@ -11,6 +11,8 @@ import { useAppRole } from '../hooks/useAppRole';
 import { AppRole } from '../types/roles';
 import ReadOnlyBanner from '../components/ui/ReadOnlyBanner';
 import AgentImportStepper from '../components/import/AgentImportStepper';
+import ExportWarningsAlert from '../components/ExportWarningsAlert';
+import { readExportWarnings } from '../utils/exportWarnings';
 import { useConfirm } from '../contexts/ConfirmContext';
 import { useApiMutation } from '../hooks/useApiMutation';
 import { errorMessage } from '../constants/messages';
@@ -68,6 +70,10 @@ function AgentsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [exportWarnings, setExportWarnings] = useState<string[]>([]);
+  /** Where the focus goes when the export warnings are dismissed: the button, or the header without one. */
+  const createButtonRef = useRef<HTMLButtonElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const [showExportDialog, setShowExportDialog] = useState(false);
   const [agentToExport, setAgentToExport] = useState<Agent | null>(null);
   const [exportOptions, setExportOptions] = useState({
@@ -78,11 +84,12 @@ function AgentsPage() {
     includeAgentTools: true,
   });
 
-  const loadData = useCallback(async () => {
+  // `silent` keeps the page (and an open import dialog) on screen while it reloads.
+  const loadData = useCallback(async (silent = false) => {
     if (!appId) return;
     
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       
       const [agentsResponse, appResponse] = await Promise.all([
@@ -197,6 +204,7 @@ function AgentsPage() {
     if (!agentToExport || !appId) return;
 
     try {
+      setExportWarnings([]);
       const blob = await apiService.exportAgent(
         Number.parseInt(appId),
         agentToExport.agent_id,
@@ -227,16 +235,17 @@ function AgentsPage() {
       toast.info(t('agentsPage.export.successWarning'), {
         duration: 7000,
       });
+      setExportWarnings(await readExportWarnings(blob));
     } catch (err) {
       toast.error(errorMessage(err, t('agentsPage.export.failed')));
       console.error('Error exporting agent:', err);
     }
   };
 
-  const handleImportComplete = () => {
-    setShowImportModal(false);
+  const handleImportComplete = (keepOpen: boolean) => {
+    if (!keepOpen) setShowImportModal(false);
     toast.success(t('agentsPage.import.success'));
-    void loadData();
+    void loadData(true);
   };
 
   const formatDate = (dateString: string) => {
@@ -285,7 +294,7 @@ function AgentsPage() {
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex items-center justify-between">
+      <div ref={headerRef} tabIndex={-1} className="flex items-center justify-between">
         <Title
           titulo={t('agentsPage.title')}
           subtitulo={t('agentsPage.subtitle', { app: app?.name || appId })}
@@ -305,6 +314,7 @@ function AgentsPage() {
           )}
           {canEdit && (
             <ButtonApp
+              ref={createButtonRef}
               label={`+ ${t('agentsPage.createAgent')}`}
               variant="primary"
               size="medium"
@@ -318,6 +328,13 @@ function AgentsPage() {
 
       {/* Error Message */}
       {error && <Alert type="error" message={error} onDismiss={() => setError(null)} />}
+      <ExportWarningsAlert
+        warnings={exportWarnings}
+        onDismiss={() => {
+          setExportWarnings([]);
+          (createButtonRef.current ?? headerRef.current)?.focus();
+        }}
+      />
 
       <Table
         data={agents}

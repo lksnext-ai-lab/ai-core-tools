@@ -57,3 +57,8 @@ export const RichMessage: Story = {
     ),
   },
 };
+
+/** No live role of its own, for alerts inside a live region or announced by moving the focus. */
+export const Silent: Story = {
+  args: { type: 'warning', silent: true, message: 'Announced by the region around it.' },
+};

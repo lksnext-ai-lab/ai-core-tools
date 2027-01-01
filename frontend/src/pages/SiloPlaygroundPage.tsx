@@ -335,9 +335,9 @@ function SiloPlaygroundPage() {
                     <div className="absolute left-0 top-full z-10 mt-1 min-w-44 rounded-md border border-line bg-surface shadow-md dark:border-line-dark dark:bg-surface-dark">
                       {appAgentsForSilo.map((agent) => (
                         <button
-                          key={agent.id}
+                          key={agent.agent_id}
                           type="button"
-                          onClick={() => handleNavigateToAgent(agent.id)}
+                          onClick={() => handleNavigateToAgent(agent.agent_id)}
                           className="block w-full truncate px-3 py-2 text-left text-sm text-fg hover:bg-surface-hover dark:text-fg-dark dark:hover:bg-surface-hover-dark"
                         >
                           {agent.name}

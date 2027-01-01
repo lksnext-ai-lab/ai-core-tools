@@ -1,4 +1,7 @@
 {
+  "stepper": {
+    "completed": "Step {{number}}, {{label}}: completed"
+  },
   "save": "Save",
   "confirm": "Confirm",
   "cancel": "Cancel",
@@ -2243,7 +2246,9 @@
         "a2aConnections_one": "Remote agent ({{count}})",
         "a2aConnections_other": "Remote agents ({{count}})",
         "agentTools_one": "Agent Tool ({{count}})",
-        "agentTools_other": "Agent Tools ({{count}})"
+        "agentTools_other": "Agent Tools ({{count}})",
+        "silos_one": "Silo ({{count}})",
+        "silos_other": "Silos ({{count}})"
       }
     },
     "agentSteps": {
@@ -2345,7 +2350,8 @@
         "agentTools_one": "{{count}} tool",
         "agentTools_other": "{{count}} tools"
       },
-      "apiKeysWarning": "API keys for imported services will need to be configured after import."
+      "apiKeysWarning": "API keys for imported services will need to be configured after import.",
+      "skippedSilos": "These silos will not be attached: {{names}}."
     },
     "agentResult": {
       "importing": "Importing agent...",
@@ -2364,7 +2370,8 @@
       "warnings_other": "Warnings ({{count}})",
       "errors_one": "Error ({{count}})",
       "errors_other": "Errors ({{count}})",
-      "openAppDashboard": "Open App Dashboard"
+      "openAppDashboard": "Open App Dashboard",
+      "partialTitle": "Imported with errors"
     },
     "agentDependencies": {
       "description": "Configure how dependencies are resolved for this agent.",
@@ -2375,13 +2382,22 @@
       "selectAIService": "-- Select AI Service --",
       "apiKeyWarning": "The API key must be configured after import.",
       "missingAIService": "Agent \"{{name}}\" requires an AI service, but none is bundled. Select an existing one.",
-      "siloTitle": "Silo (Knowledge Base)",
+      "siloTitle": "Silos (Knowledge Base)",
       "importComponent": "Import: {{name}}",
       "includesEmbeddingService": "Includes embedding service: {{name}}",
       "includesOutputParser": "Includes output parser: {{name}}",
       "importAllMCPConfigs": "Import all MCP configs",
       "importAllA2AConnections": "Import all remote agents (A2A)",
-      "importAllAgentTools": "Import all agent tools"
+      "importAllAgentTools": "Import all agent tools",
+      "importBundledSilos": "Import the silos included in the file",
+      "siloState": {
+        "bundled": "Included in the file",
+        "found": "Found in this App",
+        "missing": "Missing"
+      },
+      "replaceSilo": "Silo to use instead of {{name}}",
+      "withoutSilo": "Import without it",
+      "silosLoadFailed": "Could not load the silos of this App."
     },
     "appConfig": {
       "conflictWarning": "An app named \"{{name}}\" already exists. Choose how to handle the conflict.",
@@ -4483,7 +4499,8 @@
       "advanced": "Advanced",
       "marketplace": "Marketplace",
       "metrics": "Metrics",
-      "saveBeforeA2a": "Save the agent first to configure A2A settings"
+      "saveBeforeA2a": "Save the agent first to configure A2A settings",
+      "knowledge": "Knowledge"
     },
     "fields": {
       "name": "Name",
@@ -4506,18 +4523,17 @@
       "title": "Configuration",
       "aiService": "AI Service",
       "selectAiService": "Select AI Service",
-      "knowledgeBase": "Knowledge Base (Silo)",
-      "selectKnowledgeBase": "Select Knowledge Base",
       "temperature": "Temperature",
       "temperatureHelp": "Controls randomness: 0 = deterministic, 2 = very creative"
     },
     "ragConfig": {
+      "filterRemoved": "Filter {{row}} removed.",
       "title": "Retrieval (RAG)",
-      "subtitle": "How this agent searches its knowledge base",
+      "subtitle": "How this agent searches its silos. These settings apply to all of them.",
       "documentsToRetrieve": "Documents to retrieve (k)",
       "documentsToRetrieveHelp": "Number of chunks fetched per search (1–100).",
       "maxRetrievalCalls": "Max retrieval calls per turn",
-      "maxRetrievalCallsHelp": "Caps how often the agent can search in one turn (1–20). Empty = unlimited.",
+      "maxRetrievalCallsHelp": "Caps how often the agent can search in one turn, across all its silos (1–20). Empty = unlimited.",
       "unlimited": "Unlimited",
       "searchStrategy": "Search strategy",
       "searchTypes": {
@@ -4547,7 +4563,8 @@
         "lessThan": "less than",
         "lessThanOrEqual": "less or equal",
         "in": "in (comma-separated)"
-      }
+      },
+      "fieldNotDeclared": "\"{{field}}\" is not declared by: {{silos}}. No documents are returned from there."
     },
     "middlewares": {
       "title": "Middlewares",
@@ -4564,6 +4581,7 @@
       "moveDown": "Move {{name}} down"
     },
     "validation": {
+      "filterIncomplete": "Enter a value or delete the filter.",
       "nameRequired": "The agent name is required.",
       "aiServiceRequired": "Select an AI service for the agent.",
       "summaryTitle_one": "Check {{count}} field",
@@ -4594,7 +4612,8 @@
       "description": "Configure chat-time filters for this agent",
       "loading": "Loading available fields…",
       "loadFailed": "Could not load available filter fields.",
-      "empty": "No metadata fields are available from the selected tools or silo yet."
+      "empty": "No metadata fields available from the selected tools or silos yet.",
+      "unavailable": "No current silo or tool has this field. Untick it to save."
     },
     "capabilities": {
       "title": "Capabilities",
@@ -4750,6 +4769,25 @@
       "savingProfile": "Saving marketplace profile...",
       "profileSaved": "Marketplace profile saved",
       "profileSaveFailed": "Failed to save marketplace profile"
+    },
+    "knowledge": {
+      "fieldsLoadFailed": "Could not read the metadata fields of: {{silos}}.",
+      "unsavedFilters": "Your changes to the fixed filters will not be saved unless you attach a silo.",
+      "title": "Silos",
+      "help": "The agent searches these silos. Use the arrows to change their order.",
+      "addLabel": "Add a silo",
+      "selectSilo": "Select a silo",
+      "add": "Add",
+      "empty": "No silos attached.",
+      "remove": "Remove {{name}}",
+      "searchAlwaysOn": "Search: always on",
+      "getFiles": "Get files from the repository",
+      "added": "{{name}} added. Position {{position}} of {{total}}.",
+      "removed": "{{name}} removed.",
+      "moved": "{{name}} moved to position {{position}} of {{total}}.",
+      "fixedFiltersWarning": "Fixed filters limit what is searched, not which files can be fetched. \"Get files\" is on for: {{silos}}.",
+      "storedFilters": "Saved fixed filters: {{count}}. They are kept and apply to the silos you attach.",
+      "showInTab": "Show in the Knowledge tab"
     }
   },
   "promptModal": {
@@ -5841,5 +5879,8 @@
         "user_revoke_sessions": "{{actor}} signed {{target}} out of all sessions"
       }
     }
+  },
+  "exportWarnings": {
+    "title": "Exported with warnings"
   }
 }

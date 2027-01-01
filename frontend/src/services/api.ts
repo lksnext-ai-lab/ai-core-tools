@@ -169,6 +169,22 @@ export interface AgentRagFixedFilter {
   _key?: string;
 }
 
+/** One silo attached to an agent, as the agent detail returns it. */
+export interface AgentAttachedSilo {
+  silo_id: number;
+  name: string;
+  vector_db_type?: string | null;
+  has_repository: boolean;
+  can_get_files: boolean;
+  metadata_definition?: { fields: Array<{ name: string; type: string; description?: string }> } | null;
+}
+
+/** Per-silo setting sent when saving an agent. Only silos with a repository accept one. */
+export interface AgentSiloSetting {
+  silo_id: number;
+  can_get_files: boolean;
+}
+
 export interface Agent {
   lifecycle_warnings?: ServiceLifecycleWarning[];
   agent_id: number;
@@ -188,7 +204,10 @@ export interface Agent {
   memory_summarize_threshold: number;
   service_id?: number;
   sandbox_service_id?: number;
-  silo_id?: number;
+  /** Attached silos, in order (agent list and detail). */
+  silo_ids?: number[];
+  /** Agent detail only: the attached silos, in the order of `silo_ids`. */
+  attached_silos?: AgentAttachedSilo[];
   output_parser_id?: number;
   temperature: number;
   tool_ids?: number[];
@@ -229,13 +248,8 @@ export interface Agent {
   rag_fixed_filters?: AgentRagFixedFilter[];
   ai_service?: { name: string; model_name: string; provider: string };
   ai_services: Array<{ service_id: number; name: string }>;
-  silo?: {
-    silo_id: number;
-    name: string;
-    vector_db_type?: string;
-    metadata_definition?: { fields: Array<{ name: string; type: string; description?: string }> };
-  };
-  silos: Array<{ silo_id: number; name: string }>;
+  /** Agent detail only: the silos of the App that can be attached. */
+  silos: Array<{ silo_id: number; name: string; has_repository?: boolean }>;
   output_parser?: {
     parser_id: number;
     name: string;
@@ -1067,11 +1081,11 @@ class ApiService {
     appId: number,
     agentId: number,
     toolIds: number[],
-    siloId?: number | null,
+    siloIds: readonly number[] = [],
   ): Promise<{ fields: { name: string; type: string; description?: string }[] }> {
     const params = new URLSearchParams();
     toolIds.forEach((id) => params.append('tool_ids', String(id)));
-    if (siloId) params.append('silo_id', String(siloId));
+    siloIds.forEach((id) => params.append('silo_ids', String(id)));
     return this.request(
       `/internal/apps/${appId}/agents/${agentId}/available-chat-filter-fields?${params}`,
     );
@@ -3549,6 +3563,8 @@ class ApiService {
       importBundledMCPConfigs?: boolean;
       importBundledA2AConnections?: boolean;
       importBundledAgentTools?: boolean;
+      /** Silo of this App to use for the silo at `index` of the file. */
+      siloSelection?: ReadonlyArray<{ index: number; siloId: number }>;
     }
   ): Promise<ImportResponse> {
     const formData = new FormData();
@@ -3571,6 +3587,9 @@ class ApiService {
     if (options.importBundledSilo === false) {
       params.append('import_bundled_silo', 'false');
     }
+    options.siloSelection?.forEach(({ index, siloId }) => {
+      params.append('silo_selection', `${index}:${siloId}`);
+    });
     if (options.importBundledOutputParser === false) {
       params.append('import_bundled_output_parser', 'false');
     }

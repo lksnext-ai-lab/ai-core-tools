@@ -313,9 +313,6 @@ class AgentImportService:
 
         # Preview silos
         silo_previews = []
-        silo_preview = None
-        silo_emb_preview = None
-        silo_parser_preview = None
         global_warnings.extend(silo_list_warnings(export_data))
         entries = [] if is_ocr_export(export_data.agent) else silo_entries(export_data)
         existing_silos = self._silo_ids_by_name(entries, app_id)
@@ -338,23 +335,6 @@ class AgentImportService:
                 mandatory=False,
                 bundled=entry.silo is not None,
             ))
-            if index == 0 and entry.silo is not None:
-                silo_preview = ComponentPreviewItem(
-                    component_type=ComponentType.SILO,
-                    component_name=entry.silo.name,
-                    bundled=True,
-                    has_conflict=resolved_id is not None,
-                )
-                for item in silo_dependencies:
-                    if not item.bundled:
-                        continue
-                    if item.component_type == ComponentType.EMBEDDING_SERVICE:
-                        silo_emb_preview = item
-                    else:
-                        silo_parser_preview = item
-        not_found = [f"'{e.name}'" for e in entries if e.silo is None and e.name not in existing_silos]
-        if not_found:
-            global_warnings.append(silos_not_found_warning(not_found, "will be"))
         global_warnings.extend(self._fixed_filter_warnings(export_data, existing_agent))
 
         # Preview output parser
@@ -432,9 +412,6 @@ class AgentImportService:
             agent=agent_preview,
             ai_service=ai_service_preview,
             silos=silo_previews,
-            silo=silo_preview,
-            silo_embedding_service=silo_emb_preview,
-            silo_output_parser=silo_parser_preview,
             output_parser=parser_preview,
             mcp_configs=mcp_previews,
             a2a_connections=a2a_previews,

@@ -338,6 +338,7 @@ class AgentListItemSchema(BaseModel):
     request_count: int
     service_id: Optional[int] = None
     ai_service: Optional[Dict[str, Any]] = None  # AI service details
+    silo_ids: List[int] = []  # attached silos, in order
     marketplace_visibility: Optional[str] = None
     is_frozen: bool = False
     a2a_enabled: bool = False
@@ -388,8 +389,6 @@ class AgentDetailSchema(BaseModel):
     media_chunk_min_duration: int = 30
     media_chunk_max_duration: int = 120
     media_chunk_overlap: int = 5
-    # First attached silo, for the playground until it reads attached_silos (step_012)
-    silo: Optional[Dict[str, Any]] = None
     # Output parser information for playground
     output_parser: Optional[Dict[str, Any]] = None
     # Form data for editing

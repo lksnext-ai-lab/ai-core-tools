@@ -32,14 +32,24 @@ export interface DependencyInfo {
   bundled: boolean;
 }
 
+export interface AgentSiloPreview {
+  /** Position of the silo in the file: the index of `silo_selection`. */
+  index: number;
+  name: string;
+  bundled: boolean;
+  /** Silo of this App with the same name, used when the bundle is not imported. */
+  resolved_id: number | null;
+  can_get_files: boolean | null;
+  /** Embedding service and metadata definition of the silo. */
+  dependencies: ComponentPreviewItem[];
+}
+
 export interface AgentImportPreview {
   valid: boolean;
   export_version: string;
   agent: ComponentPreviewItem;
   ai_service: ComponentPreviewItem | null;
-  silo: ComponentPreviewItem | null;
-  silo_embedding_service: ComponentPreviewItem | null;
-  silo_output_parser: ComponentPreviewItem | null;
+  silos: AgentSiloPreview[];
   output_parser: ComponentPreviewItem | null;
   mcp_configs: ComponentPreviewItem[];
   a2a_connections: ComponentPreviewItem[];

@@ -1,4 +1,7 @@
 {
+  "stepper": {
+    "completed": "Paso {{number}}, {{label}}: completado"
+  },
   "save": "Guardar",
   "confirm": "Confirmar",
   "cancel": "Cancelar",
@@ -2243,7 +2246,9 @@
         "a2aConnections_one": "Agente remoto ({{count}})",
         "a2aConnections_other": "Agentes remotos ({{count}})",
         "agentTools_one": "Herramienta de agente ({{count}})",
-        "agentTools_other": "Herramientas de agente ({{count}})"
+        "agentTools_other": "Herramientas de agente ({{count}})",
+        "silos_one": "Silo ({{count}})",
+        "silos_other": "Silos ({{count}})"
       }
     },
     "agentSteps": {
@@ -2345,7 +2350,8 @@
         "agentTools_one": "{{count}} herramienta",
         "agentTools_other": "{{count}} herramientas"
       },
-      "apiKeysWarning": "Las claves API de los servicios importados deberán configurarse después de la importación."
+      "apiKeysWarning": "Las claves API de los servicios importados deberán configurarse después de la importación.",
+      "skippedSilos": "Estos silos no se asociarán: {{names}}."
     },
     "agentResult": {
       "importing": "Importando agente...",
@@ -2364,7 +2370,8 @@
       "warnings_other": "Advertencias ({{count}})",
       "errors_one": "Error ({{count}})",
       "errors_other": "Errores ({{count}})",
-      "openAppDashboard": "Abrir panel de la aplicación"
+      "openAppDashboard": "Abrir panel de la aplicación",
+      "partialTitle": "Importado con errores"
     },
     "agentDependencies": {
       "description": "Configura cómo se resolverán las dependencias de este agente.",
@@ -2375,13 +2382,22 @@
       "selectAIService": "-- Selecciona un servicio de IA --",
       "apiKeyWarning": "La clave API debe configurarse después de la importación.",
       "missingAIService": "El agente \"{{name}}\" necesita un servicio de IA, pero el archivo no incluye ninguno. Selecciona uno existente.",
-      "siloTitle": "Silo (Base de conocimiento)",
+      "siloTitle": "Silos (Base de conocimiento)",
       "importComponent": "Importar: {{name}}",
       "includesEmbeddingService": "Incluye el servicio de embeddings: {{name}}",
       "includesOutputParser": "Incluye el analizador de salida: {{name}}",
       "importAllMCPConfigs": "Importar todas las configuraciones MCP",
       "importAllA2AConnections": "Importar todos los agentes remotos (A2A)",
-      "importAllAgentTools": "Importar todas las herramientas del agente"
+      "importAllAgentTools": "Importar todas las herramientas del agente",
+      "importBundledSilos": "Importar los silos incluidos en el archivo",
+      "siloState": {
+        "bundled": "Incluido en el archivo",
+        "found": "Encontrado en esta aplicación",
+        "missing": "No encontrado"
+      },
+      "replaceSilo": "Silo que usar en lugar de {{name}}",
+      "withoutSilo": "Importar sin él",
+      "silosLoadFailed": "No se pudieron cargar los silos de esta aplicación."
     },
     "appConfig": {
       "conflictWarning": "Ya existe una aplicación llamada \"{{name}}\". Elige cómo resolver el conflicto.",
@@ -4483,7 +4499,8 @@
       "advanced": "Avanzado",
       "marketplace": "Marketplace",
       "metrics": "Métricas",
-      "saveBeforeA2a": "Guarda primero el agente para configurar A2A"
+      "saveBeforeA2a": "Guarda primero el agente para configurar A2A",
+      "knowledge": "Conocimiento"
     },
     "fields": {
       "name": "Nombre",
@@ -4506,18 +4523,17 @@
       "title": "Configuración",
       "aiService": "Servicio de IA",
       "selectAiService": "Selecciona un servicio de IA",
-      "knowledgeBase": "Base de conocimiento (silo)",
-      "selectKnowledgeBase": "Selecciona una base de conocimiento",
       "temperature": "Temperatura",
       "temperatureHelp": "Controla la aleatoriedad: 0 = determinista, 2 = muy creativo"
     },
     "ragConfig": {
+      "filterRemoved": "Filtro {{row}} eliminado.",
       "title": "Recuperación (RAG)",
-      "subtitle": "Cómo busca este agente en su base de conocimiento",
+      "subtitle": "Cómo busca este agente en sus silos. Estos ajustes se aplican a todos.",
       "documentsToRetrieve": "Documentos que recuperar (k)",
       "documentsToRetrieveHelp": "Número de fragmentos que se recuperan por búsqueda (1–100).",
       "maxRetrievalCalls": "Máximo de búsquedas por turno",
-      "maxRetrievalCallsHelp": "Limita cuántas veces puede buscar el agente en un turno (1–20). Vacío = sin límite.",
+      "maxRetrievalCallsHelp": "Limita cuántas veces puede buscar el agente en un turno, entre todos sus silos (1–20). Vacío = sin límite.",
       "unlimited": "Sin límite",
       "searchStrategy": "Estrategia de búsqueda",
       "searchTypes": {
@@ -4547,7 +4563,8 @@
         "lessThan": "menor que",
         "lessThanOrEqual": "menor o igual que",
         "in": "en (separados por comas)"
-      }
+      },
+      "fieldNotDeclared": "\"{{field}}\" no está declarado en: {{silos}}. De ahí no se devuelve ningún documento."
     },
     "middlewares": {
       "title": "Middlewares",
@@ -4564,6 +4581,7 @@
       "moveDown": "Mover {{name}} abajo"
     },
     "validation": {
+      "filterIncomplete": "Escribe un valor o elimina el filtro.",
       "nameRequired": "El nombre del agente es obligatorio.",
       "aiServiceRequired": "Selecciona un servicio de IA para el agente.",
       "summaryTitle_one": "Revisa {{count}} campo",
@@ -4594,7 +4612,8 @@
       "description": "Configura los filtros de chat para este agente",
       "loading": "Cargando campos disponibles…",
       "loadFailed": "No se pudieron cargar los campos de filtro disponibles.",
-      "empty": "Todavía no hay campos de metadatos disponibles en las herramientas o el silo seleccionados."
+      "empty": "Todavía no hay campos de metadatos disponibles en las herramientas o los silos seleccionados.",
+      "unavailable": "Ningún silo ni herramienta actual tiene este campo. Desmárcalo para guardar."
     },
     "capabilities": {
       "title": "Capacidades",
@@ -4750,6 +4769,25 @@
       "savingProfile": "Guardando el perfil de marketplace...",
       "profileSaved": "Perfil de marketplace guardado",
       "profileSaveFailed": "No se pudo guardar el perfil de marketplace"
+    },
+    "knowledge": {
+      "fieldsLoadFailed": "No se pudieron leer los campos de metadatos de: {{silos}}.",
+      "unsavedFilters": "Los cambios en los filtros fijos no se guardarán si no asocias un silo.",
+      "title": "Silos",
+      "help": "El agente busca en estos silos. Usa las flechas para cambiar su orden.",
+      "addLabel": "Añadir un silo",
+      "selectSilo": "Selecciona un silo",
+      "add": "Añadir",
+      "empty": "No hay silos asociados.",
+      "remove": "Quitar {{name}}",
+      "searchAlwaysOn": "Búsqueda: siempre activa",
+      "getFiles": "Obtener archivos del repositorio",
+      "added": "{{name}} añadido. Posición {{position}} de {{total}}.",
+      "removed": "{{name}} quitado.",
+      "moved": "{{name}} movido a la posición {{position}} de {{total}}.",
+      "fixedFiltersWarning": "Los filtros fijos limitan lo que se busca, no qué archivos se pueden obtener. \"Obtener archivos\" está activado en: {{silos}}.",
+      "storedFilters": "Filtros fijos guardados: {{count}}. Se conservan y se aplican a los silos que asocies.",
+      "showInTab": "Ver en la pestaña Conocimiento"
     }
   },
   "promptModal": {
@@ -5841,5 +5879,8 @@
         "user_revoke_sessions": "{{actor}} cerró todas las sesiones de {{target}}"
       }
     }
+  },
+  "exportWarnings": {
+    "title": "Exportado con advertencias"
   }
 }

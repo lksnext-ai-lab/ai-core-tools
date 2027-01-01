@@ -281,7 +281,6 @@ class TestGetAgentDetail:
             'middleware_ids': [],
             'a2a_connection_ids': []
         })
-        mocker.patch.object(service, '_get_silo_info', return_value=None)
         mocker.patch.object(service, '_get_output_parser_info', return_value=None)
         
         result = service.get_agent_detail(db, app_id=1, agent_id=1)
@@ -326,7 +325,6 @@ class TestGetAgentDetail:
             'middleware_ids': [],
             'a2a_connection_ids': []
         })
-        mocker.patch.object(service, '_get_silo_info', return_value=None)
         mocker.patch.object(service, '_get_output_parser_info', return_value=None)
         
         result = service.get_agent_detail(db, app_id=1, agent_id=1)

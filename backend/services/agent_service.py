@@ -110,6 +110,7 @@ class AgentService:
                 request_count=agent.request_count or 0,
                 service_id=getattr(agent, 'service_id', None),
                 ai_service=ai_service_info,
+                silo_ids=list(agent.silo_ids),  # the associations are already loaded
                 marketplace_visibility=(
                     agent.marketplace_visibility.value
                     if hasattr(agent, 'marketplace_visibility') and agent.marketplace_visibility
@@ -166,7 +167,6 @@ class AgentService:
         
         # Get related information
         attached_silos = self._get_attached_silos(db, agent_id) if agent_id != 0 else []
-        silo_info = self._get_silo_info(attached_silos)
         output_parser_info = self._get_output_parser_info(db, agent) if agent_id != 0 else None
 
         media_transcription_service_id = _typed_attr(
@@ -238,7 +238,6 @@ class AgentService:
             media_chunk_max_duration=media_chunk_max_duration,
             media_chunk_overlap=media_chunk_overlap,
             # Related information
-            silo=silo_info,
             output_parser=output_parser_info,
             # Form data
             ai_services=ai_service_options,
@@ -310,12 +309,6 @@ class AgentService:
     def _get_agent_associations(self, db: Session, agent_id: int) -> Dict[str, List]:
         """Get agent's current associations"""
         return AgentRepository.get_agent_associations_dict(db, agent_id)
-
-    def _get_silo_info(self, attached_silos: List[AttachedSiloSchema]) -> Optional[Dict[str, Any]]:
-        """The first attached silo as the ``silo`` object the playground reads until step_012."""
-        if not attached_silos:
-            return None
-        return attached_silos[0].model_dump(include={'silo_id', 'name', 'vector_db_type', 'metadata_definition'})
 
     def _get_attached_silos(self, db: Session, agent_id: int) -> List[AttachedSiloSchema]:
         """The attached silos in order, each with its settings and declared metadata fields."""

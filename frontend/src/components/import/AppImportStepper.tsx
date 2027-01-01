@@ -21,7 +21,10 @@ import { useTranslation } from 'react-i18next';
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  onImportComplete: () => void;
+  /**
+   * Called once the App exists. `keepOpen`: the result has errors or warnings to read, so the dialog must stay.
+   */
+  onImportComplete: (outcome: { hasErrors: boolean; keepOpen: boolean }) => void;
 }
 
 function makeKey(type: string, name: string): string {
@@ -297,17 +300,16 @@ function AppImportStepper({
       );
 
       setImportResult(result);
-      if (result.success) {
-        setStepStatuses((prev) => ({
-          ...prev,
-          result: 'completed',
-        }));
-        onImportComplete();
-      } else {
-        setStepStatuses((prev) => ({
-          ...prev,
-          result: 'error',
-        }));
+      setStepStatuses((prev) => ({
+        ...prev,
+        result: result.success ? 'completed' : 'error',
+      }));
+      // With a summary the App exists, even when parts of it could not be imported.
+      if (result.success || result.summary) {
+        onImportComplete({
+          hasErrors: !result.success,
+          keepOpen: !result.success || (result.summary?.total_warnings.length ?? 0) > 0,
+        });
       }
     } catch (err: unknown) {
       setImportError(

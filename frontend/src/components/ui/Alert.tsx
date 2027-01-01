@@ -1,5 +1,5 @@
 
-import React, { type ReactNode } from 'react';
+import React, { type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, AlertTriangle, Info } from 'lucide-react';
 
@@ -11,6 +11,10 @@ interface AlertProps {
   className?: string;
   /** Announce politely (role=status) even for error/warning types. Default: false. */
   polite?: boolean;
+  /** No live role: the caller's own live region or focus management announces it. Default: false. */
+  silent?: boolean;
+  /** Receives the title, made focusable, to move the focus to it. */
+  titleRef?: Ref<HTMLHeadingElement>;
   /** Text of the dismiss button. Default: the translated `alert.dismiss`. */
   dismissLabel?: string;
   /** Accessible name of the dismiss button when several alerts are on screen (keeps the visible text). */
@@ -62,23 +66,29 @@ const Alert: React.FC<AlertProps> = ({
   onDismiss,
   className = '',
   polite = false,
+  silent = false,
+  titleRef,
   dismissLabel,
   dismissAriaLabel,
 }) => {
   const { t } = useTranslation('common');
   const styles = alertStyles[type];
-  const assertive = !polite && (type === 'error' || type === 'warning');
+  const liveRole = !polite && (type === 'error' || type === 'warning') ? 'alert' : 'status';
 
   return (
     <div
       className={`${styles.container} border rounded-lg p-4 ${className}`}
-      role={assertive ? 'alert' : 'status'}
+      role={silent ? undefined : liveRole}
     >
       <div className="flex">
         <span className={`${styles.iconColor} mr-3 shrink-0`} aria-hidden="true">{alertIcons[type]}</span>
         <div className="flex-1">
           {title && (
-            <h3 className={`text-sm font-medium ${styles.titleColor}`}>
+            <h3
+              ref={titleRef}
+              tabIndex={titleRef ? -1 : undefined}
+              className={`text-sm font-medium ${styles.titleColor}`}
+            >
               {title}
             </h3>
           )}

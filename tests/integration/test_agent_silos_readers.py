@@ -137,7 +137,7 @@ def test_one_service_through_two_silos_gives_one_warning(client, db, fake_app, o
 # ==================== PLAYGROUND DATA ====================
 
 
-def test_the_detail_returns_every_silo_and_the_first_as_silo(client, fake_app, owner_headers, two_silos):
+def test_the_detail_returns_every_silo(client, fake_app, owner_headers, two_silos):
     detail = client.get(f"/internal/apps/{fake_app.app_id}/agents/{two_silos['agent']}", headers=owner_headers).json()
 
     assert [(s["silo_id"], s["name"], s["vector_db_type"], s["metadata_definition"]) for s in detail["attached_silos"]
@@ -145,9 +145,17 @@ def test_the_detail_returns_every_silo_and_the_first_as_silo(client, fake_app, o
         (two_silos["a"], "A", "PGVECTOR", None),
         (two_silos["b"], "B", "PGVECTOR", {"fields": [{"name": "region", "type": "str"}]}),
     ]
-    assert detail["silo"] == {
-        "silo_id": two_silos["a"], "name": "A", "vector_db_type": "PGVECTOR", "metadata_definition": None,
-    }
+    assert "silo" not in detail
+
+
+def test_the_list_returns_the_silo_ids_in_order(client, db, fake_app, owner_headers, two_silos):
+    none = _attach(db, fake_app, name="no silos")
+    url = f"/internal/apps/{fake_app.app_id}/agents/"
+
+    listed = {agent["agent_id"]: agent["silo_ids"] for agent in client.get(url, headers=owner_headers).json()}
+
+    assert listed[two_silos["agent"]] == [two_silos["a"], two_silos["b"]]
+    assert listed[none.agent_id] == []
 
 
 def test_an_agent_without_silos_has_no_silo(client, db, fake_app, owner_headers):
@@ -155,7 +163,7 @@ def test_an_agent_without_silos_has_no_silo(client, db, fake_app, owner_headers)
 
     detail = client.get(f"/internal/apps/{fake_app.app_id}/agents/{agent.agent_id}", headers=owner_headers).json()
 
-    assert (detail["silo"], detail["attached_silos"], detail["silo_ids"]) == (None, [], [])
+    assert (detail["attached_silos"], detail["silo_ids"]) == ([], [])
 
 
 # ==================== DELETING ONE SILO ====================
@@ -185,7 +193,7 @@ def test_deleting_the_first_silo_leaves_the_other_attached(client, db_repos, own
     db.expire_all()
     detail = client.get(f"{base}/agents/{agent_id}", headers=owner_headers).json()
     assert detail["silo_ids"] == [second_id]
-    assert detail["silo"]["silo_id"] == second_id
+    assert [s["silo_id"] for s in detail["attached_silos"]] == [second_id]
     assert [w["via"] for w in detail["lifecycle_warnings"]] == ["second"]
     assert _flags(client, owner_headers, agent_id) == [True, True]
     usage = client.get(f"{base}/embedding-services/{emb.service_id}/used-by", headers=owner_headers).json()

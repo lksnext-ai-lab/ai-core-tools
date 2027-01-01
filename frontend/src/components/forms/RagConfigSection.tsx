@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Target, Trash2 } from 'lucide-react';
+import { AlertTriangle, Target, Trash2 } from 'lucide-react';
 import type { MetadataOperator, SearchFilterMetadataField } from '../playground/SearchFilters';
+import { SYSTEM_METADATA_FIELDS } from '../../constants/agentConstants';
 import { randomId } from '../../utils/randomId';
 import CardApp from '../ui/CardApp';
 import FormField, { FormSelect } from '../ui/FormField';
@@ -14,6 +15,8 @@ export interface RagFixedFilter {
   op: MetadataOperator;
   value: unknown;
   _key?: string;
+  /** Editor only: a row just added, neither its field nor its operator chosen yet. */
+  _blank?: boolean;
 }
 
 export interface RagConfigValue {
@@ -29,12 +32,17 @@ interface RagConfigSectionProps {
   onChange: (patch: Partial<RagConfigValue>) => void;
   metadataFields: SearchFilterMetadataField[];
   loadingMetadata?: boolean;
+  /** Names of the attached silos that do not declare a field. */
+  silosWithoutField?: (field: string) => string[];
+  /** Rows without field or value that blocked a save. */
+  incompleteRows?: readonly number[];
+  /** Server message of a save rejected because of the fixed filters. */
+  error?: string;
 }
 
-// Mirrors backend SYSTEM_METADATA_FIELDS — always filterable regardless of metadata_definition.
-const SYSTEM_FIELDS = ['name', 'file_type', 'url', 'page'];
-
 const MAX_FIXED_FILTERS = 10;
+
+export const FIXED_FILTERS_ERROR_ID = 'rag-fixed-filters-error';
 
 // Shared between the inline field error and the form-level submit guard.
 export const SCORE_THRESHOLD_REQUIRED_MSG =
@@ -62,13 +70,21 @@ function inputToFilterValue(op: MetadataOperator, raw: string): unknown {
 }
 
 /**
- * Per-agent RAG retrieval configuration. Only meaningful when the agent has a silo;
+ * Per-agent RAG retrieval configuration, shared by all its silos. Only meaningful when the agent has a silo;
  * the caller renders this conditionally. Values are persisted on the Agent and resolved
  * at execution time (caller > agent > system).
  */
-function RagConfigSection({ value, onChange, metadataFields, loadingMetadata = false }: Readonly<RagConfigSectionProps>) {
+function RagConfigSection({
+  value,
+  onChange,
+  metadataFields,
+  loadingMetadata = false,
+  silosWithoutField,
+  incompleteRows = [],
+  error,
+}: Readonly<RagConfigSectionProps>) {
   const { t } = useTranslation('common');
-  const fieldOptions = [...SYSTEM_FIELDS, ...metadataFields.map((f) => f.name)];
+  const fieldOptions = [...new Set([...SYSTEM_METADATA_FIELDS, ...metadataFields.map((f) => f.name)])];
   const filters = value.rag_fixed_filters;
   const searchTypes: Array<{ value: RagSearchType; label: string }> = [
     { value: 'similarity', label: t('agentFormPage.ragConfig.searchTypes.similarity') },
@@ -115,9 +131,30 @@ function RagConfigSection({ value, onChange, metadataFields, loadingMetadata = f
     setThresholdText(String(clamped));
   };
 
+  // The server names the field it rejects; without one, every row is suspect.
+  const rejectedField = error?.match(/field '([^']+)'/)?.[1];
+  const rejected = (field: string) =>
+    !!error && (field === rejectedField || !filters.some((f) => f.field === rejectedField));
+
+  const [announcement, setAnnouncement] = useState('');
+  /** Control to focus once the rows have re-rendered: a row position, or `add`. */
+  const [pendingFocus, setPendingFocus] = useState<number | 'add' | null>(null);
+  const removeButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const addButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (pendingFocus === null) return;
+    (pendingFocus === 'add' ? addButton.current : removeButtons.current[pendingFocus])?.focus();
+    setPendingFocus(null);
+  }, [pendingFocus, filters]);
+
   const updateFilter = (index: number, patch: Partial<RagFixedFilter>) => {
     onChange({
-      rag_fixed_filters: filters.map((f, i) => (i === index ? { ...f, ...patch } : f)),
+      rag_fixed_filters: filters.map((f, i) => {
+        if (i !== index) return f;
+        const chosen = 'field' in patch || 'op' in patch ? { _blank: false } : {};
+        return { ...f, ...patch, ...chosen };
+      }),
     });
   };
 
@@ -126,12 +163,15 @@ function RagConfigSection({ value, onChange, metadataFields, loadingMetadata = f
     onChange({
       rag_fixed_filters: [
         ...filters,
-        { _key: randomId(), field: fieldOptions[0] ?? '', op: '$eq', value: '' },
+        { _key: randomId(), _blank: true, field: fieldOptions[0] ?? '', op: '$eq', value: '' },
       ],
     });
   };
 
   const removeFilter = (index: number) => {
+    const left = filters.length - 1;
+    setAnnouncement(t('agentFormPage.ragConfig.filterRemoved', { row: index + 1 }));
+    setPendingFocus(left === 0 ? 'add' : Math.min(index, left - 1));
     onChange({ rag_fixed_filters: filters.filter((_, i) => i !== index) });
   };
 
@@ -202,34 +242,55 @@ function RagConfigSection({ value, onChange, metadataFields, loadingMetadata = f
       </div>
 
       {/* Fixed filters — always-applied scoping the caller cannot loosen */}
-      <div className="mt-8">
-        <div className="flex items-center justify-between mb-3">
+      <div id="rag-fixed-filters" className="mt-8">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
             <h4 className="text-sm font-semibold text-fg dark:text-fg-dark">{t('agentFormPage.ragConfig.fixedMetadataFilters')}</h4>
             <p className="text-xs text-fg-secondary dark:text-fg-secondary-dark">{t('agentFormPage.ragConfig.fixedMetadataFiltersHelp')}</p>
           </div>
           <ButtonApp
+            ref={addButton}
             label={t('agentFormPage.ragConfig.addFilter')}
             type="button"
             onClick={addFilter}
             disabled={filters.length >= MAX_FIXED_FILTERS}
             variant="primary"
             size="medium"
+            ariaDescribedBy={error ? FIXED_FILTERS_ERROR_ID : undefined}
           />
         </div>
+
+        {error && (
+          <p id={FIXED_FILTERS_ERROR_ID} tabIndex={-1} className="mb-3 text-sm text-error dark:text-error-dark">
+            {error}
+          </p>
+        )}
+
+        <p role="status" className="sr-only">{announcement}</p>
 
         {loadingMetadata && <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{t('agentFormPage.ragConfig.loadingMetadataFields')}</p>}
 
         {filters.length > 0 && (
           <div className="space-y-2">
-            {filters.map((filter, index) => (
-              <div key={filter._key ?? `${filter.field}-${index}`} className="grid grid-cols-12 gap-2 items-start">
+            {filters.map((filter, index) => {
+              const missingIn = silosWithoutField?.(filter.field) ?? [];
+              const missingId = `rag-filter-undeclared-${index}`;
+              const describedBy = [missingIn.length > 0 ? missingId : '', error ? FIXED_FILTERS_ERROR_ID : '']
+                .filter(Boolean)
+                .join(' ');
+              return (
+              <div
+                key={filter._key ?? `${filter.field}-${index}`}
+                className="grid grid-cols-1 items-start gap-2 sm:grid-cols-12"
+              >
                 <FormSelect
                   id={`rag-filter-field-${index}`}
                   label={t('agentFormPage.ragConfig.filterField', { row: index + 1 })}
                   labelClassName="sr-only"
                   value={filter.field}
-                  className="col-span-4"
+                  className="sm:col-span-4"
+                  ariaInvalid={rejected(filter.field) || undefined}
+                  ariaDescribedBy={describedBy || undefined}
                   options={[
                     ...(!fieldOptions.includes(filter.field) && filter.field
                       ? [{ value: filter.field, label: filter.field }]
@@ -244,7 +305,7 @@ function RagConfigSection({ value, onChange, metadataFields, loadingMetadata = f
                   label={t('agentFormPage.ragConfig.filterOperator', { row: index + 1 })}
                   labelClassName="sr-only"
                   value={filter.op}
-                  className="col-span-3"
+                  className="sm:col-span-3"
                   options={operators}
                   onChange={(e) => {
                     const op = e.target.value as MetadataOperator;
@@ -260,22 +321,36 @@ function RagConfigSection({ value, onChange, metadataFields, loadingMetadata = f
                   placeholder={filter.op === '$in'
                     ? t('agentFormPage.ragConfig.valuesAnyPlaceholder')
                     : t('agentFormPage.ragConfig.valuePlaceholder')}
-                  className="col-span-4"
+                  className="sm:col-span-4"
                   inputClassName="text-sm"
+                  ariaInvalid={rejected(filter.field) || undefined}
+                  ariaDescribedBy={rejected(filter.field) ? FIXED_FILTERS_ERROR_ID : undefined}
+                  error={incompleteRows.includes(index) ? t('agentFormPage.validation.filterIncomplete') : undefined}
                   onChange={(e) => updateFilter(index, { value: inputToFilterValue(filter.op, e.target.value) })}
                 />
 
                 <button
+                  ref={(element) => {
+                    removeButtons.current[index] = element;
+                  }}
                   type="button"
                   onClick={() => removeFilter(index)}
                   title={t('agentFormPage.ragConfig.removeFilter')}
                   aria-label={t('agentFormPage.ragConfig.removeFilterRow', { row: index + 1 })}
-                  className="col-span-1 flex justify-center text-red-600 hover:text-red-800 transition-colors p-2 rounded focus:outline-none focus:ring-2 focus:ring-red-500"
+                  className="flex justify-center justify-self-end sm:col-span-1 sm:justify-self-auto text-red-600 hover:text-red-800 transition-colors p-2 rounded focus:outline-none focus:ring-2 focus:ring-red-500"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
+
+                {missingIn.length > 0 && (
+                  <p id={missingId} className="flex items-start gap-1 text-xs sm:col-span-12 text-bronze dark:text-bronze-dark">
+                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                    {t('agentFormPage.ragConfig.fieldNotDeclared', { field: filter.field, silos: missingIn.join(', ') })}
+                  </p>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

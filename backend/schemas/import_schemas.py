@@ -168,10 +168,6 @@ class AgentImportPreviewSchema(BaseModel):
     agent: ComponentPreviewItem
     ai_service: Optional[ComponentPreviewItem] = None
     silos: List[AgentSiloPreviewSchema] = []  # Every silo of the file, in order
-    # The first silo, when bundled (kept until the import wizard reads `silos`).
-    silo: Optional[ComponentPreviewItem] = None
-    silo_embedding_service: Optional[ComponentPreviewItem] = None
-    silo_output_parser: Optional[ComponentPreviewItem] = None
     output_parser: Optional[ComponentPreviewItem] = None
     mcp_configs: List[ComponentPreviewItem] = []
     a2a_connections: List[ComponentPreviewItem] = []

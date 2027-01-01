@@ -97,7 +97,7 @@ export interface SiloSearchState {
   lastServerMs: number | null;
   showAgentShortcut: boolean;
   setShowAgentShortcut: Dispatch<SetStateAction<boolean>>;
-  appAgentsForSilo: Array<{ id: number; name: string }>;
+  appAgentsForSilo: Array<{ agent_id: number; name: string }>;
 
   // A/B compare mode
   compareMode: boolean;
@@ -185,7 +185,7 @@ export function useSiloSearch(
   const [lastClientMs, setLastClientMs] = useState<number | null>(null);
   const [lastServerMs, setLastServerMs] = useState<number | null>(null);
   const [showAgentShortcut, setShowAgentShortcut] = useState(false);
-  const [appAgentsForSilo, setAppAgentsForSilo] = useState<Array<{ id: number; name: string }>>([]);
+  const [appAgentsForSilo, setAppAgentsForSilo] = useState<Array<{ agent_id: number; name: string }>>([]);
 
   // A/B compare mode (FR-6.2)
   const [compareMode, setCompareMode] = useState(false);
@@ -213,9 +213,8 @@ export function useSiloSearch(
   useEffect(() => {
     if (!appId || !siloId) return;
     apiService.getAgents(Number.parseInt(appId))
-      .then((agents: unknown) => {
-        const arr = (agents as Array<{ id: number; name: string; silo_id?: number | null }>) ?? [];
-        setAppAgentsForSilo(arr.filter((agent) => agent.silo_id === Number.parseInt(siloId)));
+      .then((agents) => {
+        setAppAgentsForSilo((agents ?? []).filter((agent) => agent.silo_ids?.includes(Number.parseInt(siloId))));
       })
       .catch(() => { /* ignore */ });
   }, [appId, siloId]);
