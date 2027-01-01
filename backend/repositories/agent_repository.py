@@ -1,4 +1,5 @@
-from typing import Optional, List, Dict, Any, Set
+from typing import Optional, List, Dict, Any, Set, Tuple
+from sqlalchemy import update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
 from repositories.a2a_connection_repository import A2AConnectionRepository
@@ -153,6 +154,30 @@ class AgentRepository:
             .order_by(AgentSilo.position, AgentSilo.silo_id)
             .all()
         )
+
+    @staticmethod
+    def turn_off_saving(db: Session, silo_ids: Set[int]) -> List[Tuple[str, str]]:
+        """Turn "save files" off on every attachment of these silos. The caller commits.
+
+        For when the repository of a silo changes: the setting was given for that repository only.
+
+        Returns:
+            ``(agent name, silo name)`` of the attachments that had it on.
+        """
+        # One statement: an attachment removed meanwhile is ignored instead of failing.
+        rows = db.execute(
+            update(AgentSilo)
+            .where(
+                AgentSilo.agent_id == Agent.agent_id,
+                AgentSilo.silo_id == Silo.silo_id,
+                AgentSilo.silo_id.in_(silo_ids),
+                AgentSilo.can_save_files,
+            )
+            .values(can_save_files=False)
+            .returning(AgentSilo.silo_id, AgentSilo.agent_id, Agent.name, Silo.name)
+            .execution_options(synchronize_session="fetch")
+        ).all()
+        return [(agent_name, silo_name) for _, _, agent_name, silo_name in sorted(rows, key=lambda row: row[:2])]
 
     @staticmethod
     def get_silo_ids_of_agents(db: Session, agent_ids: List[int], app_id: Optional[int] = None) -> Set[int]:

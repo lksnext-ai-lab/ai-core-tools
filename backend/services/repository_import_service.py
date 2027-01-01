@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 
 from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
 from models.silo import Silo
+from repositories.agent_repository import AgentRepository
 from repositories.silo_repository import SiloRepository
 from models.embedding_service import EmbeddingService
 from models.output_parser import OutputParser
@@ -217,7 +218,9 @@ class RepositoryImportService:
                 )
             elif conflict_mode == ConflictMode.OVERRIDE:
                 # Update existing repository
-                if silo_id:
+                warnings = ["Existing files preserved"]
+                if silo_id and silo_id != existing.silo_id:
+                    warnings += self._turn_off_saving({existing.silo_id, silo_id})
                     existing.silo_id = silo_id
                 existing.type = _importable_type(export_data.repository.type)
 
@@ -235,13 +238,12 @@ class RepositoryImportService:
                     mode=conflict_mode,
                     created=False,
                     conflict_detected=True,
-                    warnings=[
-                        "Existing files preserved"
-                    ],
+                    warnings=warnings,
                     next_steps=[],
                 )
 
-        # Create new repository
+        # Create new repository. The silo may be an existing one that agents already use.
+        warnings = self._turn_off_saving({silo_id})
         new_repo = Repository(
             name=final_name,
             type=_importable_type(export_data.repository.type),
@@ -274,13 +276,20 @@ class RepositoryImportService:
             mode=conflict_mode,
             created=True,
             conflict_detected=conflict_detected,
-            warnings=[],
+            warnings=warnings,
             next_steps=[
                 "Upload documents to the repository",
                 "Configure embedding service API key "
                 "if not already set",
             ],
         )
+
+    def _turn_off_saving(self, silo_ids: set) -> list[str]:
+        """Turn "save files" off where the repository of these silos changes; one warning per agent and silo."""
+        return [
+            f"'Save files' was turned off for silo '{silo}' of agent '{agent}': the repository of the silo changed."
+            for agent, silo in AgentRepository.turn_off_saving(self.session, silo_ids)
+        ]
 
     def _resolve_silo(
         self,

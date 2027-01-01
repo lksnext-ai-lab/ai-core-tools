@@ -195,9 +195,17 @@ class SiloIdsMixin(BaseModel):
 
 
 class AgentSiloSettingSchema(BaseModel):
-    """Settings of one attached silo (internal API only)."""
+    """Settings of one attached silo (internal API only). Each one is optional: omitted = unchanged."""
     silo_id: int
-    can_get_files: bool
+    can_get_files: Optional[bool] = None
+    can_save_files: Optional[bool] = None
+
+    @field_validator("can_get_files", "can_save_files")
+    @classmethod
+    def reject_null(cls, v: Optional[bool]) -> bool:
+        if v is None:  # Only reached by an explicit null: defaults are not validated
+            raise ValueError("a silo setting is true or false; omit it to leave it unchanged")
+        return v
 
 
 class AttachedSiloSchema(BaseModel):
@@ -209,6 +217,7 @@ class AttachedSiloSchema(BaseModel):
     vector_db_type: Optional[str] = None
     has_repository: bool
     can_get_files: bool
+    can_save_files: bool
     metadata_definition: Optional[Dict[str, Any]] = None  # {"fields": [...]}
 
 

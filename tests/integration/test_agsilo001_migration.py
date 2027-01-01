@@ -160,7 +160,7 @@ def test_deleting_a_silo_or_an_agent_removes_only_its_rows(seeded):
 
 
 def test_the_table_matches_the_model(ephemeral_db):
-    _alembic_ok("upgrade", "agsilo001")
+    _alembic_ok("upgrade", "head")
     inspector = inspect(ephemeral_db)
     table = AgentSilo.__table__
 
@@ -171,6 +171,7 @@ def test_the_table_matches_the_model(ephemeral_db):
     assert {i["name"] for i in inspector.get_indexes("agent_silos")} == {i.name for i in table.indexes}
     defaults = {c["name"]: c["default"] for c in inspector.get_columns("agent_silos")}
     assert defaults["can_get_files"] == "true" and table.c.can_get_files.server_default.arg == "true"
+    assert defaults["can_save_files"] == "false" and table.c.can_save_files.server_default.arg == "false"
     assert {k["options"].get("ondelete") for k in inspector.get_foreign_keys("agent_silos")} == {"CASCADE"}
 
 

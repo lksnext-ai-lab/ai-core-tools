@@ -72,6 +72,8 @@ class AgentSilo(Base):
     position = Column(Integer, nullable=False, default=0, server_default='0')
     # Whether the agent can fetch files of the silo's repository; search is not affected.
     can_get_files = Column(Boolean, nullable=False, default=True, server_default='true')
+    # Whether the agent can add files to the silo's repository: write access, so off unless an editor turns it on.
+    can_save_files = Column(Boolean, nullable=False, default=False, server_default='false')
 
     agent = relationship('Agent', back_populates='silo_associations')
     silo = relationship('Silo')

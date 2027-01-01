@@ -2,7 +2,7 @@
 
 from typing import Optional, List
 from sqlalchemy.orm import Session
-from models.agent import Agent, AgentMCP, AgentTool
+from models.agent import Agent, AgentMCP, AgentSilo, AgentTool
 from schemas.export_schemas import (
     ExportAgentSchema,
     AgentExportFileSchema,
@@ -162,9 +162,10 @@ class AgentExportService(BaseExportService):
             system_prompt=agent.system_prompt,
             prompt_template=agent.prompt_template,
             service_name=service_name,
-            silo_name=silos[0][0].name if silos else None,
-            silo_names=[silo.name or "" for silo, _ in silos],
-            silo_can_get_files=[can_get_files for _, can_get_files in silos],
+            silo_name=silos[0].silo.name if silos else None,
+            silo_names=[link.silo.name or "" for link in silos],
+            silo_can_get_files=[link.can_get_files for link in silos],
+            silo_can_save_files=[link.can_save_files for link in silos],
             has_fixed_filters=bool(agent.rag_fixed_filters),
             output_parser_name=output_parser_name,
             agent_tool_refs=agent_tool_refs,
@@ -230,7 +231,7 @@ class AgentExportService(BaseExportService):
         # Bundle Silos
         bundled_silos = []
         if include_silo:
-            bundled_silos = [self._bundle_silo(silo, app_id, user_id, warnings) for silo, _ in silos]
+            bundled_silos = [self._bundle_silo(link.silo, app_id, user_id, warnings) for link in silos]
         # Older versions read only the first silo.
         first_silo = bundled_silos[0] if bundled_silos else None
 
@@ -318,12 +319,12 @@ class AgentExportService(BaseExportService):
             warnings=warnings,
         )
 
-    def _exportable_silos(self, agent: Agent, app_id: int) -> List[tuple]:
-        """``(silo, can_get_files)`` of the agent's silos in order; none for an OCR agent."""
+    def _exportable_silos(self, agent: Agent, app_id: int) -> List[AgentSilo]:
+        """The agent's silo attachments in order; none for an OCR agent."""
         if agent.type == 'ocr_agent' or not agent.silo_associations:
             return []
         visible = SiloRepository.filter_visible_ids_of_app(set(agent.silo_ids), app_id, self.session)
-        return [(a.silo, a.can_get_files) for a in agent.silo_associations if a.silo_id in visible]
+        return [link for link in agent.silo_associations if link.silo_id in visible]
 
     def _bundle_silo(
         self, silo, app_id: int, user_id: Optional[int], warnings: List[str]

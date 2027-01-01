@@ -35,6 +35,7 @@ class AgentSiloEntry:
     silo: Optional[ExportSiloSchema] = None  # Bundled definition
     embedding_service: Optional[ExportEmbeddingServiceSchema] = None
     output_parser: Optional[ExportOutputParserSchema] = None
+    can_save_files: bool = False  # What the file says; an import never applies it
 
 
 def is_ocr_export(agent: ExportAgentSchema) -> bool:
@@ -60,14 +61,23 @@ def silo_entries(export_data: AgentExportFileSchema) -> List[AgentSiloEntry]:
     def can_get_files(index: int) -> Optional[bool]:
         return settings[index] if index < len(settings) else None
 
+    def can_save_files(index: int) -> bool:
+        return index < len(agent.silo_can_save_files) and agent.silo_can_save_files[index]
+
     if export_data.silos:
         return [
-            AgentSiloEntry(item.name, can_get_files(index), item.silo, item.embedding_service, item.output_parser)
+            AgentSiloEntry(
+                item.name, can_get_files(index), item.silo, item.embedding_service, item.output_parser,
+                can_save_files(index),
+            )
             for index, item in enumerate(export_data.silos)
         ]
 
     names = agent_silo_names(agent) or ([export_data.silo.name] if export_data.silo else [])
-    entries = [AgentSiloEntry(name, can_get_files(index)) for index, name in enumerate(names)]
+    entries = [
+        AgentSiloEntry(name, can_get_files(index), can_save_files=can_save_files(index))
+        for index, name in enumerate(names)
+    ]
     if entries and export_data.silo:
         entries[0] = replace(
             entries[0],
@@ -115,8 +125,10 @@ def fixed_filters_import_warning(agent_name: str, keeps_own_filters: bool) -> st
 def attach_silos(agent: Agent, silos: Dict[int, Optional[bool]], warnings: List[str]) -> None:
     """Attach exactly ``silos`` (silo id -> "get files" setting), in that order.
 
-    A setting the file does not carry (None) keeps the stored one of a silo that stays attached, and is on for a
-    newly attached one. A file that turns on a setting that was off is obeyed, and reported.
+    A "get files" setting the file does not carry (None) keeps the stored one of a silo that stays attached, and is
+    on for a newly attached one. A file that turns on a setting that was off is obeyed, and reported.
+
+    "Save files" is write access: an import leaves it off on every silo, and reports where this turns it off.
     """
     stored = {association.silo_id: association.can_get_files for association in agent.silo_associations}
     agent.set_silo_ids(list(silos))
@@ -128,6 +140,12 @@ def attach_silos(agent: Agent, silos: Dict[int, Optional[bool]], warnings: List[
         elif wanted and previous is False:
             warnings.append(f"'Get files' was turned on for silo '{association.silo.name}', as the file says.")
         association.can_get_files = wanted
+        if association.can_save_files:
+            warnings.append(
+                f"'Save files' was turned off for silo '{association.silo.name}' of agent '{agent.name}': an import "
+                f"always turns it off."
+            )
+        association.can_save_files = False
 
 
 def keep_fixed_filters_applicable(
@@ -235,6 +253,13 @@ class AgentSiloImporter:
         if by_name is None:
             names = [entry.name for entry in entries if entry.name]
             by_name = SiloRepository.get_visible_ids_by_names(names, app_id, self.session) if names else {}
+
+        # One warning per silo of the file, whether or not it can be attached.
+        warnings.extend(
+            f"'Save files' is off for silo '{name}' of agent '{agent_name}': the file had it on, and an import always "
+            f"turns it off. Turn it on in the agent form if the agent needs it."
+            for name in (entry.name or f"at position {i}" for i, entry in enumerate(entries) if entry.can_save_files)
+        )
 
         found = []  # (entry, label, silo id or None, chosen by the user)
         shared: Dict[str, list] = {"embedding_service": [], "output_parser": []}

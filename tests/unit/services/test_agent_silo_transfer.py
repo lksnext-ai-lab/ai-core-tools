@@ -66,6 +66,7 @@ def test_the_names_are_preferred_over_the_first_name():
     ("silo_names", ["s"] * 101),
     ("silo_names", ["s" * 256]),
     ("silo_can_get_files", [True] * 101),
+    ("silo_can_save_files", [True] * 101),
 ])
 def test_the_lists_of_a_file_are_bounded(field, value):
     with pytest.raises(ValidationError):
@@ -81,7 +82,7 @@ def test_the_lists_of_a_file_are_bounded(field, value):
     (None, None, True, False),  # newly attached
 ])
 def test_attaching_applies_the_file_setting_over_the_stored_one(stored, wanted, expected, reported):
-    association = MagicMock(silo_id=3, can_get_files=stored)
+    association = MagicMock(silo_id=3, can_get_files=stored, can_save_files=False)
     agent = MagicMock(silo_associations=[association] if stored is not None else [])
     agent.set_silo_ids.side_effect = lambda ids: setattr(agent, "silo_associations", [association])
     warnings = []
@@ -90,6 +91,28 @@ def test_attaching_applies_the_file_setting_over_the_stored_one(stored, wanted, 
 
     agent.set_silo_ids.assert_called_once_with([3])
     assert association.can_get_files is expected and bool(warnings) is reported
+
+
+def test_a_file_says_which_silos_had_saving_on():
+    new = _file(silo_names=["b", "c"], silo_can_save_files=[True])
+    bundled = _file(
+        silos=[ExportAgentSiloSchema(name="b"), ExportAgentSiloSchema(name="c")], silo_can_save_files=[False, True]
+    )
+
+    assert [e.can_save_files for e in silo_entries(new)] == [True, False]
+    assert [e.can_save_files for e in silo_entries(bundled)] == [False, True]
+    assert [e.can_save_files for e in silo_entries(_file(silo=_definition("kb"), silo_name="kb"))] == [False]
+
+
+@pytest.mark.parametrize("stored, warned", [(True, True), (False, False), (None, False)])  # None: newly attached
+def test_attaching_never_leaves_saving_on(stored, warned):
+    association = MagicMock(silo_id=3, can_get_files=True, can_save_files=stored)
+    agent = MagicMock(silo_associations=[association])
+    warnings = []
+
+    attach_silos(agent, {3: None}, warnings)
+
+    assert association.can_save_files is False and len(warnings) == int(warned)
 
 
 def _chain(outer, cause):
