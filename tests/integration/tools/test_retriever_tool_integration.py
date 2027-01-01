@@ -19,46 +19,18 @@ Coverage:
 
 from __future__ import annotations
 
-import os
 import pytest
-from typing import List
-from unittest.mock import MagicMock, patch
+from langchain_core.documents import Document
+from langchain_core.embeddings import DeterministicFakeEmbedding
+from sqlalchemy.orm import Session
+
+from tests.integration.tools._agent_silo_support import make_silo
 
 
 # Skip the entire module unless the integration test database is reachable.
 # The conftest.py sets SQLALCHEMY_DATABASE_URI to the test DB; if it is not
 # available the test DB fixtures will fail, so we skip gracefully.
 pytestmark = pytest.mark.integration
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _make_metadata_def(fields: list[dict]) -> MagicMock:
-    md = MagicMock()
-    md.fields = fields
-    return md
-
-
-def _make_silo_mock(
-    silo_id: int,
-    name: str = "Integration Test Silo",
-    vector_db_type: str = "PGVECTOR",
-    metadata_def_fields: list[dict] | None = None,
-) -> MagicMock:
-    silo = MagicMock()
-    silo.silo_id = silo_id
-    silo.name = name
-    silo.description = "Integration test silo description"
-    silo.silo_type = "REPO"
-    silo.vector_db_type = vector_db_type
-    if metadata_def_fields is None:
-        silo.metadata_definition = None
-    else:
-        silo.metadata_definition = _make_metadata_def(metadata_def_fields)
-    return silo
 
 
 # ---------------------------------------------------------------------------
@@ -70,9 +42,8 @@ def _make_silo_mock(
 class TestAndFilterIntegration:
     """Verify that caller (pinned) and LLM-inferred filters are ANDed together.
 
-    To run these tests you need a silo seeded with documents that have
-    metadata fields ``doc_type`` and ``anio``.  Seed the test collection
-    ``silo_9001`` with at least:
+    The silo's real PGVector collection is seeded with documents that have the
+    metadata fields ``doc_type`` and ``anio``:
       - doc A: {doc_type: "informe", anio: 2023}
       - doc B: {doc_type: "acta",    anio: 2023}
       - doc C: {doc_type: "informe", anio: 2022}
@@ -83,20 +54,36 @@ class TestAndFilterIntegration:
       - Pinned filter ``doc_type=informe`` alone → docs A + C.
     """
 
-    _SILO_ID = 9001
+    @pytest.fixture
+    async def silo(self, db, fake_app, monkeypatch):
+        """A real silo and its real collection; only the embedding model is a deterministic fake."""
+        from db.database import db as database
+        from tools.vector_stores.pgvector_store import PGVectorStore
+
+        def session():
+            return Session(bind=db.get_bind(), join_transaction_mode="create_savepoint")
+
+        monkeypatch.setattr("services.silo_service.SessionLocal", session)
+        monkeypatch.setattr("tools.agentTools.SessionLocal", session)
+        monkeypatch.setattr(
+            "tools.vector_stores.pgvector_store.get_embeddings_model",
+            lambda service: DeterministicFakeEmbedding(size=8),
+        )
+        silo = make_silo(db, fake_app, "AC9", {"doc_type": "str", "anio": "int"}, repository=False)
+        store, collection = PGVectorStore(database), f"silo_{silo.silo_id}"
+        store.delete_collection(collection)  # the vector tables outlive the test schema
+        store.index_documents(collection, [
+            Document(page_content=f"report {doc_type} {anio}", metadata={"doc_type": doc_type, "anio": anio})
+            for doc_type, anio in (("informe", 2023), ("acta", 2023), ("informe", 2022))
+        ])
+        yield silo
+        store.delete_collection(collection)
+        await database._async_engine.dispose()  # its connections belong to this test's event loop
 
     @pytest.mark.asyncio
-    async def test_ac9_and_pinned_plus_llm_narrows_results(self, db):
+    async def test_ac9_and_pinned_plus_llm_narrows_results(self, silo):
         """With caller AND LLM filters applied, only matching docs are returned."""
         from tools.agentTools import get_retriever_tool
-
-        silo = _make_silo_mock(
-            silo_id=self._SILO_ID,
-            metadata_def_fields=[
-                {"name": "doc_type", "description": "Document type", "type": "str"},
-                {"name": "anio", "description": "Year", "type": "int"},
-            ],
-        )
 
         tool = get_retriever_tool(
             silo=silo,

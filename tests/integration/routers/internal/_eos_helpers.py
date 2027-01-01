@@ -112,10 +112,13 @@ def make_agent(db, app, service, cls=None, **kw):
     from models.agent import Agent
 
     n = _n()
+    silo_id = kw.pop("silo_id", None)
     agent = (cls or Agent)(
         name=kw.pop("name", f"eos-agent-{n}"), description="d", system_prompt="s", app_id=app.app_id,
         service_id=service.service_id if service is not None else None, temperature=0.5, **kw,
     )
+    if silo_id:
+        agent.set_silo_ids([silo_id])
     db.add(agent)
     db.flush()
     return agent

@@ -37,7 +37,6 @@ class Agent(Base):
     type = Column(String(45), default='agent')     # 'agent' or 'tool'
     is_tool = Column(Boolean, default=False)       # Can this agent be used as a tool?
     service_id = Column(Integer, ForeignKey('AIService.service_id'))
-    silo_id = Column(Integer, ForeignKey('Silo.silo_id'))  # Linked vector store
     output_parser_id = Column(Integer, ForeignKey('OutputParser.parser_id'))
     temperature = Column(Float, default=0.7)
     request_count = Column(Integer, default=0)
@@ -49,7 +48,7 @@ class Agent(Base):
 |-------|---------|
 | `system_prompt` | Instructions and personality for the agent |
 | `service_id` | LLM to use (OpenAI, Anthropic, etc.) |
-| `silo_id` | Vector store for RAG (optional) |
+| `silo_associations` | Vector stores for RAG: none, one or several, in order (`agent_silos` table; `silo_ids` in the APIs) |
 | `output_parser_id` | Structured output schema (optional) |
 | `temperature` | LLM sampling temperature (0.0-1.0) |
 | `marketplace_visibility` | `UNPUBLISHED` / `PRIVATE` / `PUBLIC` (default `UNPUBLISHED`) |
@@ -58,7 +57,7 @@ class Agent(Base):
 
 **Linked resources**:
 - `ai_service`: LLM configuration (OpenAI, Anthropic, etc.)
-- `silo`: Default vector store for RAG
+- `silo_associations`: AgentSilo (many-to-many with Silo, with `position` and `can_get_files`)
 - `output_parser`: Structured output schema
 - `skill_associations`: AgentSkill (many-to-many)
 - `mcp_associations`: AgentMCP (many-to-many)
@@ -70,7 +69,7 @@ class Agent(Base):
 Via Internal API:
 
 ```bash
-POST /internal/agents
+POST /internal/apps/1/agents/0
 Content-Type: application/json
 
 {
@@ -78,7 +77,7 @@ Content-Type: application/json
   "description": "Answers customer questions about products",
   "system_prompt": "You are a helpful customer support agent. Be polite and concise.",
   "service_id": 1,
-  "silo_id": 2,
+  "silo_ids": [2, 5],
   "temperature": 0.7
 }
 ```
@@ -122,7 +121,7 @@ class AgentExecutionService:
 1. **Load agent** from database
 2. **Validate access** (user has permission to use this agent)
 3. **Process file attachments** (extract content from uploaded files)
-4. **Perform RAG retrieval** (if agent has a silo and search_params provided)
+4. **Build the search tools** (one per attached silo; `search_params` apply to them)
 5. **Augment prompt** with file content and RAG context
 6. **Create LangGraph agent** via `create_agent()`
 7. **Execute agent** and stream response
@@ -137,7 +136,7 @@ User Message + File Attachments
     ↓
 Extract file content (PDF, images, etc.)
     ↓
-Perform RAG search (if silo linked)
+Build the search tools (one per attached silo)
     ↓
 Construct augmented prompt:
   - System prompt
@@ -152,25 +151,33 @@ Stream response via SSE
 
 ### RAG Context
 
-If agent has a linked silo, RAG context is automatically retrieved:
+The agent gets **one search tool per attached silo** (`search_<silo name>_<silo id>`) and decides which to call. With
+several silos, each tool's description also names its repository or silo. This also holds when the agent is used as a
+tool of another agent.
 
-```python
-if agent.silo_id and search_params:
-    retriever = get_vector_store_retriever(agent.silo)
-    docs = retriever.get_relevant_documents(message)
-    # Add docs to context
-```
+- The search settings (number of results, search type, score threshold) and the fixed filters are set on the agent and
+  apply to every silo.
+- `rag_max_retrieval_calls` is **one limit per agent and turn, shared by all its silos**. Each agent used as a tool has
+  its own.
+- A silo the fixed filters cannot be applied to returns no documents: see
+  [fixed filters](rag-vector-stores.md#fixed-filters-of-an-agent).
+- Searching a silo whose embedding service is retired makes the run fail with `SERVICE_RETIRED`. The agent works normally
+  while it only searches its other silos.
 
 ### Whole repository files (`get_repository_file`)
 
-When the agent's silo belongs to a **repository**, the agent also gets `get_repository_file`
+When an attached silo belongs to a **repository** and has "Get files from the repository" on (`can_get_files`, the
+default), the agent also gets `get_repository_file`
 (`backend/tools/repository_file_tools.py`). Search returns only chunks; this tool fetches one entire file, for
 example a meeting-minutes template the agent must fill in, so users don't have to upload it every time.
 
 - **Lookup**: the file is identified by the `ref` or `name` in the search results' metadata, its path in the
-  repository, or its bare name. An ambiguous or unknown name returns an error listing the candidates or the
-  available files. Only the repository behind the agent's own silo is reachable (fixed when the tool is
-  built), and paths are resolved inside that repository's folder.
+  repository, or its bare name. With several repositories the `ref` is `<repository_id>/<path>`. An ambiguous name
+  returns the candidates with repository name and `ref`; an unknown one lists the available files (first 50). Only
+  the repositories behind the agent's own silos with "get files" on are reachable (fixed when the tool is built),
+  and paths are resolved inside each repository's folder. Files of the others are never listed or fetched.
+- **Fixed filters do not apply to this tool**: they limit what is searched, not which files can be fetched. Turn
+  "get files" off for a repository whose files must not be fetched in full.
 - **Result**: the file's text, extracted the same way as chat uploads (`extract_text_from_path`: PDF, `.docx`,
   txt/md/json/csv). Other types are still copied, without text.
 - **`destination="input"`** (default): copied to the turn's `input/<name>`, like an upload but **not** listed
@@ -204,7 +211,7 @@ kept for export/import compatibility but are no longer read.
 
 ## Retired Services
 
-When a service an agent needs (main LLM, OCR vision/text model, transcription, video, embedding of a linked silo, middleware LLM, or an agent-as-tool's LLM) is past its end of service, the turn fails with `ServiceRetiredError` (HTTP `409 SERVICE_RETIRED`, SSE `error` with `code: "service_retired"`, scheduled runs failed without retry). The exception is the sandbox service: a retired one disables the code interpreter for the turn instead of failing it ([details](rfc-sandbox-providers.md#sandbox-service-end-of-service)). See [Service End of Service](../guides/chat-bot/kb-ai-services.md#service-end-of-service) for the user-facing behavior.
+When a service an agent needs (main LLM, OCR vision/text model, transcription, video, embedding of a silo it searches, middleware LLM, or an agent-as-tool's LLM) is past its end of service, the turn fails with `ServiceRetiredError` (HTTP `409 SERVICE_RETIRED`, SSE `error` with `code: "service_retired"`, scheduled runs failed without retry). The exception is the sandbox service: a retired one disables the code interpreter for the turn instead of failing it ([details](rfc-sandbox-providers.md#sandbox-service-end-of-service)). See [Service End of Service](../guides/chat-bot/kb-ai-services.md#service-end-of-service) for the user-facing behavior.
 
 Known limitations:
 - A tool that turns out to be retired mid-turn may leave an unanswered tool call in the agent's memory; the next turn recovers through the existing checkpoint rollback.
@@ -394,7 +401,7 @@ AgentExecutionService.execute_agent_chat_with_file_refs()
     ↓
 Process file attachments
     ↓
-Perform RAG retrieval (if silo linked)
+Build the search tools (one per attached silo)
     ↓
 create_agent(agent, session_id, user_context)
     ↓

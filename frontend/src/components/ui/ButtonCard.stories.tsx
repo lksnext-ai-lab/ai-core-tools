@@ -225,6 +225,19 @@ export const SelectableCheck: Story = {
   render: () => <SelectableCheckDemo />,
 };
 
+export const SelectableCheckInvalid: Story = {
+  render: () => (
+    <ButtonCard
+      variant="selectable-check"
+      selected
+      ariaInvalid
+      ariaLabel="Rejected field"
+      checkboxLabel="Rejected field"
+      onClick={() => undefined}
+    />
+  ),
+};
+
 function SelectableRadioDemo() {
   const [selected, setSelected] = useState('guardrails');
   const options = [

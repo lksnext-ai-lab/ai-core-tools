@@ -37,7 +37,6 @@ def make_agent(
     agent.name = name
     agent.type = agent_type
     agent.has_memory = has_memory
-    agent.silo_id = None
     agent.output_parser_id = None
     agent.request_count = 0
     agent.is_frozen = is_frozen  # SaaS mode: must be explicitly False to avoid MagicMock truthiness

@@ -79,6 +79,91 @@ def test_only_the_requested_chunks_are_deleted(store, deletion, left):
     assert points(store) == left
 
 
+def test_deleting_by_metadata_needs_no_embedding_service(store, mocker):
+    """The silo may have lost it: the matching chunks would be searchable again with a new one."""
+    silo = SimpleNamespace(silo_id=SILO_ID, embedding_service=None, vector_db_type="QDRANT")
+    mocker.patch.object(silo_service.SiloRepository, "get_by_id", return_value=silo)
+
+    assert DELETIONS["by metadata"]() == 2
+    assert points(store) == [3]
+
+
+INCOMPLETE_FILTERS = [
+    {"author": {"$foo": 1}}, {"author": {}}, {"author": {"$in": []}}, {"author": {"$eq": "ana", "$nin": ["b"]}},
+    {"author": {"$eq": "ana"}, "id": {"$like": "a"}}, {"author": {"$gt": None}}, {"author": {"$ne": None}},
+    {"author": {"$ne": ["ana", "jon"]}}, {"author": {"$in": ["ana", None]}},
+    {"n": {"$gt": float("inf")}}, {"n": {"$lt": float("nan")}}, {"n": {"$lt": "NaN"}}, {"n": {"$gte": "1e999"}},
+]
+VALID_CONDITION = {"key": "metadata.author", "match": {"value": "ana"}}
+INCOMPLETE_NATIVE_FILTERS = [
+    {"must": []}, {"must": [{}]}, {"must": {}}, {"must": [{"must": []}]}, {"should": [{}], "must": []},
+    {"min_should": {"conditions": [], "min_count": 0}}, {"min_should": {"conditions": [VALID_CONDITION], "min_count": 0}},
+    {"must": [VALID_CONDITION, {}]}, {"must": [{"key": "metadata.author"}]},
+    {"must": [{"key": "metadata.n", "range": {}}]}, {"must": [{"key": "metadata.n", "range": {"gt": float("inf")}}]}, {"must": [{"key": "metadata.author", "match": {"except": []}}]},
+]
+
+
+@pytest.mark.parametrize("filter_metadata", [*INCOMPLETE_FILTERS, *INCOMPLETE_NATIVE_FILTERS], ids=str)
+def test_a_filter_that_would_be_partly_ignored_deletes_and_changes_nothing(store, filter_metadata):
+    """Ignoring a condition would delete more than was asked for, up to the whole silo."""
+    with pytest.raises(ValueError, match="filter"):
+        SiloService.delete_docs_by_metadata(SILO_ID, filter_metadata, MagicMock())
+    with pytest.raises(ValueError, match="filter"):
+        SiloService.update_docs_metadata(SILO_ID, filter_metadata, {"author": "eve"}, MagicMock())
+
+    left = store.client.scroll(COLLECTION)[0]
+    assert [point.payload["metadata"]["author"] for point in left] == ["ana", "ana", "jon"]
+
+
+@pytest.mark.parametrize("filter_metadata", [
+    {"must": VALID_CONDITION},
+    {"must": [{"must": [VALID_CONDITION]}]},
+    {"min_should": {"conditions": [VALID_CONDITION], "min_count": 1}},
+    {"must_not": [{"key": "metadata.author", "match": {"value": "jon"}}]},
+    {"must": [{"is_empty": {"key": "metadata.gone"}}, VALID_CONDITION]},
+], ids=str)
+def test_complete_native_filters_still_delete_what_they_match(store, filter_metadata):
+    SiloService.delete_docs_by_metadata(SILO_ID, filter_metadata, MagicMock())
+
+    assert points(store) == [3]
+
+
+def test_reindexing_removes_only_the_old_chunks(store):
+    """The new chunks were deleted too, so a reindexed document was no longer found."""
+    store.delete_documents_excluding(COLLECTION, ONE_AUTHOR, {"id": "b"})
+
+    assert points(store) == [2, 3]
+
+
+def test_excluding_keeps_every_clause_of_a_native_filter(store):
+    store.delete_documents_excluding(
+        COLLECTION, {"min_should": {"conditions": [VALID_CONDITION], "min_count": 1}}, {"id": "a"}
+    )
+
+    assert points(store) == [1, 3]
+
+
+@pytest.mark.parametrize("filter_metadata", INCOMPLETE_FILTERS, ids=str)
+def test_pgvector_refuses_the_same_filters_before_any_sql(filter_metadata):
+    pg = PGVectorStore(SimpleNamespace(engine=MagicMock()))
+
+    with pytest.raises(ValueError, match="filter"):
+        pg.delete_documents(COLLECTION, filter_metadata)
+    with pytest.raises(ValueError, match="filter"):
+        pg.delete_documents_excluding(COLLECTION, filter_metadata, {"index_batch": "x"})
+    with pytest.raises(ValueError, match="filter"):
+        pg.update_documents_metadata(COLLECTION, filter_metadata, {"author": "eve"})
+    pg.engine.begin.assert_not_called()
+
+
+def test_pgvector_deletes_by_metadata_without_an_embedding_service():
+    pg = PGVectorStore(SimpleNamespace(engine=MagicMock()))
+
+    pg.delete_documents(COLLECTION, ONE_AUTHOR, embedding_service=None)
+
+    pg.engine.begin.assert_called_once()
+
+
 def test_a_failed_count_is_not_reported_as_nothing_to_delete(store, mocker):
     mocker.patch.object(store.client, "count", side_effect=ConnectionError("down"))
 

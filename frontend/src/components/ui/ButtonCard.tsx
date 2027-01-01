@@ -17,6 +17,8 @@ export interface ButtonCardProps {
   readonly selected?: boolean;
   readonly checkboxLabel?: string;
   readonly checkboxHelpText?: string;
+  /** Marks the checkbox of the `selectable-check` variant as wrong. */
+  readonly ariaInvalid?: boolean;
   readonly interactiveChildren?: boolean;
   readonly radioName?: string;
   readonly radioValue?: string;
@@ -36,6 +38,7 @@ export function ButtonCard({
   selected = false,
   checkboxLabel,
   checkboxHelpText,
+  ariaInvalid,
   interactiveChildren = false,
   radioName,
   radioValue,
@@ -103,6 +106,7 @@ export function ButtonCard({
             }}
             disabled={disabled}
             helpText={checkboxHelpText}
+            ariaInvalid={ariaInvalid}
           />
         )}
         {radioVariant ? <div className="min-w-0 flex-1">{children}</div> : children}

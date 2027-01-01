@@ -23,7 +23,8 @@ from sqlalchemy import text as sa_text
 
 from alembic import context
 
-print("Importing Base from database")
+# stdout is for alembic: with --sql it is the script.
+print("Importing Base from database", file=sys.stderr)
 
 # Importar después de ajustar el path
 try:
@@ -39,9 +40,9 @@ try:
     # import, so a broken/missing a2a-sdk install can never block an unrelated migration
     # run just because env.py needed these three strings.
     from services.a2a_server.table_names import TASKS_TABLE, EVENTS_TABLE, VERSIONS_TABLE
-    print(f"Base and models imported. Tables registered: {len(Base.metadata.tables)}")
+    print(f"Base and models imported. Tables registered: {len(Base.metadata.tables)}", file=sys.stderr)
 except ImportError as e:
-    print(f"Error al importar: {e}")
+    print(f"Error al importar: {e}", file=sys.stderr)
     import traceback
     traceback.print_exc()
     sys.exit(1)

@@ -6,6 +6,7 @@ from models.agent import Agent, AgentMCP, AgentTool
 from schemas.export_schemas import (
     ExportAgentSchema,
     AgentExportFileSchema,
+    ExportAgentSiloSchema,
     ExportAgentToolRefSchema,
     ExportAgentMCPRefSchema,
     ExportAgentA2ARefSchema,
@@ -18,6 +19,7 @@ from services.mcp_config_export_service import MCPConfigExportService
 from services.a2a_client.export_service import A2AConnectionExportService
 from services.middleware_export_service import MiddlewareExportService
 from repositories.agent_repository import AgentRepository
+from repositories.silo_repository import SiloRepository
 import logging
 
 logger = logging.getLogger(__name__)
@@ -52,7 +54,8 @@ class AgentExportService(BaseExportService):
 
         Note: Exports agent CONFIGURATION only (no conversation history).
         Conversation history is NEVER exported to preserve privacy and
-        reduce file size.
+        reduce file size. Fixed filters are not exported either; ``warnings``
+        of the file says so.
 
         Args:
             agent_id: ID of agent to export
@@ -96,9 +99,13 @@ class AgentExportService(BaseExportService):
         if agent.ai_service:
             service_name = agent.ai_service.name
 
-        silo_name = None
-        if agent.silo:
-            silo_name = agent.silo.name
+        silos = self._exportable_silos(agent, app_id)
+        warnings = []
+        if agent.rag_fixed_filters:
+            warnings.append(
+                f"Agent '{agent.name}' has fixed filters. They are not included in the export, so an imported "
+                f"copy has no access filter until they are set again."
+            )
 
         output_parser_name = None
         if agent.output_parser:
@@ -155,7 +162,10 @@ class AgentExportService(BaseExportService):
             system_prompt=agent.system_prompt,
             prompt_template=agent.prompt_template,
             service_name=service_name,
-            silo_name=silo_name,
+            silo_name=silos[0][0].name if silos else None,
+            silo_names=[silo.name or "" for silo, _ in silos],
+            silo_can_get_files=[can_get_files for _, can_get_files in silos],
+            has_fixed_filters=bool(agent.rag_fixed_filters),
             output_parser_name=output_parser_name,
             agent_tool_refs=agent_tool_refs,
             agent_mcp_refs=agent_mcp_refs,
@@ -188,7 +198,6 @@ class AgentExportService(BaseExportService):
 
         # Optionally bundle dependencies
         bundled_ai_service = None
-        bundled_silo = None
         bundled_output_parser = None
         bundled_mcp_configs = []
         bundled_a2a_connections = (
@@ -218,27 +227,12 @@ class AgentExportService(BaseExportService):
                     f"Failed to bundle AI service {agent.service_id}: {e}"
                 )
 
-        # Bundle Silo
-        bundled_silo_embedding_service = None
-        bundled_silo_output_parser = None
-        if include_silo and agent.silo_id:
-            try:
-                silo_export = SiloExportService(self.session)
-                silo_export_file = silo_export.export_silo(
-                    agent.silo_id, app_id, user_id, include_dependencies=True
-                )
-                bundled_silo = silo_export_file.silo
-                # Also preserve the silo's embedding service dependency
-                bundled_silo_embedding_service = (
-                    silo_export_file.embedding_service
-                )
-                # Also preserve the silo's output parser
-                # (metadata definition)
-                bundled_silo_output_parser = (
-                    silo_export_file.output_parser
-                )
-            except Exception as e:
-                logger.warning(f"Failed to bundle silo {agent.silo_id}: {e}")
+        # Bundle Silos
+        bundled_silos = []
+        if include_silo:
+            bundled_silos = [self._bundle_silo(silo, app_id, user_id, warnings) for silo, _ in silos]
+        # Older versions read only the first silo.
+        first_silo = bundled_silos[0] if bundled_silos else None
 
         # Bundle Output Parser
         if include_output_parser and agent.output_parser_id:
@@ -291,6 +285,7 @@ class AgentExportService(BaseExportService):
                             include_authenticated_a2a=include_authenticated_a2a,
                         )
                         bundled_agent_tools.append(tool_agent_export.agent)
+                        warnings.extend(tool_agent_export.warnings)
                         # Tool agents' connections travel with the parent bundle (deduplicated by name).
                         known_a2a = {c.name for c in bundled_a2a_connections}
                         bundled_a2a_connections.extend(
@@ -311,12 +306,40 @@ class AgentExportService(BaseExportService):
             metadata=metadata,
             agent=export_agent,
             ai_service=bundled_ai_service,
-            silo=bundled_silo,
-            silo_embedding_service=bundled_silo_embedding_service,
-            silo_output_parser=bundled_silo_output_parser,
+            silos=bundled_silos,
+            silo=first_silo.silo if first_silo else None,
+            silo_embedding_service=first_silo.embedding_service if first_silo else None,
+            silo_output_parser=first_silo.output_parser if first_silo else None,
             output_parser=bundled_output_parser,
             mcp_configs=bundled_mcp_configs,
             a2a_connections=bundled_a2a_connections,
             middlewares=bundled_middlewares,
             agent_tools=bundled_agent_tools,
+            warnings=warnings,
+        )
+
+    def _exportable_silos(self, agent: Agent, app_id: int) -> List[tuple]:
+        """``(silo, can_get_files)`` of the agent's silos in order; none for an OCR agent."""
+        if agent.type == 'ocr_agent' or not agent.silo_associations:
+            return []
+        visible = SiloRepository.filter_visible_ids_of_app(set(agent.silo_ids), app_id, self.session)
+        return [(a.silo, a.can_get_files) for a in agent.silo_associations if a.silo_id in visible]
+
+    def _bundle_silo(
+        self, silo, app_id: int, user_id: Optional[int], warnings: List[str]
+    ) -> ExportAgentSiloSchema:
+        """The silo with its embedding service and metadata definition; only its name if that fails."""
+        try:
+            exported = SiloExportService(self.session).export_silo(
+                silo.silo_id, app_id, user_id, include_dependencies=True
+            )
+        except Exception as e:
+            logger.warning("Failed to bundle silo %s: %s", silo.silo_id, type(e).__name__)
+            warnings.append(f"Silo '{silo.name}' could not be bundled; the file only references it by name.")
+            return ExportAgentSiloSchema(name=silo.name or "")
+        return ExportAgentSiloSchema(
+            name=silo.name or "",
+            silo=exported.silo,
+            embedding_service=exported.embedding_service,
+            output_parser=exported.output_parser,
         )

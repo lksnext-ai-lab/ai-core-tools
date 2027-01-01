@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MessageSquare, Pencil } from 'lucide-react';
-import { apiService } from '../services/api';
+import { apiService, type AgentAttachedSilo } from '../services/api';
+import { mergeMetadataFields } from '../utils/agentKnowledge';
 import ChatInterface from '../components/playground/ChatInterface';
 import { OCRInterface } from '../components/playground/OCRInterface';
 import APIExamples from '../components/playground/APIExamples';
@@ -28,18 +29,7 @@ interface Agent {
   system_prompt?: string;
   prompt_template?: string;
   lifecycle_warnings?: ServiceLifecycleWarning[];
-  silo?: {
-    silo_id: number;
-    name: string;
-    vector_db_type?: string;
-    metadata_definition?: {
-      fields: Array<{
-        name: string;
-        type: string;
-        description?: string;
-      }>;
-    };
-  };
+  attached_silos?: AgentAttachedSilo[];
   output_parser?: {
     parser_id: number;
     name: string;
@@ -71,6 +61,12 @@ function AgentPlaygroundPage() {
   });
   const [conversationKey, setConversationKey] = useState(0); // Key to force ChatInterface remount
   const [conversationReloadTrigger, setConversationReloadTrigger] = useState(0); // Trigger to reload conversation list
+
+  // The chat filters offered are the fields of every attached silo.
+  const metadataFields = useMemo(() => {
+    const fields = mergeMetadataFields((agent?.attached_silos ?? []).map((silo) => silo.metadata_definition?.fields));
+    return fields.length > 0 ? fields : undefined;
+  }, [agent]);
 
   useEffect(() => {
     const value = searchParams.get('conversation_id');
@@ -197,6 +193,11 @@ function AgentPlaygroundPage() {
   const isOCRAgent = agent.type === 'ocr_agent';
   const showChatActions = activeTab === 'playground' && !isOCRAgent;
 
+  const attachedSilos = agent.attached_silos ?? [];
+  const hasSilo = attachedSilos.length > 0;
+  // Only the shape of the legacy "Filter by Metadata" panel depends on it, and that panel's filter does not reach
+  // the search yet (see buildSearchParams in ChatInterface). Qdrant's shape only when every silo is Qdrant.
+  const allQdrant = hasSilo && attachedSilos.every((silo) => silo.vector_db_type?.toUpperCase() === 'QDRANT');
   const tabs = [
     { id: 'playground', label: t('agentPlayground.tabs.playground') },
     { id: 'api', label: t('agentPlayground.tabs.apiExamples') },
@@ -217,7 +218,7 @@ function AgentPlaygroundPage() {
               )}
               <Badge label={agent.type} variant="info" />
               {agent.has_memory && <Badge label={t('agentPlayground.memory')} variant="secondary" />}
-              {agent.silo && <Badge label="RAG" variant="custom" className="bg-teal-100/80 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300" />}
+              {hasSilo && <Badge label="RAG" variant="custom" className="bg-teal-100/80 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300" />}
             </div>
           )}
           subtitleMarginBottom={0}
@@ -298,8 +299,8 @@ function AgentPlaygroundPage() {
                     onConversationCreated={handleConversationCreated}
                     onConversationReset={handleConversationReset}
                     onMessageSent={handleMessageSent}
-                    metadataFields={agent.silo?.metadata_definition?.fields}
-                    vectorDbType={agent.silo?.vector_db_type}
+                    metadataFields={metadataFields}
+                    vectorDbType={allQdrant ? 'QDRANT' : 'PGVECTOR'}
                     resetButtonTarget={headerActions}
                   />
                 )}
@@ -312,8 +313,8 @@ function AgentPlaygroundPage() {
                 agentId={Number.parseInt(agentId!)}
                 agentName={agent.name}
                 agentType={agent.type}
-                hasSilo={!!agent.silo}
-                siloName={agent.silo?.name}
+                hasSilo={hasSilo}
+                siloName={attachedSilos.map((silo) => silo.name).join(', ') || undefined}
               />
             )}
           </div>

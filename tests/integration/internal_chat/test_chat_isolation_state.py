@@ -537,7 +537,7 @@ class TestSharedAgentIsImmutable:
         assert seen == [], f"a Chat turn wrote the shared agent: {seen}"
         assert agent_snapshot(db, agent_id) == before
         agent_row = db.get(Agent, agent_id)
-        assert (agent_row.service_id, agent_row.silo_id) == (None, None)
+        assert (agent_row.service_id, agent_row.silo_ids) == (None, [])
 
     def test_the_write_watcher_does_see_a_write(self, db, test_engine, team):
         """Guards the guard: the listener catches an UPDATE of the Agent row and an association insert."""

@@ -117,8 +117,8 @@ def test_chat_filter_fields_ignore_other_apps_and_the_temp_silo(db, scene, world
     own_silo = Silo(name="own-visible", app_id=scene["app_id"], embedding_service_id=scene["emb"])
     db.add(own_silo)
     db.flush()
-    own_agent.silo_id = own_silo.silo_id
-    foreign_agent.silo_id = world["other_silo"]
+    own_agent.set_silo_ids([own_silo.silo_id])
+    foreign_agent.set_silo_ids([world["other_silo"]])
     db.flush()
 
     def declared(self, session, silo_id):
@@ -126,10 +126,10 @@ def test_chat_filter_fields_ignore_other_apps_and_the_temp_silo(db, scene, world
 
     with patch.object(AgentService, "_load_declared_metadata_fields", declared):
         fields = AgentService().get_available_chat_filter_fields(
-            db, [own_agent.agent_id, foreign_agent.agent_id], scene["temp_silo"], app_id=scene["app_id"]
+            db, [own_agent.agent_id, foreign_agent.agent_id], [scene["temp_silo"]], app_id=scene["app_id"]
         )
         unscoped = AgentService().get_available_chat_filter_fields(
-            db, [foreign_agent.agent_id], world["other_silo"]
+            db, [foreign_agent.agent_id], [world["other_silo"]]
         )
     assert [f["name"] for f in fields] == [f"f{own_silo.silo_id}"]  # no foreign silo, no temp silo
     assert unscoped  # the scope is what filters (the service default is unchanged for internal callers)

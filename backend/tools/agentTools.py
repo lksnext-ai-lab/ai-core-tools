@@ -6,10 +6,11 @@ from models.silo import Silo
 from langchain.tools import BaseTool, tool
 from tools.outputParserTools import get_parser_model_by_id
 from tools.aiServiceTools import get_llm, get_output_parser
+from utils.db_errors import sqlstate
 from utils.service_lifecycle import ServiceRetiredError
 from tools.ai.fileTools import fetch_file_in_base64
 from tools.ai.workspaceTools import create_download_url_tool
-from typing import Any, Optional, Dict, List, Sequence, Tuple, Type
+from typing import Any, NamedTuple, Optional, Dict, List, Sequence, Tuple, Type
 from pydantic import BaseModel, Field
 import types as _types
 from services.silo_service import SiloService
@@ -17,6 +18,7 @@ from services.skill_router_service import select_skills as _select_prompt_skills
 from db.database import SessionLocal
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from services.agent_cache_service import CheckpointerCacheService
+from repositories.agent_execution_repository import AgentExecutionRepository
 from langchain_core.documents import Document
 from langchain_core.tools import StructuredTool
 from services.agent_metrics_collector import METRICS_SUB_AGENT_ID_KEY, METRICS_TOOL_TYPE_KEY
@@ -158,6 +160,46 @@ def _sandbox_id_for_log(sandbox_handle: Any) -> str:
     if callable(is_materialized) and not is_materialized():
         return "<lazy>"
     return getattr(sandbox_handle, "sandbox_id", "<unknown>")
+
+
+class AttachedSilo(NamedTuple):
+    """A silo the tools are built for, with the agent's settings for it."""
+
+    silo: Any
+    fixed_filters: Any  # the agent's ``rag_fixed_filters``, read together with the silo
+    can_get_files: bool = True
+
+
+def load_agent_silos(agent_id: int) -> Dict[int, List[AttachedSilo]]:
+    """Silos of the agent and of every agent it uses as a tool, by agent id, in order.
+
+    Own short session with everything the tools read loaded: the silos are detached afterwards, so nothing is
+    lazy-loaded later and the request Session (expired by the turn's commit) is not used. Sync: run it with
+    ``asyncio.to_thread``.
+    """
+    silos: Dict[int, List[AttachedSilo]] = {}
+    with SessionLocal() as db:
+        rows = AgentExecutionRepository.get_silo_associations_of_agent_tree(db, agent_id)
+        for association, fixed_filters in rows:
+            silos.setdefault(association.agent_id, []).append(
+                AttachedSilo(association.silo, fixed_filters, association.can_get_files)
+            )
+    return silos
+
+
+class RetrievalBudget:
+    """Searches left to one agent in one turn, shared by the tools of all its silos (``None``: no limit)."""
+
+    def __init__(self, limit: Optional[int]):
+        self.limit = limit
+        self.used = 0
+
+    def take(self) -> bool:
+        """Count one search, or refuse it. No await here, so parallel tool calls cannot both get the last one."""
+        if self.limit is not None and self.used >= self.limit:
+            return False
+        self.used += 1
+        return True
 
 
 def _specs_from_agent(agent: Agent) -> List[McpConnectionSpec]:
@@ -357,8 +399,6 @@ class _EffectiveAgentSurface:
     ai_service: Any  # effective service (provider lookup for server tools)
     system_prompt: str
     skills: Optional[Sequence[Any]]  # None => agent.skill_associations
-    silo_override: Any  # passed to the retriever builder; None => agent.silo
-    has_retriever_silo: bool
     mcp_override: Optional[Sequence[McpConnectionSpec]]  # None => agent.mcp_associations
     use_output_parser: bool
     code_interpreter_enabled: bool
@@ -369,6 +409,8 @@ class _EffectiveAgentSurface:
     # A2A connection snapshots offered this turn (FR-17: the chat yields none; a future per-turn
     # selection fills it like ``mcp_override``).
     a2a_specs: Sequence[Any] = ()
+    # Silos to search (``AttachedSilo``): the chat's selection, else the agent's, filled by ``create_agent``.
+    silos: Sequence[Any] = ()
 
 
 def _report_chat_mcp_unavailable(turn_config: Optional[ResolvedChatConfig]) -> None:
@@ -387,8 +429,6 @@ def _effective_surface(
             ai_service=agent.ai_service,
             system_prompt=agent.system_prompt,
             skills=None,
-            silo_override=None,
-            has_retriever_silo=agent.silo_id is not None,
             mcp_override=None,
             use_output_parser=True,
             code_interpreter_enabled=agent.enable_code_interpreter,
@@ -428,8 +468,10 @@ def _effective_surface(
         ai_service=turn_config.ai_service,
         system_prompt=turn_config.system_prompt,
         skills=turn_config.skills,
-        silo_override=turn_config.silo,
-        has_retriever_silo=turn_config.silo is not None,
+        silos=(
+            (AttachedSilo(turn_config.silo, getattr(agent, "rag_fixed_filters", None), False),)
+            if turn_config.silo is not None else ()
+        ),
         mcp_override=turn_config.mcp_connections,
         use_output_parser=False,
         # Only the turn config (App switch + App default / system default, resolved per turn) enables it; the hidden agent's own flag
@@ -498,9 +540,13 @@ async def create_agent(
         )
 
     surface = _effective_surface(agent, turn_config)
+    agent_silos: Dict[int, List[AttachedSilo]] = {}
     if not surface.is_chat:
         # Own short session in a worker thread: one query, plain specs, nothing of the request Session.
         surface = dataclasses.replace(surface, a2a_specs=await _load_a2a_specs(agent.agent_id))
+        # Once per turn, for this agent and every agent it uses as a tool.
+        agent_silos = await asyncio.to_thread(load_agent_silos, agent.agent_id)
+        surface = dataclasses.replace(surface, silos=agent_silos.get(agent.agent_id, ()))
 
     llm = get_llm(agent, ai_service_override=surface.ai_service_override)
     if llm is None:
@@ -711,29 +757,22 @@ async def create_agent(
             user_message=user_message,
             caller_filter=orchestrator_caller_filter,
             a2a_turn=a2a_turn,
+            agent_silos=agent_silos,
         ))
 
     # Base tools — always available for every agent
     if working_dir:
         tools.append(create_download_url_tool(working_dir))
 
-    if surface.has_retriever_silo:
-        # Resolve precedence (caller > agent RAG config > system) AND build the tool
-        # off the event loop: both precedence resolution (lazy-loads
-        # silo.metadata_definition) and construction (distinct-value sampling) do
-        # synchronous DB work.
-        retriever_tool = await asyncio.to_thread(
-            _resolve_and_build_retriever_tool, agent, search_params,
-            surface.silo_override,
-        )
-        if retriever_tool is not None:
-            tools.append(retriever_tool)
+    if surface.silos:
+        # Off the event loop: building the tools samples distinct metadata values (synchronous DB work).
+        tools.extend(await asyncio.to_thread(_build_search_tools, agent, surface.silos, search_params))
 
-    # Whole files from the repository behind the agent's own silo (agents only, never the App Chat).
+    # Whole files from the repositories behind the agent's own silos (agents only, never the App Chat).
     if working_dir and not surface.is_chat:
         from tools.repository_file_tools import build_repository_file_tool
 
-        repository_file_tool = await build_repository_file_tool(agent, working_dir, sandbox_handle)
+        repository_file_tool = build_repository_file_tool(surface.silos, working_dir, sandbox_handle)
         if repository_file_tool is not None:
             tools.append(repository_file_tool)
 
@@ -1044,38 +1083,119 @@ AICT_AGENT_RECURSION_LIMIT: int = _load_recursion_limit()
 AICT_CHAT_RECURSION_LIMIT: int = _load_recursion_limit("AICT_CHAT_RECURSION_LIMIT", _DEFAULT_CHAT_RECURSION_LIMIT)
 
 
-def _resolve_and_build_retriever_tool(agent, caller_search_params, silo=None):
-    """Resolve RAG precedence then build the dynamic retriever tool for *agent*.
+def _warn_loose_boolean_filters(agent, silos: Sequence[AttachedSilo]) -> None:
+    """One warning per agent and turn for saved boolean filters that could no longer be saved as written."""
+    from tools.vector_stores.metadata_filters import loose_boolean_fields  # noqa: PLC0415
 
-    The effective silo is ``silo`` when given (flexible chat, per turn), else ``agent.silo``.
+    fields: set = set()
+    for attached in silos:
+        if not attached.fixed_filters:
+            continue
+        try:
+            fields |= loose_boolean_fields(attached.fixed_filters, getattr(attached.silo, "metadata_definition", None))
+        except Exception as exc:  # a notice only: a malformed definition must not stop the turn
+            logger.warning(
+                "Agent %s, silo %s: could not check its boolean fixed filters (%s)",
+                getattr(agent, "agent_id", None), getattr(attached.silo, "silo_id", None), type(exc).__name__,
+            )
+    if fields:
+        logger.warning(
+            "Agent %s: boolean fixed filters are not written as true or false (fields: %s); correct and save them",
+            getattr(agent, "agent_id", None), ", ".join(sorted(fields)),
+        )
 
-    Runs synchronous DB work — precedence resolution lazy-loads
-    ``silo.metadata_definition`` and ``get_retriever_tool`` samples distinct values.
-    MUST be invoked via ``asyncio.to_thread`` so it never blocks the event loop.
+
+def _build_search_tools(agent, silos: Sequence[AttachedSilo], caller_search_params) -> List[StructuredTool]:
+    """One search tool per silo, in order, sharing the agent's retrieval budget.
+
+    Runs synchronous DB work: call it once per agent with ``asyncio.to_thread``.
+    """
+    budget = RetrievalBudget(getattr(agent, "rag_max_retrieval_calls", None))
+    _warn_loose_boolean_filters(agent, silos)
+    several = len(silos) > 1
+    tools: List[StructuredTool] = []
+    for attached in silos:
+        try:
+            tool = _resolve_and_build_retriever_tool(
+                agent, caller_search_params, attached, budget=budget, name_source=several,
+            )
+        except ServiceRetiredError:
+            raise
+        except Exception as exc:
+            if not several:
+                raise
+            logger.error(
+                "Agent %s: could not build the search tool of silo %s (%s); it is left out",
+                agent.agent_id, attached.silo.silo_id, type(exc).__name__,
+            )
+            continue
+        if tool is not None:
+            tools.append(tool)
+    return tools
+
+
+def _resolve_and_build_retriever_tool(agent, caller_search_params, attached, budget=None, name_source=False):
+    """Resolve RAG precedence then build the dynamic retriever tool of an ``AttachedSilo`` for *agent*.
+
+    When the agent's fixed filters cannot all be applied to the silo, its tool returns no documents.
+    ``name_source`` names the silo's repository (or the silo) in the description.
+
+    Runs synchronous DB work: MUST be invoked off the event loop.
     """
     from services.silo_service import resolve_search_params  # noqa: PLC0415 — avoids import cycle
-    from tools.vector_stores.metadata_filters import flat_filter_clause, validate_clauses, ops_for_backend  # noqa: PLC0415
+    from tools.vector_stores.metadata_filters import (  # noqa: PLC0415
+        FixedFilterError, build_fixed_filter, flat_filter_clause, sanitize_metadata_value, validate_clauses,
+        ops_for_backend,
+    )
+    from tools.repository_file_tools import repository_of_silo  # noqa: PLC0415
 
+    silo = attached.silo
     # Gate 2: silo-scoped whitelist. A caller_search_params["filter"] entry may have
     # survived the orchestrator's own exposed_chat_filters whitelist (Gate 1, in
-    # create_agent) but this specific subagent's silo might not declare that field at
+    # create_agent) but this specific silo might not declare that field at
     # all. validate_clauses discards anything this silo's metadata_definition doesn't
     # know about, so a filter never gets applied to a nonexistent metadata key.
-    effective_silo = silo if silo is not None else agent.silo
     raw_filter = (caller_search_params or {}).get("filter") or {}
-    if raw_filter and effective_silo is not None:
-        backend_ops = ops_for_backend(getattr(effective_silo, "vector_db_type", None))
+    if raw_filter:
+        backend_ops = ops_for_backend(getattr(silo, "vector_db_type", None))
         clauses = [c for c in (flat_filter_clause(k, v) for k, v in raw_filter.items()) if c is not None]
-        valid = validate_clauses(clauses, getattr(effective_silo, "metadata_definition", None), backend_ops)
+        valid = validate_clauses(clauses, getattr(silo, "metadata_definition", None), backend_ops)
         scoped_filter = {c.field: c.value for c in valid}
-        caller_search_params = {**caller_search_params, "filter": scoped_filter} if scoped_filter else None
+        # The number of results, search type... of the request stay when no filter applies to this silo.
+        rest = {k: v for k, v in caller_search_params.items() if k != "filter"}
+        caller_search_params = ({**rest, "filter": scoped_filter} if scoped_filter else rest) or None
 
-    resolved_sp, resolved_pinned = resolve_search_params(agent, caller_search_params, silo=effective_silo)
+    blocked, value_filter = False, None
+    try:
+        # The fixed part of the pinned filter alone: it also limits the metadata values shown to the model.
+        value_filter = build_fixed_filter(
+            attached.fixed_filters,
+            getattr(silo, "metadata_definition", None),
+            getattr(silo, "vector_db_type", None),
+        )
+        resolved_sp, resolved_pinned = resolve_search_params(
+            agent, caller_search_params, silo=silo, fixed_filter=value_filter
+        )
+    except FixedFilterError as exc:
+        logger.warning(
+            "Agent %s, silo %s: the fixed filters cannot be applied (fields: %s); its search returns no documents",
+            getattr(agent, "agent_id", None), getattr(silo, "silo_id", None), ", ".join(exc.fields),
+        )
+        blocked, resolved_sp, resolved_pinned = True, {}, {}
+
+    source_name = None
+    if name_source:
+        source = repository_of_silo(silo) or silo
+        source_name = sanitize_metadata_value(source.name or "", max_len=100) or f"silo {silo.silo_id}"
+
     return get_retriever_tool(
-        effective_silo,
+        silo,
         resolved_sp,
-        getattr(agent, "rag_max_retrieval_calls", None),
-        resolved_pinned,
+        pinned_filter=resolved_pinned,
+        budget=budget,
+        blocked=blocked,
+        source_name=source_name,
+        value_filter=value_filter,
     )
 
 
@@ -1363,7 +1483,6 @@ def _record_tool_agent_usage(agent_id: Optional[int]) -> None:
     """
     if agent_id is None:
         return
-    from repositories.agent_execution_repository import AgentExecutionRepository
     from repositories.internal_chat_repository import set_local_timeouts
 
     try:
@@ -1478,6 +1597,7 @@ class IACTTool(BaseTool):
         user_message: Optional[str] = None,
         caller_filter: Optional[Dict[str, Any]] = None,
         a2a_turn: Optional[A2ATurnContext] = None,
+        agent_silos: Optional[Dict[int, List[AttachedSilo]]] = None,
     ) -> "IACTTool":
         """Build the tool; a retired service used by the sub-agent defers the failure.
 
@@ -1499,7 +1619,7 @@ class IACTTool(BaseTool):
             return await cls._build(
                 instance, agent, user_context, working_dir, sandbox_handle, sandbox_provider,
                 sandbox_session_key, sandbox_session_service, attached_files, user_message,
-                caller_filter, a2a_turn,
+                caller_filter, a2a_turn, agent_silos,
             )
         except ServiceRetiredError as exc:
             instance.deferred_error = exc
@@ -1520,6 +1640,7 @@ class IACTTool(BaseTool):
         user_message: Optional[str] = None,
         caller_filter: Optional[Dict[str, Any]] = None,
         a2a_turn: Optional[A2ATurnContext] = None,
+        agent_silos: Optional[Dict[int, List[AttachedSilo]]] = None,
     ) -> "IACTTool":
         """Build an agent-as-tool, including the sub-agent's MCP tools.
 
@@ -1543,8 +1664,12 @@ class IACTTool(BaseTool):
                 whitelist on top (Gate 2, in
                 ``_resolve_and_build_retriever_tool``) before merging it into
                 the existing RAG precedence resolution.
+            agent_silos: The turn's ``load_agent_silos`` result; loaded here when
+                the tool is built on its own.
         """
         instance._ensure_llm()
+        if agent_silos is None:
+            agent_silos = await asyncio.to_thread(load_agent_silos, agent.agent_id)
 
         tools = []
         # Add nested tool agents recursively
@@ -1556,29 +1681,29 @@ class IACTTool(BaseTool):
             tools.append(await discover_tool(
                 sub_agent, user_context=user_context, attached_files=attached_files,
                 user_message=user_message, caller_filter=caller_filter,
-                a2a_turn=a2a_turn,
+                a2a_turn=a2a_turn, agent_silos=agent_silos,
             ))
 
         # Add base useful tools
         tools.append(fetch_file_in_base64)
 
-        # Add silo retriever if configured. The sub-agent uses the same dynamic
-        # metadata-aware tool as the root agent, driven by its OWN RAG config
+        # Add one retriever per attached silo. The sub-agent uses the same dynamic
+        # metadata-aware tools as the root agent, driven by its OWN RAG config
         # (rag_k / rag_search_type / rag_score_threshold / rag_fixed_filters /
         # rag_max_retrieval_calls). Gate 1 (in create_agent) already whitelisted
         # caller_filter by field name against the orchestrator's own
         # exposed_chat_filters; here Gate 2 additionally scopes it down to fields
-        # THIS sub-agent's own silo declares (_resolve_and_build_retriever_tool),
+        # each of THIS sub-agent's silos declares (_resolve_and_build_retriever_tool),
         # before it is merged into the existing RAG precedence resolution.
-        if agent.silo_id is not None:
+        silos = agent_silos.get(agent.agent_id)
+        if silos:
             # Off the event loop: resolution + construction do synchronous DB work.
-            retriever_tool = await asyncio.to_thread(
-                _resolve_and_build_retriever_tool,
+            tools.extend(await asyncio.to_thread(
+                _build_search_tools,
                 agent,
+                silos,
                 {"filter": caller_filter} if caller_filter else None,
-            )
-            if retriever_tool is not None:
-                tools.append(retriever_tool)
+            ))
 
         if agent.enable_code_interpreter and working_dir and sandbox_handle is not None and sandbox_provider is None:
             try:
@@ -2068,6 +2193,7 @@ class IACTOCRTool(BaseTool):
         user_message: Optional[str] = None,
         caller_filter: Optional[Dict[str, Any]] = None,
         a2a_turn: Optional[A2ATurnContext] = None,
+        agent_silos: Optional[Dict[int, List[AttachedSilo]]] = None,
     ) -> "IACTOCRTool":
         """Build an OCR agent-as-tool with MCP support.
 
@@ -2077,14 +2203,15 @@ class IACTOCRTool(BaseTool):
 
         ``user_message`` is forwarded from the parent turn purely to feed this
         sub-agent's own opt-in skill-router pass — see ``IACTTool.create``.
-        ``caller_filter`` is only forwarded to nested tool-agents (OCR agents have no silo).
+        ``caller_filter`` and ``agent_silos`` are only forwarded to nested tool-agents
+        (OCR agents have no silo).
         ``a2a_turn`` is forwarded to nested tool-agents only: an OCR agent itself is offered no A2A tools
         (it extracts text from PDFs and has no approval gate to withhold them).
         """
         instance = cls(agent, user_context=user_context, attached_files=attached_files)
         try:
             return await cls._build(
-                instance, agent, user_context, attached_files, user_message, caller_filter, a2a_turn
+                instance, agent, user_context, attached_files, user_message, caller_filter, a2a_turn, agent_silos
             )
         except ServiceRetiredError as exc:
             # Deferred to invocation (see IACTTool.create); already logged once by the guard.
@@ -2101,6 +2228,7 @@ class IACTOCRTool(BaseTool):
         user_message: Optional[str],
         caller_filter: Optional[Dict[str, Any]] = None,
         a2a_turn: Optional[A2ATurnContext] = None,
+        agent_silos: Optional[Dict[int, List[AttachedSilo]]] = None,
     ) -> "IACTOCRTool":
         try:
             instance._ensure_llm()
@@ -2121,7 +2249,7 @@ class IACTOCRTool(BaseTool):
             nested = await discover_tool(
                 sub_agent, user_context=user_context, attached_files=attached_files,
                 user_message=user_message, caller_filter=caller_filter,
-                a2a_turn=a2a_turn,
+                a2a_turn=a2a_turn, agent_silos=agent_silos,
             )
             tools.append(nested)
 
@@ -2337,6 +2465,7 @@ async def discover_tool(
     user_message: Optional[str] = None,
     caller_filter: Optional[Dict[str, Any]] = None,
     a2a_turn: Optional[A2ATurnContext] = None,
+    agent_silos: Optional[Dict[int, List[AttachedSilo]]] = None,
 ) -> BaseTool:
     """Return the appropriate tool wrapper for *agent*.
 
@@ -2356,6 +2485,7 @@ async def discover_tool(
         return await IACTOCRTool.create(
             agent, user_context=user_context, attached_files=attached_files,
             user_message=user_message, caller_filter=caller_filter, a2a_turn=a2a_turn,
+            agent_silos=agent_silos,
         )
     return await IACTTool.create(
         agent,
@@ -2369,6 +2499,7 @@ async def discover_tool(
         user_message=user_message,
         caller_filter=caller_filter,
         a2a_turn=a2a_turn,
+        agent_silos=agent_silos,
     )
 
 
@@ -2504,15 +2635,19 @@ async def _build_fallback_notice(
     llm_filter_fields: List[str],
     distinct_values: dict,
     tool_name: str,
+    value_filter: Optional[dict] = None,
 ) -> str:
-    """Build the [notice] string for AC-8 fallback, fetching missing values via thread."""
+    """Build the [notice] string for AC-8 fallback, fetching missing values via thread.
+
+    ``value_filter`` is the agent's fixed filter: only values of the documents it matches are listed.
+    """
     from tools.vector_stores.metadata_filters import sanitize_metadata_value, MAX_EXAMPLE_VALUES
     from services.metadata_values_cache_service import MetadataValuesCacheService
 
     def _fetch(f: str) -> List[str]:
         with SessionLocal() as s:
             return MetadataValuesCacheService.get_distinct_values(
-                silo_id=silo_id, field=f, db=s
+                silo_id=silo_id, field=f, db=s, filter_metadata=value_filter or None,
             )
 
     notice_parts: List[str] = []
@@ -2550,8 +2685,12 @@ async def _build_fallback_notice(
 def get_retriever_tool(
     silo: Silo,
     search_params: Optional[dict] = None,
-    max_retrieval_calls: Optional[int] = None,
+    *,
     pinned_filter: Optional[dict] = None,
+    budget: Optional[RetrievalBudget] = None,
+    blocked: bool = False,
+    source_name: Optional[str] = None,
+    value_filter: Optional[dict] = None,
 ) -> Optional[StructuredTool]:
     """Build the dynamic retrieval tool for *silo*.
 
@@ -2562,12 +2701,19 @@ def get_retriever_tool(
         silo: Attached Silo ORM instance.
         search_params: Optional caller-level search parameters (tuning only — no
             'filter' key expected when ``pinned_filter`` is provided).
-        max_retrieval_calls: Optional ceiling on tool invocations per agent turn.
         pinned_filter: Optional pre-built backend filter dict
             ``{field: {op: value}}``.  When provided it is used directly as the
             pinned filter and ``_build_pinned_filter`` is skipped.  When None the
             existing behaviour is preserved: the ``filter`` key from
             ``search_params`` is translated via ``_build_pinned_filter``.
+        budget: Search limit of the agent's turn, shared with its other search tools;
+            without it the tool has no limit.
+        blocked: The silo must not be read: the tool returns no documents and the
+            store is never called, not even to sample metadata values.
+        source_name: Name of the silo or repository, added to the description
+            (for agents with several silos).
+        value_filter: The agent's fixed filter as a backend filter. The metadata
+            values shown to the model are read under it.
 
     Returns:
         A StructuredTool whose coroutine performs metadata-aware retrieval,
@@ -2591,8 +2737,10 @@ def get_retriever_tool(
     captured_metadata_def = captured["captured_metadata_def"]
     metadata_field_types: dict[str, str] = captured["metadata_field_types"]
 
-    with SessionLocal() as db_session:
-        distinct_values: dict[str, List[str]] = collect_distinct_values(silo, db=db_session)
+    distinct_values: dict[str, List[str]] = {}
+    if not blocked:
+        with SessionLocal() as db_session:
+            distinct_values = collect_distinct_values(silo, db=db_session, filter_metadata=value_filter)
 
     effective_search_params: Optional[dict] = search_params
 
@@ -2616,23 +2764,26 @@ def get_retriever_tool(
 
     tool_name: str = build_retriever_tool_name(silo)
     tool_description: str = build_retriever_description(silo, distinct_values)
+    if source_name:
+        tool_description = f"Knowledge base: {source_name}\n\n{tool_description}"
     args_schema = build_retriever_args_schema(silo, distinct_values)
 
-    # Not async-safe under parallel tool calls; safe with LangGraph's serialized model.
-    _call_count: List[int] = [0]
+    calls = budget or RetrievalBudget(None)
 
     async def _search(query: str, **metadata_kwargs: Any) -> Tuple[str, List[Document]]:
-        if max_retrieval_calls is not None and _call_count[0] >= max_retrieval_calls:
+        if not calls.take():
             logger.info(
                 "get_retriever_tool[%s]: retrieval ceiling reached (%d/%d)",
-                tool_name, _call_count[0], max_retrieval_calls,
+                tool_name, calls.used, calls.limit,
             )
             return (
                 "Search limit reached — answer with the information you already have "
                 "or state what is missing.",
                 [],
             )
-        _call_count[0] += 1
+        call_number = calls.used
+        if blocked:
+            return ("0 results. No documents are available from this knowledge base.", [])
 
         llm_filter = _build_llm_filter(
             metadata_kwargs, metadata_field_types, captured_metadata_def,
@@ -2649,7 +2800,7 @@ def get_retriever_tool(
         applied_fields = list(merged_filter.keys()) if merged_filter else []
         logger.info(
             "get_retriever_tool[%s]: call #%d — applied filter fields=%s",
-            tool_name, _call_count[0], applied_fields or "(none)",
+            tool_name, call_number, applied_fields or "(none)",
         )
 
         try:
@@ -2657,9 +2808,10 @@ def get_retriever_tool(
         except ServiceRetiredError:
             raise
         except Exception as exc:
+            # No message nor traceback: a database error carries the SQL parameters, so the filter values.
             logger.error(
-                "get_retriever_tool[%s]: vector store error",
-                tool_name, exc_info=True,
+                "get_retriever_tool[%s]: vector store error (%s, sqlstate=%s)",
+                tool_name, type(exc).__name__, sqlstate(exc),
             )
             return (_SEARCH_ERROR_MSG, [])
 
@@ -2669,7 +2821,7 @@ def get_retriever_tool(
                 tool_name,
             )
             notice = await _build_fallback_notice(
-                silo_id, list(llm_filter.keys()), distinct_values, tool_name
+                silo_id, list(llm_filter.keys()), distinct_values, tool_name, value_filter
             )
 
             try:
@@ -2677,9 +2829,10 @@ def get_retriever_tool(
             except ServiceRetiredError:
                 raise
             except Exception as exc:
+                # No message nor traceback: a database error carries the SQL parameters, so the filter values.
                 logger.error(
-                    "get_retriever_tool[%s]: fallback vector store error",
-                    tool_name, exc_info=True,
+                    "get_retriever_tool[%s]: fallback vector store error (%s, sqlstate=%s)",
+                    tool_name, type(exc).__name__, sqlstate(exc),
                 )
                 return (_SEARCH_ERROR_MSG, [])
 

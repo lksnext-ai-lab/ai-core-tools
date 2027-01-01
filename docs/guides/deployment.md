@@ -121,7 +121,7 @@ docker build -t mattin-backend:latest -f backend/Dockerfile .
 - Poetry for dependency management
 - Multi-stage for smaller image size
 - Gunicorn WSGI server (8 workers)
-- Health check endpoint (`/health`)
+- Health check on `GET /`
 
 ### Frontend Dockerfile
 
@@ -223,6 +223,8 @@ metadata:
   name: mattin-backend
 spec:
   replicas: 5
+  strategy:
+    type: Recreate   # stop the old pods first: no rolling update across database migrations
   selector:
     matchLabels:
       app: mattin-backend
@@ -239,6 +241,20 @@ spec:
         env:
         - name: SQLALCHEMY_DATABASE_URI
           value: "postgresql://mattin:password@postgres:5432/mattin_ai"
+        # The migrations run at startup and read these
+        - name: DATABASE_HOST
+          value: "postgres"
+        - name: DATABASE_PORT
+          value: "5432"
+        - name: DATABASE_NAME
+          value: "mattin_ai"
+        - name: DATABASE_USER
+          value: "mattin"
+        - name: DATABASE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mattin-secrets
+              key: DATABASE_PASSWORD
         - name: SECRET_KEY
           valueFrom:
             secretKeyRef:
@@ -251,13 +267,25 @@ spec:
           limits:
             memory: "1Gi"
             cpu: "1000m"
+        startupProbe:          # allows up to 10 minutes for the migrations
+          httpGet:
+            path: /
+            port: 8000
+          periodSeconds: 10
+          failureThreshold: 60
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 8000
+          periodSeconds: 10
         livenessProbe:
           httpGet:
-            path: /health
+            path: /
             port: 8000
-          initialDelaySeconds: 30
           periodSeconds: 10
 ```
+
+**Upgrading**: each backend pod runs the database migrations when it starts, and several starting at once can collide. For a release with migrations, back up the database, run `kubectl scale deployment mattin-backend --replicas=0`, change the image, scale to 1, wait until the pod is ready, and then scale to your number of replicas. The changelog says when a release needs this, for example [Upgrading and rolling back the database](../../CHANGELOG.md#upgrading-and-rolling-back-the-database).
 
 ### Frontend Deployment
 
@@ -467,12 +495,12 @@ sonar-scanner \
 
 ### Health Checks
 
-**Backend**: `GET /health`
+**Backend**: `GET /` (returns 200; it does not check the database)
 ```json
 {
-  "status": "healthy",
-  "database": "connected",
-  "version": "0.2.37"
+  "message": "IA Core Tools FastAPI Backend",
+  "version": "2.0.0",
+  "docs": { "internal": "/docs/internal", "public": "/docs/public" }
 }
 ```
 

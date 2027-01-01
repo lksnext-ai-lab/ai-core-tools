@@ -1,4 +1,7 @@
 {
+  "stepper": {
+    "completed": "{{number}}. urratsa, {{label}}: osatuta"
+  },
   "save": "Gorde",
   "confirm": "Berretsi",
   "cancel": "Utzi",
@@ -2267,7 +2270,9 @@
         "a2aConnections_one": "Urruneko agentea ({{count}})",
         "a2aConnections_other": "Urruneko agenteak ({{count}})",
         "agentTools_one": "Agente-tresna ({{count}})",
-        "agentTools_other": "Agente-tresnak ({{count}})"
+        "agentTools_other": "Agente-tresnak ({{count}})",
+        "silos_one": "Silo ({{count}})",
+        "silos_other": "Silo-ak ({{count}})"
       }
     },
     "agentSteps": {
@@ -2369,7 +2374,8 @@
         "agentTools_one": "{{count}} tresna",
         "agentTools_other": "{{count}} tresna"
       },
-      "apiKeysWarning": "Inportatutako zerbitzuen API gakoak inportatu ondoren konfiguratu beharko dira."
+      "apiKeysWarning": "Inportatutako zerbitzuen API gakoak inportatu ondoren konfiguratu beharko dira.",
+      "skippedSilos": "Silo hauek ez dira erantsiko: {{names}}."
     },
     "agentResult": {
       "importing": "Agentea inportatzen...",
@@ -2388,7 +2394,8 @@
       "warnings_other": "Abisuak ({{count}})",
       "errors_one": "Errorea ({{count}})",
       "errors_other": "Erroreak ({{count}})",
-      "openAppDashboard": "Ireki aplikazioaren panela"
+      "openAppDashboard": "Ireki aplikazioaren panela",
+      "partialTitle": "Erroreekin inportatuta"
     },
     "agentDependencies": {
       "description": "Konfiguratu agente honen mendekotasunak nola ebazten diren.",
@@ -2399,13 +2406,22 @@
       "selectAIService": "-- Hautatu AA zerbitzua --",
       "apiKeyWarning": "API gakoa inportatu ondoren konfiguratu behar da.",
       "missingAIService": "\"{{name}}\" agenteak AA zerbitzu bat behar du, baina ez dago bat ere barnean. Hautatu lehendik dagoen bat.",
-      "siloTitle": "Silo-a (ezagutza-basea)",
+      "siloTitle": "Silo-ak (ezagutza-basea)",
       "importComponent": "Inportatu: {{name}}",
       "includesEmbeddingService": "Embedding zerbitzua barne: {{name}}",
       "includesOutputParser": "Irteera-parserra barne: {{name}}",
       "importAllMCPConfigs": "Inportatu MCP konfigurazio guztiak",
       "importAllA2AConnections": "Inportatu urruneko agente guztiak (A2A)",
-      "importAllAgentTools": "Inportatu agente-tresna guztiak"
+      "importAllAgentTools": "Inportatu agente-tresna guztiak",
+      "importBundledSilos": "Inportatu fitxategian dauden silo-ak",
+      "siloState": {
+        "bundled": "Fitxategian dago",
+        "found": "Aplikazio honetan aurkituta",
+        "missing": "Falta da"
+      },
+      "replaceSilo": "{{name}} silo-aren ordez erabili beharreko silo-a",
+      "withoutSilo": "Inportatu hura gabe",
+      "silosLoadFailed": "Ezin izan dira aplikazio honetako silo-ak kargatu."
     },
     "appConfig": {
       "conflictWarning": "\"{{name}}\" izeneko aplikazio bat badago jada. Aukeratu gatazka nola kudeatu.",
@@ -4507,7 +4523,8 @@
       "advanced": "Aurreratua",
       "marketplace": "Marketplace",
       "metrics": "Metrikak",
-      "saveBeforeA2a": "Gorde agentea lehenik A2A ezarpenak konfiguratzeko"
+      "saveBeforeA2a": "Gorde agentea lehenik A2A ezarpenak konfiguratzeko",
+      "knowledge": "Ezagutza"
     },
     "fields": {
       "name": "Izena",
@@ -4530,18 +4547,17 @@
       "title": "Konfigurazioa",
       "aiService": "AA zerbitzua",
       "selectAiService": "Hautatu AA zerbitzua",
-      "knowledgeBase": "Ezagutza-basea (silo-a)",
-      "selectKnowledgeBase": "Hautatu ezagutza-basea",
       "temperature": "Tenperatura",
       "temperatureHelp": "Ausazkotasuna kontrolatzen du: 0 = deterministikoa, 2 = oso sortzailea"
     },
     "ragConfig": {
+      "filterRemoved": "{{row}}. iragazkia kenduta.",
       "title": "Berreskurapena (RAG)",
-      "subtitle": "Agente honek bere ezagutza-basean nola bilatzen duen",
+      "subtitle": "Agente honek bere silo-etan nola bilatzen duen. Ezarpen hauek guztiei aplikatzen zaizkie.",
       "documentsToRetrieve": "Berreskuratu beharreko dokumentuak (k)",
       "documentsToRetrieveHelp": "Bilaketa bakoitzeko eskuratzen den zati kopurua (1–100).",
       "maxRetrievalCalls": "Berreskuratze-dei maximoak txanda bakoitzeko",
-      "maxRetrievalCallsHelp": "Agenteak txanda batean zenbat aldiz bilatu dezakeen mugatzen du (1–20). Hutsik = mugarik gabe.",
+      "maxRetrievalCallsHelp": "Agenteak txanda batean zenbat aldiz bilatu dezakeen mugatzen du, silo guztien artean (1–20). Hutsik = mugarik gabe.",
       "unlimited": "Mugarik gabe",
       "searchStrategy": "Bilaketa-estrategia",
       "searchTypes": {
@@ -4571,7 +4587,8 @@
         "lessThan": "txikiagoa",
         "lessThanOrEqual": "txikiagoa edo berdina",
         "in": "hauetako bat (komaz bereizita)"
-      }
+      },
+      "fieldNotDeclared": "\"{{field}}\" eremua ez dago deklaratuta hemen: {{silos}}. Handik ez da dokumenturik itzultzen."
     },
     "middlewares": {
       "title": "Middleware-ak",
@@ -4588,6 +4605,7 @@
       "moveDown": "Mugitu {{name}} behera"
     },
     "validation": {
+      "filterIncomplete": "Idatzi balio bat edo ezabatu iragazkia.",
       "nameRequired": "Agentearen izena derrigorrezkoa da.",
       "aiServiceRequired": "Hautatu AA zerbitzu bat agentearentzat.",
       "summaryTitle_one": "Egiaztatu {{count}} eremu",
@@ -4618,7 +4636,8 @@
       "description": "Konfiguratu agente honen txat-unean erabiliko diren iragazkiak",
       "loading": "Erabilgarri dauden eremuak kargatzen…",
       "loadFailed": "Ezin izan dira erabilgarri dauden iragazki-eremuak kargatu.",
-      "empty": "Oraindik ez dago metadatu-eremurik erabilgarri hautatutako tresnetatik edo silo-tik."
+      "empty": "Oraindik ez dago metadatu-eremurik erabilgarri hautatutako tresnetatik edo silo-etatik.",
+      "unavailable": "Uneko silo edo tresna batek ere ez du eremu hau. Kendu marka gordetzeko."
     },
     "capabilities": {
       "title": "Gaitasunak",
@@ -4774,6 +4793,24 @@
       "savingProfile": "Marketplace-ko profila gordetzen...",
       "profileSaved": "Marketplace-ko profila gorde da",
       "profileSaveFailed": "Ezin izan da marketplace-ko profila gorde"
+    },
+    "knowledge": {
+      "fieldsLoadFailed": "Ezin izan dira hauen metadatu-eremuak irakurri: {{silos}}.",
+      "unsavedFilters": "Iragazki finkoetan egindako aldaketak ez dira gordeko silo bat eransten ez baduzu.",
+      "title": "Silo-ak",
+      "help": "Agenteak silo hauetan bilatzen du. Erabili geziak haien ordena aldatzeko.",
+      "addLabel": "Gehitu silo bat",
+      "selectSilo": "Hautatu silo bat",
+      "add": "Gehitu",
+      "empty": "Ez dago silo-rik erantsita.",
+      "remove": "Kendu {{name}}",
+      "getFiles": "Eskuratu fitxategiak biltegitik",
+      "added": "{{name}} gehituta. Posizioa: {{position}}/{{total}}.",
+      "removed": "{{name}} kenduta.",
+      "moved": "{{name}} lekuz aldatuta. Posizioa: {{position}}/{{total}}.",
+      "fixedFiltersWarning": "Iragazki finkoek bilatzen dena mugatzen dute, ez zein fitxategi eskura daitezkeen. \"Eskuratu fitxategiak\" aktibo dago hemen: {{silos}}.",
+      "storedFilters": "Gordetako iragazki finkoak: {{count}}. Mantendu egiten dira, eta eransten dituzun silo-ei aplikatzen zaizkie.",
+      "showInTab": "Ikusi Ezagutza fitxan"
     }
   },
   "promptModal": {
@@ -5870,5 +5907,8 @@
         "user_revoke_sessions": "{{actor}} erabiltzaileak {{target}} erabiltzailearen saio guztiak itxi zituen"
       }
     }
+  },
+  "exportWarnings": {
+    "title": "Abisuekin esportatuta"
   }
 }

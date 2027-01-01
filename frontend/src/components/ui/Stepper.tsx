@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { Check } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { ButtonApp } from './ButtonApp';
 
 export interface StepDefinition {
@@ -29,6 +30,7 @@ function StepperHeader({
   stepStatuses = {},
   onStepClick,
 }: Readonly<StepperHeaderProps>) {
+  const { t } = useTranslation('common');
   const getStatus = (index: number): StepStatus => {
     const step = steps[index];
     if (stepStatuses[step.id]) return stepStatuses[step.id];
@@ -66,6 +68,9 @@ function StepperHeader({
               <button
                 type="button"
                 disabled={!clickable}
+                // A completed step shows a check mark only, which has no name.
+                aria-label={s === 'completed' ? t('stepper.completed', { number: index + 1, label: step.label }) : undefined}
+                aria-current={index === currentStep ? 'step' : undefined}
                 onClick={() => clickable && onStepClick(index)}
                 className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium transition-colors ${statusColors[s]} ${
                   clickable

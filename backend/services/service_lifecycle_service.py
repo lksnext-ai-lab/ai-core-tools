@@ -224,7 +224,7 @@ class ServiceLifecycleService:
         """Warnings for the services an agent depends on.
 
         ``agent_row`` only needs the service-id attributes (an ``AgentRefs`` or a loaded agent); the
-        linked silo and middlewares are resolved through the context dicts.
+        attached silos and middlewares are resolved through the context dicts.
         """
         if agent_row is None:
             return []
@@ -237,9 +237,12 @@ class ServiceLifecycleService:
             entry(ctx, ai, getattr(agent_row, "video_ai_service_id", None), "video"),
             entry(ctx, emb, getattr(agent_row, "media_embedding_service_id", None), "media_embedding"),
         ]
-        silo = ctx.silos.get(getattr(agent_row, "silo_id", None))
-        if silo is not None:
-            entries.append(entry(ctx, emb, silo.embedding_service_id, "silo_embedding", silo.name))
+        silo_names: Dict[int, str] = {}  # embedding service -> first silo using it: one warning per service
+        for silo_id in getattr(agent_row, "silo_ids", None) or ():
+            silo = ctx.silos.get(silo_id)
+            if silo is not None:
+                silo_names.setdefault(silo.embedding_service_id, silo.name)
+        entries.extend(entry(ctx, emb, service_id, "silo_embedding", name) for service_id, name in silo_names.items())
         for middleware_id in ctx.agent_middlewares.get(getattr(agent_row, "agent_id", None), []):
             name, service_ids = ctx.middlewares.get(middleware_id, (None, []))
             entries.extend(entry(ctx, ai, service_id, "middleware", name) for service_id in service_ids)
@@ -315,7 +318,7 @@ class ServiceLifecycleService:
         else:
             if getattr(row, "media_embedding_service_id", None) == service_id:
                 roles.append("media_embedding")
-            if row.silo_id is not None and row.silo_id in (embedding_silo_ids or set()):
+            if set(row.silo_ids) & (embedding_silo_ids or set()):
                 roles.append("silo_embedding")
         return roles
 

@@ -21,8 +21,6 @@ def _make_agent():
         output_parser_id=None,
         server_tools=[],
         tool_associations=[],
-        silo_id=None,
-        silo=None,
         skill_associations=[],
         mcp_associations=[],
         system_prompt="You are useful.",
@@ -109,6 +107,7 @@ async def test_create_agent_passes_parent_sandbox_to_agent_tools(tmp_path):
         attached_files=None,
         user_message=None,
         caller_filter={},
+        agent_silos={},
         a2a_turn=ANY,
     )
     assert create_tool.await_args.kwargs["a2a_turn"].root_agent_id == agent.agent_id

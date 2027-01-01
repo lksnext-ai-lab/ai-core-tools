@@ -143,15 +143,15 @@ See [App Export and Import](../guides/app-export-import.md) for details.
 
 ### Agents
 
-**Base**: `/internal/agents`
+**Base**: `/internal/apps/{app_id}/agents`
 
 | Method | Endpoint | Purpose | Min Role |
 |--------|----------|---------|----------|
-| GET | `/` | List agents in app | viewer |
-| POST | `/` | Create new agent | editor |
-| GET | `/{agent_id}` | Get agent details | viewer |
-| PUT | `/{agent_id}` | Update agent | editor |
+| GET | `/` | List agents in app (each with `silo_ids`) | viewer |
+| GET | `/{agent_id}` | Get agent details (`0` for the form of a new agent) | viewer |
+| POST | `/{agent_id}` | Create (`agent_id` = `0`) or update an agent | editor |
 | DELETE | `/{agent_id}` | Delete agent | editor |
+| GET | `/{agent_id}/available-chat-filter-fields` | Fields usable as chat filters (`tool_ids`, `silo_ids`, both repeatable) | editor |
 | POST | `/{agent_id}/chat` | Execute agent chat (sync) | viewer |
 | POST | `/{agent_id}/chat/stream` | Execute agent chat (SSE stream) | viewer |
 | POST | `/{agent_id}/reset` | Reset conversation | viewer |
@@ -194,7 +194,7 @@ See [Agent Marketplace](../guides/marketplace.md) for the full workflow.
 **Example: Create Agent**
 
 ```http
-POST /internal/agents?app_id=1
+POST /internal/apps/1/agents/0
 Cookie: session=...
 Content-Type: application/json
 
@@ -203,18 +203,56 @@ Content-Type: application/json
   "description": "Answers customer questions",
   "system_prompt": "You are a helpful assistant.",
   "service_id": 1,
-  "silo_id": 2,
+  "silo_ids": [2, 5],
+  "silo_settings": [{ "silo_id": 5, "can_get_files": false }],
   "temperature": 0.7
 }
 
-Response:
+Response (shortened):
 {
   "agent_id": 10,
   "name": "Customer Support Bot",
-  "app_id": 1,
+  "silo_ids": [2, 5],
+  "attached_silos": [
+    { "silo_id": 2, "name": "Manuals", "vector_db_type": "PGVECTOR", "has_repository": true, "can_get_files": true, "metadata_definition": null },
+    { "silo_id": 5, "name": "Contracts", "vector_db_type": "QDRANT", "has_repository": true, "can_get_files": false, "metadata_definition": { "fields": [] } }
+  ],
   ...
 }
 ```
+
+**Silos of an agent**:
+
+| Field | Behaviour |
+|-------|-----------|
+| `silo_ids` | Ordered list. Omitted = unchanged, `[]` = detach all, `null` or repeated ids = `422`. `silo_id` is rejected with `422` |
+| `silo_settings` | Optional `[{silo_id, can_get_files}]`, internal API only. Only the listed silos change. Each silo must be attached and belong to a repository. A silo detached and attached again goes back to `can_get_files: true` |
+| `rag_fixed_filters` | Omitted = unchanged. Must apply to every attached silo (`400` names the silo and the field). Changing it on an existing agent needs `silo_ids` in the same request (`409`) |
+
+OCR agents have no silos. The detail also returns `silos`, every silo of the App with `has_repository`. See [`silo_ids` migration](../../CHANGELOG.md#agents-can-have-several-silos-silo_id-is-now-silo_ids).
+
+**Agent import** (min role `administrator`): `POST /preview-import` and `POST /import` take the export file as form field `file`.
+
+| `POST /import` query parameter | Use |
+|--------------------------------|-----|
+| `conflict_mode`, `new_name` | `fail` (default), `rename` or `override` |
+| `selected_ai_service_id` | AI service to use |
+| `silo_selection` | `<index>:<silo_id>`, repeatable: the silo for one position of the file, used instead of the one in the file, bundled or not |
+| `selected_silo_id` | Silo for the first position; ignored if the file bundles that silo |
+| `selected_output_parser_id` | Output parser to use |
+| `import_bundled_silo`, `import_bundled_output_parser`, `import_bundled_mcp_configs`, `import_bundled_agent_tools`, `import_bundled_a2a_connections` | Create the bundled items (default `true`) |
+
+```http
+POST /internal/apps/1/agents/import?selected_ai_service_id=1&silo_selection=0:12&silo_selection=1:7
+```
+
+The preview returns `silos[]`, one entry per silo of the file:
+
+```json
+{ "index": 0, "name": "Manuals", "bundled": false, "resolved_id": null, "can_get_files": true, "dependencies": [] }
+```
+
+`resolved_id` is the App's silo with that name, if any. `can_get_files` is `null` when the file does not say. How silos are resolved: [App Export and Import](../guides/app-export-import.md#agent-export-and-import).
 
 **Example: Chat with Agent**
 

@@ -32,7 +32,7 @@ def _patch_silo_service(return_values: list[str] | None = None, side_effect=None
 
     return patch(
         "services.metadata_values_cache_service.MetadataValuesCacheService._fetch_from_vector_store",
-        side_effect=lambda silo_id, field, db: mock_fn(silo_id, field, db),
+        side_effect=lambda silo_id, field, db, filter_metadata=None: mock_fn(silo_id, field, db),
     ), mock_fn
 
 
@@ -61,7 +61,7 @@ class TestCacheHit:
 
         call_log: list[tuple[int, str]] = []
 
-        def fake_fetch(silo_id, field, _db):
+        def fake_fetch(silo_id, field, _db, filter_metadata=None):
             call_log.append((silo_id, field))
             return [f"value_for_{field}"]
 
@@ -82,7 +82,7 @@ class TestCacheHit:
         db = MagicMock()
         call_log: list[int] = []
 
-        def fake_fetch(silo_id, field, _db):
+        def fake_fetch(silo_id, field, _db, filter_metadata=None):
             call_log.append(silo_id)
             return ["x"]
 
@@ -104,7 +104,7 @@ class TestInvalidation:
         db = MagicMock()
         fetch_count = [0]
 
-        def fake_fetch(silo_id, field, _db):
+        def fake_fetch(silo_id, field, _db, filter_metadata=None):
             fetch_count[0] += 1
             return ["v1"]
 
@@ -125,7 +125,7 @@ class TestInvalidation:
         db = MagicMock()
         fetch_counts: dict[int, int] = {1: 0, 2: 0}
 
-        def fake_fetch(silo_id, field, _db):
+        def fake_fetch(silo_id, field, _db, filter_metadata=None):
             fetch_counts[silo_id] += 1
             return ["x"]
 
@@ -163,7 +163,7 @@ class TestTTLExpiry:
 
         MetadataValuesCacheService._ttl_seconds = 10
 
-        def fake_fetch(silo_id, field, _db):
+        def fake_fetch(silo_id, field, _db, filter_metadata=None):
             fetch_count[0] += 1
             return ["v"]
 
@@ -206,7 +206,7 @@ class TestErrorHandling:
         db = MagicMock()
         call_count = [0]
 
-        def fake_fetch(silo_id, field, _db):
+        def fake_fetch(silo_id, field, _db, filter_metadata=None):
             call_count[0] += 1
             if call_count[0] == 1:
                 return None
@@ -228,7 +228,7 @@ class TestErrorHandling:
         db = MagicMock()
         fetch_count = [0]
 
-        def fake_fetch(silo_id, field, _db):
+        def fake_fetch(silo_id, field, _db, filter_metadata=None):
             fetch_count[0] += 1
             return []
 
@@ -257,7 +257,7 @@ class TestConcurrency:
         results: list[list[str]] = []
         errors: list[Exception] = []
 
-        def slow_fetch(silo_id, field, _db):
+        def slow_fetch(silo_id, field, _db, filter_metadata=None):
             barrier.wait()
             time.sleep(0.005)
             return ["concurrent_value"]
@@ -367,7 +367,7 @@ class TestSamplingLimit:
 
         captured_limit: list[int] = []
 
-        def mock_get_values(silo_id, field, prefix, limit, db):
+        def mock_get_values(silo_id, field, prefix, limit, db, filter_metadata=None):
             captured_limit.append(limit)
             return ["x"]
 
@@ -401,7 +401,9 @@ class TestSearchValues:
             result = MetadataValuesCacheService.search_values(7, "empresa", "adit", 20, db)
 
         assert result == ["ADITMAQ"]
-        fetch.assert_called_once_with(silo_id=7, field="empresa", limit=20, db=db, contains="adit")
+        fetch.assert_called_once_with(
+            silo_id=7, field="empresa", limit=20, db=db, contains="adit", filter_metadata=None
+        )
 
     def test_is_never_cached(self):
         with patch("services.silo_service.SiloService.get_metadata_field_values", return_value=["A"]) as fetch:
@@ -424,3 +426,38 @@ class TestIsTruncated:
 
     def test_false_below_the_sampling_cap(self):
         assert MetadataValuesCacheService.is_truncated(["v"] * (_SAMPLING_LIMIT - 1)) is False
+
+
+def test_expired_entries_are_dropped_when_another_is_stored(monkeypatch):
+    MetadataValuesCacheService._ttl_seconds = 10
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    with patch.object(MetadataValuesCacheService, "_fetch_from_vector_store", return_value=["a"]):
+        for region in ("eu", "us"):
+            MetadataValuesCacheService.get_distinct_values(1, "f", MagicMock(), filter_metadata={"r": region})
+        clock[0] += 11
+        MetadataValuesCacheService.get_distinct_values(1, "f", MagicMock(), filter_metadata={"r": "new"})
+
+    assert [key[2] for key in MetadataValuesCacheService._cache] == ['{"r": "new"}']
+
+
+class TestFixedFilterIsPartOfTheKey:
+    """Values read under a fixed filter must never be served to a reader with another one (or none)."""
+
+    def test_each_filter_is_cached_apart(self):
+        asked = []
+
+        def fake_fetch(silo_id, field, db, filter_metadata=None):
+            asked.append(filter_metadata)
+            return [str((filter_metadata or {}).get("region", "all"))]
+
+        eu, us = {"region": {"$eq": "eu"}}, {"region": {"$eq": "us"}}
+        with patch.object(MetadataValuesCacheService, "_fetch_from_vector_store", side_effect=fake_fetch):
+            results = [
+                MetadataValuesCacheService.get_distinct_values(1, "f", MagicMock(), filter_metadata=scope)
+                for scope in (None, eu, us, eu, None)
+            ]
+
+        assert asked == [None, eu, us]
+        assert results[1] == results[3] != results[2]
+        assert results[0] == results[4] == ["all"]

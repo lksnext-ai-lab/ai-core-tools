@@ -9,14 +9,20 @@ import json
 import logging
 import threading
 import numpy as np
-from typing import List, Optional, Dict, Any
-from sqlalchemy import text
+from typing import Callable, List, Optional, Dict, Any
+from sqlalchemy import Boolean, and_, bindparam, false, func, text
 from langchain_core.documents import Document
 from langchain_core.vectorstores.base import VectorStoreRetriever
-from langchain_postgres.vectorstores import PGVector, _get_embedding_collection_store
+from langchain_postgres.vectorstores import PGVector as LangChainPGVector, _get_embedding_collection_store
 from sqlalchemy.exc import DBAPIError
 
-from tools.vector_stores.vector_store_interface import VectorStoreInterface
+from tools.vector_stores.metadata_filters import (
+    ISO_AWARE_PATTERN,
+    ISO_NAIVE_PATTERN,
+    equivalent_values,
+    parse_iso_datetime,
+)
+from tools.vector_stores.vector_store_interface import VectorStoreInterface, check_filter_is_complete
 from tools.embeddingTools import get_embeddings_model
 from utils.db_errors import DUPLICATE_TABLE, UNDEFINED_TABLE, is_unique_violation, sqlstate
 
@@ -27,8 +33,141 @@ logger = logging.getLogger(__name__)
 _CLASS_SETUP_LOCK = threading.Lock()
 
 
-# PGVector-style operator -> SQL fragment for numeric comparisons
-_PG_NUMERIC_OPS = {"$gt": ">", "$gte": ">=", "$lt": "<", "$lte": "<="}
+# PGVector-style range operator -> SQL comparison
+_PG_RANGE_OPS = {"$gt": ">", "$gte": ">=", "$lt": "<", "$lte": "<="}
+
+# Python drops fraction digits beyond microseconds; PostgreSQL would round them, so they are cut off first.
+_EXTRA_FRACTION_PATTERN = r"(\.[0-9]{6})[0-9]+"
+_EXTRA_FRACTION_KEPT = r"\1"
+
+
+def _any_item_sql(column: str, field: str, condition: str, bind: Callable[[Any], str]) -> str:
+    """``condition`` holds for the field's value (``item.value``) or, for a list, for one of its elements."""
+    stored = f"{column} -> CAST({bind(field)} AS text)"
+    return (
+        "(EXISTS (SELECT 1 FROM jsonb_array_elements("
+        f"CASE jsonb_typeof({stored}) WHEN 'array' THEN {stored} ELSE jsonb_build_array({stored}) END"
+        f") AS item(value) WHERE {condition}))"
+    )
+
+
+def _stored_values(value: Any, excluding: bool) -> List[str]:
+    """``equivalent_values`` as JSON, plus how a large whole number is written when stored as a float.
+
+    From 2^53 on a float may be written with fewer digits than it has (``int(7.3e+19)`` is not always 73 and zeros),
+    and JSONB tells both apart. ``excluding`` also leaves that form out for an integer, which may hide a neighbour.
+    """
+    same = equivalent_values(value, excluding=excluding)
+    written = [json.dumps(item) for item in same]
+    if excluding or isinstance(value, float):
+        written += [
+            json.dumps(float(item)) for item in same
+            if isinstance(item, int) and 2 ** 53 <= abs(item) < 2 ** 1023
+        ]
+    return written
+
+
+def _equals_sql(
+    column: str, field: str, values: List[Any], bind: Callable[[Any], str], excluding: bool = False
+) -> str:
+    """The field holds one of ``values`` (``equivalent_values``), by itself or as an element of a list.
+
+    The values are one array parameter: a deletion can name more ids than a statement takes parameters, and each
+    row is looked up in it instead of being compared with the values one by one.
+    """
+    wanted = [same for value in values for same in _stored_values(value, excluding)]
+    if not wanted:
+        return "false"
+    stored = f"{column} -> CAST({bind(field)} AS text)"
+    one_of = f"= ANY(CAST({bind(wanted)} AS jsonb[]))"
+    return (
+        f"(CASE WHEN jsonb_typeof({stored}) = 'array' "
+        f"THEN EXISTS (SELECT 1 FROM jsonb_array_elements({stored}) AS item(value) WHERE item.value {one_of}) "
+        f"ELSE coalesce({stored} {one_of}, false) END)"
+    )
+
+
+def _has_no_nested_value_sql(column: str, field: str, bind: Callable[[Any], str]) -> str:
+    """The field is not an object, nor a list holding objects or lists: values nothing can be compared with."""
+    stored = f"{column} -> CAST({bind(field)} AS text)"
+    return (
+        f"(CASE jsonb_typeof({stored}) WHEN 'object' THEN false WHEN 'array' THEN NOT EXISTS "
+        f"(SELECT 1 FROM jsonb_array_elements({stored}) AS item(value) "
+        f"WHERE jsonb_typeof(item.value) IN ('object', 'array')) ELSE true END)"
+    )
+
+
+def _range_sql(column: str, field: str, op: str, bound: Any, bind: Callable[[Any], str]) -> str:
+    """The field, or an element of its list, is a number (or an ISO 8601 date, for a date bound) within the range.
+
+    CASE: a stored value that cannot be compared does not match instead of failing the statement.
+    """
+    as_text = "(item.value #>> '{}')"
+    moment = parse_iso_datetime(bound)
+    if moment is None:
+        compared = f"CASE WHEN jsonb_typeof(item.value) = 'number' THEN {as_text}::numeric END"
+        limit = f"CAST({bind(bound)} AS numeric)"
+    else:
+        instant = f"regexp_replace({as_text}, {bind(_EXTRA_FRACTION_PATTERN)}, {bind(_EXTRA_FRACTION_KEPT)})"
+        compared = (
+            f"CASE WHEN {as_text} ~ {bind(ISO_AWARE_PATTERN)} THEN {instant}::timestamptz "
+            f"WHEN {as_text} ~ {bind(ISO_NAIVE_PATTERN)} THEN {instant}::timestamp AT TIME ZONE 'UTC' END"
+        )
+        limit = f"CAST({bind(moment)} AS timestamptz)"
+    return _any_item_sql(column, field, f"{compared} {_PG_RANGE_OPS[op]} {limit}", bind)
+
+
+def _condition_sql(column: str, field: str, op: str, value: Any, bind: Callable[[Any], str]) -> Optional[str]:
+    """One condition on a metadata field. Searches, counts, listings, updates and deletions all use this meaning.
+
+    ``bind`` registers a parameter and returns its placeholder. None for an operator that is not supported here.
+    """
+    if op == "$eq":
+        return _equals_sql(column, field, [value], bind)
+    if op == "$in":
+        return _equals_sql(column, field, value if isinstance(value, list) else [], bind)
+    if op == "$ne":
+        if isinstance(value, (list, dict)):
+            return "false"  # it would exclude nothing
+        key = f"CAST({bind(field)} AS text)"
+        # A missing field, a null and an empty list hold no value, so they do not match either.
+        present = f"{column} ->> {key} IS NOT NULL AND {column} -> {key} <> CAST('[]' AS jsonb)"
+        # What cannot be compared is not known to differ, so it does not match.
+        comparable = _has_no_nested_value_sql(column, field, bind)
+        equals = _equals_sql(column, field, [value], bind, excluding=True)
+        return f"({present} AND {comparable} AND NOT {equals})"
+    if op in _PG_RANGE_OPS:
+        return _range_sql(column, field, op, value, bind)
+    return None
+
+
+class PGVector(LangChainPGVector):
+    """LangChain's PGVector with the filter meaning of ``_condition_sql``.
+
+    Its own operators tell 1 from "1", compare dates as text and take one operator per field. What
+    ``_condition_sql`` does not define (``$like``, ranges over plain text) is still LangChain's.
+    """
+
+    def _handle_field_filter(self, field: str, value: Any):
+        conditions = value if isinstance(value, dict) else {"$eq": value}
+        if len(conditions) > 1:
+            return and_(*(self._handle_field_filter(field, {op: bound}) for op, bound in conditions.items()))
+        for op, bound in conditions.items():
+            is_number = isinstance(bound, (int, float)) and not isinstance(bound, bool)
+            if op in ("$eq", "$ne", "$in") or (
+                op in _PG_RANGE_OPS and (is_number or parse_iso_datetime(bound) is not None)
+            ):
+                params = []
+
+                def bind(parameter: Any) -> str:
+                    params.append(bindparam(f"mf{len(params)}", parameter, unique=True))
+                    return f":mf{len(params) - 1}"
+
+                column = f"{self.EmbeddingStore.__tablename__}.cmetadata"
+                sql = _condition_sql(column, field, op, bound, bind)
+                # Wrapped because LangChain negates a clause for ``$not``, which a text clause does not support.
+                return func.coalesce(text(sql).bindparams(*params), false(), type_=Boolean)
+        return super()._handle_field_filter(field, value)
 
 
 class PGVectorStore(VectorStoreInterface):
@@ -185,6 +324,7 @@ class PGVectorStore(VectorStoreInterface):
             if not ids:
                 logger.warning("No metadata filter provided for PGVector deletion; skipping")
                 return
+            check_filter_is_complete(ids)
             params: Dict[str, Any] = {"name": collection_name}
             where_extra = self._build_filter_sql(ids, params)
             self._execute_filtered_delete(collection_name, where_extra, params)
@@ -198,6 +338,7 @@ class PGVectorStore(VectorStoreInterface):
     ) -> None:
         if not filter_metadata:
             raise ValueError("filter_metadata is required for delete_documents_excluding")
+        check_filter_is_complete(filter_metadata)
 
         params: Dict[str, Any] = {"name": collection_name}
         where_extra = self._build_filter_sql(filter_metadata, params)
@@ -451,6 +592,7 @@ class PGVectorStore(VectorStoreInterface):
     ) -> int:
         if not filter_metadata:
             raise ValueError("filter_metadata is required for update_documents_metadata")
+        check_filter_is_complete(filter_metadata)
 
         params: Dict[str, Any] = {
             "name": collection_name,
@@ -528,7 +670,10 @@ class PGVectorStore(VectorStoreInterface):
                 result = connection.execute(sql, params)
                 return [str(row[0]) for row in result if row[0] is not None]
         except Exception as exc:
-            logger.error("PGVector get_distinct_metadata_values error: %s", exc)
+            # Not the message: it quotes the statement's parameters, which may be values of an agent's fixed filter.
+            logger.error(
+                "PGVector get_distinct_metadata_values failed: %s (SQLSTATE %s)", type(exc).__name__, sqlstate(exc)
+            )
             if raise_errors:
                 raise
             return []
@@ -550,23 +695,19 @@ class PGVectorStore(VectorStoreInterface):
         if not filter_metadata:
             return ""
 
-        # Avoid bind-parameter collisions when the caller already provided keys.
-        idx = sum(1 for k in params if k.startswith("k") and k[1:].isdigit())
+        def bind(value: Any) -> str:
+            name = f"f{len(params)}"
+            params[name] = value
+            return f":{name}"
+
         conditions: List[str] = []
-
-        for key, spec in filter_metadata.items():
-            if not isinstance(spec, dict):
-                conditions.append(f"e.cmetadata ->> :k{idx} = :v{idx}")
-                params[f"k{idx}"] = key
-                params[f"v{idx}"] = PGVectorStore._str_for_jsonb(spec)
-                idx += 1
-                continue
-
-            for op, val in spec.items():
-                conditions.extend(
-                    PGVectorStore._operator_condition(idx, key, op, val, params)
-                )
-                idx += 1
+        for field, spec in filter_metadata.items():
+            for op, value in (spec if isinstance(spec, dict) else {"$eq": spec}).items():
+                condition = _condition_sql("e.cmetadata", field, op, value, bind)
+                if condition is None:
+                    logger.warning("Unsupported PGVector filter operator '%s' for field '%s'; ignoring", op, field)
+                    continue
+                conditions.append(condition)
 
         return (" AND " + " AND ".join(conditions)) if conditions else ""
 
@@ -581,33 +722,3 @@ class PGVectorStore(VectorStoreInterface):
         if isinstance(val, bool):
             return str(val).lower()
         return str(val)
-
-    @staticmethod
-    def _operator_condition(
-        idx: int,
-        key: str,
-        op: str,
-        val: Any,
-        params: Dict[str, Any],
-    ) -> List[str]:
-        """Build SQL fragment(s) for one (key, op, val) triple."""
-        if op == "$eq":
-            params[f"k{idx}"] = key
-            params[f"v{idx}"] = PGVectorStore._str_for_jsonb(val)
-            return [f"e.cmetadata ->> :k{idx} = :v{idx}"]
-        if op == "$ne":
-            params[f"k{idx}"] = key
-            params[f"v{idx}"] = PGVectorStore._str_for_jsonb(val)
-            return [f"e.cmetadata ->> :k{idx} != :v{idx}"]
-        if op == "$in" and isinstance(val, list):
-            placeholders = ", ".join(f":in{idx}_{j}" for j in range(len(val)))
-            params[f"k{idx}"] = key
-            for j, v in enumerate(val):
-                params[f"in{idx}_{j}"] = PGVectorStore._str_for_jsonb(v)
-            return [f"e.cmetadata ->> :k{idx} IN ({placeholders})"]
-        if op in _PG_NUMERIC_OPS:
-            params[f"k{idx}"] = key
-            params[f"v{idx}"] = val
-            return [f"(e.cmetadata ->> :k{idx})::numeric {_PG_NUMERIC_OPS[op]} :v{idx}"]
-        logger.warning("Unsupported PGVector filter operator '%s' for field '%s'; ignoring", op, key)
-        return []

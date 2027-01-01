@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 from models.agent import Agent, AgentMCP, AgentTool
 from models.ai_service import AIService
-from models.silo import Silo
+from models.ocr_agent import OCRAgent
 from models.output_parser import OutputParser
 from models.mcp_config import MCPConfig
 from schemas.export_schemas import (
@@ -22,10 +22,23 @@ from schemas.import_schemas import (
     ComponentPreviewItem,
     DependencyInfo,
     AgentImportPreviewSchema,
+    AgentSiloPreviewSchema,
 )
 from core.export_constants import validate_export_version
 from services.ai_service_import_service import AIServiceImportService
 from services.silo_import_service import SiloImportService
+from services.agent_silo_transfer import (
+    AgentSiloEntry,
+    AgentSiloImporter,
+    attach_silos,
+    fixed_filters_import_warning,
+    is_ocr_export,
+    keep_fixed_filters_applicable,
+    safe_reason,
+    silo_entries,
+    silo_list_warnings,
+    silos_not_found_warning,
+)
 from services.output_parser_import_service import OutputParserImportService
 from services.mcp_config_import_service import MCPConfigImportService
 from repositories.a2a_connection_repository import A2AConnectionRepository
@@ -123,6 +136,7 @@ class AgentImportService:
         # Import services for bundled dependencies
         self.ai_service_import = AIServiceImportService(session)
         self.silo_import = SiloImportService(session)
+        self.agent_silos = AgentSiloImporter(session, self.silo_import)
         self.parser_import = OutputParserImportService(session)
         self.mcp_import = MCPConfigImportService(session)
         self.a2a_import = A2AConnectionImportService(session)
@@ -197,21 +211,13 @@ class AgentImportService:
                     )
 
         # Check optional dependencies
-        if export_data.agent.silo_name and export_data.silo is None:
-            existing_silo = (
-                self.session.query(Silo)
-                .filter(
-                    Silo.name == export_data.agent.silo_name,
-                    Silo.app_id == app_id,
-                    SiloRepository.visible_clause(),
-                )
-                .first()
-            )
-            if not existing_silo:
-                warnings.append(
-                    f"Silo '{export_data.agent.silo_name}' not found. "
-                    f"Agent will be created without silo."
-                )
+        warnings.extend(silo_list_warnings(export_data))
+        entries = [] if is_ocr_export(export_data.agent) else silo_entries(export_data)
+        existing_silos = self._silo_ids_by_name(entries, app_id)
+        not_found = [f"'{e.name}'" for e in entries if e.silo is None and e.name not in existing_silos]
+        if not_found:
+            warnings.append(silos_not_found_warning(not_found, "will be"))
+        warnings.extend(self._fixed_filter_warnings(export_data, existing_agent))
 
         if (
             export_data.agent.output_parser_name
@@ -305,48 +311,31 @@ class AgentImportService:
                 bundled=export_data.ai_service is not None,
             ))
 
-        # Preview silo
-        silo_preview = None
-        silo_emb_preview = None
-        silo_parser_preview = None
-        if export_data.silo:
-            silo_preview = ComponentPreviewItem(
-                component_type=ComponentType.SILO,
-                component_name=export_data.silo.name,
-                bundled=True,
-                has_conflict=self._check_silo_conflict(
-                    export_data.silo.name, app_id
-                ),
-            )
-            if export_data.silo_embedding_service:
-                silo_emb_preview = ComponentPreviewItem(
-                    component_type=ComponentType.EMBEDDING_SERVICE,
-                    component_name=(
-                        export_data.silo_embedding_service.name
-                    ),
-                    bundled=True,
-                    needs_api_key=True,
-                    provider=(
-                        export_data.silo_embedding_service.provider
-                    ),
-                )
-            if export_data.silo_output_parser:
-                silo_parser_preview = ComponentPreviewItem(
-                    component_type=ComponentType.OUTPUT_PARSER,
-                    component_name=(
-                        export_data.silo_output_parser.name
-                    ),
-                    bundled=True,
-                )
-        if export_data.agent.silo_name:
+        # Preview silos
+        silo_previews = []
+        global_warnings.extend(silo_list_warnings(export_data))
+        entries = [] if is_ocr_export(export_data.agent) else silo_entries(export_data)
+        existing_silos = self._silo_ids_by_name(entries, app_id)
+        for index, entry in enumerate(entries):
+            resolved_id = existing_silos.get(entry.name)
+            silo_dependencies = self._preview_silo_dependencies(entry)
+            silo_previews.append(AgentSiloPreviewSchema(
+                index=index,
+                name=entry.name,
+                bundled=entry.silo is not None,
+                resolved_id=resolved_id,
+                can_get_files=entry.can_get_files,
+                dependencies=silo_dependencies,
+            ))
             dependencies.append(DependencyInfo(
                 source_type="agent",
                 source_name=export_data.agent.name,
                 depends_on_type="silo",
-                depends_on_name=export_data.agent.silo_name,
+                depends_on_name=entry.name,
                 mandatory=False,
-                bundled=export_data.silo is not None,
+                bundled=entry.silo is not None,
             ))
+        global_warnings.extend(self._fixed_filter_warnings(export_data, existing_agent))
 
         # Preview output parser
         parser_preview = None
@@ -422,9 +411,7 @@ class AgentImportService:
             ),
             agent=agent_preview,
             ai_service=ai_service_preview,
-            silo=silo_preview,
-            silo_embedding_service=silo_emb_preview,
-            silo_output_parser=silo_parser_preview,
+            silos=silo_previews,
             output_parser=parser_preview,
             mcp_configs=mcp_previews,
             a2a_connections=a2a_previews,
@@ -436,6 +423,53 @@ class AgentImportService:
             ),
         )
 
+    def _silo_ids_by_name(self, entries: List[AgentSiloEntry], app_id: int) -> Dict[str, int]:
+        names = [entry.name for entry in entries if entry.name]
+        return SiloRepository.get_visible_ids_by_names(names, app_id, self.session) if names else {}
+
+    @staticmethod
+    def _fixed_filter_warnings(export_data: AgentExportFileSchema, existing_agent: Optional[Agent]) -> List[str]:
+        """Before an import, when its conflict mode is not known yet: what the fixed filters of the file mean."""
+        warnings = []
+        agent = export_data.agent
+        if agent.has_fixed_filters and existing_agent is not None and existing_agent.rag_fixed_filters:
+            warnings.append(
+                f"Agent '{agent.name}' had fixed filters where it was exported. They are not in the file. Imported "
+                f"as a new agent it has no access filter: set them again before using it. Overriding the existing "
+                f"agent keeps the filters it has, and attaches no silo if they cannot be applied to all of them."
+            )
+        elif agent.has_fixed_filters:
+            warnings.append(fixed_filters_import_warning(agent.name, keeps_own_filters=False))
+        # Tool agents are always imported as new ones.
+        warnings.extend(
+            fixed_filters_import_warning(tool.name, keeps_own_filters=False)
+            for tool in export_data.agent_tools
+            if tool.has_fixed_filters
+        )
+        return warnings
+
+    @staticmethod
+    def _preview_silo_dependencies(entry: AgentSiloEntry) -> List[ComponentPreviewItem]:
+        """The embedding service and metadata definition of a bundled silo definition."""
+        if entry.silo is None:
+            return []
+        items = []
+        for component_type, referenced_name, bundled in (
+            (ComponentType.EMBEDDING_SERVICE, entry.silo.embedding_service_name, entry.embedding_service),
+            (ComponentType.OUTPUT_PARSER, entry.silo.metadata_definition_name, entry.output_parser),
+        ):
+            if bundled is None and not referenced_name:
+                continue
+            is_service = component_type == ComponentType.EMBEDDING_SERVICE
+            items.append(ComponentPreviewItem(
+                component_type=component_type,
+                component_name=bundled.name if bundled is not None else referenced_name,
+                bundled=bundled is not None,
+                needs_api_key=is_service and bundled is not None,
+                provider=bundled.provider if is_service and bundled is not None else None,
+            ))
+        return items
+
     def _check_ai_service_conflict(
         self, name: str, app_id: int
     ) -> bool:
@@ -445,21 +479,6 @@ class AgentImportService:
             .filter(
                 AIService.name == name,
                 AIService.app_id == app_id,
-            )
-            .first()
-            is not None
-        )
-
-    def _check_silo_conflict(
-        self, name: str, app_id: int
-    ) -> bool:
-        """Check if silo with given name exists."""
-        return (
-            self.session.query(Silo)
-            .filter(
-                Silo.name == name,
-                Silo.app_id == app_id,
-                SiloRepository.visible_clause(),
             )
             .first()
             is not None
@@ -482,6 +501,8 @@ class AgentImportService:
         middleware_id_map: Optional[Dict[str, int]] = None,
         import_bundled_a2a_connections: bool = True,
         a2a_connection_id_map: Optional[Dict[str, int]] = None,
+        silo_selection: Optional[Dict[int, int]] = None,
+        silo_id_map: Optional[Dict[str, int]] = None,
     ) -> ImportSummarySchema:
         """Import Agent configuration.
 
@@ -489,7 +510,7 @@ class AgentImportService:
 
         Dependencies:
         - AI service (mandatory): Must be bundled or selected
-        - Silo (optional): Bundled, existing, or selected
+        - Silos (optional): Selected, bundled, or existing, each one on its own
         - Output parser (optional): Bundled, existing, or selected
         - MCP configs (optional): Bundled or matched by name
         - Agent tools (optional): Bundled or matched by name
@@ -501,10 +522,15 @@ class AgentImportService:
             new_name: New name if renaming
             selected_ai_service_id: User-selected AI service ID (if not
                 bundled)
-            selected_silo_id: User-selected silo ID (optional)
+            selected_silo_id: User-selected ID for the first silo (optional; ignored
+                when the file bundles that silo)
             selected_output_parser_id: User-selected parser ID (optional)
             ai_service_id_map: Mapping of original AI service names to new IDs
                 (from full app import)
+            silo_selection: Position of a silo in the file -> user-selected silo ID,
+                used instead of the silo of the file
+            silo_id_map: Mapping of original silo names to new IDs (from full app
+                import); when given, silos are not looked up by name
 
         Returns:
             ImportSummarySchema: Import result
@@ -614,77 +640,29 @@ class AgentImportService:
         if not service_id:
             raise ValueError("Failed to resolve AI service ID")
 
-        # Step 2: Import or resolve Silo (OPTIONAL)
-        silo_id = None
-        if export_data.silo and import_bundled_silo:
-            # Bundled silo - import it
-            try:
-                # Use custom name: {original_name} {agent_name}
-                silo_custom_name = f"{export_data.silo.name} {agent_name}"
-                
-                # Create SiloExportFileSchema wrapper
-                from schemas.export_schemas import (
-                    SiloExportFileSchema,
-                )
-                silo_wrapper = SiloExportFileSchema(
-                    metadata=export_data.metadata,
-                    silo=export_data.silo,
-                    embedding_service=(
-                        export_data.silo_embedding_service
-                    ),
-                    output_parser=(
-                        export_data.silo_output_parser
-                    ),
-                )
-                
-                silo_import_result = self.silo_import.import_silo(
-                    silo_wrapper,
-                    app_id,
-                    conflict_mode=ConflictMode.RENAME,
-                    new_name=silo_custom_name,
-                )
-                imported_silo = (
-                    self.session.query(Silo)
-                    .filter(
-                        Silo.name == silo_import_result.component_name,
-                        Silo.app_id == app_id,
-                        SiloRepository.visible_clause(),
-                    )
-                    .first()
-                )
-                if imported_silo:
-                    silo_id = imported_silo.silo_id
-                    warnings.extend(silo_import_result.warnings)
-            except Exception as e:
-                logger.warning(f"Failed to import bundled silo: {e}")
-                warnings.append(f"Failed to import bundled silo: {e}")
-        elif selected_silo_id:
-            # User selected existing silo
-            silo = SiloRepository.get_by_id(selected_silo_id, self.session)
-            if silo and silo.app_id == app_id and not SiloRepository.is_temp_silo(selected_silo_id, self.session):
-                silo_id = selected_silo_id
-            else:
-                warnings.append(
-                    f"Selected silo {selected_silo_id} not found"
-                )
-        elif export_data.agent.silo_name:
-            # Try to find by name
-            silo = (
-                self.session.query(Silo)
-                .filter(
-                    Silo.name == export_data.agent.silo_name,
-                    Silo.app_id == app_id,
-                    SiloRepository.visible_clause(),
-                )
-                .first()
+        # Step 2: Import or resolve the Silos (OPTIONAL)
+        entries = silo_entries(export_data)
+        selections = dict(silo_selection or {})
+        overriding = existing_agent is not None and conflict_mode == ConflictMode.OVERRIDE
+        is_ocr = isinstance(existing_agent, OCRAgent) if overriding else is_ocr_export(export_data.agent)
+        silos: Dict[int, Optional[bool]] = {}
+        created_silos: Dict[int, str] = {}
+        if not is_ocr:
+            warnings.extend(silo_list_warnings(export_data))
+            silos = self.agent_silos.resolve(
+                entries,
+                export_data.metadata,
+                app_id,
+                agent_name,
+                warnings,
+                selections,
+                first_silo_id=selected_silo_id,
+                import_bundled=import_bundled_silo,
+                silo_id_map=silo_id_map,
+                created=created_silos,
             )
-            if silo:
-                silo_id = silo.silo_id
-            else:
-                warnings.append(
-                    f"Silo '{export_data.agent.silo_name}' not found. "
-                    f"Agent created without silo."
-                )
+        elif entries or selections or selected_silo_id:
+            warnings.append("OCR agents have no silos; the agent was imported without them.")
 
         # Step 3: Import or resolve Output Parser (OPTIONAL)
         parser_id = None
@@ -714,8 +692,8 @@ class AgentImportService:
                     parser_id = imported_parser.parser_id
                     warnings.extend(parser_import_result.warnings)
             except Exception as e:
-                logger.warning(f"Failed to import bundled parser: {e}")
-                warnings.append(f"Failed to import bundled parser: {e}")
+                logger.warning("Failed to import bundled parser: %s", type(e).__name__)
+                warnings.append(f"Failed to import bundled parser: {safe_reason(e)}")
         elif selected_output_parser_id:
             # User selected existing parser
             parser_repo = OutputParserRepository()
@@ -776,8 +754,8 @@ class AgentImportService:
                     )
                     warnings.extend(mcp_import_result.warnings)
             except Exception as e:
-                logger.warning(f"Failed to import MCP config: {e}")
-                warnings.append(f"Failed to import MCP config: {e}")
+                logger.warning("Failed to import MCP config: %s", type(e).__name__)
+                warnings.append(f"Failed to import MCP config: {safe_reason(e)}")
 
         # Step 4b: Import bundled A2A connections (an existing same-name one is linked, never overwritten)
         imported_a2a_ids: Dict[str, int] = dict(a2a_connection_id_map or {})
@@ -833,8 +811,8 @@ class AgentImportService:
                     tool_renames[sanitize_identifier(tool_agent.name)] = sanitize_identifier(imported_tool.name)
                     warnings.extend(tool_import_result.warnings)
             except Exception as e:
-                logger.warning(f"Failed to import tool agent: {e}")
-                warnings.append(f"Failed to import tool agent: {e}")
+                logger.warning("Failed to import tool agent: %s", type(e).__name__)
+                warnings.append(f"Failed to import tool agent '{tool_agent.name}': {safe_reason(e)}")
 
         # Step 5b: Middlewares (imported with the full app, or bundled with the agent).
         # Approval rules follow tool agents that were renamed on import.
@@ -843,6 +821,10 @@ class AgentImportService:
         )
 
         # Step 6: Handle existing agent (name already resolved in Step 0)
+        if export_data.agent.has_fixed_filters:
+            warnings.append(fixed_filters_import_warning(
+                agent_name, keeps_own_filters=overriding and bool(existing_agent.rag_fixed_filters)
+            ))
         if existing_agent and conflict_mode == ConflictMode.RENAME:
             warnings.append(
                 f"Agent renamed to '{agent_name}' to avoid conflict"
@@ -850,6 +832,11 @@ class AgentImportService:
         
         if existing_agent and conflict_mode == ConflictMode.OVERRIDE:
                 # Update existing agent configuration
+                # Same lock as a save of the agent: the stored fixed filters must fit the silos it ends with.
+                AgentRepository.lock_for_update(self.session, existing_agent)
+                silos = keep_fixed_filters_applicable(
+                    self.session, existing_agent, silos, warnings, created_silos
+                )
                 existing_agent.description = export_data.agent.description
                 existing_agent.system_prompt = (
                     export_data.agent.system_prompt
@@ -858,7 +845,7 @@ class AgentImportService:
                     export_data.agent.prompt_template
                 )
                 existing_agent.service_id = service_id
-                existing_agent.silo_id = silo_id
+                attach_silos(existing_agent, silos, warnings)
                 existing_agent.output_parser_id = parser_id
                 existing_agent.has_memory = export_data.agent.has_memory
                 existing_agent.is_tool = bool(export_data.agent.is_tool)
@@ -899,12 +886,18 @@ class AgentImportService:
                     )
 
                 # Update tool associations
-                self._update_agent_tools(
+                previous_tools = [
+                    assoc.tool
+                    for assoc in AgentRepository.get_agent_tool_associations(self.session, existing_agent.agent_id)
+                    if assoc.tool
+                ]
+                tool_ids = self._update_agent_tools(
                     existing_agent.agent_id,
                     export_data.agent.agent_tool_refs,
                     imported_tool_ids,
                     app_id,
                 )
+                self._warn_replaced_filtered_tools(agent_name, previous_tools, tool_ids, warnings)
 
                 # Update MCP associations
                 self._update_agent_mcps(
@@ -952,9 +945,6 @@ class AgentImportService:
             agent_type = "ocr_agent"
         
         if agent_type == "ocr_agent":
-            # Import OCRAgent model
-            from models.ocr_agent import OCRAgent
-            
             # Resolve vision service if specified
             vision_service_id = None
             if export_data.agent.vision_service_name:
@@ -976,7 +966,6 @@ class AgentImportService:
                 system_prompt=export_data.agent.system_prompt,
                 prompt_template=export_data.agent.prompt_template,
                 service_id=service_id,
-                silo_id=silo_id,
                 output_parser_id=parser_id,
                 has_memory=export_data.agent.has_memory,
                 skill_router_enabled=bool(export_data.agent.skill_router_enabled),
@@ -1004,7 +993,6 @@ class AgentImportService:
                 system_prompt=export_data.agent.system_prompt,
                 prompt_template=export_data.agent.prompt_template,
                 service_id=service_id,
-                silo_id=silo_id,
                 output_parser_id=parser_id,
                 has_memory=export_data.agent.has_memory,
                 skill_router_enabled=bool(export_data.agent.skill_router_enabled),
@@ -1023,6 +1011,7 @@ class AgentImportService:
                 **_a2a_import_fields(export_data.agent),
             )
 
+        attach_silos(new_agent, silos, warnings)
         self.session.add(new_agent)
         self.session.flush()
 
@@ -1125,8 +1114,8 @@ class AgentImportService:
         tool_refs: List,
         imported_tool_ids: Dict[str, int],
         app_id: int,
-    ):
-        """Update agent tool associations."""
+    ) -> List[int]:
+        """Update agent tool associations; returns the ids of the linked tool agents."""
         # Remove existing associations
         existing_assocs = AgentRepository.get_agent_tool_associations(
             self.session, agent_id
@@ -1137,6 +1126,7 @@ class AgentImportService:
             )
 
         # Create new associations
+        tool_ids = []
         for tool_ref in tool_refs:
             tool_id = None
 
@@ -1161,6 +1151,35 @@ class AgentImportService:
                 AgentRepository.create_agent_tool_association(
                     self.session, agent_id, tool_id
                 )
+                tool_ids.append(tool_id)
+        return tool_ids
+
+    def _warn_replaced_filtered_tools(
+        self, agent_name: str, previous_tools: List[Agent], tool_ids: List[int], warnings: List[str]
+    ) -> None:
+        """An override links copies of the tool agents. A copy has none of the stored fixed filters, and its "get files"
+        settings are those of the file."""
+        previous_ids = {tool.agent_id for tool in previous_tools}
+        added = [self.session.get(Agent, tool_id) for tool_id in tool_ids if tool_id not in previous_ids]
+        for tool in previous_tools:
+            if tool.agent_id in tool_ids:
+                continue
+            turned_off = {link.silo_id for link in tool.silo_associations if not link.can_get_files}
+            warnings.extend(
+                f"Agent '{agent_name}' no longer uses agent '{tool.name}'. It now uses '{copy.name}', which can get "
+                f"files from silo '{link.silo.name}', turned off in '{tool.name}'."
+                for copy in added for link in copy.silo_associations
+                if link.can_get_files and link.silo_id in turned_off
+            )
+        unfiltered = ", ".join(f"'{tool.name}'" for tool in added if not tool.rag_fixed_filters)
+        if not unfiltered:
+            return
+        warnings.extend(
+            f"Agent '{agent_name}' no longer uses agent '{tool.name}', which has fixed filters. It now uses "
+            f"{unfiltered}, without them: set them there or link '{tool.name}' again."
+            for tool in previous_tools
+            if tool.rag_fixed_filters and tool.agent_id not in tool_ids
+        )
 
     def _update_agent_a2a_connections(
         self,

@@ -65,11 +65,12 @@ def system_setup(db_session: Session):
     agents = [
         Agent(
             app_id=source.app_id, name=f"Sys Agent {i}", description="d", system_prompt="p",
-            service_id=system_llm.service_id, silo_id=silo.silo_id if i == 0 else None,
+            service_id=system_llm.service_id,
             has_memory=False, temperature=0.5,
         )
         for i in range(2)
     ]
+    agents[0].set_silo_ids([silo.silo_id])
     db_session.add_all(agents)
     db_session.commit()
 

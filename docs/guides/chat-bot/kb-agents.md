@@ -14,7 +14,7 @@ An **Agent** is an AI assistant you configure inside an App. You control its per
 4. Optionally configure:
    - **System Prompt** — instructions that define the agent's role and behavior
    - **Description** — a short summary (shown in the UI and Marketplace)
-   - **Silo** — link a knowledge base for retrieval-augmented generation (RAG)
+   - **Knowledge** tab — attach knowledge bases (silos) for retrieval-augmented generation (RAG)
    - **Temperature** — controls response randomness (0 = deterministic, 1 = creative)
 5. Save.
 
@@ -30,9 +30,26 @@ A good system prompt is specific, clear, and tested interactively in the Playgro
 ## Linking a Knowledge Base (RAG)
 
 If your agent needs to answer questions based on specific documents:
-1. Create a **Silo** and populate it with your documents (see [Silos and RAG](kb-silos-and-rag.md)).
-2. In the agent configuration, set the **Silo** field to that Silo.
-3. When users send messages, the agent automatically searches the Silo for relevant content and uses it to inform its answers.
+1. Create one or more **Silos** and populate them with your documents (see [Silos and RAG](kb-silos-and-rag.md)).
+2. Open the agent's **Knowledge** tab, choose a silo under **Add a silo** and click **Add**. Repeat for each one. Use the arrows to change the order.
+3. Save. When users send messages, the agent searches its silos for relevant content and uses it to inform its answers.
+
+The Knowledge tab also holds:
+
+| Setting | What it does |
+|---------|--------------|
+| **Get files from the repository** | Only for silos with a repository. Lets the agent read a whole file, not just passages. On by default. |
+| **Search settings** | Apply to all silos. The limit on searches per turn is shared by all of them. |
+| **Fixed filters** | Conditions added to every search. Every silo must have the filtered fields. |
+| **Chat filters** | Filters the people chatting can choose. Also available for an agent without silos. |
+
+A fixed filter that is not complete is shown as an error and the agent cannot be saved: complete it or remove it with its delete button. With no silos attached, changes to the fixed filters are not saved; the filters already saved are kept.
+
+> **Chat filters only apply to silos that have the field.** If a user filters by year and one of the silos has no year field, that silo is searched without the filter, so its results can be from any year.
+
+> **Fixed filters limit what is searched, not which files can be fetched.** If users must only see some documents, turn **Get files from the repository** off. The form warns you when both are on.
+
+OCR agents have no Knowledge tab.
 
 ## Memory
 

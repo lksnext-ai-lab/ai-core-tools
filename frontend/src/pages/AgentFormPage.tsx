@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Settings, FileText, Lightbulb, Zap, Search, Image, Terminal, FolderSearch,  Target, Plus, Tv, MessageSquare, Plug, Wrench, Store } from 'lucide-react';
-import { apiService, ApiError, type ScheduledTask } from '../services/api';
+import { apiService, ApiError, type AgentAttachedSilo, type ScheduledTask } from '../services/api';
 import { useApiMutation } from '../hooks/useApiMutation';
 import { errorMessage } from '../constants/messages';
 import { DEFAULT_AGENT_TEMPERATURE, DEFAULT_PROMPT_TEMPLATE } from '../constants/agentConstants';
@@ -16,10 +16,18 @@ import { selectableServiceOptions, serviceOptionLabel, type ServiceOptionLike } 
 import type { TabItem } from '../components/ui/Tabs';
 import { FormCheckbox, FormField, FormSelect, FormTextArea } from '../components/ui/FormField';
 import ButtonCard from '../components/ui/ButtonCard';
-import RagConfigSection from '../components/forms/RagConfigSection';
-import type { RagConfigValue, RagFixedFilter, RagSearchType } from '../components/forms/RagConfigSection';
-import ExposedChatFiltersSection from '../components/forms/ExposedChatFiltersSection';
-import type { SearchFilterMetadataField } from '../components/playground/SearchFilters';
+import AgentKnowledgeTab, { type AgentKnowledgeValue } from '../components/forms/AgentKnowledgeTab';
+import { AGENT_SILOS_ERROR_ID } from '../components/forms/AgentSilosCard';
+import { CHAT_FILTERS_ERROR_ID } from '../components/forms/ExposedChatFiltersSection';
+import { FIXED_FILTERS_ERROR_ID } from '../components/forms/RagConfigSection';
+import type { RagFixedFilter, RagSearchType } from '../components/forms/RagConfigSection';
+import {
+  describeSilos,
+  incompleteFilterRows,
+  knowledgeErrorsFrom,
+  knowledgePayload,
+  type KnowledgeErrors,
+} from '../utils/agentKnowledge';
 import type { AgentMCPUsage } from '../core/types';
 import type { MarketplaceVisibility, MarketplaceProfileUpdate } from '../types/marketplace';
 import { MARKETPLACE_CATEGORIES } from '../types/marketplace';
@@ -55,7 +63,8 @@ interface Agent {
   skill_router_enabled?: boolean;
   service_id?: number;
   sandbox_service_id?: number;
-  silo_id?: number;
+  silo_ids?: number[];
+  attached_silos?: AgentAttachedSilo[];
   output_parser_id?: number;
   temperature: number;
   tool_ids?: number[];
@@ -95,7 +104,7 @@ interface Agent {
   media_chunk_overlap?: number | null;
   ai_services: Array<ServiceOptionLike & { supports_video?: boolean }>;
   sandbox_services: ServiceOptionLike[];
-  silos: Array<{ silo_id: number; name: string }>;
+  silos: Array<{ silo_id: number; name: string; has_repository?: boolean }>;
   output_parsers: Array<{ parser_id: number; name: string }>;
   tools: Array<{ agent_id: number; name: string }>;
   mcp_configs: Array<{ config_id: number; name: string }>;
@@ -116,7 +125,9 @@ interface AgentFormData {
   server_tools: string[];
   service_id?: number;
   sandbox_service_id?: number;
-  silo_id?: number;
+  silo_ids: number[];
+  silo_get_files: Record<number, boolean>;
+  silo_added_ids: number[];
   output_parser_id?: number;
   temperature: number;
   tool_ids: number[];
@@ -250,12 +261,34 @@ const AGENT_FIELDS = {
   name: { tab: 'basic', id: 'name' },
   prompt_template: { tab: 'prompts', id: 'prompt_template' },
   service_id: { tab: 'configuration', id: 'ai_service' },
-  rag_score_threshold: { tab: 'configuration', id: 'rag_score_threshold' },
   media_embedding_service_id: { tab: 'configuration', id: 'media_embedding_service' },
+  rag_score_threshold: { tab: 'knowledge', id: 'rag_score_threshold' },
+  // The id is that of the first incomplete row, known only when validating.
+  rag_fixed_filters: { tab: 'knowledge', id: 'rag-filter-value-0' },
 } as const;
 type AgentFieldKey = keyof typeof AGENT_FIELDS;
 /** Field -> message. Insertion order follows tab order, then visual order within the tab. */
 type AgentFieldErrors = Partial<Record<AgentFieldKey, string>>;
+
+/**
+ * Where to take the user for each server error of the Knowledge tab, in visual order: the first selector that
+ * matches, preferring the control marked as wrong and falling back to the message.
+ */
+const KNOWLEDGE_ERROR_TARGETS: ReadonlyArray<readonly [keyof KnowledgeErrors, readonly string[]]> = [
+  ['silos', ['#agent-silo-add:not(:disabled)', '#agent-silos-list button:not(:disabled)', `#${AGENT_SILOS_ERROR_ID}`]],
+  ['filters', [
+    '#rag-fixed-filters [aria-invalid="true"]',
+    '#rag-fixed-filters button:not(:disabled)',
+    `#${FIXED_FILTERS_ERROR_ID}`,
+  ]],
+  ['chatFilters', [
+    '#exposed-chat-filters [aria-invalid="true"]',
+    '#exposed-chat-filters input:not(:disabled)',
+    `#${CHAT_FILTERS_ERROR_ID}`,
+  ]],
+];
+
+const NO_ATTACHED_SILOS: AgentAttachedSilo[] = [];
 
 function AgentFormPage() {
   const { t } = useTranslation('common');
@@ -311,8 +344,11 @@ function AgentFormPage() {
   const errorBannerRef = useRef<HTMLDivElement>(null);
   /** Field validation shows only after the first save attempt; from then on it updates live. */
   const [submitAttempted, setSubmitAttempted] = useState(false);
-  /** Field to focus once its tab has rendered (fields of other tabs aren't in the DOM). */
-  const [pendingFocusField, setPendingFocusField] = useState<AgentFieldKey | null>(null);
+  /** Selectors of the element to focus once its tab has rendered (fields of other tabs aren't in the DOM). */
+  const [pendingFocus, setPendingFocus] = useState<readonly string[] | null>(null);
+  const [knowledgeErrors, setKnowledgeErrors] = useState<KnowledgeErrors>({});
+  /** Fixed filters as loaded: sent back untouched unless the user edits them. */
+  const [storedFilters, setStoredFilters] = useState<RagFixedFilter[]>([]);
 
   // Bring the error banner into view and move focus to it, so it can't go unnoticed.
   useEffect(() => {
@@ -320,10 +356,17 @@ function AgentFormPage() {
   }, [error]);
 
   useEffect(() => {
-    if (!pendingFocusField) return;
-    document.getElementById(AGENT_FIELDS[pendingFocusField].id)?.focus();
-    setPendingFocusField(null);
-  }, [pendingFocusField, activeTab]);
+    if (!pendingFocus) return;
+    for (const selector of pendingFocus) {
+      const target = document.querySelector<HTMLElement>(selector);
+      if (!target) continue;
+      target.focus();
+      break;
+    }
+    setPendingFocus(null);
+  }, [pendingFocus, activeTab]);
+  /** Only the response of the last load is applied: the route may change while one is on its way. */
+  const latestLoad = useRef(0);
   const [formData, setFormData] = useState<AgentFormData>({
     name: '',
     description: '',
@@ -336,6 +379,9 @@ function AgentFormPage() {
     skill_router_enabled: false,
     server_tools: [],
     temperature: DEFAULT_AGENT_TEMPERATURE,
+    silo_ids: [],
+    silo_get_files: {},
+    silo_added_ids: [],
     tool_ids: [],
     mcp_config_ids: [],
     a2a_connection_ids: [],
@@ -359,8 +405,6 @@ function AgentFormPage() {
     a2a_examples: [],
   });
   const [showOutputParser, setShowOutputParser] = useState(false);
-  const [siloMetadataFields, setSiloMetadataFields] = useState<SearchFilterMetadataField[]>([]);
-  const [loadingSiloMetadata, setLoadingSiloMetadata] = useState(false);
   const [embeddingServices, setEmbeddingServices] = useState<ServiceOptionLike[]>([]);
 
   // Marketplace state
@@ -384,6 +428,9 @@ function AgentFormPage() {
     } else {
       setLoading(false);
     }
+    return () => {
+      latestLoad.current += 1;
+    };
   }, [appId, agentId]);
 
   // Load the app's embedding services to populate the media embedding selector.
@@ -414,40 +461,27 @@ function AgentFormPage() {
     };
   }, [appId]);
 
-  // Load the selected silo's metadata fields to power the fixed-filter editor.
-  useEffect(() => {
-    const siloId = formData.silo_id;
-    if (!appId || !siloId) {
-      setSiloMetadataFields([]);
-      return;
-    }
-    let cancelled = false;
-    setLoadingSiloMetadata(true);
-    apiService
-      .getSilo(Number.parseInt(appId), siloId)
-      .then((silo) => {
-        if (!cancelled) setSiloMetadataFields(silo?.metadata_fields ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setSiloMetadataFields([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingSiloMetadata(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [appId, formData.silo_id]);
-
   async function loadAgentData() {
     if (!appId || !agentId) return;
+
+    latestLoad.current += 1;
+    const load = latestLoad.current;
+    const isStale = () => load !== latestLoad.current;
 
     try {
       setLoading(true);
       setError(null);
+      setKnowledgeErrors({});
+      setSubmitAttempted(false);
       const response = await apiService.getAgent(Number.parseInt(appId), Number.parseInt(agentId));
+      if (isStale()) return;
       setAgent(response);
       setA2aBaselineIds(response.a2a_connection_ids || []);
+      const loadedFilters: RagFixedFilter[] = (response.rag_fixed_filters ?? []).map((f) => ({
+        ...f,
+        _key: randomId(),
+      }));
+      setStoredFilters(loadedFilters);
 
       // Initialize form data
       setFormData({
@@ -463,7 +497,11 @@ function AgentFormPage() {
         server_tools: response.server_tools || [],
         service_id: response.service_id || undefined,
         sandbox_service_id: response.sandbox_service_id || undefined,
-        silo_id: response.silo_id || undefined,
+        silo_ids: response.silo_ids ?? [],
+        silo_get_files: Object.fromEntries(
+          (response.attached_silos ?? []).map((silo) => [silo.silo_id, silo.can_get_files]),
+        ),
+        silo_added_ids: [],
         output_parser_id: response.output_parser_id || undefined,
         temperature: response.temperature ?? DEFAULT_AGENT_TEMPERATURE,
         tool_ids: response.tool_ids || [],
@@ -481,10 +519,7 @@ function AgentFormPage() {
         rag_search_type: response.rag_search_type ?? 'similarity',
         rag_score_threshold: response.rag_score_threshold ?? null,
         rag_max_retrieval_calls: response.rag_max_retrieval_calls ?? 4,
-        rag_fixed_filters: (response.rag_fixed_filters ?? []).map((f) => ({
-          ...f,
-          _key: randomId(),
-        })),
+        rag_fixed_filters: loadedFilters,
         // Media processing configuration
         transcription_service_id: response.transcription_service_id || undefined,
         video_ai_service_id: response.video_ai_service_id || undefined,
@@ -511,6 +546,7 @@ function AgentFormPage() {
       if (Number.parseInt(agentId) !== 0) {
         try {
           const usage = await apiService.getAgentMCPUsage(Number.parseInt(appId), Number.parseInt(agentId));
+          if (isStale()) return;
           setMcpUsage(usage);
         } catch (usageErr) {
           console.error('Error loading MCP usage:', usageErr);
@@ -518,6 +554,7 @@ function AgentFormPage() {
 
           try {
             const profile = await apiService.getAgentMarketplaceProfile(Number.parseInt(appId), Number.parseInt(agentId));
+            if (isStale()) return;
             setMarketplaceProfile({
               display_name: profile.display_name || null,
               short_description: profile.short_description || null,
@@ -531,6 +568,7 @@ function AgentFormPage() {
           } catch {
             // Profile may not exist yet — that's fine
           }
+        if (isStale()) return;
 
 
         // Marketplace visibility comes from agent detail
@@ -540,10 +578,11 @@ function AgentFormPage() {
         }
       }
     } catch (err) {
+      if (isStale()) return;
       setError(err instanceof Error ? err.message : t('agentFormPage.errors.loadFailed'));
       console.error('Error loading agent data:', err);
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }
 
@@ -594,6 +633,17 @@ function AgentFormPage() {
       skill_ids: prev.skill_ids.includes(skillId)
         ? prev.skill_ids.filter(id => id !== skillId)
         : [...prev.skill_ids, skillId]
+    }));
+  };
+
+  const handleKnowledgeChange = (patch: Partial<AgentKnowledgeValue>) => {
+    setFormData((prev) => ({ ...prev, ...patch }));
+    // An error stays until what it is about changes; another set of silos can change all of them.
+    const silosChanged = 'silo_ids' in patch;
+    setKnowledgeErrors((prev) => ({
+      silos: silosChanged || 'silo_get_files' in patch ? undefined : prev.silos,
+      filters: silosChanged || 'rag_fixed_filters' in patch ? undefined : prev.filters,
+      chatFilters: silosChanged || 'exposed_chat_filters' in patch ? undefined : prev.chatFilters,
     }));
   };
 
@@ -675,6 +725,12 @@ function AgentFormPage() {
     });
   }, [appId, agentId, marketplaceProfile, mutate, t]);
 
+  // Without silos the editor is not saved, so nothing in it can block.
+  const incompleteRows =
+    formData.silo_ids.length > 0 && formData.rag_fixed_filters !== storedFilters
+      ? incompleteFilterRows(formData.rag_fixed_filters, storedFilters)
+      : [];
+
   /** All field errors at once, each on its field (tab order). */
   const validateAgent = (): AgentFieldErrors => {
     const errors: AgentFieldErrors = {};
@@ -688,15 +744,18 @@ function AgentFormPage() {
     if (formData.type !== 'ocr_agent' && !formData.service_id) {
       errors.service_id = t('agentFormPage.validation.aiServiceRequired');
     }
-    // Mirror the backend invariant: a threshold strategy needs a threshold value.
-    if (formData.rag_search_type === 'similarity_score_threshold' && formData.rag_score_threshold == null) {
-      errors.rag_score_threshold = t('agentFormPage.validation.scoreThresholdRequired');
-    }
     // Mirror the backend invariant: conversational agents keep uploaded documents in a
     // per-conversation temp silo, which needs an embedding service.
     if (formData.has_memory && !formData.media_embedding_service_id) {
       errors.media_embedding_service_id = t('agentFormPage.validation.mediaEmbeddingRequired');
     }
+    // OCR agents have no search settings.
+    if (formData.type === 'ocr_agent') return errors;
+    // Mirror the backend invariant: a threshold strategy needs a threshold value.
+    if (formData.rag_search_type === 'similarity_score_threshold' && formData.rag_score_threshold == null) {
+      errors.rag_score_threshold = t('agentFormPage.validation.scoreThresholdRequired');
+    }
+    if (incompleteRows.length > 0) errors.rag_fixed_filters = t('agentFormPage.validation.filterIncomplete');
     return errors;
   };
 
@@ -707,7 +766,15 @@ function AgentFormPage() {
   /** Switch to the field's tab and focus it once the tab has rendered. */
   const goToField = (field: AgentFieldKey) => {
     setActiveTab(AGENT_FIELDS[field].tab);
-    setPendingFocusField(field);
+    const id = field === 'rag_fixed_filters' ? `rag-filter-value-${incompleteRows[0] ?? 0}` : AGENT_FIELDS[field].id;
+    setPendingFocus([`#${id}`]);
+  };
+
+  const knowledgeErrorTargets = KNOWLEDGE_ERROR_TARGETS.find(([section]) => knowledgeErrors[section])?.[1];
+  const goToKnowledgeError = () => {
+    if (!knowledgeErrorTargets) return;
+    setActiveTab('knowledge');
+    setPendingFocus(knowledgeErrorTargets);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -715,10 +782,11 @@ function AgentFormPage() {
 
     if (!appId || !agentId) return;
 
-    const hasSilo = !!formData.silo_id;
-    const usesThreshold = formData.rag_search_type === 'similarity_score_threshold';
+    const isOcr = formData.type === 'ocr_agent';
+    const usesThreshold = !isOcr && formData.rag_search_type === 'similarity_score_threshold';
 
     setSubmitAttempted(true);
+    setKnowledgeErrors({});
     const firstInvalid = (Object.keys(validationErrors) as AgentFieldKey[])[0];
     if (firstInvalid) {
       // Take the user to the first field to fix, in its tab.
@@ -726,15 +794,24 @@ function AgentFormPage() {
       return;
     }
 
-    // Drop incomplete filter rows and the editor-only _key; clear the threshold unless the
-    // threshold strategy is selected so we never persist a dead value.
-    const cleanedFilters: RagFixedFilter[] = formData.rag_fixed_filters
-      .filter((f) => f.field && (Array.isArray(f.value) ? f.value.length > 0 : String(f.value ?? '').trim() !== ''))
-      .map(({ _key, ...rest }) => rest);
-
     // The A2A tab is disabled for new agents, so only existing agents send these
     // fields; a2a_card_visibility must never be sent as null (422 on the backend).
     const isExistingAgent = Number.parseInt(agentId) !== 0;
+
+    // OCR agents have no silos, no search settings, and no silo or tool to offer chat filters from.
+    const knowledge = isOcr
+      ? { rag_search_type: 'similarity', exposed_chat_filters: [] }
+      : knowledgePayload(!isExistingAgent, {
+          silos: describeSilos(
+            formData.silo_ids, formData.silo_get_files, agent?.attached_silos ?? [], agent?.silos ?? [],
+          ),
+          addedSiloIds: formData.silo_added_ids,
+          filters: formData.rag_fixed_filters,
+          loadedSiloIds: agent?.silo_ids ?? [],
+          loadedSilos: agent?.attached_silos ?? [],
+          storedFilters,
+        });
+
     const a2aFields = isExistingAgent
       ? {
           a2a_enabled: formData.a2a_enabled,
@@ -759,7 +836,6 @@ function AgentFormPage() {
       server_tools: formData.server_tools,
       service_id: formData.service_id,
       sandbox_service_id: formData.enable_code_interpreter ? formData.sandbox_service_id : undefined,
-      silo_id: formData.silo_id,
       output_parser_id: formData.output_parser_id,
       temperature: formData.temperature,
       tool_ids: formData.tool_ids,
@@ -774,11 +850,12 @@ function AgentFormPage() {
       vision_system_prompt: formData.vision_system_prompt,
       text_system_prompt: formData.text_system_prompt,
       // RAG retrieval config (full-replace; only meaningful with a silo)
+      // The threshold is cleared unless its strategy is selected, so a dead value is never stored.
       rag_k: formData.rag_k,
       rag_search_type: formData.rag_search_type,
       rag_score_threshold: usesThreshold ? formData.rag_score_threshold : null,
       rag_max_retrieval_calls: formData.rag_max_retrieval_calls,
-      rag_fixed_filters: hasSilo ? cleanedFilters : [],
+      ...knowledge,
       // Media processing configuration
       transcription_service_id: formData.transcription_service_id,
       video_ai_service_id: formData.video_ai_service_id,
@@ -830,6 +907,12 @@ function AgentFormPage() {
         setActiveTab('a2a');
         setA2aFieldErrors(a2aErrors);
       }
+      // OCR agents have no Knowledge tab to show them in: the banner is enough.
+      const sectionErrors = isOcr ? null : knowledgeErrorsFrom(err);
+      if (sectionErrors) {
+        setActiveTab('knowledge');
+        setKnowledgeErrors(sectionErrors);
+      }
       // Keep the existing top-level banner in addition to the per-field messages.
       const linkErrorKey = a2aLinkErrorKey(err);
       setError(linkErrorKey ? t(linkErrorKey) : errorMessage(err, t('agentFormPage.saving.failed')));
@@ -863,7 +946,8 @@ function AgentFormPage() {
 
   // Per-tab error counter (spec): "Configuración (2)" while that tab has fields to fix.
   const tabErrorCount = (tabId: string) =>
-    errorFields.filter((field) => AGENT_FIELDS[field].tab === tabId).length;
+    errorFields.filter((field) => AGENT_FIELDS[field].tab === tabId).length
+    + (tabId === 'knowledge' ? Object.values(knowledgeErrors).filter(Boolean).length : 0);
   const tabLabel = (tabId: string, label: string) => {
     const count = tabErrorCount(tabId);
     return count > 0 ? `${label} (${count})` : label;
@@ -873,6 +957,9 @@ function AgentFormPage() {
     { id: 'basic', label: tabLabel('basic', t('agentFormPage.tabs.basic')) },
     { id: 'prompts', label: tabLabel('prompts', t('agentFormPage.tabs.prompts')) },
     { id: 'configuration', label: tabLabel('configuration', t('agentFormPage.tabs.configuration')) },
+    ...(formData.type !== 'ocr_agent'
+      ? [{ id: 'knowledge', label: tabLabel('knowledge', t('agentFormPage.tabs.knowledge')) }]
+      : []),
     { id: 'advanced', label: t('agentFormPage.tabs.advanced') },
     { id: 'marketplace', label: t('agentFormPage.tabs.marketplace') },
     {
@@ -909,15 +996,21 @@ function AgentFormPage() {
             <Alert
               type="error"
               title={t('agentFormPage.errors.title')}
-              message={error}
+              message={knowledgeErrorTargets ? (
+                <>
+                  {error}
+                  <button type="button" onClick={goToKnowledgeError} className="mt-2 block underline underline-offset-2">
+                    {t('agentFormPage.knowledge.showInTab')}
+                  </button>
+                </>
+              ) : error}
               onDismiss={() => setError(null)}
             />
           </div>
         )}
 
-        {/* Validation summary: with 2+ errors, or when the field isn't on screen (threshold
-            without a silo hides the RAG section). Each item opens its tab and focuses the field. */}
-        {(errorFields.length >= 2 || (fieldErrors.rag_score_threshold && !formData.silo_id)) && (
+        {/* Validation summary with 2+ errors. Each item opens its tab and focuses the field. */}
+        {errorFields.length >= 2 && (
           <Alert
             type="error"
             title={t('agentFormPage.validation.summaryTitle', { count: errorFields.length })}
@@ -1052,22 +1145,6 @@ function AgentFormPage() {
                       </div>
 
                       <div>
-                        <FormSelect
-                          label={t('agentFormPage.configuration.knowledgeBase')}
-                          id="silo"
-                          value={formData.silo_id || ''}
-                          onChange={(e) => handleInputChange('silo_id', e.target.value ? Number.parseInt(e.target.value) : undefined)}
-                          options={[
-                            { value: '', label: t('agentFormPage.configuration.selectKnowledgeBase') },
-                            ...(agent?.silos.map((silo) => ({
-                              value: silo.silo_id,
-                              label: silo.name,
-                            })) ?? []),
-                          ]}
-                        />
-                      </div>
-
-                      <div>
                         <label htmlFor="temperature" className="block text-sm font-medium text-fg-secondary dark:text-fg-secondary-dark mb-2">
                           {t('agentFormPage.configuration.temperature')}
                         </label>
@@ -1102,24 +1179,6 @@ function AgentFormPage() {
                       </div>
                     </div>
                   </CardApp>
-
-                  {/* RAG retrieval config — only meaningful when a silo is selected */}
-                  {formData.silo_id && (
-                    <RagConfigSection
-                      value={{
-                        rag_k: formData.rag_k,
-                        rag_search_type: formData.rag_search_type,
-                        rag_score_threshold: formData.rag_score_threshold,
-                        rag_max_retrieval_calls: formData.rag_max_retrieval_calls,
-                        rag_fixed_filters: formData.rag_fixed_filters,
-                      }}
-                      onChange={(patch: Partial<RagConfigValue>) =>
-                        setFormData((prev) => ({ ...prev, ...patch }))
-                      }
-                      metadataFields={siloMetadataFields}
-                      loadingMetadata={loadingSiloMetadata}
-                    />
-                  )}
 
                   {/* Agent Capabilities Card */}
                   <CardApp variant="white" icon={Zap} titulo={t('agentFormPage.capabilities.title')}>
@@ -1535,7 +1594,23 @@ function AgentFormPage() {
             </div>
           )}
 
-          {/* TAB 4: ADVANCED */}
+          {/* TAB 4: KNOWLEDGE - not for OCR agents, which have no silos */}
+          {activeTab === 'knowledge' && formData.type !== 'ocr_agent' && (
+            <AgentKnowledgeTab
+              appId={Number.parseInt(appId ?? '0')}
+              agentId={Number.parseInt(agentId ?? '0')}
+              toolIds={formData.tool_ids}
+              value={formData}
+              attachedSilos={agent?.attached_silos ?? NO_ATTACHED_SILOS}
+              siloOptions={agent?.silos ?? []}
+              storedFilters={storedFilters}
+              incompleteRows={submitAttempted ? incompleteRows : []}
+              errors={knowledgeErrors}
+              onChange={handleKnowledgeChange}
+            />
+          )}
+
+          {/* TAB 5: ADVANCED */}
           {activeTab === 'advanced' && (
             <div className="space-y-6">
               {/* Tools Card - Only for regular agents */}
@@ -1567,18 +1642,6 @@ function AgentFormPage() {
                   </div>
                 </CardApp>
               )}
-
-              {/* Chat filters — designer picks which metadata fields end users can filter on.
-                  Mounted unconditionally (not gated behind silo_id): an orchestrator commonly
-                  has no own silo and delegates entirely to subagents' silos via tool_ids. */}
-              <ExposedChatFiltersSection
-                appId={Number.parseInt(appId ?? '0')}
-                agentId={Number.parseInt(agentId ?? '0')}
-                toolIds={formData.tool_ids}
-                siloId={formData.silo_id}
-                value={formData.exposed_chat_filters}
-                onChange={(fields) => handleInputChange('exposed_chat_filters', fields)}
-              />
 
               {/* MCP Configs Card - Only for regular agents */}
               {agent?.mcp_configs && formData.type !== 'ocr_agent' && (
@@ -1739,7 +1802,7 @@ function AgentFormPage() {
             </div>
           )}
 
-          {/* TAB 5: MARKETPLACE */}
+          {/* TAB 6: MARKETPLACE */}
           {activeTab === 'marketplace' && (
             <CardApp icon={Store} titulo={t('agentFormPage.marketplace.title')}>
               {/* New agent: prompt user to save first */}

@@ -25,6 +25,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, create_model
 
+from utils.db_errors import sqlstate
 from tools.vector_stores.metadata_filters import (
     MAX_ENUM_VALUES,
     MAX_EXAMPLE_VALUES,
@@ -361,8 +362,13 @@ def build_retriever_tool_name(silo: Any) -> str:
     return f"search_{slug}_{silo_id}"
 
 
-def collect_distinct_values(silo: Any, db: Any) -> dict[str, list[str]]:
+def collect_distinct_values(
+    silo: Any, db: Any, filter_metadata: Optional[dict] = None
+) -> dict[str, list[str]]:
     """Collect distinct metadata field values for all fields in a silo.
+
+    ``filter_metadata`` is the agent's fixed filter: the values go to the model, so they come only from the
+    documents it matches.
 
     Errors on individual fields are caught and logged; the corresponding key is
     absent from the result.
@@ -392,15 +398,17 @@ def collect_distinct_values(silo: Any, db: Any) -> dict[str, list[str]]:
                 silo_id=silo.silo_id,
                 field=field_name,
                 db=db,
+                filter_metadata=filter_metadata or None,
             )
             result[field_name] = values
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "retriever_tool_builder.collect_distinct_values: "
-                "error fetching values for silo=%s field=%r: %s — key omitted",
+                "error fetching values for silo=%s field=%r: %s (SQLSTATE %s) — key omitted",
                 getattr(silo, "silo_id", "?"),
                 field_name,
-                exc,
+                type(exc).__name__,  # not the message: it may quote values of a fixed filter
+                sqlstate(exc),
             )
 
     return result

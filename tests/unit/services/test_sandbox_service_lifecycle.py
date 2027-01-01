@@ -131,7 +131,7 @@ def _ctx(snaps, default=None):
 
 def _refs(**kw):
     base = dict(agent_id=1, service_id=None, vision_service_id=None, transcription_service_id=None,
-                video_ai_service_id=None, media_embedding_service_id=None, silo_id=None)
+                video_ai_service_id=None, media_embedding_service_id=None, silo_ids=())
     base.update(kw)
     return AgentRefs(**base)
 
@@ -164,7 +164,7 @@ class TestSandboxWarnings:
 def _usage_row(**kw):
     base = dict(agent_id=1, name="a", app_id=10, app_name="App", service_id=None, vision_service_id=None,
                 transcription_service_id=None, video_ai_service_id=None, media_embedding_service_id=None,
-                silo_id=None, sandbox_service_id=None, enable_code_interpreter=False)
+                silo_ids=(), sandbox_service_id=None, enable_code_interpreter=False)
     return SimpleNamespace(**{**base, **kw})
 
 

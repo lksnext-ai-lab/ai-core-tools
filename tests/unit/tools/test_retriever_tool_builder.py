@@ -551,7 +551,7 @@ class TestCollectDistinctValues:
             ],
         )
         mock_cache = MagicMock()
-        mock_cache.get_distinct_values.side_effect = lambda silo_id, field, db: (
+        mock_cache.get_distinct_values.side_effect = lambda silo_id, field, db, filter_metadata=None: (
             ["A", "B"] if field == "categoria" else ["2020", "2021"]
         )
 
@@ -573,7 +573,7 @@ class TestCollectDistinctValues:
         )
         mock_cache = MagicMock()
 
-        def side_effect(silo_id, field, db):
+        def side_effect(silo_id, field, db, filter_metadata=None):
             if field == "malo":
                 raise RuntimeError("vector store unavailable")
             return ["val1", "val2"]

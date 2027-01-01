@@ -349,6 +349,8 @@ interface FormSelectProps {
   helpText?: React.ReactNode;
   title?: string;
   ariaDescribedBy?: string;
+  /** Marks the control as wrong when the message is shown elsewhere. Default: whether `error` is set. */
+  ariaInvalid?: boolean;
   className?: string;
   selectClassName?: string;
   labelClassName?: string;
@@ -369,6 +371,7 @@ export function FormSelect({
   helpText,
   title,
   ariaDescribedBy,
+  ariaInvalid,
   className = '',
   selectClassName = '',
   labelClassName = 'block text-sm font-medium text-fg dark:text-fg-dark mb-1'
@@ -395,7 +398,7 @@ export function FormSelect({
         disabled={disabled}
         title={title}
         required={required}
-        aria-invalid={!!error}
+        aria-invalid={ariaInvalid ?? !!error}
         aria-describedby={describedBy}
         className={`w-full px-3 py-2 marketplace-filter-select border rounded-lg text-sm bg-surface text-fg dark:bg-surface-dark dark:text-fg-dark focus:outline-none ${
           error
@@ -433,6 +436,8 @@ interface FormCheckboxProps {
   helpText?: string;
   ariaDescribedBy?: string;
   ariaInvalid?: boolean;
+  /** Id of text that completes the accessible name, read after the visible label. */
+  ariaLabelledBy?: string;
   className?: string;
 }
 
@@ -449,10 +454,13 @@ export function FormCheckbox({
   helpText,
   ariaDescribedBy,
   ariaInvalid,
+  ariaLabelledBy,
   className = ''
 }: Readonly<FormCheckboxProps>) {
   const helpTextId = helpText ? `${id}-help` : undefined;
   const describedBy = [ariaDescribedBy, helpTextId].filter(Boolean).join(' ') || undefined;
+  const labelId = `${id}-label`;
+  const labelledBy = ariaLabelledBy ? `${labelId} ${ariaLabelledBy}` : undefined;
 
   if (variant === 'toggle') {
     return (
@@ -469,6 +477,7 @@ export function FormCheckbox({
             disabled={disabled}
             aria-describedby={describedBy}
             aria-invalid={ariaInvalid || undefined}
+            aria-labelledby={labelledBy}
             className="sr-only peer"
           />
           <label
@@ -491,7 +500,7 @@ export function FormCheckbox({
                 }`}
               />
             </span>
-            <span className="text-sm font-medium text-fg dark:text-fg-dark">{label}</span>
+            <span id={labelId} className="text-sm font-medium text-fg dark:text-fg-dark">{label}</span>
           </label>
         </div>
         {helpText && (
@@ -513,11 +522,13 @@ export function FormCheckbox({
           disabled={disabled}
           aria-describedby={describedBy}
           aria-invalid={ariaInvalid || undefined}
+          aria-labelledby={labelledBy}
           className="w-4 h-4 accent-ink dark:accent-ink-dark border-line-strong rounded focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-accent disabled:opacity-50 disabled:cursor-not-allowed"
         />
       </div>
       <div className="ml-3">
         <label
+          id={labelId}
           htmlFor={id}
           className="text-sm font-medium text-fg dark:text-fg-dark"
         >

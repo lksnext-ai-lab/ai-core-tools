@@ -232,7 +232,7 @@ def _is_meaningful_chunk(text: str) -> bool:
 
 
 def resolve_search_params(
-    agent: Any, caller_search_params: Optional[dict], *, silo: Any = None
+    agent: Any, caller_search_params: Optional[dict], *, silo: Any, fixed_filter: dict
 ) -> tuple[dict, dict]:
     """Materialize RAG precedence: caller > agent > system.
 
@@ -240,24 +240,23 @@ def resolve_search_params(
     - ``search_params``: tuning-only dict (no 'filter' key) — k, search_type,
       score_threshold, fetch_k, lambda_mult.
     - ``pinned_filter``: backend-ready ``{field: {op: value}}`` dict — the AND
-      combination of caller flat filter and ``agent.rag_fixed_filters``. The
+      combination of the caller flat filter and ``fixed_filter``. The
       agent's fixed filters WIN on (field, op) conflict: they are an
       admin-configured scoping floor a caller must not be able to loosen
       (security). Tuning params (k/search_type/...) keep caller > agent.
 
-    Never raises: filter-building errors are caught and logged as WARNING.
+    The caller filter is lenient (a clause that cannot be built is dropped). The fixed filters are not: they
+    arrive already built, and a silo they cannot be applied to is never resolved (``build_fixed_filter``).
 
     Args:
         agent: Agent ORM instance (or SimpleNamespace in tests).  Must expose
-            ``rag_k``, ``rag_search_type``, ``rag_score_threshold``,
-            ``rag_fixed_filters``, ``rag_max_retrieval_calls`` and
-            optionally ``.silo`` (for metadata_definition + vector_db_type).
+            ``rag_k``, ``rag_search_type`` and ``rag_score_threshold``.
         caller_search_params: Optional search-param dict supplied by the call
             site (e.g. the public API chat endpoint).
+        silo: The silo to be searched (for metadata_definition + vector_db_type), or None.
+        fixed_filter: The agent's fixed filters built for ``silo`` with ``build_fixed_filter`` (empty if none).
     """
     caller: dict = caller_search_params or {}
-    # ``silo`` overrides ``agent.silo`` (flexible chat: per-turn silo, never set on the ORM agent).
-    silo = silo if silo is not None else getattr(agent, "silo", None)
 
     # ---- Tuning params (caller > agent > server_default) ----
     resolved: dict = {}
@@ -342,22 +341,13 @@ def resolve_search_params(
         except Exception as exc:
             logger.warning("resolve_search_params: failed to build caller filter: %s", exc)
 
-    # Agent rag_fixed_filters: list of {field, op, value}
-    agent_backend: dict = {}
-    raw_agent_filters: Optional[list] = getattr(agent, "rag_fixed_filters", None)
-    if raw_agent_filters:
-        try:
-            agent_backend = _build_backend_filter(raw_agent_filters)
-        except Exception as exc:
-            logger.warning("resolve_search_params: failed to build agent fixed filters: %s", exc)
-
     # AND merge. Agent fixed filters passed FIRST so they win on (field, op)
     # conflict — an admin scoping floor the caller cannot loosen (security).
     # merge_filters_and is first-wins per (field, op). Caller filters on other
     # fields still apply (AND).
-    if caller_backend or agent_backend:
+    if caller_backend or fixed_filter:
         from tools.vector_stores.metadata_filters import merge_filters_and  # local import
-        pinned_filter = merge_filters_and(agent_backend, caller_backend)
+        pinned_filter = merge_filters_and(fixed_filter, caller_backend)
     else:
         pinned_filter = {}
 
@@ -488,7 +478,13 @@ class SiloService:
                         # Create new filter with these fields
                         merged_search_kwargs['filter'] = filter_fields
                 
-                logger.debug(f"Merged search_kwargs: {merged_search_kwargs}")
+                from tools.vector_stores.metadata_filters import describe_filter  # local import avoids cycles
+
+                logger.debug(
+                    "Merged search_kwargs: %s, filter: %s",
+                    {k: v for k, v in merged_search_kwargs.items() if k != "filter"},
+                    describe_filter(merged_search_kwargs.get("filter")),
+                )
             
             # Extract search_type before passing search_kwargs — it must be a top-level
             # kwarg to `as_retriever`, not nested inside search_kwargs.
@@ -1154,7 +1150,7 @@ class SiloService:
                 metadata_updates=base_metadata,
                 replace=False,
             )
-            # PyMuPDF repeats the path of a PDF in "file_path" (Qdrant also adds it to chunks without it).
+            # PyMuPDF repeats the path of a PDF in "file_path".
             if file_extension == ".pdf" and "source" in base_metadata:
                 vector_store.update_documents_metadata(
                     collection_name,
@@ -1862,7 +1858,9 @@ class SiloService:
         Raises:
             Exception: The vector store failed, so the documents may still be found.
         """
-        logger.info(f"Deleting documents from silo {silo_id} with filter: {filter_metadata}")
+        from tools.vector_stores.metadata_filters import describe_filter  # local import avoids cycles
+
+        logger.info("Deleting documents from silo %s by metadata (%s)", silo_id, describe_filter(filter_metadata))
         
         if not SiloService._has_collection(silo_id, db):
             logger.warning(f"Collection for silo {silo_id} does not exist")
@@ -1874,13 +1872,10 @@ class SiloService:
             logger.error(f"Silo {silo_id} not found")
             return 0
 
-        if not silo.embedding_service:
-            logger.warning(f"Silo {silo_id} has no embedding service configured")
-            return 0
-
         collection_name = COLLECTION_PREFIX + str(silo_id)
         store = _get_vector_store(silo)
 
+        store.check_deletion_filter(filter_metadata)
         # Count matches first via the vector store abstraction (faster than search).
         doc_count = store.count_documents(collection_name, filter_metadata=filter_metadata)
 
@@ -1929,9 +1924,11 @@ class SiloService:
         Returns:
             Number of documents updated
         """
+        from tools.vector_stores.metadata_filters import describe_filter  # local import avoids cycles
+
         logger.info(
-            f"Updating metadata in silo {silo_id} with filter: {filter_metadata} "
-            f"(replace={replace})"
+            "Updating metadata in silo %s by metadata (%s, replace=%s)",
+            silo_id, describe_filter(filter_metadata), replace,
         )
 
         if not SiloService.check_silo_collection_exists(silo_id, db):

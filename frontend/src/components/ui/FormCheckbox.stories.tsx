@@ -95,3 +95,19 @@ export const ToggleDisabled: Story = {
     disabled: true,
   },
 };
+
+/** A switch repeated per item: the item's name completes the accessible name. */
+export const NamedByItem: Story = {
+  args: {
+    id: 'get-files',
+    label: 'Get files from the repository',
+    variant: 'toggle',
+    ariaLabelledBy: 'get-files-item',
+  },
+  render: (args) => (
+    <div className="space-y-2">
+      <p id="get-files-item" className="text-sm font-medium text-fg dark:text-fg-dark">Handbook</p>
+      <CheckboxDemo {...args} />
+    </div>
+  ),
+};

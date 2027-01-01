@@ -268,8 +268,6 @@ def _sub_agent(**over):
         type="agent",
         tool_associations=[],
         mcp_associations=[],
-        silo_id=None,
-        silo=None,
         system_prompt="sub prompt",
         prompt_template=None,
         enable_code_interpreter=False,

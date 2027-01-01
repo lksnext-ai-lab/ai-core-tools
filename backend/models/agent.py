@@ -63,6 +63,20 @@ class AgentTool(Base):
     agent = relationship('Agent', foreign_keys=[agent_id], back_populates='tool_associations')
     tool = relationship('Agent', foreign_keys=[tool_id])
 
+class AgentSilo(Base):
+    """A silo attached to an agent. ``position`` keeps the order in which the silos were chosen."""
+    __tablename__ = 'agent_silos'
+    __table_args__ = (Index('ix_agent_silos_silo_id', 'silo_id'),)
+    agent_id = Column(Integer, ForeignKey(AGENT_ID, ondelete='CASCADE'), primary_key=True)
+    silo_id = Column(Integer, ForeignKey('Silo.silo_id', ondelete='CASCADE'), primary_key=True)
+    position = Column(Integer, nullable=False, default=0, server_default='0')
+    # Whether the agent can fetch files of the silo's repository; search is not affected.
+    can_get_files = Column(Boolean, nullable=False, default=True, server_default='true')
+
+    agent = relationship('Agent', back_populates='silo_associations')
+    silo = relationship('Silo')
+
+
 class Agent(Base):
     __tablename__ = 'Agent'
     agent_id = Column(Integer, primary_key=True)
@@ -81,9 +95,6 @@ class Agent(Base):
                         nullable=True)
     sandbox_service_id = Column(Integer,
                         ForeignKey('SandboxService.service_id', ondelete='SET NULL'),
-                        nullable=True)
-    silo_id = Column(Integer,
-                        ForeignKey('Silo.silo_id'),
                         nullable=True)
     app_id = Column(Integer,
                         ForeignKey('App.app_id'),
@@ -175,6 +186,27 @@ class Agent(Base):
     )
 
     @property
+    def silos(self) -> list:
+        """The attached silos, in order."""
+        return [association.silo for association in self.silo_associations]
+
+    @property
+    def silo_ids(self) -> list[int]:
+        """The ids of the attached silos, in order."""
+        return [association.silo_id for association in self.silo_associations]
+
+    def set_silo_ids(self, silo_ids: list[int]) -> None:
+        """Attach exactly ``silo_ids`` (distinct ids), in that order.
+
+        Rows that stay are only moved, so their settings survive.
+        """
+        kept = {association.silo_id: association for association in self.silo_associations}
+        associations = [kept.get(silo_id) or AgentSilo(silo_id=silo_id) for silo_id in silo_ids]
+        for position, association in enumerate(associations):
+            association.position = position
+        self.silo_associations = associations
+
+    @property
     def is_internal_chat(self) -> bool:
         return self.kind == AGENT_KIND_INTERNAL_CHAT
 
@@ -193,10 +225,6 @@ class Agent(Base):
 
     sandbox_service = relationship('SandboxService',
                            foreign_keys=[sandbox_service_id])
-
-    silo = relationship('Silo',
-                           back_populates='agents',
-                           foreign_keys=[silo_id])
 
     app = relationship('App',
                            back_populates='agents',
@@ -227,6 +255,13 @@ class Agent(Base):
     skill_associations = relationship('AgentSkill',
                                      primaryjoin=(agent_id == AgentSkill.agent_id),
                                      back_populates='agent')
+
+    # Attached silos. Both foreign keys of AgentSilo are ON DELETE CASCADE.
+    silo_associations = relationship('AgentSilo',
+                                     back_populates='agent',
+                                     order_by=(AgentSilo.position, AgentSilo.silo_id),
+                                     cascade='all, delete-orphan',
+                                     passive_deletes=True)
 
     # Middleware relationship
     middleware_associations = relationship('AgentMiddleware',

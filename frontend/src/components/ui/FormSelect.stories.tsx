@@ -71,3 +71,8 @@ export const WithError: Story = {
     error: 'Select a service to continue.',
   },
 };
+
+/** Marked as wrong while the message is shown elsewhere. */
+export const MarkedInvalid: Story = {
+  args: { ariaInvalid: true },
+};

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from services.agent_service import AgentService
+from services.agent_service import AgentConfigError, AgentService
 from db.database import get_db
 
 from schemas.agent_schemas import (
@@ -18,8 +18,6 @@ from schemas.agent_schemas import (
 from .auth import get_api_key_auth, validate_api_key_for_app, validate_agent_ownership
 
 from models.ai_service import AIService
-from models.silo import Silo
-from repositories.silo_repository import SiloRepository
 from repositories.output_parser_repository import OutputParserRepository
 from models.output_parser import OutputParser
 
@@ -42,8 +40,9 @@ OCR_AGENT_NOT_FOUND = "OCR Agent not found"
 
 def _validate_referenced_resources(db: Session, agent_dict: dict, app_id: int):
     """
-    Validate that service_id, silo_id, and output_parser_id belong to the same app.
+    Validate that service_id and output_parser_id belong to the same app.
     Raises HTTPException 400 if any referenced resource belongs to a different app.
+    Silos are validated by AgentService.
     """
     service_id = agent_dict.get("service_id")
     if service_id:
@@ -55,19 +54,6 @@ def _validate_referenced_resources(db: Session, agent_dict: dict, app_id: int):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid service_id: not found in this app",
-            )
-
-    silo_id = agent_dict.get("silo_id")
-    if silo_id:
-        silo = db.query(Silo).filter(
-            Silo.silo_id == silo_id,
-            Silo.app_id == app_id,
-            SiloRepository.visible_clause(),  # never the hidden temp silo of a conversation
-        ).first()
-        if not silo:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid silo_id: not found in this app",
             )
 
     output_parser_id = agent_dict.get("output_parser_id")
@@ -166,6 +152,8 @@ async def create_agent(
         raise
     except (A2AClientAppError, ConflictError, NotFoundError):
         raise
+    except AgentConfigError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Error creating agent for app {app_id}: {str(e)}")
         raise HTTPException(
@@ -209,6 +197,8 @@ async def create_ocr_agent(
         raise
     except (A2AClientAppError, ConflictError, NotFoundError):
         raise
+    except AgentConfigError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Error creating OCR agent for app {app_id}: {str(e)}")
         raise HTTPException(
@@ -256,6 +246,8 @@ async def update_agent(
         raise
     except (A2AClientAppError, ConflictError, NotFoundError):
         raise
+    except AgentConfigError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Error updating agent {agent_id} for app {app_id}: {str(e)}")
         raise HTTPException(
@@ -306,6 +298,8 @@ async def update_ocr_agent(
         raise
     except (A2AClientAppError, ConflictError, NotFoundError):
         raise
+    except AgentConfigError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Error updating OCR agent {agent_id} for app {app_id}: {str(e)}")
         raise HTTPException(

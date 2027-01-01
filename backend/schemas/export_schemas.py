@@ -7,10 +7,10 @@ These schemas define the structure of exported data with:
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from typing import Annotated, Optional, List, Dict, Any
 from datetime import datetime
 
-from schemas.agent_schemas import A2AAgentFieldsMixin
+from schemas.agent_schemas import _MAX_AGENT_SILOS, A2AAgentFieldsMixin
 from schemas.service_lifecycle_schemas import ServiceLifecycleFieldsMixin
 
 
@@ -239,7 +239,14 @@ class ExportAgentSchema(A2AAgentFieldsMixin):
     system_prompt: Optional[str] = None
     prompt_template: Optional[str] = None
     service_name: Optional[str] = None  # Reference by name
-    silo_name: Optional[str] = None  # Reference by name
+    silo_name: Optional[str] = None  # First silo, by name (read by older versions)
+    # Every attached silo by name, in order; preferred over silo_name.
+    silo_names: List[Annotated[str, Field(max_length=255)]] = Field(default_factory=list, max_length=_MAX_AGENT_SILOS)
+    # "Get files" setting of each silo of silo_names, by position. When missing, a newly attached silo gets it on
+    # and an override keeps the current value.
+    silo_can_get_files: List[bool] = Field(default_factory=list, max_length=_MAX_AGENT_SILOS)
+    # The agent had fixed filters, which are never exported: lets the import warn about it.
+    has_fixed_filters: bool = False
     output_parser_name: Optional[str] = None  # Reference by name
     agent_tool_refs: List[ExportAgentToolRefSchema] = []
     agent_mcp_refs: List[ExportAgentMCPRefSchema] = []
@@ -344,12 +351,26 @@ class MiddlewareExportFileSchema(BaseModel):
     middleware: ExportMiddlewareSchema
 
 
+class ExportAgentSiloSchema(BaseModel):
+    """One attached silo of an agent export file, with its bundled definition (if bundled)."""
+
+    name: str = Field(..., max_length=255)
+    silo: Optional[ExportSiloSchema] = None
+    embedding_service: Optional[ExportEmbeddingServiceSchema] = None
+    output_parser: Optional[ExportOutputParserSchema] = None  # The silo's metadata definition
+
+
 class AgentExportFileSchema(BaseModel):
-    """Agent export file with dependencies"""
+    """Agent export file with dependencies.
+
+    ``silos`` lists the bundled silos in attachment order and is preferred on import; ``silo``,
+    ``silo_embedding_service`` and ``silo_output_parser`` repeat the first one for older versions.
+    """
 
     metadata: ExportMetadataSchema
     agent: ExportAgentSchema
     ai_service: Optional[ExportAIServiceSchema] = None
+    silos: List[ExportAgentSiloSchema] = Field(default_factory=list, max_length=_MAX_AGENT_SILOS)
     silo: Optional[ExportSiloSchema] = None
     silo_embedding_service: Optional[ExportEmbeddingServiceSchema] = None  # Silo's embedding service (separate from agent's ai_service)
     silo_output_parser: Optional[ExportOutputParserSchema] = None  # Silo's metadata definition (may differ from agent's parser)
@@ -358,6 +379,7 @@ class AgentExportFileSchema(BaseModel):
     a2a_connections: List[ExportA2AConnectionSchema] = []  # Sanitized A2A connections linked to the agent
     middlewares: List[ExportMiddlewareSchema] = []  # The agent's middlewares
     agent_tools: List[ExportAgentSchema] = []  # Referenced agents
+    warnings: List[str] = []  # What the export left out; ignored on import
 
 
 # ==================== FULL APP EXPORT ====================
@@ -378,3 +400,4 @@ class AppExportFileSchema(BaseModel):
     domains: List[ExportDomainSchema] = []
     middlewares: List[ExportMiddlewareSchema] = []
     agents: List[ExportAgentSchema] = []
+    warnings: List[str] = []  # What the export left out; ignored on import

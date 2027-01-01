@@ -82,7 +82,6 @@ class InternalChatAgentRepository:
                 temperature=DEFAULT_AGENT_TEMPERATURE,
                 has_memory=True,
                 service_id=None,
-                silo_id=None,
                 is_tool=False,
                 enable_code_interpreter=False,
                 a2a_enabled=False,
