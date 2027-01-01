@@ -644,7 +644,7 @@ class AgentService:
 
         silo_ids = agent.silo_ids if requested_silo_ids is None else requested_silo_ids
         self._validate_silo_settings(db, silo_settings, silo_ids)
-        self._validate_fixed_filters(db, agent, agent_data, silo_ids)
+        self.validate_fixed_filters(db, agent, agent_data, silo_ids)
 
         # Validate exposed_chat_filters against the union of metadata fields available
         # from the agent's own silos + its candidate subagents' silos. Uses the raw
@@ -802,7 +802,7 @@ class AgentService:
                 raise AgentConfigError(f"silo_settings: silo {setting['silo_id']} has no repository")
 
     @staticmethod
-    def _validate_fixed_filters(db: Session, agent: Agent, data: dict, silo_ids: List[int]) -> None:
+    def validate_fixed_filters(db: Session, agent: Agent, data: dict, silo_ids: List[int]) -> None:
         """Check the fixed filters and silos the agent will have after this request.
 
         A fixed filter may be what restricts access, so every attached silo must be able to apply every clause.

@@ -197,6 +197,7 @@ Search results show the old folder name until the folder is renamed again in the
 
 - **Reindexing a document in a Qdrant silo no longer removes it from search**: since v0.5.0, the new chunks were deleted together with the old ones. Documents reindexed in Qdrant silos with an affected version need to be reindexed again. PGVector silos were not affected.
 - **"Test against agent"** now shows up in the silo playground.
+- **Saving an agent in the form keeps fixed filters that someone else changed in the meantime**, unless you changed the filters too. An incomplete fixed filter is now an error instead of being dropped.
 - **"Test connection" no longer blocks the backend** for other users while the provider answers.
 - **Repository files are no longer overwritten or deleted by mistake**: uploads, moves, deletions and the clean-up after a failed upload only touch their own file.
 - **Folder rename and move keep files reachable**: documents, videos and audio follow the folder. A folder rename updates the search metadata before it answers, so a large folder takes longer.

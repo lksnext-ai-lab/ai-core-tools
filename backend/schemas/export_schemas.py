@@ -10,11 +10,8 @@ from pydantic import BaseModel, Field
 from typing import Annotated, Optional, List, Dict, Any
 from datetime import datetime
 
-from schemas.agent_schemas import A2AAgentFieldsMixin
+from schemas.agent_schemas import _MAX_AGENT_SILOS, A2AAgentFieldsMixin
 from schemas.service_lifecycle_schemas import ServiceLifecycleFieldsMixin
-
-# Same cap as on saving an agent: each entry of a file costs queries and may create a silo.
-_MAX_AGENT_SILOS = 100
 
 
 # ==================== METADATA ====================

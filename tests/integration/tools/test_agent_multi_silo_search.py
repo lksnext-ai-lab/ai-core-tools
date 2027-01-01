@@ -2,7 +2,8 @@
 
 import asyncio
 import threading
-from unittest.mock import patch
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from models.agent import Agent, AgentSilo
@@ -10,8 +11,10 @@ from models.folder import Folder
 from models.repository import Repository
 from models.resource import Resource
 from services.agent_service import AgentConfigError, AgentService
+from services.metadata_values_cache_service import MetadataValuesCacheService
 from sqlalchemy import event
 from tools import agentTools
+from utils.service_lifecycle import ServiceRetiredError
 
 from tests.integration.tools._agent_silo_support import (
     build,
@@ -160,7 +163,7 @@ async def test_a_filter_that_cannot_be_applied_is_never_weakened(db, fake_app, t
     if "op" in filters[0] and filters[0]["op"] != "$like":  # the request schema refuses the other two
         agent = db.get(Agent, agent_id)
         with pytest.raises(AgentConfigError) as refused:
-            AgentService._validate_fixed_filters(db, agent, {"rag_fixed_filters": filters}, agent.silo_ids)
+            AgentService.validate_fixed_filters(db, agent, {"rag_fixed_filters": filters}, agent.silo_ids)
         assert "soon" not in str(refused.value)
 
 
@@ -302,3 +305,40 @@ def test_chat_filter_values_are_read_under_each_agents_fixed_filters(db, fake_ap
     )
     assert only_blocked == ["2023"]
     assert other_id not in {call.args[0] for call in rt.values.call_args_list}
+
+
+async def test_a_silo_with_a_malformed_metadata_definition_does_not_stop_the_turn(db, fake_app, two_silos):
+    """The notice about loosely written booleans reads the definition of every silo with fixed filters."""
+    manuals, tickets = two_silos
+    tickets.metadata_definition.fields = 5
+    manuals_id = manuals.silo_id
+    agent_id = make_agent(db, fake_app, "Half", *two_silos, rag_fixed_filters=EU).agent_id
+
+    with runtime(db) as rt:
+        (tools,) = await build(db, rt, agent_id)
+
+    assert list(_by_silo(tools)) == [manuals_id]
+
+
+async def test_a_retired_silo_fails_its_own_search_only(db, fake_app, two_silos):
+    """Both tools are built; the retired embedding service stops the search that would use it."""
+    manuals, tickets = two_silos
+    tickets.embedding_service.end_of_service_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    manuals_id, tickets_id = manuals.silo_id, tickets.silo_id
+    agent_id = make_agent(db, fake_app, "Retired", *two_silos).agent_id
+    MetadataValuesCacheService._reset_for_testing()  # silo ids repeat across tests
+    vector_store = MagicMock()
+    vector_store.get_distinct_metadata_values.return_value = []
+    vector_store.get_retriever.return_value.ainvoke = AsyncMock(return_value=[document("a manual")])
+
+    with runtime(db, real_store=vector_store) as rt:
+        (tools,) = await build(db, rt, agent_id)
+        by_silo = _by_silo(tools)
+        assert list(by_silo) == [manuals_id, tickets_id]
+
+        _, documents = await search(by_silo[manuals_id])
+        assert [d.page_content for d in documents] == ["a manual"]
+        with pytest.raises(ServiceRetiredError):
+            await search(by_silo[tickets_id])
+
+    assert vector_store.get_retriever.call_count == 1  # nothing was asked of the retired silo

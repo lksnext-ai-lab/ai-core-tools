@@ -44,10 +44,6 @@ const MAX_FIXED_FILTERS = 10;
 
 export const FIXED_FILTERS_ERROR_ID = 'rag-fixed-filters-error';
 
-// Shared between the inline field error and the form-level submit guard.
-export const SCORE_THRESHOLD_REQUIRED_MSG =
-  'A score threshold (0–1) is required for the "Similarity + score threshold" strategy.';
-
 function clampInt(raw: string, min: number, max: number, fallback: number): number {
   const n = Number.parseInt(raw, 10);
   if (Number.isNaN(n)) return fallback;

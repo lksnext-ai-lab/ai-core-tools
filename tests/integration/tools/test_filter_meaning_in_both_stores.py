@@ -129,6 +129,23 @@ EQUALITY_CASES = [
 ]
 
 
+# 2^53 + 1: a float rounds it to 2^53.
+UNROUNDABLE = 9007199254740993
+
+
+@pytest.mark.parametrize("value", [UNROUNDABLE, str(UNROUNDABLE), f"{UNROUNDABLE}.0"], ids=["int", "text", "dotted"])
+@pytest.mark.parametrize("operator, expected", [("$eq", {"it"}), ("$ne", {"far"}), ("$in", {"it"})])
+async def test_a_fixed_filter_on_a_float_field_does_not_round_a_whole_number(store, operator, expected, value):
+    definition = SimpleNamespace(fields=[{"name": "x", "type": "float"}])
+    backend = "QDRANT" if isinstance(store, QdrantStore) else "PGVECTOR"
+    built = build_fixed_filter(
+        [{"field": "x", "op": operator, "value": [value] if operator == "$in" else value}], definition, backend
+    )
+
+    documents = {"it": {"x": UNROUNDABLE}, "far": {"x": UNROUNDABLE + 10**6}}
+    await _assert_selects_everywhere(store, documents, built, expected)
+
+
 @pytest.mark.parametrize("condition, expected", EQUALITY_CASES)
 async def test_equality_means_the_same_in_every_path(store, condition, expected):
     await _assert_selects_everywhere(store, VALUES, {"x": condition}, expected)

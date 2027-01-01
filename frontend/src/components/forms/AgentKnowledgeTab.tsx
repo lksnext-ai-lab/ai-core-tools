@@ -21,6 +21,8 @@ export interface AgentKnowledgeValue extends RagConfigValue {
   silo_ids: number[];
   /** "Get files from the repository" per silo id; a silo without an entry has it on. */
   silo_get_files: Record<number, boolean>;
+  /** Silos attached in the form since it was loaded, also one removed and added again. */
+  silo_added_ids: number[];
   exposed_chat_filters: string[];
 }
 
@@ -117,7 +119,11 @@ function AgentKnowledgeTab({
           // Attached again means a new attachment: its settings go back to their defaults.
           const getFiles = { ...value.silo_get_files };
           delete getFiles[siloId];
-          onChange({ silo_ids: [...value.silo_ids, siloId], silo_get_files: getFiles });
+          onChange({
+            silo_ids: [...value.silo_ids, siloId],
+            silo_get_files: getFiles,
+            silo_added_ids: [...value.silo_added_ids, siloId],
+          });
         }}
         onRemove={(siloId) => onChange({ silo_ids: value.silo_ids.filter((id) => id !== siloId) })}
         onMove={(siloId, offset) => {

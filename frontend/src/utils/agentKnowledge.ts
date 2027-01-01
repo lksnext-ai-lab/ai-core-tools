@@ -1,4 +1,4 @@
-import { ApiError, type AgentAttachedSilo } from '../services/api';
+import { ApiError, type AgentAttachedSilo, type AgentSiloSetting } from '../services/api';
 import type { AgentSiloItem } from '../components/forms/AgentSilosCard';
 import type { RagFixedFilter } from '../components/forms/RagConfigSection';
 import type { SearchFilterMetadataField } from '../components/playground/SearchFilters';
@@ -117,4 +117,56 @@ export function describeSilos(
       canGetFiles: getFiles[siloId] ?? true,
     };
   });
+}
+
+/** The knowledge fields of an agent save. A field left out keeps its value on the server. */
+export interface KnowledgePayload {
+  readonly silo_ids?: number[];
+  readonly silo_settings?: AgentSiloSetting[];
+  readonly rag_fixed_filters?: RagFixedFilter[];
+}
+
+export interface KnowledgeEdit {
+  /** The attached silos, as the form shows them. */
+  readonly silos: readonly AgentSiloItem[];
+  /** Silos attached in the form since it was loaded, also one removed and added again. */
+  readonly addedSiloIds: readonly number[];
+  /** Rows of the fixed-filter editor. */
+  readonly filters: readonly RagFixedFilter[];
+  /** What the agent had when the form was loaded. */
+  readonly loadedSiloIds: readonly number[];
+  readonly loadedSilos: readonly AgentAttachedSilo[];
+  readonly storedFilters: readonly RagFixedFilter[];
+}
+
+/**
+ * A new agent sends everything. An existing one sends only what was changed in the form: it may be older than
+ * what the server has now, and must not undo it.
+ */
+export function knowledgePayload(isNew: boolean, edit: KnowledgeEdit): KnowledgePayload {
+  const siloIds = edit.silos.map((silo) => silo.siloId);
+  // Without silos the editor is not saved: the stored filters may be what restricts access.
+  const filtersChanged = siloIds.length > 0 && filtersDiffer(edit.filters, edit.storedFilters);
+  const filters = filtersChanged ? filtersToSave(edit.filters) : edit.storedFilters.map(toClause);
+  const switchChanged = (silo: AgentSiloItem) =>
+    edit.loadedSilos.find((loaded) => loaded.silo_id === silo.siloId)?.can_get_files !== silo.canGetFiles;
+  const listChanged =
+    siloIds.length !== edit.loadedSiloIds.length || siloIds.some((id, index) => id !== edit.loadedSiloIds[index]);
+  // The server refuses changed filters that come without the silos.
+  const sendSilos = listChanged || filtersChanged;
+  const settings = edit.silos
+    .filter((silo) => silo.hasRepository && (
+      isNew || edit.addedSiloIds.includes(silo.siloId) || switchChanged(silo)
+      // Sending the list attaches again a silo that someone detached meanwhile, with the setting on.
+      || (sendSilos && !silo.canGetFiles)
+    ))
+    .map((silo): AgentSiloSetting => ({ silo_id: silo.siloId, can_get_files: silo.canGetFiles }));
+
+  if (isNew) return { silo_ids: siloIds, silo_settings: settings, rag_fixed_filters: filters };
+
+  return {
+    ...(sendSilos && { silo_ids: siloIds }),
+    ...(settings.length > 0 && { silo_settings: settings }),
+    ...(filtersChanged && { rag_fixed_filters: filters }),
+  };
 }

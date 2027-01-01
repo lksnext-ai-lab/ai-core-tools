@@ -100,9 +100,13 @@ function ExposedChatFiltersSection({
     : [];
   const listed = [...fields, ...unavailable];
 
-  // The server names the fields it rejects; without names, every selected one is suspect.
+  // The server names the fields it rejects (and then lists the valid ones, which don't count); without names,
+  // every selected one is suspect.
+  const rejectedPart = error?.split('Available fields')[0];
   const rejected = (name: string) =>
-    !!error && value.includes(name) && (error.includes(`'${name}'`) || !value.some((f) => error.includes(`'${f}'`)));
+    !!rejectedPart &&
+    value.includes(name) &&
+    (rejectedPart.includes(`'${name}'`) || !value.some((f) => rejectedPart.includes(`'${f}'`)));
 
   const toggleField = (name: string) => {
     if (value.includes(name) && unavailable.some((field) => field.name === name)) {

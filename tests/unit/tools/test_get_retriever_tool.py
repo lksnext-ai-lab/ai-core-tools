@@ -632,3 +632,35 @@ class TestCollectionIsolation:
             assert call[0][0] == 42, (
                 f"get_silo_retriever called with silo_id={call[0][0]!r}, expected 42"
             )
+
+
+class TestFailedSearchLogs:
+    """A database error carries the SQL parameters, so the values of the filter: they stay out of the log."""
+
+    @pytest.mark.parametrize("fallback", [False, True], ids=["search", "fallback"])
+    async def test_only_the_error_class_and_sqlstate_are_logged(self, caplog, monkeypatch, fallback):
+        from sqlalchemy.exc import DataError
+
+        from tools import agentTools
+
+        orig = Exception("invalid input secret-filter-value")
+        orig.pgcode = "22023"
+        error = DataError("SELECT :mf0", {"mf0": "secret-filter-value"}, orig)
+        assert "secret-filter-value" in str(error)  # what must not be printed
+
+        retriever = MagicMock()
+        retriever.ainvoke = AsyncMock(side_effect=[[], error] if fallback else error)
+        svc = MagicMock()
+        svc.get_silo_retriever = MagicMock(return_value=retriever)
+        silo = _make_silo(metadata_def_fields=[{"name": "region", "description": "r", "type": "str"}])
+        monkeypatch.setattr(agentTools.logger, "propagate", True)
+
+        with patch(_SILO_SERVICE_PATCH, svc), \
+             patch(_CACHE_SERVICE_PATCH, _mock_cache()), \
+             patch(_SESSION_LOCAL_PATCH, _mock_session_local()):
+            tool = agentTools.get_retriever_tool(silo=silo)
+            content, documents = await tool.coroutine(query="q", **({"region": "eu"} if fallback else {}))
+
+        assert (content, documents) == (_SEARCH_ERROR_MSG, [])
+        assert "vector store error (DataError, sqlstate=22023)" in caplog.text
+        assert "secret-filter-value" not in caplog.text

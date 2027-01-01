@@ -145,7 +145,7 @@ def keep_fixed_filters_applicable(
     from services.agent_service import AgentConfigError, AgentService
 
     try:
-        AgentService._validate_fixed_filters(session, agent, {}, list(silos))
+        AgentService.validate_fixed_filters(session, agent, {}, list(silos))
         return silos
     except AgentConfigError as exc:
         reason = str(exc)  # Names the silo and the field, never a value

@@ -177,7 +177,7 @@ The response is shortened. In requests:
 - `silo_id` is rejected with `422`, whatever its value.
 - Each silo must belong to the App (`400` otherwise). OCR agents have no silos.
 - `rag_fixed_filters` must apply to every attached silo. Otherwise the request is `400` and `detail` names the silo and the field, and nothing changes.
-- The "get files" setting of each silo is not part of the public API. Updates keep it.
+- Each silo has a "get files" setting, which lets the agent read whole files of the silo's repository. It is not part of the public API and responses do not show it. A newly attached silo has it **on**; updates keep it while the silo stays attached, and detaching a silo and attaching it again turns it back on. Fixed filters do not limit which files can be read: to restrict that, turn the setting off in the agent form.
 
 **A `PUT` is not a partial update** for most fields: `name` is required, and `description`, `system_prompt`, `service_id`, `output_parser_id`, `temperature`, `is_tool` and `has_memory` are reset when omitted. Settings that only the web interface has (code interpreter, sandbox service, server tools) are cleared too. `silo_ids`, `prompt_template`, the `rag_*` fields and the memory limits are kept.
 

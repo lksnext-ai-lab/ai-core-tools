@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Settings, FileText, Lightbulb, Zap, Search, Image, Terminal, FolderSearch,  Target, Plus, Tv, MessageSquare, Plug, Wrench, Store } from 'lucide-react';
-import { apiService, ApiError, type AgentAttachedSilo, type AgentSiloSetting, type ScheduledTask } from '../services/api';
+import { apiService, ApiError, type AgentAttachedSilo, type ScheduledTask } from '../services/api';
 import { useApiMutation } from '../hooks/useApiMutation';
 import { errorMessage } from '../constants/messages';
 import { DEFAULT_AGENT_TEMPERATURE, DEFAULT_PROMPT_TEMPLATE } from '../constants/agentConstants';
@@ -23,9 +23,9 @@ import { FIXED_FILTERS_ERROR_ID } from '../components/forms/RagConfigSection';
 import type { RagFixedFilter, RagSearchType } from '../components/forms/RagConfigSection';
 import {
   describeSilos,
-  filtersToSave,
   incompleteFilterRows,
   knowledgeErrorsFrom,
+  knowledgePayload,
   type KnowledgeErrors,
 } from '../utils/agentKnowledge';
 import type { AgentMCPUsage } from '../core/types';
@@ -127,6 +127,7 @@ interface AgentFormData {
   sandbox_service_id?: number;
   silo_ids: number[];
   silo_get_files: Record<number, boolean>;
+  silo_added_ids: number[];
   output_parser_id?: number;
   temperature: number;
   tool_ids: number[];
@@ -380,6 +381,7 @@ function AgentFormPage() {
     temperature: DEFAULT_AGENT_TEMPERATURE,
     silo_ids: [],
     silo_get_files: {},
+    silo_added_ids: [],
     tool_ids: [],
     mcp_config_ids: [],
     a2a_connection_ids: [],
@@ -499,6 +501,7 @@ function AgentFormPage() {
         silo_get_files: Object.fromEntries(
           (response.attached_silos ?? []).map((silo) => [silo.silo_id, silo.can_get_files]),
         ),
+        silo_added_ids: [],
         output_parser_id: response.output_parser_id || undefined,
         temperature: response.temperature ?? DEFAULT_AGENT_TEMPERATURE,
         tool_ids: response.tool_ids || [],
@@ -791,26 +794,24 @@ function AgentFormPage() {
       return;
     }
 
-    // OCR agents have no silos. The others always send silos, their settings and the fixed filters together.
-    // Fixed filters go as stored unless edited, and also without silos: they may be what restricts access.
-    // They have no search settings either, and no silo or tool to offer chat filters from.
-    const knowledge = isOcr
-      ? { rag_search_type: 'similarity', exposed_chat_filters: [] }
-      : {
-          silo_ids: formData.silo_ids,
-          silo_settings: describeSilos(
-            formData.silo_ids, formData.silo_get_files, agent?.attached_silos ?? [], agent?.silos ?? [],
-          )
-            .filter((silo) => silo.hasRepository)
-            .map((silo): AgentSiloSetting => ({ silo_id: silo.siloId, can_get_files: silo.canGetFiles })),
-          rag_fixed_filters: formData.silo_ids.length === 0 || formData.rag_fixed_filters === storedFilters
-            ? storedFilters.map(({ _key, ...rest }) => rest)
-            : filtersToSave(formData.rag_fixed_filters),
-        };
-
     // The A2A tab is disabled for new agents, so only existing agents send these
     // fields; a2a_card_visibility must never be sent as null (422 on the backend).
     const isExistingAgent = Number.parseInt(agentId) !== 0;
+
+    // OCR agents have no silos, no search settings, and no silo or tool to offer chat filters from.
+    const knowledge = isOcr
+      ? { rag_search_type: 'similarity', exposed_chat_filters: [] }
+      : knowledgePayload(!isExistingAgent, {
+          silos: describeSilos(
+            formData.silo_ids, formData.silo_get_files, agent?.attached_silos ?? [], agent?.silos ?? [],
+          ),
+          addedSiloIds: formData.silo_added_ids,
+          filters: formData.rag_fixed_filters,
+          loadedSiloIds: agent?.silo_ids ?? [],
+          loadedSilos: agent?.attached_silos ?? [],
+          storedFilters,
+        });
+
     const a2aFields = isExistingAgent
       ? {
           a2a_enabled: formData.a2a_enabled,

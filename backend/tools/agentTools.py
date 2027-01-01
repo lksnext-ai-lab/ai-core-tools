@@ -6,6 +6,7 @@ from models.silo import Silo
 from langchain.tools import BaseTool, tool
 from tools.outputParserTools import get_parser_model_by_id
 from tools.aiServiceTools import get_llm, get_output_parser
+from utils.db_errors import sqlstate
 from utils.service_lifecycle import ServiceRetiredError
 from tools.ai.fileTools import fetch_file_in_base64
 from tools.ai.workspaceTools import create_download_url_tool
@@ -1088,8 +1089,15 @@ def _warn_loose_boolean_filters(agent, silos: Sequence[AttachedSilo]) -> None:
 
     fields: set = set()
     for attached in silos:
-        if attached.fixed_filters:
+        if not attached.fixed_filters:
+            continue
+        try:
             fields |= loose_boolean_fields(attached.fixed_filters, getattr(attached.silo, "metadata_definition", None))
+        except Exception as exc:  # a notice only: a malformed definition must not stop the turn
+            logger.warning(
+                "Agent %s, silo %s: could not check its boolean fixed filters (%s)",
+                getattr(agent, "agent_id", None), getattr(attached.silo, "silo_id", None), type(exc).__name__,
+            )
     if fields:
         logger.warning(
             "Agent %s: boolean fixed filters are not written as true or false (fields: %s); correct and save them",
@@ -2800,9 +2808,10 @@ def get_retriever_tool(
         except ServiceRetiredError:
             raise
         except Exception as exc:
+            # No message nor traceback: a database error carries the SQL parameters, so the filter values.
             logger.error(
-                "get_retriever_tool[%s]: vector store error",
-                tool_name, exc_info=True,
+                "get_retriever_tool[%s]: vector store error (%s, sqlstate=%s)",
+                tool_name, type(exc).__name__, sqlstate(exc),
             )
             return (_SEARCH_ERROR_MSG, [])
 
@@ -2820,9 +2829,10 @@ def get_retriever_tool(
             except ServiceRetiredError:
                 raise
             except Exception as exc:
+                # No message nor traceback: a database error carries the SQL parameters, so the filter values.
                 logger.error(
-                    "get_retriever_tool[%s]: fallback vector store error",
-                    tool_name, exc_info=True,
+                    "get_retriever_tool[%s]: fallback vector store error (%s, sqlstate=%s)",
+                    tool_name, type(exc).__name__, sqlstate(exc),
                 )
                 return (_SEARCH_ERROR_MSG, [])
 

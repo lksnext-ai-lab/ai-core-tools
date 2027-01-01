@@ -218,7 +218,13 @@ class TestNumberListsStayCheap:
         conditions = self._translate({"$ne": value})
         number = int(value)
 
-        assert [c["range"] for c in conditions if "range" in c] == [{"gte": number, "lte": number}]
+        (excluded,) = [c["range"] for c in conditions if "range" in c]
+        if abs(number) <= 2 ** 53 // 10:
+            assert excluded == {"gte": number, "lte": number}
+        else:  # the server may read such a limit, or the stored float, a little off
+            margin = 8 * math.ulp(number)
+            assert excluded == {"gte": number - margin, "lte": number + margin}
+            assert excluded["gte"] < excluded["lte"]
         assert number in [c["match"].get("value") for c in conditions if "match" in c]
 
     @pytest.mark.parametrize("value", [8876115489197783, 8606967349890028, 2 ** 53 // 10 + 1, 2 ** 53, -(2 ** 60)])

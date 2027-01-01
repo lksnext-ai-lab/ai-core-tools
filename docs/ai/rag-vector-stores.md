@@ -417,6 +417,7 @@ Fixed filters limit searches only, not which files `get_repository_file` can fet
 - Range filters (`$gt`, `$lt`...) with limits of 16 digits or more may be off by one, also when deleting.
 - `$eq` can miss very small decimals and very large whole numbers stored as decimals.
 - Very long lists of decimals are slow.
+- `$ne` with a whole number of 16 digits or more also leaves out documents with numbers very close to it (a few units at 16 digits, from about one to eight thousand at 19). It never returns the excluded one. If you exclude long ids, store them as text.
 - `$ne` also returns documents whose field holds an object or a nested list (PGVector leaves them out).
 
 **Important**: `SiloService.get_silo_retriever` passes `search_type` as a top-level argument to LangChain's `as_retriever()`, not inside `search_kwargs`. This ensures MMR and threshold modes work correctly for production agents (a latent bug where `search_type` was silently ignored has been fixed).

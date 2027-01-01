@@ -20,7 +20,8 @@ _A2A_EXAMPLE_MAX_LEN = 500
 _A2A_RAW_LIST_MAX_LEN = 100
 _VALID_A2A_CARD_VISIBILITY = {"public", "api_key"}
 
-# The public API validates the body before the API key, so its lists need a limit.
+# The public API validates the body before the API key, so its lists need a limit. Also caps import files
+# (export_schemas), where each silo entry costs queries and may create a silo.
 _MAX_AGENT_SILOS = 100
 
 _SILO_ID_REJECTED = "silo_id is no longer accepted: use silo_ids (a list of silo ids)"

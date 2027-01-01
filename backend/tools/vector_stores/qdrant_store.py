@@ -15,7 +15,11 @@ from typing import List, Optional, Dict, Any
 from langchain_core.documents import Document
 from langchain_core.vectorstores.base import VectorStoreRetriever
 
-from tools.vector_stores.metadata_filters import MAX_FLAT_FILTER_IN_VALUES, equivalent_values
+from tools.vector_stores.metadata_filters import (
+    MAX_FLAT_FILTER_IN_VALUES,
+    QDRANT_CLAUSE_NAMES,
+    equivalent_values,
+)
 from tools.vector_stores.vector_store_interface import VectorStoreInterface, check_filter_is_complete
 from tools.embeddingTools import get_embeddings_model
 
@@ -58,9 +62,9 @@ def _equality_conditions(key: str, values: List[Any], excluding: bool = False) -
     float values, which are likely stored so) and, for an integer, up to ``_MAX_RANGE_INTEGER``; otherwise it is
     missed. A number with decimals has only its range.
 
-    A miss only ever finds less. A negation must not miss, so it always has its ranges, and around a number with
-    decimals a slightly wider one, as the server may read its limit inexactly: matching a neighbour then leaves
-    more out instead of letting more in.
+    A miss only ever finds less. A negation must not miss, so it always has its ranges, and a slightly wider one
+    around a number with decimals and an integer above ``_MAX_RANGE_INTEGER``, as the server may read its limits
+    inexactly: matching a neighbour then leaves more out instead of letting more in.
     """
     texts: Dict[str, None] = {}  # dicts keep the order without repeating a value
     booleans: Dict[bool, None] = {}
@@ -82,7 +86,7 @@ def _equality_conditions(key: str, values: List[Any], excluding: bool = False) -
                     numbers[same] = None
 
     conditions: List[Dict[str, Any]] = [
-        _number_range(key, n, widen=excluding and isinstance(n, float))
+        _number_range(key, n, widen=excluding and (isinstance(n, float) or abs(n) > _MAX_RANGE_INTEGER))
         for n in numbers
     ]
     conditions += [{'key': key, 'match': {'value': b}} for b in booleans]
@@ -233,9 +237,6 @@ class QdrantStore(VectorStoreInterface):
         ids = vector_store.add_documents(documents)
         logger.info(f"Successfully added {len(ids)} documents with embeddings to collection {collection_name}")
     
-    # Top-level keys that identify an already-formatted Qdrant native filter
-    _QDRANT_NATIVE_KEYS: frozenset = frozenset({'must', 'should', 'must_not', 'min_should'})
-
     _RANGE_OPERATORS: Dict[str, str] = {'$gt': 'gt', '$gte': 'gte', '$lt': 'lt', '$lte': 'lte'}
 
     _QDRANT_METADATA_PREFIX = 'metadata.'
@@ -247,7 +248,7 @@ class QdrantStore(VectorStoreInterface):
         Qdrant native filters use only the clause keys: must, should, must_not, min_should.
         PGVector-style filters use field names as keys with operator dicts as values.
         """
-        return bool(filter_dict) and all(key in self._QDRANT_NATIVE_KEYS for key in filter_dict)
+        return bool(filter_dict) and all(key in QDRANT_CLAUSE_NAMES for key in filter_dict)
 
     def _translate_pgvector_filter_to_qdrant(self, filter_dict: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -730,7 +731,7 @@ class QdrantStore(VectorStoreInterface):
                 raise ValueError("The metadata filter has an empty condition")
             for key, value in present.items():
                 conditions = value if isinstance(value, list) else [value]
-                if key in cls._QDRANT_NATIVE_KEYS | {"conditions"} and any(
+                if key in QDRANT_CLAUSE_NAMES | {"conditions"} and any(
                     isinstance(c, dict) and c.keys() == {"key"} for c in conditions
                 ):
                     raise ValueError("The metadata filter has a field without a condition")

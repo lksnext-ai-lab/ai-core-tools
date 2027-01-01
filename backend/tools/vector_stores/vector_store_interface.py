@@ -12,8 +12,9 @@ from typing import List, Optional, Dict, Any
 from langchain_core.documents import Document
 from langchain_core.vectorstores.base import VectorStoreRetriever
 
-_RANGE_OPERATORS = {"$gt", "$gte", "$lt", "$lte"}
-_FILTER_OPERATORS = _RANGE_OPERATORS | {"$eq", "$ne", "$in"}
+from tools.vector_stores.metadata_filters import PGVECTOR_OPS, QDRANT_OPS, RANGE_OPS
+
+_FILTER_OPERATORS = PGVECTOR_OPS | QDRANT_OPS
 
 
 def _is_not_finite(value: Any) -> bool:
@@ -53,7 +54,7 @@ def check_filter_is_complete(filter_metadata: Dict[str, Any]) -> None:
             if any(v is None or isinstance(v, (list, dict)) for v in values):
                 raise ValueError(f"The metadata filter of '{field}' needs a simple value for {operator}")
             # As a limit, text such as "NaN" is read as a number too; elsewhere it is just text.
-            if any((operator in _RANGE_OPERATORS or isinstance(v, (int, float))) and _is_not_finite(v) for v in values):
+            if any((operator in RANGE_OPS or isinstance(v, (int, float))) and _is_not_finite(v) for v in values):
                 raise ValueError(f"The metadata filter of '{field}' needs a finite number for {operator}")
 
 

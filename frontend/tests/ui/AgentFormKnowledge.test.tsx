@@ -49,7 +49,7 @@ const agentDetail = (overrides: Overrides = {}) => ({
     ...overrides,
 });
 
-function setup(overrides: Overrides = {}) {
+function setup(overrides: Overrides = {}, agentId = 3) {
   apiMock.getApp.mockResolvedValue({ app_id: 7, name: 'Demo', user_role: 'editor' } as never);
   apiMock.getAgent.mockResolvedValue(agentDetail(overrides) as never);
   apiMock.getAgentMCPUsage.mockResolvedValue({ mcp_servers: [] } as never);
@@ -73,7 +73,7 @@ function setup(overrides: Overrides = {}) {
         <Route path="/apps/:appId/agents/:agentId" element={<AgentFormPage />} />
       </Routes>
     </>,
-    { path: '/apps/7/agents/3' },
+    { path: `/apps/7/agents/${agentId}` },
   );
 }
 
@@ -91,6 +91,17 @@ async function save(user: User) {
   await user.click(saveButton());
   await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalledTimes(1));
   return apiMock.updateAgent.mock.calls[0][2] as unknown as Record<string, unknown>;
+}
+
+/** The knowledge fields a save really sent: one left out keeps its value on the server. */
+const knowledgeOf = (payload: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(payload).filter(([key]) => ['silo_ids', 'silo_settings', 'rag_fixed_filters'].includes(key)),
+  );
+
+async function addSilo(user: User, id: number) {
+  await user.selectOptions(addSelect(), String(id));
+  await user.click(screen.getByRole('button', { name: tr('agentFormPage.knowledge.add') }));
 }
 
 const addSelect = () => screen.getByRole('combobox', { name: tr('agentFormPage.knowledge.addLabel') });
@@ -114,29 +125,122 @@ const tabByKey = (key: string) =>
 const filesWarning = (silos: string) => tr('agentFormPage.knowledge.fixedFiltersWarning', { silos });
 
 describe('agent form: knowledge tab', () => {
-  it('keeps silos, their settings and the fixed filters when saving without changes', async () => {
+  it('leaves out silos, their settings and the fixed filters when saving without changes', async () => {
     const { user } = setup();
     await knowledgeTab();
 
     const payload = await save(user);
 
-    expect(payload).toMatchObject({
-      silo_ids: [1, 2],
-      silo_settings: [{ silo_id: 1, can_get_files: false }],
-      rag_fixed_filters: STORED_FILTERS,
-    });
+    expect(knowledgeOf(payload)).toStrictEqual({});
     expect(payload).not.toHaveProperty('silo_id');
-    expect(payload.rag_fixed_filters).toStrictEqual(STORED_FILTERS);
   });
 
-  it('keeps them too after only visiting the tab', async () => {
+  it('leaves them out after only visiting the tab', async () => {
     const { user } = setup();
     await openKnowledge(user);
 
+    expect(knowledgeOf(await save(user))).toStrictEqual({});
+  });
+
+  it('leaves them out when only the description changes', async () => {
+    const { user } = setup();
+    await knowledgeTab();
+    await user.type(
+      screen.getByRole('textbox', { name: new RegExp(`^${tr('agentFormPage.fields.description')}`) }),
+      'Answers questions',
+    );
+
     const payload = await save(user);
 
-    expect(payload.silo_ids).toEqual([1, 2]);
-    expect(payload.rag_fixed_filters).toStrictEqual(STORED_FILTERS);
+    expect(payload.description).toBe('Answers questions');
+    expect(knowledgeOf(payload)).toStrictEqual({});
+  });
+
+  it('sends only the silo whose switch was changed', async () => {
+    const { user } = setup({ silo_ids: [1, 3], attached_silos: [HANDBOOK, silo(3, 'Archive', true, [])] });
+    await openKnowledge(user);
+
+    await user.click(getFiles('Archive'));
+
+    expect(knowledgeOf(await save(user))).toStrictEqual({
+      silo_settings: [{ silo_id: 3, can_get_files: false }],
+    });
+  });
+
+  it('leaves out a switch that was put back', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+
+    await user.click(getFiles('Handbook'));
+    await user.click(getFiles('Handbook'));
+
+    expect(knowledgeOf(await save(user))).toStrictEqual({});
+  });
+
+  it('sends "get files" on for a silo removed and added again, even if it already was', async () => {
+    const { user } = setup({ silo_ids: [2, 1], attached_silos: [WEB, silo(1, 'Handbook', true, ['lang'])] });
+    await openKnowledge(user);
+
+    await user.click(removeButton('Handbook'));
+    await addSilo(user, 1);
+
+    // The list ends as it was loaded, so it is not sent.
+    expect(knowledgeOf(await save(user))).toStrictEqual({
+      silo_settings: [{ silo_id: 1, can_get_files: true }],
+    });
+  });
+
+  it('sends the switch of a silo added again and turned off, as it was before', async () => {
+    const { user } = setup({ silo_ids: [2, 1], attached_silos: [WEB, HANDBOOK] });
+    await openKnowledge(user);
+
+    await user.click(removeButton('Handbook'));
+    await addSilo(user, 1);
+    await user.click(getFiles('Handbook'));
+
+    expect(knowledgeOf(await save(user))).toStrictEqual({
+      silo_settings: [{ silo_id: 1, can_get_files: false }],
+    });
+  });
+
+  it('starts the next save from what the previous one stored', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+    await user.click(getFiles('Handbook'));
+    expect(knowledgeOf(await save(user))).toStrictEqual({
+      silo_settings: [{ silo_id: 1, can_get_files: true }],
+    });
+    apiMock.getAgent.mockResolvedValue(
+      agentDetail({ attached_silos: [{ ...HANDBOOK, can_get_files: true }, WEB] }) as never,
+    );
+
+    // A successful save leaves the page; the agent is opened again.
+    await user.click(screen.getByRole('link', { name: 'first agent' }));
+    await openKnowledge(user);
+    expect(getFiles('Handbook')).toBeChecked();
+    await user.click(saveButton());
+
+    await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalledTimes(2));
+    expect(knowledgeOf(apiMock.updateAgent.mock.calls[1][2] as unknown as Record<string, unknown>)).toStrictEqual({});
+  });
+
+  it.each([
+    ['nothing attached', [], { silo_ids: [], silo_settings: [], rag_fixed_filters: [] }],
+    ['a silo', [3], { silo_ids: [3], silo_settings: [{ silo_id: 3, can_get_files: true }], rag_fixed_filters: [] }],
+  ])('sends every knowledge field of a new agent with %s', async (_case, added, expected) => {
+    const { user } = setup({ agent_id: 0, name: '', silo_ids: [], attached_silos: [], rag_fixed_filters: null }, 0);
+    apiMock.createAgent.mockResolvedValue({} as never);
+    await openKnowledge(user);
+    for (const id of added) await addSilo(user, id);
+    await user.click(tabByKey('basic'));
+    await user.type(screen.getByRole('textbox', { name: new RegExp(`^${tr('agentFormPage.fields.name')}`) }), 'New');
+
+    await user.click(screen.getByRole('button', { name: tr('agentFormPage.saving.create') }));
+
+    await waitFor(() => expect(apiMock.createAgent).toHaveBeenCalledTimes(1));
+    expect(knowledgeOf(apiMock.createAgent.mock.calls[0][2] as unknown as Record<string, unknown>)).toStrictEqual(
+      expected,
+    );
   });
 
   it('shows the "get files" switch only for silos with a repository', async () => {
@@ -165,13 +269,9 @@ describe('agent form: knowledge tab', () => {
     await waitFor(() => expect(removeButton('Archive')).toHaveFocus());
     expect(addSelect()).toBeDisabled();
 
-    const payload = await save(user);
-    expect(payload).toMatchObject({
+    expect(knowledgeOf(await save(user))).toStrictEqual({
       silo_ids: [1, 2, 3],
-      silo_settings: [
-        { silo_id: 1, can_get_files: false },
-        { silo_id: 3, can_get_files: true },
-      ],
+      silo_settings: [{ silo_id: 1, can_get_files: false }, { silo_id: 3, can_get_files: true }],
     });
   });
 
@@ -190,10 +290,8 @@ describe('agent form: knowledge tab', () => {
     await waitFor(() => expect(addSelect()).toHaveFocus());
     expect(screen.getByText(tr('agentFormPage.knowledge.empty'))).toBeInTheDocument();
 
-    const payload = await save(user);
-    expect(payload).toMatchObject({ silo_ids: [], silo_settings: [] });
-    // Without silos the stored fixed filters stay: they may be what restricts access.
-    expect(payload.rag_fixed_filters).toStrictEqual(STORED_FILTERS);
+    // Without silos the stored fixed filters stay (they may be what restricts access): they are not sent.
+    expect(knowledgeOf(await save(user))).toStrictEqual({ silo_ids: [] });
   });
 
   it('reorders with the keyboard and keeps the focus on the same silo at the ends', async () => {
@@ -210,7 +308,11 @@ describe('agent form: knowledge tab', () => {
     expect(
       screen.getByText(tr('agentFormPage.knowledge.moved', { name: 'Handbook', position: 2, total: 2 })),
     ).toBeInTheDocument();
-    expect((await save(user)).silo_ids).toEqual([2, 1]);
+    expect(knowledgeOf(await save(user))).toStrictEqual({
+      silo_ids: [2, 1],
+      // Sent although untouched: if someone detached it meanwhile, the list attaches it again, by default with it on.
+      silo_settings: [{ silo_id: 1, can_get_files: false }],
+    });
   });
 
   it('keeps the stored filters of an agent without silos and says they are stored', async () => {
@@ -220,9 +322,7 @@ describe('agent form: knowledge tab', () => {
     expect(
       screen.getByText(tr('agentFormPage.knowledge.storedFilters', { count: 1 })),
     ).toBeInTheDocument();
-    const payload = await save(user);
-    expect(payload).toMatchObject({ silo_ids: [], silo_settings: [] });
-    expect(payload.rag_fixed_filters).toStrictEqual(STORED_FILTERS);
+    expect(knowledgeOf(await save(user))).toStrictEqual({});
   });
 
   it('warns that fixed filters do not limit the files, without blocking the save', async () => {
@@ -321,7 +421,8 @@ describe('agent form: knowledge tab', () => {
 
     expect(apiMock.getAvailableChatFilterFields).toHaveBeenCalledWith(7, 3, [9], []);
     const payload = await save(user);
-    expect(payload).toMatchObject({ exposed_chat_filters: ['lang'], silo_ids: [] });
+    expect(payload).toMatchObject({ exposed_chat_filters: ['lang'] });
+    expect(knowledgeOf(payload)).toStrictEqual({});
   });
 
   it('lets an unavailable chat filter be removed', async () => {
@@ -401,17 +502,31 @@ describe('agent form: OCR agents', () => {
 });
 
 describe('agent form: fixed filters', () => {
-  it('sends the edited filter', async () => {
+  it('sends a changed filter together with the silos', async () => {
     const { user } = setup();
     await openKnowledge(user);
 
     await user.clear(filterValue(1));
     await user.type(filterValue(1), 'eu');
 
-    expect((await save(user)).rag_fixed_filters).toStrictEqual([{ field: 'lang', op: '$eq', value: 'eu' }]);
+    expect(knowledgeOf(await save(user))).toStrictEqual({
+      silo_ids: [1, 2],
+      silo_settings: [{ silo_id: 1, can_get_files: false }],
+      rag_fixed_filters: [{ field: 'lang', op: '$eq', value: 'eu' }],
+    });
   });
 
-  it('sends the stored filters and says the edits are lost when no silo is attached', async () => {
+  it('leaves out a filter that was edited back to what is stored', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+
+    await user.clear(filterValue(1));
+    await user.type(filterValue(1), 'es');
+
+    expect(knowledgeOf(await save(user))).toStrictEqual({});
+  });
+
+  it('does not send the filters and says the edits are lost when no silo is attached', async () => {
     const { user } = setup();
     await openKnowledge(user);
     await user.clear(filterValue(1));
@@ -423,7 +538,7 @@ describe('agent form: fixed filters', () => {
     await user.click(removeButton('Web pages'));
 
     expect(screen.getByText(unsaved).closest('[role="status"]')).not.toBeNull();
-    expect((await save(user)).rag_fixed_filters).toStrictEqual(STORED_FILTERS);
+    expect(knowledgeOf(await save(user))).toStrictEqual({ silo_ids: [] });
   });
 
   it('keeps the search settings on screen while the threshold is typed without silos', async () => {
@@ -468,7 +583,7 @@ describe('agent form: fixed filters', () => {
 
     await user.click(addFilter());
 
-    expect((await save(user)).rag_fixed_filters).toStrictEqual(STORED_FILTERS);
+    expect(knowledgeOf(await save(user))).toStrictEqual({});
   });
 
   it('asks for the value of a new row whose field was chosen', async () => {
@@ -656,9 +771,12 @@ describe('agent form: names, announcements and focus', () => {
   });
 
   it('marks the rejected chat filter and takes the summary button to it', async () => {
-    const { user } = setup({ exposed_chat_filters: ['lang'] });
+    const { user } = setup({ exposed_chat_filters: ['lang', 'gone'] });
     apiMock.updateAgent.mockRejectedValue(
-      new ApiError("exposed_chat_filters references unknown metadata fields: ['lang']", 400),
+      new ApiError(
+        "exposed_chat_filters references unknown metadata fields: ['gone']. Available fields: ['author', 'lang']",
+        400,
+      ),
     );
     await openKnowledge(user);
     await screen.findByRole('checkbox', { name: 'lang' });
@@ -667,8 +785,41 @@ describe('agent form: names, announcements and focus', () => {
 
     await user.click(screen.getByRole('button', { name: tr('agentFormPage.knowledge.showInTab') }));
 
-    const box = screen.getByRole('checkbox', { name: 'lang' });
+    const box = screen.getByRole('checkbox', { name: 'gone' });
     expect(box).toHaveAttribute('aria-invalid', 'true');
     await waitFor(() => expect(box).toHaveFocus());
+    // The message also lists the valid fields: naming one there does not reject it.
+    expect(screen.getByRole('checkbox', { name: 'lang' })).not.toHaveAttribute('aria-invalid', 'true');
+  });
+});
+
+describe('agent form: where the knowledge settings are', () => {
+  const overrides = { exposed_chat_filters: ['lang'], tools: [{ agent_id: 9, name: 'Sub' }], tool_ids: [] };
+
+  it('keeps the silos, search settings and fixed filters out of Configuration', async () => {
+    const { user } = setup(overrides);
+    await knowledgeTab();
+
+    await user.click(tabByKey('configuration'));
+
+    expect(screen.getByRole('heading', { name: tr('agentFormPage.configuration.title') })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /silo/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(tr('agentFormPage.ragConfig.title'))).not.toBeInTheDocument();
+    expect(screen.queryByText(tr('agentFormPage.ragConfig.searchStrategy'))).not.toBeInTheDocument();
+    expect(screen.queryByText(tr('agentFormPage.ragConfig.fixedMetadataFilters'))).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: tr('agentFormPage.ragConfig.addFilter') }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the chat filters out of Advanced', async () => {
+    const { user } = setup(overrides);
+    await knowledgeTab();
+
+    await user.click(tabByKey('advanced'));
+
+    expect(screen.getByText(tr('agentFormPage.advanced.availableTools'))).toBeInTheDocument();
+    expect(screen.queryByText(tr('agentFormPage.chatFilters.title'))).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'lang' })).not.toBeInTheDocument();
   });
 });

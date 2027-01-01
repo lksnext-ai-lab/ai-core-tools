@@ -16,6 +16,7 @@ from tools.vector_stores.metadata_filters import (
     MAX_FLAT_FILTER_IN_VALUES,
     PGVECTOR_OPS,
     QDRANT_OPS,
+    describe_filter,
     SYSTEM_METADATA_FIELDS,
     FixedFilterError,
     MetadataFilterClause,
@@ -810,3 +811,19 @@ class TestRangesOfFixedFilters:
         with pytest.raises(FixedFilterError) as refused:
             build_fixed_filter([{"field": field, "op": "$lt", "value": value}], self.DEFINITION, "PGVECTOR")
         assert str(refused.value) == f"needs a number or an ISO 8601 date for '$lt' on the field '{field}'"
+
+
+@pytest.mark.parametrize(
+    "filter_metadata, described",
+    [
+        (None, "no filter"),
+        ({}, "no filter"),
+        ("secret", "no filter"),
+        ({"a": {"$in": ["secret"]}, "b": 1}, "'a' $in, 'b' $eq"),
+        ({"a": {"secret": "secret"}}, "'a' ?"),
+        ({"must": [{"key": "a", "match": {"value": "secret"}}]}, "'must' ..."),
+        ({"a\nforged": {"$eq": "secret"}}, "'a\\nforged' $eq"),
+    ],
+)
+def test_a_filter_is_described_without_its_values(filter_metadata, described):
+    assert describe_filter(filter_metadata) == described

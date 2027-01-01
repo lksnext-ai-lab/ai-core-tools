@@ -21,6 +21,7 @@ import logging
 import re
 import unicodedata
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, field_validator
@@ -45,7 +46,7 @@ _SYSTEM_FIELD_TYPES: dict[str, str] = {
     "file_type": "str",
 }
 
-_RANGE_OPS: frozenset[str] = frozenset({"$gt", "$gte", "$lt", "$lte"})
+RANGE_OPS: frozenset[str] = frozenset({"$gt", "$gte", "$lt", "$lte"})
 _NUMERIC_TYPES: frozenset[str] = frozenset({"int", "float"})
 # Declared types whose range filters compare dates, when the bound is one.
 _DATE_TYPES: frozenset[str] = frozenset({"date", "str"})
@@ -71,7 +72,7 @@ _BOOL_TEXTS: dict[str, bool] = {"true": True, "True": True, "false": False, "Fal
 # Qdrant reads these in a field name as a path into nested values.
 _QDRANT_PATH_CHARS = '.[]"\\'  # a backslash makes the server refuse the whole request
 # A filter on these keys alone is taken as a Qdrant native filter, not as fields.
-_QDRANT_CLAUSE_NAMES: frozenset[str] = frozenset({"must", "should", "must_not", "min_should"})
+QDRANT_CLAUSE_NAMES: frozenset[str] = frozenset({"must", "should", "must_not", "min_should"})
 
 # Other spellings a metadata definition may use for the types that are converted.
 _TYPE_ALIASES: dict[str, str] = {"integer": "int", "number": "float", "boolean": "bool"}
@@ -242,6 +243,22 @@ def validate_clauses(
     return valid
 
 
+def _as_float(value: Any) -> int | float:
+    """``value`` as a float, or as an integer when it is a whole number that a float would round (from 2^53 on).
+
+    Raises:
+        ValueError, TypeError, OverflowError: ``value`` is not a finite number.
+    """
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Not a finite number")
+    if isinstance(value, (str, int)) and abs(number) >= 2 ** 53:
+        exact = Decimal(value)  # compares with a float exactly
+        if exact == exact.to_integral_value() and exact != number:
+            return int(exact)
+    return number
+
+
 def _convert_single_value(value: Any, field_type: str, field: str) -> tuple[Any, bool]:
     """Coerce *value* to *field_type*. Returns ``(converted, ok)``; ok=False on failure."""
     if value is None:
@@ -255,10 +272,7 @@ def _convert_single_value(value: Any, field_type: str, field: str) -> tuple[Any,
         if field_type == "int":
             return int(value), True
         if field_type == "float":
-            number = float(value)
-            if not math.isfinite(number):
-                raise ValueError("Not a finite number")
-            return number, True
+            return _as_float(value), True
         if field_type == "bool":
             if isinstance(value, bool):
                 return value, True
@@ -384,7 +398,7 @@ def _field_name_problem(field: str, vector_db_type: str) -> str | None:
         return None
     if any(char in field for char in _QDRANT_PATH_CHARS):
         return f"cannot filter by the field '{field}' on Qdrant: its name has . [ ] \\ or \""
-    if field in _QDRANT_CLAUSE_NAMES:
+    if field in QDRANT_CLAUSE_NAMES:
         return f"cannot filter by the field '{field}' on Qdrant: the name is one of its filter clauses"
     return None
 
@@ -467,7 +481,7 @@ def build_fixed_filter(
         if name_problem:
             problems.append((field, name_problem))
             continue
-        if op in _RANGE_OPS and field_type not in _NUMERIC_TYPES:
+        if op in RANGE_OPS and field_type not in _NUMERIC_TYPES:
             if field_type not in _DATE_TYPES or parse_iso_datetime(clause.value) is None:
                 problems.append((field, f"needs a number or an ISO 8601 date for '{op}' on the field '{field}'"))
                 continue
@@ -489,6 +503,20 @@ def build_fixed_filter(
     if problems:
         raise FixedFilterError(problems)
     return result
+
+
+def describe_filter(filter_metadata: Any) -> str:
+    """The fields and operators of a filter, for logs: never its values."""
+    if not isinstance(filter_metadata, dict) or not filter_metadata:
+        return "no filter"
+    parts = []
+    for field, spec in filter_metadata.items():
+        if isinstance(spec, dict):
+            operators = ",".join(op for op in spec if op in PGVECTOR_OPS | QDRANT_OPS) or "?"
+        else:  # plain equality, or the list of a native filter clause
+            operators = "..." if isinstance(spec, list) else "$eq"
+        parts.append(f"{field!r} {operators}")
+    return ", ".join(parts)
 
 
 def merge_filters_and(*filter_dicts: dict[str, Any]) -> dict[str, Any]:

@@ -120,7 +120,7 @@ def test_the_reason_of_a_failure_never_carries_database_or_schema_text():
 def test_a_filter_check_that_breaks_attaches_nothing_and_shows_no_value(monkeypatch, error):
     from services.agent_service import AgentService
 
-    monkeypatch.setattr(AgentService, "_validate_fixed_filters", MagicMock(side_effect=error))
+    monkeypatch.setattr(AgentService, "validate_fixed_filters", MagicMock(side_effect=error))
     warnings = []
 
     assert keep_fixed_filters_applicable(MagicMock(), MagicMock(), {1: True}, warnings, {}) == {}
