@@ -13,6 +13,7 @@ import types
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from types import SimpleNamespace
 from pydantic import BaseModel
 from langchain_core.messages import AIMessage, ToolMessage
 
@@ -29,6 +30,12 @@ def _make_agent(name: str = "Sub Agent") -> Agent:
     # IACTTool builds its LLM lazily but still requires the agent to have an AI service.
     agent.ai_service = AIService(name="svc", provider="OpenAI", description="m", api_key="k")
     return agent
+
+
+def _attach(*silos):
+    """Make the turn's silo loader return *silos* for the sub-agents built without a DB (agent_id None)."""
+    attached = [agentTools.AttachedSilo(silo, None) for silo in silos]
+    return patch("tools.agentTools.load_agent_silos", return_value={None: attached})
 
 
 def _make_orchestrator(exposed_chat_filters=None, tool_agents=None) -> Agent:
@@ -182,7 +189,7 @@ async def test_iact_tool_create_uses_sub_agent_rag_config():
     own ``rag_max_retrieval_calls`` — not the root agent's caller params.
     """
     agent = _make_agent("RAG Sub-Agent")
-    agent.silo_id = 99
+    silo = _make_silo_stub(fields=[])
     agent.rag_max_retrieval_calls = 3
 
     resolved_sp = {"k": 7, "search_type": "mmr"}
@@ -198,6 +205,7 @@ async def test_iact_tool_create_uses_sub_agent_rag_config():
             return_value=(resolved_sp, resolved_pinned),
         ) as mock_resolve,
         patch("tools.agentTools.get_retriever_tool", return_value=sentinel_tool) as mock_get_ret,
+        _attach(silo),
     ):
         await agentTools.IACTTool.create(agent)
 
@@ -206,11 +214,10 @@ async def test_iact_tool_create_uses_sub_agent_rag_config():
     assert mock_resolve.call_args.args[1] is None
 
     # The dynamic tool is built with the resolved params + the sub-agent's own ceiling.
-    ret_args = mock_get_ret.call_args.args
-    assert ret_args[0] is agent.silo
-    assert ret_args[1] == resolved_sp
-    assert ret_args[2] == 3
-    assert ret_args[3] == resolved_pinned
+    ret = mock_get_ret.call_args
+    assert ret.args == (silo, resolved_sp)
+    assert ret.kwargs["budget"].limit == 3
+    assert ret.kwargs["pinned_filter"] == resolved_pinned
 
     # The retriever tool is wired into the sub-agent's toolset.
     assert sentinel_tool in mock_create.call_args.kwargs["tools"]
@@ -345,8 +352,7 @@ async def test_iact_tool_create_gate2_forwards_filter_when_silo_declares_field()
     """A caller_filter field declared by the sub-agent's own silo reaches
     ``resolve_search_params`` scoped down to a flat {field: value} filter dict."""
     agent = _make_agent("RAG Sub-Agent")
-    agent.silo_id = 99
-    agent.silo = _make_silo_stub(fields=[{"name": "machine_model", "type": "str"}])
+    silo = _make_silo_stub(fields=[{"name": "machine_model", "type": "str"}])
     agent.rag_max_retrieval_calls = 3
 
     resolved_sp = {"k": 7}
@@ -362,6 +368,7 @@ async def test_iact_tool_create_gate2_forwards_filter_when_silo_declares_field()
             return_value=(resolved_sp, resolved_pinned),
         ) as mock_resolve,
         patch("tools.agentTools.get_retriever_tool", return_value=sentinel_tool),
+        _attach(silo),
     ):
         await agentTools.IACTTool.create(agent, caller_filter={"machine_model": "X100"})
 
@@ -374,8 +381,7 @@ async def test_iact_tool_create_gate2_keeps_a_multi_value_filter_as_a_list():
     """A list caller_filter value ("any of") survives Gate 2 intact so that
     ``resolve_search_params`` can turn it into a ``$in`` clause."""
     agent = _make_agent("RAG Sub-Agent")
-    agent.silo_id = 99
-    agent.silo = _make_silo_stub(fields=[{"name": "machine_model", "type": "str"}])
+    silo = _make_silo_stub(fields=[{"name": "machine_model", "type": "str"}])
     agent.rag_max_retrieval_calls = 3
 
     with (
@@ -387,6 +393,7 @@ async def test_iact_tool_create_gate2_keeps_a_multi_value_filter_as_a_list():
             return_value=({"k": 7}, {"machine_model": {"$in": ["X100", "Z900"]}}),
         ) as mock_resolve,
         patch("tools.agentTools.get_retriever_tool", return_value=MagicMock()),
+        _attach(silo),
     ):
         await agentTools.IACTTool.create(
             agent, caller_filter={"machine_model": ["X100", "Z900"], "undeclared": ["a"]}
@@ -400,9 +407,8 @@ async def test_iact_tool_create_gate2_drops_filter_when_silo_does_not_declare_fi
     """A caller_filter field NOT declared by this sub-agent's silo is dropped for
     this sub-agent only (Gate 2) — resolve_search_params receives no filter."""
     agent = _make_agent("RAG Sub-Agent")
-    agent.silo_id = 99
     # This silo's metadata schema declares a *different* field only.
-    agent.silo = _make_silo_stub(fields=[{"name": "other_field", "type": "str"}])
+    silo = _make_silo_stub(fields=[{"name": "other_field", "type": "str"}])
     agent.rag_max_retrieval_calls = 3
 
     resolved_sp = {"k": 7}
@@ -418,6 +424,7 @@ async def test_iact_tool_create_gate2_drops_filter_when_silo_does_not_declare_fi
             return_value=(resolved_sp, resolved_pinned),
         ) as mock_resolve,
         patch("tools.agentTools.get_retriever_tool", return_value=sentinel_tool),
+        _attach(silo),
     ):
         await agentTools.IACTTool.create(agent, caller_filter={"machine_model": "X100"})
 
@@ -432,7 +439,7 @@ async def test_iact_tool_create_no_caller_filter_never_touches_silo_or_scoping()
     work is attempted and resolve_search_params gets None, matching the
     pre-existing ``test_iact_tool_create_uses_sub_agent_rag_config`` behavior."""
     agent = _make_agent("RAG Sub-Agent")
-    agent.silo_id = 99
+    silo = _make_silo_stub(fields=[])
     agent.rag_max_retrieval_calls = 3
 
     resolved_sp = {"k": 7}
@@ -448,6 +455,7 @@ async def test_iact_tool_create_no_caller_filter_never_touches_silo_or_scoping()
             return_value=(resolved_sp, resolved_pinned),
         ) as mock_resolve,
         patch("tools.agentTools.get_retriever_tool", return_value=sentinel_tool),
+        _attach(silo),
     ):
         await agentTools.IACTTool.create(agent)
 
@@ -468,11 +476,11 @@ async def test_iact_tool_create_forwards_caller_filter_to_nested_tool_agents():
     filter reached the grandchild's own Gate 2 scoping via ``resolve_search_params``.
     """
     grandchild = _make_agent("Grandchild")
-    grandchild.silo_id = 99
-    grandchild.silo = _make_silo_stub(fields=[{"name": "machine_model", "type": "str"}])
+    grandchild.agent_id = 2
+    silo = _make_silo_stub(fields=[{"name": "machine_model", "type": "str"}])
 
     child = _make_agent("Child")
-    child.silo_id = None  # no retriever of its own — just wraps the grandchild
+    child.agent_id = 1  # no retriever of its own — just wraps the grandchild
     assoc = AgentTool()
     assoc.tool = grandchild
     child.tool_associations = [assoc]
@@ -489,6 +497,7 @@ async def test_iact_tool_create_forwards_caller_filter_to_nested_tool_agents():
             return_value=(resolved_sp, resolved_pinned),
         ) as mock_resolve,
         patch("tools.agentTools.get_retriever_tool", return_value=MagicMock()),
+        patch("tools.agentTools.load_agent_silos", return_value={2: [agentTools.AttachedSilo(silo, None)]}),
     ):
         await agentTools.IACTTool.create(child, caller_filter={"machine_model": "X100"})
 
@@ -1203,3 +1212,20 @@ async def test_iact_tool_arun_cancelled_does_not_update_sub_agent_usage(usage_up
     await _drain_usage_writes()
 
     update.assert_not_called()
+
+
+def test_a_loosely_written_boolean_filter_is_reported_once_per_agent_and_turn():
+    definition = SimpleNamespace(fields=[{"name": "public", "type": "bool"}])
+    saved = [{"field": "public", "op": "$eq", "value": "yes-secret"}]
+    attached = [
+        agentTools.AttachedSilo(SimpleNamespace(silo_id=n, metadata_definition=definition), saved) for n in (1, 2)
+    ]
+    agent = SimpleNamespace(agent_id=7, rag_max_retrieval_calls=None)
+
+    with patch.object(agentTools, "_resolve_and_build_retriever_tool", return_value=None), \
+         patch.object(agentTools.logger, "warning") as warning:
+        agentTools._build_search_tools(agent, attached, None)
+
+    (call,) = warning.call_args_list
+    message = call.args[0] % call.args[1:]
+    assert "Agent 7" in message and "public" in message and "yes-secret" not in message

@@ -117,6 +117,7 @@ class _Harness:
         self.llm_services = []
         self.mcp_connections = []
         self.retriever_silos = []
+        self.agent_silos = {}  # agent_id -> [AttachedSilo], what load_agent_silos returns
         self.skill_loader_names = []
         self.middleware_llms = []
         self.mcp_entered = None  # asyncio.Barrier proving turns overlap (set by tests)
@@ -162,6 +163,7 @@ class _Harness:
             ),
             patch("tools.agentTools.create_langchain_agent", side_effect=fake_graph),
             patch("tools.agentTools.get_retriever_tool", side_effect=fake_retriever),
+            patch("tools.agentTools.load_agent_silos", side_effect=lambda agent_id: h.agent_silos),
             patch("tools.agentTools.MultiServerMCPClient", FakeMCP),
             patch("tools.agentTools.create_skill_loader_tool", side_effect=fake_loader),
             patch("tools.agentTools.create_skill_file_reader_tool", return_value=None),

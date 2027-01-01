@@ -1,6 +1,7 @@
 """Usage lists, warnings, marketplace and agent lists read every attached silo (FR-11, NFR-3, AC-21, AC-24)."""
 
 from contextlib import contextmanager
+from unittest.mock import patch
 
 import pytest
 from models.agent import Agent, AgentTool, MarketplaceVisibility
@@ -8,10 +9,11 @@ from models.agent_marketplace_profile import AgentMarketplaceProfile
 from models.output_parser import OutputParser
 from models.repository import Repository
 from models.silo import Silo, SiloType
-from repositories.agent_execution_repository import AgentExecutionRepository
 from services.repository_service import RepositoryService
 from services.service_lifecycle_service import ServiceLifecycleService
 from sqlalchemy import event
+from sqlalchemy.orm import Session
+from tools import agentTools
 
 from tests import _repository_storage as storage
 from tests.integration.routers.internal._eos_helpers import (
@@ -270,45 +272,60 @@ def test_the_agent_lists_do_not_add_queries_per_agent_or_silo(client, db, fake_a
     assert two_agents[0] == two_agents[1] == twenty_agents[0] == twenty_agents[1]
 
 
-def test_the_execution_agent_comes_with_everything_of_every_silo(db, fake_app):
+def test_the_silos_of_a_turn_come_loaded_with_a_constant_number_of_queries(db, fake_app):
+    """The agent, its tool agents and theirs (two levels): every silo of the turn comes in one batch."""
     app_id = fake_app.app_id
     emb = embedding_service(db, fake_app, "run-emb")
     parser = OutputParser(name="run-metadata", app_id=app_id, fields=[{"name": "region", "type": "str"}])
     db.add(parser)
     db.flush()
     emb_id, parser_id = emb.service_id, parser.parser_id
-    agents = {}
-    for number in (1, 5):
-        silo_ids = []
+
+    def silos(number):
+        ids = []
         for _ in range(number):
             silo = make_silo(db, fake_app, embedding_service_id=emb_id, metadata_definition_id=parser_id)
             make_repository(db, fake_app, silo)
-            silo_ids.append(silo.silo_id)
-        tool = _attach(db, fake_app, *silo_ids, is_tool=True)
-        agent = _attach(db, fake_app, *reversed(silo_ids))
-        db.add(AgentTool(agent_id=agent.agent_id, tool_id=tool.agent_id))
-        agents[number] = (agent.agent_id, silo_ids)
+            ids.append(silo.silo_id)
+        return ids
+
+    def tree(silo_count, tool_count):
+        """An agent with ``tool_count`` tool agents, each with a tool agent of its own; all with silos."""
+        expected = {}
+        root = _attach(db, fake_app, *silos(silo_count))
+        expected[root.agent_id] = root.silo_ids
+        for _ in range(tool_count):
+            nested = _attach(db, fake_app, *silos(silo_count), is_tool=True)
+            tool = _attach(db, fake_app, *reversed(silos(silo_count)), is_tool=True)
+            db.add(AgentTool(agent_id=tool.agent_id, tool_id=nested.agent_id))
+            db.add(AgentTool(agent_id=root.agent_id, tool_id=tool.agent_id))
+            expected.update({tool.agent_id: tool.silo_ids, nested.agent_id: nested.silo_ids})
+        for agent_id in expected:
+            db.get(Agent, agent_id).rag_fixed_filters = _own_filters(agent_id)
+        db.flush()
+        return root.agent_id, expected
+
+    def _own_filters(agent_id):
+        return [{"field": "region", "op": "$eq", "value": str(agent_id)}]
+
+    trees = [tree(1, 1), tree(5, 3)]
     db.commit()
 
     counts = []
-    for agent_id, silo_ids in agents.values():
-        db.expunge_all()
-        with _statements(db) as load:
-            loaded = AgentExecutionRepository.get_agent_with_relationships(db, agent_id)
+    for agent_id, expected in trees:
+        with patch.object(agentTools, "SessionLocal", lambda: Session(
+                bind=db.get_bind(), join_transaction_mode="create_savepoint")), _statements(db) as load:
+            loaded = agentTools.load_agent_silos(agent_id)
         with _statements(db) as later:
-            tool = loaded.tool_associations[0].tool
-            assert loaded.silo is loaded.silos[0]  # what the current runtime reads
-            assert (loaded.silo_ids, tool.silo_ids) == (list(reversed(silo_ids)), silo_ids)
-            for silo in [*loaded.silos, *tool.silos]:
-                assert silo.embedding_service.service_id == emb_id
-                assert silo.metadata_definition.parser_id == parser_id
-                assert len(silo.repository) == 1
+            assert {a: [s.silo.silo_id for s in attached] for a, attached in loaded.items()} == expected
+            for owner, attached in [(a, s) for a, silos_of_one in loaded.items() for s in silos_of_one]:
+                assert attached.fixed_filters == _own_filters(owner)  # read with the silos, not apart
+                assert attached.can_get_files is True
+                assert attached.silo.embedding_service.service_id == emb_id
+                assert attached.silo.metadata_definition.parser_id == parser_id
+                assert len(attached.silo.repository) == 1
+                assert attached.silo.domain == []
         assert later == []
         counts.append(len(load))
 
     assert counts[0] == counts[1]
-
-    db.expunge_all()
-    with _statements(db) as chat_load:
-        AgentExecutionRepository.get_agent_with_relationships(db, agents[5][0], with_silos=False)
-    assert not any("agent_silos" in str(statement) for statement in chat_load)

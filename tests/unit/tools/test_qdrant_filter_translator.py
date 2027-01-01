@@ -5,6 +5,7 @@ operators. All tests are pure-Python — no Qdrant server, no I/O.
 """
 
 import logging
+import math
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -42,15 +43,13 @@ class TestTranslatePGVectorFilterToQdrant:
         assert condition["key"] == "metadata.campo"
         assert condition["match"] == {"any": ["a", "b"]}
 
-    def test_in_empty_list_discards_condition_with_warning(self, caplog):
-        """Empty $in list must be discarded and a WARNING logged."""
+    def test_in_empty_list_matches_nothing_with_warning(self, caplog):
+        """Nothing is in an empty $in list; a WARNING is logged."""
         with caplog.at_level(logging.WARNING, logger=TRANSLATOR_LOGGER):
             result = self.store._translate_pgvector_filter_to_qdrant(
                 {"campo": {"$in": []}}
             )
-        # No conditions should be emitted
-        assert result.get("must", []) == []
-        assert result.get("must_not", []) == []
+        assert result == {"must": [{"has_id": []}]}
         assert any("campo" in r.message for r in caplog.records)
 
     def test_in_combined_with_eq(self):
@@ -64,13 +63,13 @@ class TestTranslatePGVectorFilterToQdrant:
         assert "must" in result
         must = result["must"]
 
-        # Locate each condition by key
-        by_key = {c["key"]: c for c in must}
-        assert "metadata.category" in by_key
-        assert "metadata.active" in by_key
-
+        # Locate each condition by key; a boolean is also matched as stored text
+        by_key = {c["key"]: c for c in must if "key" in c}
         assert by_key["metadata.category"]["match"] == {"any": ["tech", "science"]}
-        assert by_key["metadata.active"]["match"] == {"value": True}
+
+        (either,) = [c["should"] for c in must if "should" in c]
+        assert {c["key"] for c in either} == {"metadata.active"}
+        assert [c["match"] for c in either] == [{"value": True}, {"any": ["true", "True"]}]
 
     def test_in_condition_goes_into_must_and_not_must_not(self):
         """$in is placed in must (not must_not)."""
@@ -80,14 +79,13 @@ class TestTranslatePGVectorFilterToQdrant:
         assert len(result.get("must", [])) == 1
         assert result.get("must_not", []) == []
 
-    def test_in_non_list_value_discards_condition_with_warning(self, caplog):
-        """$in with a non-list value must be discarded and a WARNING logged."""
+    def test_in_non_list_value_matches_nothing_with_warning(self, caplog):
+        """$in with a non-list value matches nothing; a WARNING is logged."""
         with caplog.at_level(logging.WARNING, logger=TRANSLATOR_LOGGER):
             result = self.store._translate_pgvector_filter_to_qdrant(
                 {"campo": {"$in": "not_a_list"}}
             )
-        assert result.get("must", []) == []
-        assert result.get("must_not", []) == []
+        assert result == {"must": [{"has_id": []}]}
         assert any("campo" in r.message for r in caplog.records)
 
     def test_eq_still_produces_match_value(self):
@@ -156,14 +154,101 @@ class TestBuildQdrantFilterWithIn:
         assert isinstance(condition.match, MatchAny)
         assert set(condition.match.any) == {"news", "blog"}
 
-    def test_empty_in_filter_returns_none(self, caplog):
-        """An empty $in list must result in None and a WARNING."""
+    def test_empty_in_filter_matches_nothing(self, caplog):
+        """An empty $in list must not turn into no filter at all."""
         with caplog.at_level(logging.WARNING, logger=TRANSLATOR_LOGGER):
             qdrant_filter = self.store._build_qdrant_filter(
                 {"category": {"$in": []}}
             )
-        assert qdrant_filter is None
+        (condition,) = qdrant_filter.must
+        assert condition.has_id == []
         assert any("category" in r.message for r in caplog.records)
+
+
+def _leaves(translated):
+    """Every field condition of a translated filter, however it is nested."""
+    for clause in ("must", "must_not", "should"):
+        for condition in translated.get(clause, []):
+            yield from (_leaves(condition) if "should" in condition else [condition])
+
+
+class TestNumberListsStayCheap:
+    """A range is evaluated per point and per number, so only short lists may have them."""
+
+    def setup_method(self):
+        from tools.vector_stores.qdrant_store import QdrantStore
+
+        self.store = QdrantStore.__new__(QdrantStore)
+
+    def _translate(self, condition):
+        return list(_leaves(self.store._translate_pgvector_filter_to_qdrant({"resource_id": condition})))
+
+    @pytest.mark.parametrize("values", [list(range(1000)), [str(n) for n in range(1000)]], ids=["ints", "texts"])
+    def test_a_long_list_yields_two_conditions(self, values):
+        conditions = self._translate({"$in": values})
+
+        texts, integers = [c["match"]["any"] for c in conditions]
+        assert len(conditions) == 2 and integers == list(range(1000))
+        assert {"0", "999"} <= set(texts) and len(texts) <= 2000
+
+    def test_a_repeated_value_is_not_repeated(self):
+        assert len(self._translate({"$in": [True, 2.5] * 500})) == 3  # a range, a boolean and the texts
+
+    def test_a_short_list_also_finds_whole_numbers_stored_as_floats(self):
+        conditions = self._translate({"$in": list(range(10))})
+
+        assert [c["range"]["gte"] for c in conditions if "range" in c] == list(range(10))
+        assert list(range(10)) in [c["match"].get("any") for c in conditions if "match" in c]
+
+    @pytest.mark.parametrize("size, ranges", [(11, 11), (50, 50), (51, 0)])
+    def test_float_values_keep_their_ranges_in_longer_lists(self, size, ranges):
+        """Values of a float field are stored as floats, which ``match`` cannot find."""
+        conditions = self._translate({"$in": [float(n) for n in range(size)]})
+
+        assert [c["range"]["gte"] for c in conditions if "range" in c] == list(range(ranges))
+        assert len([c for c in conditions if "match" in c]) == 2  # the texts and the integers
+
+    def test_integers_stop_at_ten_even_among_floats(self):
+        conditions = self._translate({"$in": [1.0, *range(100, 111)]})
+
+        assert [c["range"]["gte"] for c in conditions if "range" in c] == [1]
+
+    @pytest.mark.parametrize("value", [5, "5", 2 ** 60, 8876115489197783])
+    def test_an_excluded_integer_has_its_match_and_its_range(self, value):
+        conditions = self._translate({"$ne": value})
+        number = int(value)
+
+        assert [c["range"] for c in conditions if "range" in c] == [{"gte": number, "lte": number}]
+        assert number in [c["match"].get("value") for c in conditions if "match" in c]
+
+    @pytest.mark.parametrize("value", [8876115489197783, 8606967349890028, 2 ** 53 // 10 + 1, 2 ** 53, -(2 ** 60)])
+    @pytest.mark.parametrize("op", ["$eq", "$in"])
+    def test_a_large_integer_is_only_matched_exactly(self, op, value):
+        """A range around it could reach its neighbour, which the server would then return or delete."""
+        conditions = self._translate({op: [value] if op == "$in" else value})
+
+        assert not any("range" in c for c in conditions)
+        assert {"key": "metadata.resource_id", "match": {"value": value}} in conditions
+
+    @pytest.mark.parametrize("value", [12345, 2 ** 53 // 10, -(2 ** 53 // 10)])
+    def test_a_smaller_integer_also_has_its_range(self, value):
+        conditions = self._translate({"$eq": value})
+
+        assert {"key": "metadata.resource_id", "range": {"gte": value, "lte": value}} in conditions
+        assert {"key": "metadata.resource_id", "match": {"value": value}} in conditions
+
+    @pytest.mark.parametrize("value", [2.5, 5.5219107082226114e-09, 3.1499214762227436e-09, -0.1])
+    def test_only_an_excluded_decimal_has_a_wider_range(self, value):
+        (found,) = [c["range"] for c in self._translate({"$eq": value}) if "range" in c]
+        (excluded,) = [c["range"] for c in self._translate({"$ne": value}) if "range" in c]
+
+        assert found == {"gte": value, "lte": value}
+        assert excluded["gte"] < value < excluded["lte"]
+        assert excluded["lte"] - excluded["gte"] <= 16 * math.ulp(value)
+
+    def test_an_integer_the_server_cannot_match_is_not_sent_to_match(self):
+        assert not any(isinstance(c.get("match", {}).get("value"), int) for c in self._translate({"$ne": 10 ** 20}))
+        assert not any(isinstance(c.get("match", {}).get("value"), int) for c in self._translate({"$eq": 10 ** 20}))
 
 
 class TestSearchSimilarDocumentsFilterTranslation:
@@ -312,3 +397,22 @@ class TestGetRetrieverFilterTranslation:
 
         call_kwargs = vs_mock.as_retriever.call_args
         assert "search_kwargs" not in call_kwargs.kwargs
+
+
+class TestNativeFilterOfDeletionsIsComplete:
+    """A native filter whose conditions came out null or empty must not delete by the other clauses alone."""
+
+    CONDITION = {"key": "metadata.owner", "match": {"value": "x"}}
+
+    @pytest.mark.parametrize("native", [
+        {"must": [], "must_not": [CONDITION]},
+        {"must": [CONDITION], "should": None},
+        {"must": [CONDITION, None]},
+        {"must": [{"must": []}], "must_not": [CONDITION]},
+    ])
+    def test_refused(self, native):
+        with pytest.raises(ValueError):
+            _make_store()._build_complete_filter(native)
+
+    def test_a_complete_one_is_built(self):
+        assert _make_store()._build_complete_filter({"must": [self.CONDITION], "should": []}).must

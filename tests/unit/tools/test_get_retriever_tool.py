@@ -464,7 +464,7 @@ class TestFallbackBehavior:
 class TestRetrievalCeiling:
     @pytest.mark.asyncio
     async def test_calls_within_ceiling_execute_normally(self):
-        from tools.agentTools import get_retriever_tool
+        from tools.agentTools import RetrievalBudget, get_retriever_tool
 
         silo = _make_silo(metadata_def_fields=None)
         docs = [_make_doc("doc")]
@@ -472,7 +472,7 @@ class TestRetrievalCeiling:
         with patch(_SILO_SERVICE_PATCH, _mock_silo_service(docs)), \
              patch(_CACHE_SERVICE_PATCH, _mock_cache()), \
              patch(_SESSION_LOCAL_PATCH, _mock_session_local()):
-            tool = get_retriever_tool(silo=silo, max_retrieval_calls=N)
+            tool = get_retriever_tool(silo=silo, budget=RetrievalBudget(N))
             for _ in range(N):
                 content, artifact = await tool.coroutine(query="q")
                 assert "1 results" in content
@@ -480,7 +480,7 @@ class TestRetrievalCeiling:
 
     @pytest.mark.asyncio
     async def test_n_plus_1_call_returns_limit_message_without_hitting_store(self):
-        from tools.agentTools import get_retriever_tool
+        from tools.agentTools import RetrievalBudget, get_retriever_tool
 
         silo = _make_silo(metadata_def_fields=None)
         docs = [_make_doc("doc")]
@@ -489,7 +489,7 @@ class TestRetrievalCeiling:
         with patch(_SILO_SERVICE_PATCH, mock_svc), \
              patch(_CACHE_SERVICE_PATCH, _mock_cache()), \
              patch(_SESSION_LOCAL_PATCH, _mock_session_local()):
-            tool = get_retriever_tool(silo=silo, max_retrieval_calls=N)
+            tool = get_retriever_tool(silo=silo, budget=RetrievalBudget(N))
             for _ in range(N):
                 await tool.coroutine(query="q")
             calls_before = mock_svc.get_silo_retriever.call_count
@@ -509,22 +509,22 @@ class TestRetrievalCeiling:
         with patch(_SILO_SERVICE_PATCH, _mock_silo_service(docs)), \
              patch(_CACHE_SERVICE_PATCH, _mock_cache()), \
              patch(_SESSION_LOCAL_PATCH, _mock_session_local()):
-            tool = get_retriever_tool(silo=silo, max_retrieval_calls=None)
+            tool = get_retriever_tool(silo=silo)
             for _ in range(MANY):
                 content, _ = await tool.coroutine(query="q")
                 assert "Search limit reached" not in content
 
     @pytest.mark.asyncio
     async def test_counters_are_per_tool_instance(self):
-        from tools.agentTools import get_retriever_tool
+        from tools.agentTools import RetrievalBudget, get_retriever_tool
 
         silo = _make_silo(metadata_def_fields=None)
         docs = [_make_doc("doc")]
         with patch(_SILO_SERVICE_PATCH, _mock_silo_service(docs)), \
              patch(_CACHE_SERVICE_PATCH, _mock_cache()), \
              patch(_SESSION_LOCAL_PATCH, _mock_session_local()):
-            tool_a = get_retriever_tool(silo=silo, max_retrieval_calls=1)
-            tool_b = get_retriever_tool(silo=silo, max_retrieval_calls=1)
+            tool_a = get_retriever_tool(silo=silo, budget=RetrievalBudget(1))
+            tool_b = get_retriever_tool(silo=silo, budget=RetrievalBudget(1))
             await tool_a.coroutine(query="q")
             content_b, _ = await tool_b.coroutine(query="q")
         assert "Search limit reached" not in content_b

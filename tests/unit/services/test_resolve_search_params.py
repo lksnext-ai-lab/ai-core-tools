@@ -79,7 +79,7 @@ class TestLegacyAgent:
         silo = _make_silo(metadata_fields=None)
         agent = _make_agent(rag_k=30, rag_search_type="similarity", silo=silo)
 
-        sp, pf = resolve_search_params(agent, None)
+        sp, pf = resolve_search_params(agent, None, silo=agent.silo)
 
         assert sp["k"] == 30
         assert sp["search_type"] == "similarity"
@@ -91,8 +91,8 @@ class TestLegacyAgent:
         silo = _make_silo()
         agent = _make_agent(rag_k=30, rag_search_type="similarity", silo=silo)
 
-        sp_none, pf_none = resolve_search_params(agent, None)
-        sp_empty, pf_empty = resolve_search_params(agent, {})
+        sp_none, pf_none = resolve_search_params(agent, None, silo=agent.silo)
+        sp_empty, pf_empty = resolve_search_params(agent, {}, silo=agent.silo)
 
         assert sp_none == sp_empty
         assert pf_none == pf_empty == {}
@@ -107,7 +107,7 @@ class TestCallerPrecedence:
         silo = _make_silo()
         agent = _make_agent(rag_k=30, silo=silo)
 
-        sp, _ = resolve_search_params(agent, {"k": 5})
+        sp, _ = resolve_search_params(agent, {"k": 5}, silo=agent.silo)
 
         assert sp["k"] == 5
 
@@ -115,7 +115,7 @@ class TestCallerPrecedence:
         silo = _make_silo()
         agent = _make_agent(rag_search_type="similarity", silo=silo)
 
-        sp, _ = resolve_search_params(agent, {"search_type": "mmr"})
+        sp, _ = resolve_search_params(agent, {"search_type": "mmr"}, silo=agent.silo)
 
         assert sp["search_type"] == "mmr"
 
@@ -123,7 +123,7 @@ class TestCallerPrecedence:
         silo = _make_silo()
         agent = _make_agent(rag_score_threshold=0.7, silo=silo)
 
-        sp, _ = resolve_search_params(agent, {"score_threshold": 0.4})
+        sp, _ = resolve_search_params(agent, {"score_threshold": 0.4}, silo=agent.silo)
 
         assert sp["score_threshold"] == pytest.approx(0.4)
 
@@ -133,7 +133,7 @@ class TestCallerPrecedence:
         silo = _make_silo()
         agent = _make_agent(rag_score_threshold=0.7, silo=silo)
 
-        sp, _ = resolve_search_params(agent, {"score_threshold": None})
+        sp, _ = resolve_search_params(agent, {"score_threshold": None}, silo=agent.silo)
 
         assert "score_threshold" not in sp
 
@@ -147,7 +147,7 @@ class TestAgentFallback:
         silo = _make_silo()
         agent = _make_agent(rag_k=15, silo=silo)
 
-        sp, _ = resolve_search_params(agent, {})
+        sp, _ = resolve_search_params(agent, {}, silo=agent.silo)
 
         assert sp["k"] == 15
 
@@ -155,7 +155,7 @@ class TestAgentFallback:
         silo = _make_silo()
         agent = _make_agent(rag_search_type="mmr", silo=silo)
 
-        sp, _ = resolve_search_params(agent, {})
+        sp, _ = resolve_search_params(agent, {}, silo=agent.silo)
 
         assert sp["search_type"] == "mmr"
 
@@ -163,7 +163,7 @@ class TestAgentFallback:
         silo = _make_silo()
         agent = _make_agent(rag_score_threshold=0.8, silo=silo)
 
-        sp, _ = resolve_search_params(agent, {})
+        sp, _ = resolve_search_params(agent, {}, silo=agent.silo)
 
         assert sp.get("score_threshold") == pytest.approx(0.8)
 
@@ -171,7 +171,7 @@ class TestAgentFallback:
         silo = _make_silo()
         agent = _make_agent(rag_score_threshold=None, silo=silo)
 
-        sp, _ = resolve_search_params(agent, {})
+        sp, _ = resolve_search_params(agent, {}, silo=agent.silo)
 
         assert "score_threshold" not in sp
 
@@ -187,7 +187,7 @@ class TestThresholdFallback:
             silo=silo,
         )
 
-        sp, _ = resolve_search_params(agent, {})
+        sp, _ = resolve_search_params(agent, {}, silo=agent.silo)
 
         assert sp["search_type"] == "similarity"
         assert "score_threshold" not in sp
@@ -200,7 +200,7 @@ class TestThresholdFallback:
             silo=silo,
         )
 
-        sp, _ = resolve_search_params(agent, {})
+        sp, _ = resolve_search_params(agent, {}, silo=agent.silo)
 
         assert sp["search_type"] == "similarity_score_threshold"
         assert sp["score_threshold"] == pytest.approx(0.6)
@@ -215,7 +215,7 @@ class TestPassthroughParams:
         silo = _make_silo()
         agent = _make_agent(silo=silo)
 
-        sp, _ = resolve_search_params(agent, {"fetch_k": 100})
+        sp, _ = resolve_search_params(agent, {"fetch_k": 100}, silo=agent.silo)
 
         assert sp["fetch_k"] == 100
 
@@ -223,7 +223,7 @@ class TestPassthroughParams:
         silo = _make_silo()
         agent = _make_agent(silo=silo)
 
-        sp, _ = resolve_search_params(agent, {})
+        sp, _ = resolve_search_params(agent, {}, silo=agent.silo)
 
         assert "fetch_k" not in sp
 
@@ -231,7 +231,7 @@ class TestPassthroughParams:
         silo = _make_silo()
         agent = _make_agent(silo=silo)
 
-        sp, _ = resolve_search_params(agent, {"lambda_mult": 0.5})
+        sp, _ = resolve_search_params(agent, {"lambda_mult": 0.5}, silo=agent.silo)
 
         assert sp["lambda_mult"] == pytest.approx(0.5)
 
@@ -244,7 +244,7 @@ class TestNoSilo:
     def test_returns_tuning_dict_and_empty_filter_when_silo_is_none(self):
         agent = _make_agent(rag_k=10, rag_search_type="similarity", silo=None)
 
-        sp, pf = resolve_search_params(agent, None)
+        sp, pf = resolve_search_params(agent, None, silo=agent.silo)
 
         assert sp["k"] == 10
         assert sp["search_type"] == "similarity"
@@ -263,7 +263,7 @@ class TestFilterMerge:
         )
         agent = _make_agent(rag_fixed_filters=None, silo=silo)
 
-        _, pf = resolve_search_params(agent, {"filter": {"year": 2024}})
+        _, pf = resolve_search_params(agent, {"filter": {"year": 2024}}, silo=agent.silo)
 
         assert "year" in pf
         assert pf["year"] == {"$eq": 2024}
@@ -275,7 +275,7 @@ class TestFilterMerge:
         )
         agent = _make_agent(rag_fixed_filters=None, silo=silo)
 
-        _, pf = resolve_search_params(agent, {"filter": {"machine_model": ["X100", "Z900"]}})
+        _, pf = resolve_search_params(agent, {"filter": {"machine_model": ["X100", "Z900"]}}, silo=agent.silo)
 
         assert pf["machine_model"] == {"$in": ["X100", "Z900"]}
 
@@ -283,7 +283,7 @@ class TestFilterMerge:
         silo = _make_silo(metadata_fields=[{"name": "year", "description": "Year", "type": "int"}])
         agent = _make_agent(rag_fixed_filters=None, silo=silo)
 
-        _, pf = resolve_search_params(agent, {"filter": {"year": ["2023", "2024"]}})
+        _, pf = resolve_search_params(agent, {"filter": {"year": ["2023", "2024"]}}, silo=agent.silo)
 
         assert pf["year"] == {"$in": [2023, 2024]}
 
@@ -297,7 +297,7 @@ class TestFilterMerge:
             silo=silo,
         )
 
-        _, pf = resolve_search_params(agent, None)
+        _, pf = resolve_search_params(agent, None, silo=agent.silo)
 
         assert "region" in pf
         assert pf["region"] == {"$eq": "north"}
@@ -313,7 +313,7 @@ class TestFilterMerge:
             silo=silo,
         )
 
-        _, pf = resolve_search_params(agent, {"filter": {"status": "published"}})
+        _, pf = resolve_search_params(agent, {"filter": {"status": "published"}}, silo=agent.silo)
 
         assert pf["status"]["$eq"] == "draft"
 
@@ -330,7 +330,7 @@ class TestFilterMerge:
             silo=silo,
         )
 
-        _, pf = resolve_search_params(agent, {"filter": {"year": 2023}})
+        _, pf = resolve_search_params(agent, {"filter": {"year": 2023}}, silo=agent.silo)
 
         assert "region" in pf
         assert "year" in pf
@@ -341,7 +341,7 @@ class TestFilterMerge:
         silo = _make_silo()
         agent = _make_agent(rag_fixed_filters=None, silo=silo)
 
-        _, pf = resolve_search_params(agent, {})
+        _, pf = resolve_search_params(agent, {}, silo=agent.silo)
 
         assert pf == {}
 
@@ -353,7 +353,7 @@ class TestFilterMerge:
             silo=silo,
         )
 
-        _, pf = resolve_search_params(agent, None)
+        _, pf = resolve_search_params(agent, None, silo=agent.silo)
 
         assert "file_type" in pf
         assert pf["file_type"]["$eq"] == ".pdf"

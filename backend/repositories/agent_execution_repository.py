@@ -1,6 +1,6 @@
 from datetime import datetime
-from typing import Optional
-from sqlalchemy import func, update
+from typing import Any, Optional
+from sqlalchemy import func, literal, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 from models.middleware import AgentMiddleware
 from models.agent import Agent, AgentSilo, AgentTool, AgentSkill, AgentMCP
@@ -14,23 +14,11 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 
-def _with_silo_details(associations):
-    """Extend a ``selectinload`` of ``Agent.silo_associations`` with what the search and file tools read of a silo.
-
-    Only selectinload on the collections, so that several silos add no cartesian product.
-    """
-    return associations.joinedload(AgentSilo.silo).options(
-        joinedload(Silo.embedding_service),
-        joinedload(Silo.metadata_definition),
-        selectinload(Silo.repository),
-    )
-
-
 class AgentExecutionRepository:
     """Repository class for Agent Execution database operations"""
     
     @staticmethod
-    def get_agent_with_relationships(db: Session, agent_id: int, with_silos: bool = True) -> Optional[Agent]:
+    def get_agent_with_relationships(db: Session, agent_id: int) -> Optional[Agent]:
         """
         Get agent with all necessary relationships for execution.
         
@@ -40,20 +28,11 @@ class AgentExecutionRepository:
         - Lazy loading issues in async contexts
         
         This is critical when agents use other agents as tools, as the tool agents
-        also need their relationships (ai_service, silos, tool_associations,
-        mcp_associations) loaded.
-
-        ``with_silos=False`` skips the attached silos: a Chat turn brings its own silo and its hidden agent has
-        none, so reading them would only cost queries.
+        also need their relationships (ai_service, silo, tool_associations,
+        mcp_associations) loaded. The attached silos are read by
+        ``get_silo_associations_of_agent_tree``, when the tools are built.
         """
-        silo_loads = (
-            _with_silo_details(selectinload(Agent.silo_associations)),
-            _with_silo_details(
-                selectinload(Agent.tool_associations).joinedload(AgentTool.tool).selectinload(Agent.silo_associations)
-            ),
-        ) if with_silos else ()
         agent = db.query(Agent).options(
-            *silo_loads,
             # Main agent relationships
             joinedload(Agent.silo).joinedload(Silo.embedding_service),
             joinedload(Agent.mcp_associations).joinedload(AgentMCP.mcp),
@@ -73,6 +52,33 @@ class AgentExecutionRepository:
         
         return agent
     
+    @staticmethod
+    def get_silo_associations_of_agent_tree(db: Session, agent_id: int) -> list[tuple[AgentSilo, Any]]:
+        """Silo associations of the agent and of every agent it uses as a tool, at any depth, in order, each with
+        its agent's ``rag_fixed_filters``: one statement, so silos and filters are of the same moment.
+
+        Everything the search and file tools read of a silo is loaded. The number of queries does not depend on
+        the number of agents or silos; only selectinload on the collections, so there is no cartesian product.
+        """
+        tree = select(literal(agent_id).label("agent_id")).cte("agent_tree", recursive=True)
+        # UNION (not UNION ALL) also ends a cycle of agents that use each other.
+        tree = tree.union(select(AgentTool.tool_id).join(tree, AgentTool.agent_id == tree.c.agent_id))
+        return (
+            db.query(AgentSilo, Agent.rag_fixed_filters)
+            .join(Agent, Agent.agent_id == AgentSilo.agent_id)
+            .options(
+                joinedload(AgentSilo.silo).options(
+                    joinedload(Silo.embedding_service),
+                    joinedload(Silo.metadata_definition),
+                    selectinload(Silo.repository),
+                    selectinload(Silo.domain),
+                )
+            )
+            .filter(AgentSilo.agent_id.in_(select(tree.c.agent_id)))
+            .order_by(AgentSilo.agent_id, AgentSilo.position, AgentSilo.silo_id)
+            .all()
+        )
+
     @staticmethod
     def get_ocr_agent_with_relationships(db: Session, agent_id: int) -> Optional[OCRAgent]:
         """Get OCR agent with all necessary relationships for execution"""

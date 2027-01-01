@@ -33,14 +33,17 @@ def check_filter_is_complete(filter_metadata: Dict[str, Any]) -> None:
     up to the whole collection.
 
     Raises:
-        ValueError: The filter is empty, or has an unknown operator, no operator, an empty ``$in`` or an operator
-            without a simple value (``$ne`` with a list would match every document that has the field).
+        ValueError: The filter is empty, or has an unknown operator, no operator, an empty ``$in``, an operator
+            without a simple value (``$ne`` with a list would match every document that has the field) or a number
+            that is not finite (nothing equals it, so ``$ne`` would match them all).
     """
     if not filter_metadata:
         raise ValueError("The metadata filter is empty")
     for field, condition in filter_metadata.items():
-        if not isinstance(condition, dict):
-            continue  # plain equality
+        if not isinstance(condition, dict):  # plain equality
+            if isinstance(condition, (int, float)) and _is_not_finite(condition):
+                raise ValueError(f"The metadata filter of '{field}' needs a finite number")
+            continue
         if not condition or not condition.keys() <= _FILTER_OPERATORS:
             raise ValueError(f"The metadata filter of '{field}' needs one of: {', '.join(sorted(_FILTER_OPERATORS))}")
         if "$in" in condition and not (isinstance(condition["$in"], list) and condition["$in"]):
@@ -49,8 +52,8 @@ def check_filter_is_complete(filter_metadata: Dict[str, Any]) -> None:
             values = value if operator == "$in" else [value]
             if any(v is None or isinstance(v, (list, dict)) for v in values):
                 raise ValueError(f"The metadata filter of '{field}' needs a simple value for {operator}")
-            # As a limit, they can match every document that has the field.
-            if operator in _RANGE_OPERATORS and _is_not_finite(value):
+            # As a limit, text such as "NaN" is read as a number too; elsewhere it is just text.
+            if any((operator in _RANGE_OPERATORS or isinstance(v, (int, float))) and _is_not_finite(v) for v in values):
                 raise ValueError(f"The metadata filter of '{field}' needs a finite number for {operator}")
 
 

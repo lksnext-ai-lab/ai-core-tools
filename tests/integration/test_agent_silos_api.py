@@ -514,3 +514,19 @@ def test_an_import_writes_the_silo_in_both_places(db, fake_app, fake_ai_service,
     # An override replaces the silos; the row that stays keeps its setting.
     assert run(ConflictMode.OVERRIDE, a) == agent.agent_id
     assert _attached(db, agent.agent_id) == ([(a, False)], a)
+
+
+def test_a_boolean_filter_is_saved_as_true_or_false_and_an_older_spelling_does_not_block_edits(internal, db, fake_app):
+    silo_id = _silo(db, fake_app, "flags", [("public", "bool")], "default").silo_id
+    db.commit()
+    spelled = [{"field": "public", "op": "$eq", "value": "yes"}]
+
+    response = internal.post(silo_ids=[silo_id], rag_fixed_filters=spelled)
+    assert response.status_code == 400 and response.json()["detail"] == (
+        "rag_fixed_filters: silo 'flags' needs true or false for the field 'public'"
+    )
+
+    agent_id = internal.saved(silo_ids=[silo_id], rag_fixed_filters=[{**spelled[0], "value": "true"}])["agent_id"]
+    db.get(Agent, agent_id).rag_fixed_filters = spelled  # saved before this rule
+    db.commit()
+    assert internal.saved(agent_id, name="renamed")["rag_fixed_filters"] == spelled

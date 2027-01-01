@@ -1613,9 +1613,7 @@ class AgentExecutionService:
             )
 
         # 7. Re-query agent with all relationships eagerly loaded
-        fresh_agent = self.agent_execution_repo.get_agent_with_relationships(
-            db, agent_id, with_silos=turn_config is None
-        )
+        fresh_agent = self.agent_execution_repo.get_agent_with_relationships(db, agent_id)
         if not fresh_agent:
             raise HTTPException(status_code=404, detail="Agent not found in database")
 

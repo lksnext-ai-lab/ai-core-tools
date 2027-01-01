@@ -13,7 +13,7 @@ from services.internal_chat.resolved_config import (
     McpConnectionSpec,
     ResolvedChatConfig,
 )
-from tools.agentTools import MCPClientManager, compute_thread_id, create_agent
+from tools.agentTools import AttachedSilo, MCPClientManager, compute_thread_id, create_agent
 
 
 from tests.unit.tools._create_agent_harness import (  # noqa: F401
@@ -127,6 +127,7 @@ async def test_without_turn_config_agent_values_are_used():
             to_connection_dict=lambda: {"agent-mcp": {"url": "https://a", "transport": "sse"}}))],
     )
     with _Harness() as h:
+        h.agent_silos = {agent.agent_id: [AttachedSilo(silo, None)]}
         await create_agent(agent)
     call = h.graph_calls[0]
     assert call["model"].tag == "agent-svc"
@@ -138,15 +139,24 @@ async def test_without_turn_config_agent_values_are_used():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("turn_config, loads", [(None, [7]), (_config("A"), [])], ids=["normal", "chat"])
+async def test_only_a_normal_turn_loads_the_agents_silos(turn_config, loads):
+    agent = _agent(ai_service=SimpleNamespace(name="agent-svc", provider="OpenAI"))
+    with _Harness(), patch("tools.agentTools.load_agent_silos", return_value={}) as load:
+        await create_agent(agent, session_id="conv_7_a", turn_config=turn_config)
+    assert [call.args[0] for call in load.call_args_list] == loads
+
+
+@pytest.mark.asyncio
 async def test_silo_override_does_not_assign_on_agent_and_reaches_resolve_search_params():
     cfg = _config("A")
     agent = _agent()
     seen = {}
     real = __import__("services.silo_service", fromlist=["x"]).resolve_search_params
 
-    def spy(a, caller, *, silo=None):
+    def spy(a, caller, *, silo=None, fixed_filter=None):
         seen["silo"] = silo
-        return real(a, caller, silo=silo)
+        return real(a, caller, silo=silo, fixed_filter=fixed_filter)
 
     with _Harness(), patch("services.silo_service.resolve_search_params", side_effect=spy):
         await create_agent(agent, session_id="conv_7_a", turn_config=cfg)

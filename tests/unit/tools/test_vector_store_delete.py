@@ -121,7 +121,7 @@ class TestPGVectorStoreDeleteByFilter:
         sql_arg, params = self.mock_conn.execute.call_args.args
         assert "DELETE FROM langchain_pg_embedding" in str(sql_arg)
         assert params["name"] == "silo_1"
-        assert 7 in params.values() or "7" in params.values()
+        assert ['7', '"7"', '"7.0"'] in params.values()
 
     def test_delete_skips_on_empty_filter(self):
         """An empty/None filter must not issue any SQL."""
@@ -166,6 +166,25 @@ class TestPGVectorStoreDeleteByFilter:
             store.delete_documents_excluding("silo_1", filter_metadata={}, exclude={"index_batch": "x"})
 
 
+class TestFiltersWithNumbersThatAreNotFinite:
+    """Nothing equals them, so ``$ne`` would select every document that has the field."""
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    @pytest.mark.parametrize("condition", [
+        lambda v: v, lambda v: {"$eq": v}, lambda v: {"$ne": v}, lambda v: {"$in": [1, v]}, lambda v: {"$gt": v},
+    ], ids=["plain", "eq", "ne", "in", "gt"])
+    def test_refused_before_deleting_or_updating(self, value, condition):
+        from tools.vector_stores.vector_store_interface import check_filter_is_complete
+
+        with pytest.raises(ValueError, match="finite number"):
+            check_filter_is_complete({"x": condition(value)})
+
+    def test_text_that_only_looks_like_one_is_still_text(self):
+        from tools.vector_stores.vector_store_interface import check_filter_is_complete
+
+        check_filter_is_complete({"name": {"$eq": "nan"}, "unit": {"$in": ["infinity"]}, "code": "1e999"})
+
+
 class TestPGVectorStoreStrForJsonb:
     """PGVectorStore._str_for_jsonb produces lowercase 'true'/'false' for booleans.
 
@@ -194,31 +213,18 @@ class TestPGVectorStoreStrForJsonb:
         # None should produce "None" — callers guard against None upstream
         assert self.fn(None) == "None"
 
-    def test_operator_condition_eq_bool_false_produces_lowercase(self):
-        """End-to-end: _operator_condition for $eq False must bind 'false' not 'False'."""
+    @pytest.mark.parametrize("condition, bound", [
+        ({"$eq": False}, ['false', '"false"', '"False"']),
+        ({"$ne": True}, ['true', '"true"', '"True"']),
+        ({"$in": [True, False]}, ['true', '"true"', '"True"', 'false', '"false"', '"False"']),
+    ])
+    def test_booleans_bind_as_json_and_as_lowercase_text(self, condition, bound):
+        """The filter SQL must bind 'false', never only Python's 'False'."""
         from tools.vector_stores.pgvector_store import PGVectorStore
 
         params: dict = {}
-        frags = PGVectorStore._operator_condition(0, "active", "$eq", False, params)
-        assert len(frags) == 1
-        assert params["v0"] == "false"
-
-    def test_operator_condition_ne_bool_true_produces_lowercase(self):
-        """$ne True must bind 'true'."""
-        from tools.vector_stores.pgvector_store import PGVectorStore
-
-        params: dict = {}
-        PGVectorStore._operator_condition(0, "active", "$ne", True, params)
-        assert params["v0"] == "true"
-
-    def test_operator_condition_in_list_with_bool_produces_lowercase(self):
-        """$in list containing booleans must bind lowercase strings."""
-        from tools.vector_stores.pgvector_store import PGVectorStore
-
-        params: dict = {}
-        PGVectorStore._operator_condition(0, "active", "$in", [True, False], params)
-        assert params["in0_0"] == "true"
-        assert params["in0_1"] == "false"
+        PGVectorStore._build_filter_sql({"active": condition}, params)
+        assert bound in params.values()
 
 
 class TestPGVectorStoreDistinctMetadataValues:
@@ -262,9 +268,8 @@ class TestPGVectorStoreDistinctMetadataValues:
         assert "SELECT DISTINCT e.cmetadata->>:field" in sql
         assert "FROM langchain_pg_embedding e" in sql
         # _build_filter_sql always prefixes with `e.`; the join alias must match.
-        assert "e.cmetadata ->> :k0 = :v0" in sql
-        assert params["k0"] == "categoria"
-        assert params["v0"] == "LS5000"
+        assert "e.cmetadata -> CAST(:f" in sql
+        assert "categoria" in params.values() and ['"LS5000"'] in params.values()
 
     def test_without_a_filter_the_where_stays_unchanged(self):
         store = self._make_store()
@@ -272,7 +277,7 @@ class TestPGVectorStoreDistinctMetadataValues:
         store.get_distinct_metadata_values("silo_3", "source_url", limit=100)
 
         sql = str(self.mock_conn.execute.call_args.args[0])
-        assert "cmetadata ->> :k0" not in sql
+        assert "jsonb_array_elements" not in sql
 
     def test_contains_binds_an_escaped_substring_pattern(self):
         store = self._make_store()

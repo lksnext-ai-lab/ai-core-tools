@@ -38,8 +38,19 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def _runtime_reads_the_test_transaction(db):
+    """The turn loads the silos of its agents with its own session: give it the test's connection."""
+    def session():
+        return Session(bind=db.get_bind(), join_transaction_mode="create_savepoint")
+
+    with patch("tools.agentTools.SessionLocal", session):
+        yield
 
 
 # ---------------------------------------------------------------------------
@@ -74,6 +85,10 @@ def _make_silo(db, app_id, metadata_definition_id, vector_db_type="PGVECTOR"):
 
 def _make_subagent(db, app_id, silo_id, rag_fixed_filters=None, name="SubAgent"):
     from models.agent import Agent
+    from models.app import App
+    from tests.factories import AIServiceFactory, configure_factories
+
+    configure_factories(db)
 
     agent = Agent(
         name=name,
@@ -82,6 +97,7 @@ def _make_subagent(db, app_id, silo_id, rag_fixed_filters=None, name="SubAgent")
         app_id=app_id,
         is_tool=True,
         rag_fixed_filters=rag_fixed_filters,
+        service_id=AIServiceFactory(app=db.get(App, app_id)).service_id,
     )
     agent.set_silo_ids([silo_id])
     db.add(agent)

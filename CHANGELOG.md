@@ -50,6 +50,7 @@ Search results show the old folder name until the folder is renamed again in the
 
 ### Changed
 
+- **Metadata filters compare values, not JSON types**: public `$eq` and `$in` now also match elements of list fields in PGVector, and the same value stored with another JSON type (`5`, `5.0` and `"5"`; `true` and `"true"`). This applies to searching, counting and deleting by metadata, so a request can select more documents than before. It also applies to updating by metadata and listing field values. On Qdrant, `$ne` leaves out documents without the field, an empty `$in` matches nothing, and long lists may not find whole numbers stored as decimals.
 - **`langchain-postgres` is pinned to `0.0.17`**.
 
 ### Security

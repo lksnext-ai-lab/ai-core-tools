@@ -232,7 +232,7 @@ def _is_meaningful_chunk(text: str) -> bool:
 
 
 def resolve_search_params(
-    agent: Any, caller_search_params: Optional[dict], *, silo: Any = None
+    agent: Any, caller_search_params: Optional[dict], *, silo: Any, fixed_filter: Optional[dict] = None
 ) -> tuple[dict, dict]:
     """Materialize RAG precedence: caller > agent > system.
 
@@ -245,19 +245,22 @@ def resolve_search_params(
       admin-configured scoping floor a caller must not be able to loosen
       (security). Tuning params (k/search_type/...) keep caller > agent.
 
-    Never raises: filter-building errors are caught and logged as WARNING.
+    The caller filter is lenient (a clause that cannot be built is dropped); the fixed filters are not.
+
+    Raises:
+        FixedFilterError: The fixed filters cannot all be applied to ``silo``; it must not be searched.
 
     Args:
         agent: Agent ORM instance (or SimpleNamespace in tests).  Must expose
             ``rag_k``, ``rag_search_type``, ``rag_score_threshold``,
-            ``rag_fixed_filters``, ``rag_max_retrieval_calls`` and
-            optionally ``.silo`` (for metadata_definition + vector_db_type).
+            ``rag_fixed_filters`` and ``rag_max_retrieval_calls``.
         caller_search_params: Optional search-param dict supplied by the call
             site (e.g. the public API chat endpoint).
+        silo: The silo to be searched (for metadata_definition + vector_db_type), or None.
+        fixed_filter: The agent's fixed filters already built for ``silo`` with ``build_fixed_filter``; built
+            here when omitted.
     """
     caller: dict = caller_search_params or {}
-    # ``silo`` overrides ``agent.silo`` (flexible chat: per-turn silo, never set on the ORM agent).
-    silo = silo if silo is not None else getattr(agent, "silo", None)
 
     # ---- Tuning params (caller > agent > server_default) ----
     resolved: dict = {}
@@ -342,14 +345,15 @@ def resolve_search_params(
         except Exception as exc:
             logger.warning("resolve_search_params: failed to build caller filter: %s", exc)
 
-    # Agent rag_fixed_filters: list of {field, op, value}
-    agent_backend: dict = {}
-    raw_agent_filters: Optional[list] = getattr(agent, "rag_fixed_filters", None)
-    if raw_agent_filters:
-        try:
-            agent_backend = _build_backend_filter(raw_agent_filters)
-        except Exception as exc:
-            logger.warning("resolve_search_params: failed to build agent fixed filters: %s", exc)
+    from tools.vector_stores.metadata_filters import build_fixed_filter  # local import avoids cycles
+
+    agent_backend = fixed_filter
+    if agent_backend is None:
+        agent_backend = build_fixed_filter(
+            getattr(agent, "rag_fixed_filters", None),
+            metadata_definition,
+            getattr(silo, "vector_db_type", None),
+        )
 
     # AND merge. Agent fixed filters passed FIRST so they win on (field, op)
     # conflict — an admin scoping floor the caller cannot loosen (security).
@@ -1154,7 +1158,7 @@ class SiloService:
                 metadata_updates=base_metadata,
                 replace=False,
             )
-            # PyMuPDF repeats the path of a PDF in "file_path" (Qdrant also adds it to chunks without it).
+            # PyMuPDF repeats the path of a PDF in "file_path".
             if file_extension == ".pdf" and "source" in base_metadata:
                 vector_store.update_documents_metadata(
                     collection_name,

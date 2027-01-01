@@ -13,11 +13,12 @@ from repositories.app_repository import AppRepository
 from services.a2a_server.lifecycle_service import schedule_owner_purge
 from services.service_lifecycle_service import ServiceLifecycleService
 from tools.vector_stores.metadata_filters import (
-    SYSTEM_METADATA_FIELDS, MetadataFilterClause, convert_clause_types, ops_for_backend,
+    FixedFilterError, MetadataFilterClause, build_fixed_filter,
 )
 from utils import a2a_config
 from utils.logger import get_logger
 from types import SimpleNamespace
+import json
 
 logger = get_logger(__name__)
 
@@ -412,59 +413,58 @@ class AgentService:
         Never raises: a broken or missing metadata_definition is logged and
         contributes no fields.
         """
-        try:
-            silo_info = AgentRepository.get_silo_with_metadata_definition(db, silo_id)
-        except Exception as exc:
-            logger.warning(f"Failed to load metadata definition for silo {silo_id}: {exc}")
-            return []
-        metadata_def = silo_info.get('metadata_definition') if silo_info else None
-        fields = metadata_def.get('fields') if isinstance(metadata_def, dict) else None
-        if not isinstance(fields, list):
-            return []
+        fields = self._definition_of(self._load_silo_info(db, silo_id)).fields
         return [field for field in fields if isinstance(field, dict) and field.get('name')]
 
-    def _get_silo_ids_by_metadata_field(self, db: Session, silo_ids: Set[int]) -> Dict[str, Set[int]]:
-        """Map each declared metadata field name to the silo_ids that declare it.
+    def _chat_filter_sources(self, db: Session, agent: Agent) -> Dict[str, List[Tuple[int, dict]]]:
+        """Field name -> ``(silo_id, fixed filter)`` pairs to read its values from.
 
-        Reuses the same ``AgentRepository.get_silo_with_metadata_definition``
-        lookup as :meth:`get_available_chat_filter_fields`, but keeps the
-        silo-to-field association instead of collapsing it to a name union,
-        since callers need to know which silo(s) to query for a given field's
-        distinct values.
-
-        Never raises: a broken or missing metadata_definition for one silo
-        simply contributes nothing.
-
-        Args:
-            db: Database session.
-            silo_ids: Candidate silo_ids to inspect.
-
-        Returns:
-            Dict mapping field name to the set of silo_ids declaring it.
+        Covers the silos of the agent and of each direct subagent, each under the fixed filters of the agent it
+        belongs to: they may be what restricts access. A silo they cannot all be applied to gives no values, as
+        its search returns nothing.
         """
-        field_to_silos: Dict[str, Set[int]] = {}
-        for silo_id in silo_ids:
-            for field in self._load_declared_metadata_fields(db, silo_id):
-                field_to_silos.setdefault(field['name'], set()).add(silo_id)
-        return field_to_silos
+        owners = [agent] + [
+            assoc.tool for assoc in getattr(agent, 'tool_associations', None) or [] if getattr(assoc, 'tool', None)
+        ]
+        sources: Dict[str, Dict[Tuple[int, str], dict]] = {}
+        for owner in owners:
+            for silo_id in getattr(owner, 'silo_ids', None) or []:
+                info = self._load_silo_info(db, silo_id)
+                definition = self._definition_of(info)
+                try:
+                    fixed = build_fixed_filter(owner.rag_fixed_filters, definition, info.get('vector_db_type'))
+                except FixedFilterError as exc:
+                    logger.warning(
+                        "Agent %s, silo %s: the fixed filters cannot be applied (fields: %s); "
+                        "no chat filter values are read from it",
+                        owner.agent_id, silo_id, ", ".join(exc.fields),
+                    )
+                    continue
+                key = (silo_id, json.dumps(fixed, sort_keys=True))
+                for field in definition.fields:
+                    if isinstance(field, dict) and field.get('name'):
+                        sources.setdefault(field['name'], {})[key] = fixed
+        return {name: [(silo_id, fixed) for (silo_id, _), fixed in pairs.items()] for name, pairs in sources.items()}
 
-    def _collect_candidate_silo_ids(self, agent: Agent) -> Set[int]:
-        """Own silos + each direct subagent's silos.
+    def _load_silo_info(self, db: Session, silo_id: int) -> Dict[str, Any]:
+        """Name, backend and metadata definition of a silo; ``{}`` if it cannot be read. Never raises."""
+        try:
+            return AgentRepository.get_silo_with_metadata_definition(db, silo_id) or {}
+        except Exception as exc:
+            logger.warning(f"Failed to load metadata definition for silo {silo_id}: {exc}")
+            return {}
 
-        Shared by :meth:`get_chat_filter_values` and
-        :meth:`get_chat_filter_field_values` so the traversal logic lives once.
-        """
-        silo_ids: Set[int] = set(getattr(agent, 'silo_ids', None) or [])
-
-        for assoc in getattr(agent, 'tool_associations', None) or []:
-            silo_ids.update(getattr(getattr(assoc, 'tool', None), 'silo_ids', None) or [])
-
-        return silo_ids
+    @staticmethod
+    def _definition_of(silo_info: Dict[str, Any]) -> SimpleNamespace:
+        """The declared metadata fields of ``_load_silo_info`` as the filter builders take them."""
+        definition = silo_info.get('metadata_definition')
+        fields = definition.get('fields') if isinstance(definition, dict) else None
+        return SimpleNamespace(fields=fields if isinstance(fields, list) else [])
 
     def _fetch_distinct_values(
-        self, db: Session, silo_ids: Set[int], field_name: str
+        self, db: Session, sources: List[Tuple[int, dict]], field_name: str
     ) -> Tuple[Set[str], bool]:
-        """Union distinct values for *field_name* across *silo_ids*.
+        """Union distinct values for *field_name* across the ``(silo_id, fixed filter)`` sources.
 
         Returns ``(values, truncated)``; ``truncated`` is True when any silo hit
         the cache's sampling cap, i.e. more values may exist than were returned.
@@ -474,9 +474,11 @@ class AgentService:
         """
         values: Set[str] = set()
         truncated = False
-        for silo_id in silo_ids:
+        for silo_id, fixed in sources:
             try:
-                silo_values = MetadataValuesCacheService.get_distinct_values(silo_id, field_name, db)
+                silo_values = MetadataValuesCacheService.get_distinct_values(
+                    silo_id, field_name, db, filter_metadata=fixed or None
+                )
             except Exception as exc:
                 logger.warning(
                     f"Failed to fetch distinct values for silo {silo_id}, field {field_name!r}: {exc}"
@@ -487,13 +489,15 @@ class AgentService:
         return values, truncated
 
     def _search_distinct_values(
-        self, db: Session, silo_ids: Set[int], field_name: str, query: str, limit: int
+        self, db: Session, sources: List[Tuple[int, dict]], field_name: str, query: str, limit: int
     ) -> List[str]:
-        """Union of values containing *query* across *silo_ids*, sorted and capped to *limit*."""
+        """Union of values containing *query* across the sources, sorted and capped to *limit*."""
         values: Set[str] = set()
-        for silo_id in silo_ids:
+        for silo_id, fixed in sources:
             values.update(
-                MetadataValuesCacheService.search_values(silo_id, field_name, query, limit, db)
+                MetadataValuesCacheService.search_values(
+                    silo_id, field_name, query, limit, db, filter_metadata=fixed or None
+                )
             )
         return sorted(values)[:limit]
 
@@ -503,7 +507,7 @@ class AgentService:
         For every field name in ``agent.exposed_chat_filters``, finds every silo
         (the agent's own silos, plus each direct subagent's silos) whose
         ``metadata_definition`` declares that field, then unions the DISTINCT
-        values for that field across those silos via
+        values for that field across those silos, under each agent's fixed filters, via
         :meth:`MetadataValuesCacheService.get_distinct_values` (TTL-cached, so
         N-subagent fan-out on every chat page load doesn't hit the vector store
         repeatedly).
@@ -516,7 +520,7 @@ class AgentService:
         Args:
             db: Database session.
             agent: The orchestrator agent (its ``exposed_chat_filters``,
-                ``silo_ids`` and ``tool_associations`` are read directly).
+                ``silo_ids``, ``rag_fixed_filters`` and ``tool_associations`` are read directly).
 
         Returns:
             List of ``{"field_name": str, "values": List[str]}`` dicts, sorted
@@ -526,19 +530,15 @@ class AgentService:
         if not exposed_fields:
             return []
 
-        silo_ids = self._collect_candidate_silo_ids(agent)
-        if not silo_ids:
-            return []
-
-        field_to_silos = self._get_silo_ids_by_metadata_field(db, silo_ids)
+        field_sources = self._chat_filter_sources(db, agent)
 
         results: List[Dict[str, Any]] = []
         for field_name in exposed_fields:
-            candidate_silo_ids = field_to_silos.get(field_name)
-            if not candidate_silo_ids:
+            sources = field_sources.get(field_name)
+            if not sources:
                 continue
 
-            values, truncated = self._fetch_distinct_values(db, candidate_silo_ids, field_name)
+            values, truncated = self._fetch_distinct_values(db, sources, field_name)
             if not values:
                 continue
 
@@ -583,19 +583,14 @@ class AgentService:
         if field_name not in exposed_fields:
             return None
 
-        silo_ids = self._collect_candidate_silo_ids(agent)
-        if not silo_ids:
-            return []
-
-        field_to_silos = self._get_silo_ids_by_metadata_field(db, silo_ids)
-        candidate_silo_ids = field_to_silos.get(field_name)
-        if not candidate_silo_ids:
+        sources = self._chat_filter_sources(db, agent).get(field_name)
+        if not sources:
             return []
 
         if query:
-            return self._search_distinct_values(db, candidate_silo_ids, field_name, query, limit)
+            return self._search_distinct_values(db, sources, field_name, query, limit)
 
-        values, _ = self._fetch_distinct_values(db, candidate_silo_ids, field_name)
+        values, _ = self._fetch_distinct_values(db, sources, field_name)
         return sorted(values)
 
     def create_or_update_agent(self, db: Session, agent_data: dict, agent_type: str, user_id: int = None) -> int:
@@ -843,20 +838,13 @@ class AgentService:
                 )
         for silo_id in silo_ids:
             info = AgentRepository.get_silo_with_metadata_definition(db, silo_id)
-            definition = SimpleNamespace(fields=(info.get('metadata_definition') or {}).get('fields') or [])
-            # With no metadata_definition only the system fields are filterable.
-            declared = SYSTEM_METADATA_FIELDS | {
-                f['name'] for f in definition.fields if isinstance(f, dict) and f.get('name')
-            }
-            operators = ops_for_backend(info.get('vector_db_type'))
-            for clause in clauses:
-                where = f"rag_fixed_filters: silo '{info.get('name')}'"
-                if clause.field not in declared:
-                    raise AgentConfigError(f"{where} does not declare the field '{clause.field}'")
-                if clause.op not in operators:
-                    raise AgentConfigError(f"{where} does not support '{clause.op}' on the field '{clause.field}'")
-                if not convert_clause_types([clause], definition):
-                    raise AgentConfigError(f"{where} cannot use the value given for the field '{clause.field}'")
+            try:
+                # The same builder as at run time: what is accepted here can be applied there.
+                build_fixed_filter(
+                    filters, AgentService._definition_of(info), info.get('vector_db_type'), saving=filters_changed
+                )
+            except FixedFilterError as exc:
+                raise AgentConfigError(f"rag_fixed_filters: silo '{info.get('name')}' {exc.problems[0][1]}") from None
 
     @staticmethod
     def _resolve_prompt_template(new_value: Optional[str], current_value: Optional[str]) -> str:

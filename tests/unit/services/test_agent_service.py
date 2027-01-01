@@ -462,10 +462,11 @@ class TestGetChatFilterValues:
         agent = MagicMock()
         agent.exposed_chat_filters = exposed_chat_filters
         agent.silo_ids = []
+        agent.rag_fixed_filters = None
         associations = []
         for silo_id in sub_silo_ids:
             assoc = MagicMock()
-            assoc.tool = MagicMock(silo_ids=[silo_id])
+            assoc.tool = MagicMock(silo_ids=[silo_id], rag_fixed_filters=None)
             associations.append(assoc)
         agent.tool_associations = associations
         return agent
@@ -521,7 +522,7 @@ class TestGetChatFilterValues:
             side_effect=fake_silo_info,
         )
 
-        def fake_get_values(silo_id, field, db_arg):
+        def fake_get_values(silo_id, field, db_arg, filter_metadata=None):
             if silo_id == 101:
                 raise RuntimeError("vector store unreachable")
             return ["X200"]
@@ -571,10 +572,11 @@ class TestGetChatFilterFieldValues:
         agent = MagicMock()
         agent.exposed_chat_filters = exposed_chat_filters
         agent.silo_ids = []
+        agent.rag_fixed_filters = None
         associations = []
         for silo_id in sub_silo_ids:
             assoc = MagicMock()
-            assoc.tool = MagicMock(silo_ids=[silo_id])
+            assoc.tool = MagicMock(silo_ids=[silo_id], rag_fixed_filters=None)
             associations.append(assoc)
         agent.tool_associations = associations
         return agent
@@ -648,7 +650,7 @@ class TestGetChatFilterFieldValues:
             return_value={"metadata_definition": {"fields": [{"name": "machine_model", "type": "str"}]}},
         )
 
-        def fake_get_values(silo_id, field, db_arg):
+        def fake_get_values(silo_id, field, db_arg, filter_metadata=None):
             if silo_id == 101:
                 raise RuntimeError("vector store unreachable")
             return ["X200"]
@@ -677,7 +679,7 @@ class TestGetChatFilterFieldValues:
         )
         search = mocker.patch(
             'services.agent_service.MetadataValuesCacheService.search_values',
-            side_effect=lambda silo_id, field, query, limit, db_arg: (
+            side_effect=lambda silo_id, field, query, limit, db_arg, filter_metadata=None: (
                 ["Horno 3", "Horno 1"] if silo_id == 101 else ["Horno 2", "Horno 1"]
             ),
         )
