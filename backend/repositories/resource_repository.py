@@ -1,7 +1,7 @@
 from sqlalchemy import Connection, func, or_, select
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
-from models.resource import Resource
+from models.resource import RESOURCE_STATUS_NOT_INDEXED, Resource
 from models.repository import Repository
 from typing import List, Optional
 
@@ -71,6 +71,14 @@ class ResourceRepository:
         """Ids of the resources in any of the folders."""
         statement = select(Resource.resource_id).where(Resource.folder_id.in_(folder_ids))
         return list(db.scalars(statement.order_by(Resource.resource_id)))
+
+    @staticmethod
+    def get_not_indexed_ids(db: Session, resource_ids: List[int]) -> set[int]:
+        """The ids, among these, of the resources stored without indexing."""
+        statement = select(Resource.resource_id).where(
+            Resource.resource_id.in_(resource_ids), Resource.status == RESOURCE_STATUS_NOT_INDEXED
+        )
+        return set(db.scalars(statement))
 
     @staticmethod
     def get_by_file_name(db: Session, repository_id: int, file_name: str) -> List[Resource]:

@@ -3,7 +3,7 @@ from sqlalchemy import exists, func, or_, select, update
 from models.domain import Domain
 from models.media import Media
 from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
-from models.resource import RESOURCE_STATUS_ERROR, Resource
+from models.resource import RESOURCE_STATUS_ERROR, RESOURCE_STATUS_NOT_INDEXED, Resource
 from models.sharepoint_source import SharePointSource
 from models.silo import SiloType
 from typing import List, Optional
@@ -151,9 +151,14 @@ class RepositoryRepository:
 
     @staticmethod
     def mark_content_as_removed(db: Session, repository_id: int, reason: str) -> None:
-        """Show the documents and media of a repository as not searchable. Commits."""
-        db.execute(update(Resource).where(Resource.repository_id == repository_id).values(
-            status=RESOURCE_STATUS_ERROR, error_message=reason))
+        """Show the documents and media of a repository as not searchable. Commits.
+
+        Files stored without indexing keep their state: they never had search content.
+        """
+        db.execute(update(Resource).where(
+            Resource.repository_id == repository_id,
+            Resource.status.is_distinct_from(RESOURCE_STATUS_NOT_INDEXED),
+        ).values(status=RESOURCE_STATUS_ERROR, error_message=reason))
         db.execute(update(Media).where(Media.repository_id == repository_id, Media.status == 'ready').values(
             status='error', error_message=reason))
         db.commit()

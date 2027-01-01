@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from services.silo_service import SiloService, remove_with_retries
 from models.silo import SiloType
 from models.media import Media
+from models.resource import RESOURCE_STATUS_NOT_INDEXED
 from services.output_parser_service import OutputParserService
 from repositories.repository_repository import RepositoryRepository
 from repositories.resource_repository import ResourceRepository
@@ -272,9 +273,13 @@ class RepositoryService:
 
     @staticmethod
     def _content_ids(db: Session, repository_id: int) -> tuple[list[int], list[int]]:
-        """The ids of the documents and of the media of a repository."""
+        """The ids of the documents and media of a repository that may have chunks."""
         return (
-            [resource.resource_id for resource in ResourceRepository.get_by_repository_id(db, repository_id)],
+            [
+                resource.resource_id
+                for resource in ResourceRepository.get_by_repository_id(db, repository_id)
+                if resource.status != RESOURCE_STATUS_NOT_INDEXED
+            ],
             list(db.scalars(select(Media.media_id).where(Media.repository_id == repository_id))),
         )
 

@@ -307,7 +307,9 @@ class ResourceSchema(BaseModel):
     name: Optional[str] = None
     uri: Optional[str] = None
     type: Optional[str] = None
-    status: Optional[str] = None  # indexed | error (NULL for documents indexed before it was tracked)
+    # indexed | error | not_indexed (stored but not searchable by design, without error_message).
+    # NULL for documents indexed before it was tracked.
+    status: Optional[str] = None
     error_message: Optional[str] = None  # why the last indexing failed
     repository_id: int
     folder_id: Optional[int] = None

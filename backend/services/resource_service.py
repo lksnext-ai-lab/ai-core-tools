@@ -1,4 +1,4 @@
-from models.resource import Resource, RESOURCE_STATUS_INDEXED
+from models.resource import Resource, RESOURCE_STATUS_INDEXED, RESOURCE_STATUS_NOT_INDEXED
 from repositories.repository_repository import RepositoryRepository
 from repositories.resource_repository import ResourceRepository
 from services.folder_service import UNSAFE_FOLDER_MSG, FolderService
@@ -206,7 +206,8 @@ class ResourceService:
 
         Search content goes first, then the row, then the file: a failure never leaves searchable content
         without a row, and can be repeated. Only the file in the resource's own folder is removed, and only if
-        no other row points at it.
+        no other row points at it. A file stored without indexing has no search content: the vector store is not
+        called for it, so one that is down does not block the deletion.
         
         Args:
             resource_id: The ID of the resource to delete
@@ -230,13 +231,19 @@ class ResourceService:
             repository_id = resource.repository_id
             # A busy repository is refused here, while the resource is still searchable.
             check_repository_is_free(db, repository_id)
+            # Its commit expired the row: read it again, another request may have deleted it meanwhile.
+            resource = ResourceRepository.get_by_id(db, resource_id)
+            if not resource:
+                return True
             silo_id = RepositoryRepository.get_silo_id(db, repository_id)
+            indexable = resource.status != RESOURCE_STATUS_NOT_INDEXED
             # Release the session: the vector call takes connections of its own.
             ResourceRepository.commit(db)
 
             # Vectors first, then the row
-            SiloService.delete_resource(resource_id, silo_id)
-            logger.info(f"Resource {resource_id} deleted from silo")
+            if indexable:
+                SiloService.delete_resource(resource_id, silo_id)
+                logger.info(f"Resource {resource_id} deleted from silo")
 
             with repository_lock(db, repository_id):
                 # Read again: a move may have changed its folder or name while we waited.
@@ -255,7 +262,7 @@ class ResourceService:
                 db, repository_id, repository_path,
                 lambda: [stored_path(db, repository_path, folder_id, uri)],
             )
-            if sweep_late_chunks:
+            if sweep_late_chunks and indexable:
                 ResourceService.remove_late_chunks(resource_id, silo_id)
             return True
 
@@ -475,7 +482,9 @@ class ResourceService:
 
     @staticmethod
     def indexing_failures(resources: List[Resource]) -> List[dict]:
-        """One ``{resource_id, filename, error}`` per resource that did not end up indexed.
+        """One ``{resource_id, filename, error}`` per resource that should have been indexed and was not.
+
+        Files stored without indexing by design are not failures.
 
         index_resource stores the outcome in its own session: refresh ``resources`` first.
         """
@@ -486,7 +495,7 @@ class ResourceService:
                 'error': r.error_message or 'Indexing failed',
             }
             for r in resources
-            if r.status != RESOURCE_STATUS_INDEXED
+            if r.status not in (RESOURCE_STATUS_INDEXED, RESOURCE_STATUS_NOT_INDEXED)
         ]
 
     # ==================== ROUTER SERVICE METHODS ====================
@@ -544,7 +553,7 @@ class ResourceService:
         indexing_failures = ResourceService.indexing_failures(created_resources)
         logger.info(
             f"Upload completed - {len(created_resources)} resources created, {len(failed_files)} failed, "
-            f"{len(indexing_failures)} not indexed"
+            f"{len(indexing_failures)} with indexing errors"
         )
 
         message = f"Successfully uploaded {len(created_resources)} files to repository {repository_id}"
