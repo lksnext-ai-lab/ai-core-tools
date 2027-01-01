@@ -9,8 +9,11 @@ Directories are always passed in: this module does not know where repositories l
 
 import errno
 import os
+import re
+import shutil
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import partial
 from typing import BinaryIO
 
@@ -23,6 +26,23 @@ MAX_NAME_BYTES = 200
 MAX_ATTEMPTS = 10_000
 
 NameTaken = Callable[[str], bool]
+
+# The names of :func:`staging_directory`: nobody names a folder like this by chance.
+STAGING_DIRECTORY_NAME = re.compile(r"\.(?P<kind>download|audio)-[0-9a-f]{32}")
+
+
+@contextmanager
+def staging_directory(parent: str, kind: str) -> Iterator[str]:
+    """A private directory in ``parent`` for a file being downloaded or extracted (``kind``), removed on exit.
+
+    The clean-up worker recognises by its name one that a killed process left behind.
+    """
+    path = os.path.join(parent, f".{kind}-{uuid.uuid4().hex}")
+    os.mkdir(path, 0o700)
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def audio_companion(path: str) -> str:

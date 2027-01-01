@@ -215,9 +215,11 @@ SKILL_IMPORT_MAX_PLUGIN_SKILLS = _env_int('SKILL_IMPORT_MAX_PLUGIN_SKILLS', 25)
 # process-wide) can be pinned by one contended import before the caller gives up on that candidate.
 SKILL_IMPORT_LOCK_TIMEOUT_SECONDS = _env_int('SKILL_IMPORT_LOCK_TIMEOUT_SECONDS', 5)
 
-# --- Repository document uploads (routers/controls/upload_bulkhead.py) ---
-# Uploads saved and indexed at the same time per backend process. Each takes about three database
-# connections while indexing: keep the product well below DB_POOL_SIZE + DB_MAX_OVERFLOW.
+# --- Repository document uploads (services/bulkheads.py) ---
+# Uploads saved and indexed at the same time per backend process. Each takes about three database connections
+# while indexing. Files agents save are also indexed by background jobs that outlive their slot: up to this many
+# more at once, each taking four (those three and its re-index lock). Worst case is seven times this setting, 28
+# with the default: check it against DB_POOL_SIZE + DB_MAX_OVERFLOW (20 + 10 by default).
 REPOSITORY_UPLOAD_MAX_CONCURRENCY = _env_int('REPOSITORY_UPLOAD_MAX_CONCURRENCY', 4)
 # How many of those slots one app may take, and how many further uploads may wait: the rest get 503 at once.
 REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP = _env_int('REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP', 2)

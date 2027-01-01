@@ -19,9 +19,9 @@ from typing import Any, Protocol
 
 from services.a2a_client.card_policy import mime_accepted
 from services.a2a_client.codes import A2AErrorCode
-from services.a2a_client.file_type_policy import normalize_mime
 from services.a2a_client.types import OutgoingFile
 from utils.a2a_client_config import A2AClientConfig
+from utils.file_type_policy import normalize_mime
 from utils.logger import get_logger
 from utils.path_safety import UnsafePathError, resolve_within
 

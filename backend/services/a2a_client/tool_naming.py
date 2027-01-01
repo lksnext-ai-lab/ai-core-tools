@@ -6,13 +6,13 @@ import re
 import unicodedata
 
 from services.a2a_client.types import A2AConnectionSpec, CardSkill
-from services.a2a_client.file_type_policy import is_mime_mode
 from services.a2a_client.untrusted_text import (
     clean_block,
     clean_line,
     frame_external,
     sanitize,
 )
+from utils.file_type_policy import is_mime_mode
 from utils.logger import get_logger
 
 # AD-10: a collision at assembly is logged as a WARNING (connection id only, never remote text).

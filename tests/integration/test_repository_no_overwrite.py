@@ -785,10 +785,10 @@ class TestNoFreeSlot:
 
     @pytest.fixture(autouse=True)
     def no_slot(self, monkeypatch):
-        from routers.controls import upload_bulkhead
+        from services import bulkheads
 
         for name in ("UPLOADS", "DELETIONS"):
-            monkeypatch.setattr(upload_bulkhead, name, upload_bulkhead.Bulkhead(name, 0, max_waiting=0))
+            monkeypatch.setattr(bulkheads, name, bulkheads.Bulkhead(name, 0, max_waiting=0))
 
     @pytest.fixture
     def target(self, db_repos):

@@ -12,7 +12,7 @@ from services.repository_storage import (
     repository_lock,
     stored_path,
 )
-from typing import Callable, List, Tuple, Optional
+from typing import BinaryIO, Callable, List, Tuple, Optional
 import os
 import shutil
 from services.silo_service import SiloService, remove_with_retries
@@ -436,36 +436,55 @@ class ResourceService:
         except UnsafePathError as exc:
             return {'filename': file.filename, 'error': f"Invalid file name: {exc}"}
 
-        file_path = None
         try:
             # FastAPI's UploadFile wraps the stream in .file
             stream = getattr(file, 'file', file)
             if hasattr(stream, 'seek'):
                 stream.seek(0)
-            stored_name = place_new_file(
+            resource = ResourceService.place_resource(
+                db,
                 target_path,
                 save_filename,
                 lambda output: shutil.copyfileobj(stream, output, _COPY_CHUNK_BYTES),
+                lambda stored_name: Resource(
+                    name=(custom_name or os.path.splitext(stored_name)[0])[:_MAX_NAME_CHARS],
+                    uri=stored_name,
+                    repository_id=repository_id,
+                    folder_id=folder_id,
+                    type=file_extension  # Set the file type based on extension
+                ),
                 is_taken=(used_names or set()).__contains__,
             )
-            file_path = os.path.join(target_path, stored_name)
-
-            resource = Resource(
-                name=(custom_name or os.path.splitext(stored_name)[0])[:_MAX_NAME_CHARS],
-                uri=stored_name,
-                repository_id=repository_id,
-                folder_id=folder_id,
-                type=file_extension  # Set the file type based on extension
-            )
-            ResourceRepository.create(db, resource)
             resource.original_filename = file.filename  # not a column: only for the upload's answer
             return resource
 
         except Exception as e:
             logger.error(f"Error processing file {file.filename}: {str(e)}")
-            if file_path:
-                remove_if_present(file_path)  # ours alone: it was created above and has no row
             return {'filename': file.filename, 'error': str(e)}
+
+    @staticmethod
+    def place_resource(
+        db: Session,
+        directory: str,
+        desired_name: str,
+        write: Callable[[BinaryIO], None],
+        new_row: Callable[[str], Resource],
+        *,
+        is_taken: Callable[[str], bool],
+    ) -> Resource:
+        """Place a new file in ``directory`` and add its row (flushed, not committed).
+
+        ``new_row`` makes the row for the file's final name. If the row cannot be added, the file is removed.
+        See ``utils.repository_files.place_new_file`` for the other arguments.
+        """
+        stored_name = place_new_file(directory, desired_name, write, is_taken=is_taken)
+        try:
+            resource = new_row(stored_name)
+            ResourceRepository.create(db, resource)
+        except Exception:
+            remove_if_present(os.path.join(directory, stored_name))  # ours alone: just created, without a row
+            raise
+        return resource
 
     @staticmethod
     def _index_resources(resource_ids: List[int]):

@@ -42,6 +42,30 @@ class FolderRepository:
         ).all()
     
     @staticmethod
+    def get_existing_names(db: Session, names: List[str]) -> set:
+        """Those of ``names`` that some folder of any repository has."""
+        return set(db.scalars(select(Folder.name).where(Folder.name.in_(names))))
+
+    @staticmethod
+    def find_first_child(
+        db: Session,
+        repository_id: int,
+        parent_folder_id: Optional[int],
+        *,
+        name: Optional[str] = None,
+        name_prefix: Optional[str] = None,
+    ) -> Optional[Folder]:
+        """The oldest (lowest id) folder directly under ``parent_folder_id`` (None: the root) that matches."""
+        statement = select(Folder).where(
+            Folder.repository_id == repository_id, Folder.parent_folder_id == parent_folder_id
+        )
+        if name is not None:
+            statement = statement.where(Folder.name == name)
+        if name_prefix is not None:
+            statement = statement.where(Folder.name.startswith(name_prefix, autoescape=True))
+        return db.scalars(statement.order_by(Folder.folder_id).limit(1)).first()
+
+    @staticmethod
     def get_subfolders(db: Session, parent_folder_id: int) -> List[Folder]:
         """
         Get all direct child folders of a parent folder

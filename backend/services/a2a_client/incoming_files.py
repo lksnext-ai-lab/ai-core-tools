@@ -30,11 +30,6 @@ from typing import Any
 from services.a2a_client import untrusted_text
 from services.a2a_client.card_policy import origin
 from services.a2a_client.codes import SkipReason
-from services.a2a_client.file_type_policy import (
-    ext_for_mime,
-    is_dangerous,
-    normalize_mime,
-)
 from services.a2a_client.http import (
     auth_config_is_invalid,
     auth_headers,
@@ -48,6 +43,11 @@ from services.a2a_client.types import (  # noqa: F401  (MaterializeReport re-exp
 )
 from utils import ssrf_guard
 from utils.a2a_client_config import A2AClientConfig
+from utils.file_type_policy import (
+    ext_for_mime,
+    is_dangerous,
+    normalize_mime,
+)
 from utils.logger import get_logger
 from utils.workspace_files import safe_local_name, write_new_file
 

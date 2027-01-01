@@ -1,4 +1,4 @@
-from sqlalchemy import Connection, func, or_, select
+from sqlalchemy import Connection, func, or_, select, update
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
 from models.resource import RESOURCE_STATUS_NOT_INDEXED, Resource
@@ -26,6 +26,15 @@ class ResourceRepository:
         """Raise a ``DBAPIError`` if the connection, and so any lock it held, is gone."""
         connection.execute(select(1))
     
+    @staticmethod
+    def replace_error_message(db: Session, resource_id: int, expected: str, message: str) -> None:
+        """Replace a document's error message, only if it still is ``expected``. The caller commits."""
+        db.execute(
+            update(Resource)
+            .where(Resource.resource_id == resource_id, Resource.error_message == expected)
+            .values(error_message=message)
+        )
+
     @staticmethod
     def get_by_repository_id(db: Session, repository_id: int) -> List[Resource]:
         """

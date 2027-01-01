@@ -1,4 +1,7 @@
-"""Type policy for files received from a remote agent (plan.md AD-12). Pure, stdlib only."""
+"""Deny list of file types the platform does not accept from untrusted producers. Pure, stdlib only.
+
+Used for files received from remote A2A agents and for files an agent saves to a repository.
+"""
 
 from __future__ import annotations
 
@@ -34,13 +37,26 @@ DANGEROUS_MIME_TYPES: frozenset[str] = frozenset(
     }
 )
 
+# Source code of scripting languages (.py .pyw .php .rb .pl .bash .zsh ...) is left out on purpose: it is ordinary
+# work material. An agent can save it (stored without indexing); a remote file declared as PHP is still refused by
+# its MIME type.
 DANGEROUS_EXTENSIONS: frozenset[str] = frozenset(
     {
-        ".html", ".htm", ".xhtml", ".shtml", ".svg", ".svgz", ".js", ".mjs", ".cjs", ".exe", ".dll", ".com",
-        ".scr", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".wsf", ".hta", ".sh", ".jar", ".apk", ".dmg", ".lnk",
-        ".reg", ".xml", ".xsl", ".mht", ".mhtml", ".pif", ".cpl", ".msc", ".msp", ".jse", ".vbe", ".wsh",
-        ".psm1", ".scf", ".url", ".desktop", ".appimage", ".iso", ".img", ".vhd", ".vhdx", ".docm", ".xlsm",
-        ".pptm",
+        # Active web content
+        ".html", ".htm", ".xhtml", ".xhtm", ".xht", ".shtml", ".svg", ".svgz", ".js", ".mjs", ".cjs", ".xml",
+        ".xsl", ".mht", ".mhtml", ".hta",
+        # Windows and shell scripts, shortcuts and settings
+        ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".sh", ".lnk", ".url", ".reg",
+        ".scf", ".desktop", ".wsc", ".sct", ".ps1xml", ".settingcontent-ms",
+        # Executables, installers and packages
+        ".exe", ".dll", ".com", ".scr", ".pif", ".cpl", ".msc", ".msi", ".msp", ".msix", ".msixbundle", ".appx",
+        ".appxbundle", ".jar", ".jnlp", ".apk", ".dmg", ".pkg", ".deb", ".rpm", ".so", ".elf", ".appimage", ".chm",
+        ".application", ".gadget", ".inf",
+        # Disk images
+        ".iso", ".img", ".vhd", ".vhdx",
+        # Office files that run macros, and Excel add-ins
+        ".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".xlsb", ".xll", ".pptm", ".potm", ".ppsm", ".ppam", ".sldm",
+        ".xla", ".ppa", ".mde", ".accde",
     }
 )  # fmt: skip
 

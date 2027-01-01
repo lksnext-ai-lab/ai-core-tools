@@ -48,7 +48,7 @@ Saving a credential-less edit keeps stored secrets; secrets are always shown mas
 ## Files
 
 - **Sending** is opt-in per connection. The model names files of the conversation (or files produced during this turn); the whole set is rejected if any file is missing, too big, or of a type the remote agent does not accept. Users of the public API or MCP cannot send attached conversation files, only files created during the turn.
-- **Receiving**: files the remote agent returns appear as normal files of the conversation. Files that look dangerous (HTML, SVG, scripts, executables, installers and similar) are skipped and reported, as are files above the size, count or time limits.
+- **Receiving**: files the remote agent returns appear as normal files of the conversation. Files that look dangerous (HTML, SVG, JavaScript, shell and Windows scripts, executables, installers, Office files with macros and similar) are skipped and reported, as are files above the size, count or time limits.
 
 Limits are set by the platform operator, see [Environment Variables](../../reference/environment-variables.md#a2a-client).
 

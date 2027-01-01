@@ -4,6 +4,7 @@ import os
 import shutil
 import uuid
 import logging
+from collections.abc import Collection
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 from fastapi import UploadFile, HTTPException
@@ -485,6 +486,63 @@ class FileManagementService:
             return None
 
         return ref
+
+    def session_file_records(
+        self,
+        agent_id: int,
+        user_context: Optional[Dict],
+        conversation_id: Optional[str],
+        only_ids: Optional[Collection[str]] = None,
+    ) -> tuple:
+        """The session's key and ``(file_id, filename, file_path)`` of every file registered in it.
+
+        Reads both storage strategies from disk: ``list_attached_files`` reads only the persistent one once it
+        exists, so it misses a turn's ephemeral uploads after an output file was registered. ``file_path`` is
+        the stored value, relative to ``TMP_BASE_FOLDER``: check it before opening. With ``only_ids``, no other
+        file's metadata is opened. Blocking.
+        """
+        session_key = self._get_session_key(agent_id, user_context, conversation_id)
+        records = []
+        for base_dir in (self._persistent_dir, self._ephemeral_dir):
+            try:
+                session_dir = resolve_within(base_dir, session_key)
+                names = set(os.listdir(session_dir))
+            except (UnsafePathError, FileNotFoundError, NotADirectoryError):
+                continue
+            for name in sorted(names):
+                file_id, extension = os.path.splitext(name)
+                if only_ids is not None and file_id not in only_ids:
+                    continue
+                if extension != ".json" or f"{file_id}.content" not in names:
+                    continue
+                try:
+                    with open(os.path.join(session_dir, name), encoding="utf-8") as fh:
+                        metadata = json.load(fh)
+                    if metadata["file_path"]:
+                        records.append(
+                            (str(metadata["file_id"]), str(metadata["filename"]), str(metadata["file_path"]))
+                        )
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    logger.warning("Unreadable file metadata (%s)", type(exc).__name__)
+        return session_key, records
+
+    def session_metadata_dir(
+        self, agent_id: int, user_context: Optional[Dict], conversation_id: Optional[str]
+    ) -> Optional[str]:
+        """Directory for extra per-session records, removed with the conversation; it may not exist yet.
+
+        None when the session only has ephemeral uploads: creating its persistent directory would hide them
+        from ``list_attached_files``.
+        """
+        session_key = self._get_session_key(agent_id, user_context, conversation_id)
+        try:
+            persistent = resolve_within(self._persistent_dir, session_key)
+            ephemeral = resolve_within(self._ephemeral_dir, session_key)
+        except UnsafePathError:
+            return None
+        if not os.path.isdir(persistent) and os.path.isdir(ephemeral):
+            return None
+        return persistent
 
     async def list_attached_files(
         self, 

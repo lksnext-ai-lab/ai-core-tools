@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from services.a2a_client.file_type_policy import ext_for_mime, is_dangerous
+from utils.file_type_policy import ext_for_mime, is_dangerous
 
 
 @pytest.mark.parametrize(
@@ -38,6 +38,27 @@ def test_dangerous(mime, name):
 )
 def test_safe(mime, name):
     assert not is_dangerous(mime, name)
+
+
+@pytest.mark.parametrize(
+    "extension",
+    [
+        ".xht", ".xhtm", ".dotm", ".xltm", ".xlam", ".xlsb", ".potm", ".ppsm", ".ppam", ".sldm", ".xll",
+        ".xla", ".ppa", ".wsc", ".sct", ".ps1xml", ".inf", ".mde", ".accde", ".application", ".gadget",
+        ".settingcontent-ms",
+        ".deb", ".rpm", ".msix", ".appx", ".msixbundle", ".appxbundle", ".pkg", ".so", ".elf", ".jnlp",
+        ".chm",
+    ],
+)
+def test_macro_files_installers_and_binaries_are_refused(extension):
+    assert is_dangerous(None, f"file{extension}")
+    assert is_dangerous("application/octet-stream", f"FILE{extension.upper()}")
+
+
+@pytest.mark.parametrize("extension", [".py", ".pyw", ".php", ".rb", ".pl", ".bash", ".zsh"])
+def test_code_scripts_are_accepted(extension):
+    assert not is_dangerous(None, f"script{extension}")
+    assert not is_dangerous("text/plain", f"script{extension}")
 
 
 def test_ext_for_mime():

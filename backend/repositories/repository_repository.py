@@ -1,11 +1,12 @@
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy import Row, exists, func, or_, select, update
+from models.agent import AGENT_KIND_STANDARD, Agent, AgentSilo
 from models.domain import Domain
 from models.media import Media
 from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
 from models.resource import RESOURCE_STATUS_ERROR, RESOURCE_STATUS_NOT_INDEXED, Resource
 from models.sharepoint_source import SharePointSource
-from models.silo import SiloType
+from models.silo import Silo, SiloType
 from typing import List, Optional
 
 # Namespace (first int4 key) of the per-repository advisory lock: 'REPO'.
@@ -18,6 +19,38 @@ class RepositoryRepository:
     def get_silo_id(db: Session, repository_id: int) -> int | None:
         """The id of the repository's silo, or None if there is no such repository."""
         return db.scalar(select(Repository.silo_id).where(Repository.repository_id == repository_id))
+
+    @staticmethod
+    def get_save_targets(db: Session, agent_id: int) -> list[Row]:
+        """The repositories the agent may add files to, as committed now.
+
+        Every repository of every attached silo with "save files" on, when the silo and the repository belong to
+        the agent's App. Temporary repositories and the hidden App Chat agent never have one.
+
+        Returns:
+            ``(repository_id, repository_name, agent_name, app_id)`` rows, in the order of the agent's silos.
+        """
+        statement = (
+            select(
+                Repository.repository_id,
+                Repository.name.label("repository_name"),
+                Agent.name.label("agent_name"),
+                Agent.app_id,
+            )
+            .join(Silo, Silo.silo_id == Repository.silo_id)
+            .join(AgentSilo, AgentSilo.silo_id == Silo.silo_id)
+            .join(Agent, Agent.agent_id == AgentSilo.agent_id)
+            .where(
+                Agent.agent_id == agent_id,
+                Agent.kind == AGENT_KIND_STANDARD,
+                AgentSilo.can_save_files,
+                Silo.app_id == Agent.app_id,
+                Repository.app_id == Agent.app_id,
+                RepositoryRepository.visible_clause(),
+            )
+            .order_by(AgentSilo.position, Silo.silo_id, Repository.repository_id)
+        )
+        return list(db.execute(statement).all())
 
     @staticmethod
     def lock_repository(db: Session, repository_id: int, *, timeout_seconds: int) -> None:
