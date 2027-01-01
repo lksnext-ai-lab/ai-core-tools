@@ -38,7 +38,6 @@ The Knowledge tab also holds:
 
 | Setting | What it does |
 |---------|--------------|
-| **Search** | Always on, one search per silo. |
 | **Get files from the repository** | Only for silos with a repository. Lets the agent read a whole file, not just passages. On by default. |
 | **Search settings** | Apply to all silos. The limit on searches per turn is shared by all of them. |
 | **Fixed filters** | Conditions added to every search. Every silo must have the filtered fields. |

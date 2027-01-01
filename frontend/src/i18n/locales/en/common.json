@@ -4780,7 +4780,6 @@
       "add": "Add",
       "empty": "No silos attached.",
       "remove": "Remove {{name}}",
-      "searchAlwaysOn": "Search: always on",
       "getFiles": "Get files from the repository",
       "added": "{{name}} added. Position {{position}} of {{total}}.",
       "removed": "{{name}} removed.",

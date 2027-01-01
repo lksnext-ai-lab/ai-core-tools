@@ -4804,7 +4804,6 @@
       "add": "Gehitu",
       "empty": "Ez dago silo-rik erantsita.",
       "remove": "Kendu {{name}}",
-      "searchAlwaysOn": "Bilaketa: beti aktibo",
       "getFiles": "Eskuratu fitxategiak biltegitik",
       "added": "{{name}} gehituta. Posizioa: {{position}}/{{total}}.",
       "removed": "{{name}} kenduta.",

@@ -4780,7 +4780,6 @@
       "add": "Añadir",
       "empty": "No hay silos asociados.",
       "remove": "Quitar {{name}}",
-      "searchAlwaysOn": "Búsqueda: siempre activa",
       "getFiles": "Obtener archivos del repositorio",
       "added": "{{name}} añadido. Posición {{position}} de {{total}}.",
       "removed": "{{name}} quitado.",

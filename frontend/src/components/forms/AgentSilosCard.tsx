@@ -185,11 +185,8 @@ function AgentSilosCard({
                     </span>
                   </div>
 
-                  <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-2">
-                    <span className="text-xs text-fg-secondary dark:text-fg-secondary-dark">
-                      {t('agentFormPage.knowledge.searchAlwaysOn')}
-                    </span>
-                    {silo.hasRepository && (
+                  {silo.hasRepository && (
+                    <div className="mt-2">
                       <FormCheckbox
                         variant="toggle"
                         id={`agent-silo-${silo.siloId}-get-files`}
@@ -198,8 +195,8 @@ function AgentSilosCard({
                         ariaLabelledBy={nameId}
                         onChange={(e) => onCanGetFilesChange(silo.siloId, e.target.checked)}
                       />
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               </li>
             );
