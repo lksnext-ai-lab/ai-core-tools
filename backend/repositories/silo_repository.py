@@ -1,4 +1,4 @@
-from typing import Optional, List, Set
+from typing import Dict, Optional, List, Set
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
@@ -48,6 +48,20 @@ class SiloRepository:
     def get_visible_by_id(silo_id: int, db: Session) -> Optional[Silo]:
         """A silo by id unless it is a hidden conversation temp silo (one query)."""
         return db.query(Silo).filter(Silo.silo_id == silo_id, SiloRepository.visible_clause()).first()
+
+    @staticmethod
+    def get_visible_ids_by_names(names: List[str], app_id: int, db: Session) -> Dict[str, int]:
+        """Name -> id of the user-visible silos of the app with those names (one query).
+
+        The oldest one when several share a name.
+        """
+        rows = (
+            db.query(Silo.name, Silo.silo_id)
+            .filter(Silo.name.in_(set(names)), Silo.app_id == app_id, SiloRepository.visible_clause())
+            .order_by(Silo.silo_id.desc())  # The lowest id is written last and wins
+            .all()
+        )
+        return {name: silo_id for name, silo_id in rows}
 
     @staticmethod
     def filter_visible_ids_of_app(silo_ids: Set[int], app_id: int, db: Session) -> Set[int]:

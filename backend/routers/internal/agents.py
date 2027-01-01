@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File, Form, Query, BackgroundTasks
 from fastapi.responses import StreamingResponse
 import os
-from typing import Annotated, Any, AsyncGenerator, List, Optional
+import re
+from typing import Annotated, Any, AsyncGenerator, Dict, List, Optional
 from lks_idprovider import AuthContext
 from sqlalchemy.orm import Session
 import json
@@ -53,6 +54,8 @@ agents_router = APIRouter(
 
 AGENT_NOT_FOUND_ERROR = "Agent not found"
 INTERNAL_SERVER_ERROR = "Internal server error"
+_SILO_SELECTION = re.compile(r"([0-9]{1,3}):([0-9]{1,10})")
+_MAX_DB_ID = 2_147_483_647
 
 #DEPENDENCIES
 
@@ -116,6 +119,21 @@ def _try_increment_marketplace_usage(agent, auth_context: AuthContext, db: Sessi
         logger.error(f"Failed to increment marketplace usage for user {user.user_id}: {e}")
 
 
+def _parse_silo_selection(values: Optional[List[str]]) -> Dict[int, int]:
+    """``["0:12", "1:7"]`` -> ``{0: 12, 1: 7}``; 400 on a malformed or repeated index."""
+    selection: Dict[int, int] = {}
+    for value in values or []:
+        match = _SILO_SELECTION.fullmatch(value)
+        index, silo_id = (int(match[1]), int(match[2])) if match else (0, 0)
+        if not 0 < silo_id <= _MAX_DB_ID or index in selection:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "silo_selection must be <index>:<silo_id>, with each index given once",
+            )
+        selection[index] = silo_id
+    return selection
+
+
 class ImportOptions:
     """Grouped import query parameters for the import endpoint."""
 
@@ -124,7 +142,15 @@ class ImportOptions:
         conflict_mode: Annotated[ConflictMode, Query()] = ConflictMode.FAIL,
         new_name: Annotated[Optional[str], Query()] = None,
         selected_ai_service_id: Annotated[Optional[int], Query()] = None,
-        selected_silo_id: Annotated[Optional[int], Query()] = None,
+        selected_silo_id: Annotated[Optional[int], Query(
+            description="Silo for the first position; ignored when the file bundles that silo",
+        )] = None,
+        silo_selection: Annotated[Optional[List[str]], Query(
+            description=(
+                "Repeated <index>:<silo_id>, index being the position of the silo in the file; "
+                "the chosen silo is used instead of the one of the file, bundled or not"
+            ),
+        )] = None,
         selected_output_parser_id: Annotated[Optional[int], Query()] = None,
         import_bundled_silo: Annotated[bool, Query()] = True,
         import_bundled_output_parser: Annotated[bool, Query()] = True,
@@ -136,6 +162,7 @@ class ImportOptions:
         self.new_name = new_name
         self.selected_ai_service_id = selected_ai_service_id
         self.selected_silo_id = selected_silo_id
+        self.silo_selection = silo_selection
         self.selected_output_parser_id = selected_output_parser_id
         self.import_bundled_silo = import_bundled_silo
         self.import_bundled_output_parser = import_bundled_output_parser
@@ -240,6 +267,7 @@ async def import_agent(
             import_bundled_mcp_configs=import_options.import_bundled_mcp_configs,
             import_bundled_agent_tools=import_options.import_bundled_agent_tools,
             import_bundled_a2a_connections=import_options.import_bundled_a2a_connections,
+            silo_selection=_parse_silo_selection(import_options.silo_selection),
         )
         
         return ImportResponseSchema(

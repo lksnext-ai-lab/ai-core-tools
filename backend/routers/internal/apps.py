@@ -201,7 +201,8 @@ async def import_full_app(
             message=(
                 f"App '{summary.app_name}' imported successfully with {summary.total_components} components"
                 if len(summary.total_errors) == 0
-                else f"Import completed with {len(summary.total_errors)} errors"
+                else f"App '{summary.app_name}' was imported with {len(summary.total_errors)} errors. "
+                "Everything that could be imported was kept."
             ),
             summary=summary,
         )

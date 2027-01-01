@@ -295,7 +295,7 @@ def test_name_based_import_lookups_never_resolve_the_temp_silo(db, request, kind
     """An ADMINISTRATOR could name another user's temp silo in an import file; every by-name lookup must say "none"."""
     from types import SimpleNamespace
 
-    from services.agent_import_service import AgentImportService
+    from repositories.silo_repository import SiloRepository
     from services.domain_import_service import DomainImportService
     from services.repository_import_service import RepositoryImportService
     from services.silo_import_service import SiloImportService
@@ -304,7 +304,7 @@ def test_name_based_import_lookups_never_resolve_the_temp_silo(db, request, kind
     silo_name, *_ = _temp_names(db, scene)
     app_id = scene["app_id"]
     assert SiloImportService(db).get_by_name_and_app(silo_name, app_id) is None
-    assert AgentImportService(db)._check_silo_conflict(silo_name, app_id) is False
+    assert SiloRepository.get_visible_ids_by_names([silo_name], app_id, db) == {}
     repo_export = SimpleNamespace(repository=SimpleNamespace(silo_name=silo_name), silo=None, metadata=None)
     domain_export = SimpleNamespace(domain=SimpleNamespace(silo_name=silo_name), silo=None, metadata=None)
     for service, export in ((RepositoryImportService(db), repo_export), (DomainImportService(db), domain_export)):

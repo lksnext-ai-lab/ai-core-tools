@@ -148,6 +148,18 @@ class DependencyInfo(BaseModel):
     bundled: bool
 
 
+class AgentSiloPreviewSchema(BaseModel):
+    """One silo of the agent in the file."""
+
+    index: int  # Position in the file: the <index> of the silo_selection import parameter
+    name: str
+    bundled: bool
+    resolved_id: Optional[int] = None  # Silo of the App with this name, used when the bundle is not imported
+    # None: the file does not say. A newly attached silo gets it on; an override keeps the current value.
+    can_get_files: Optional[bool] = None
+    dependencies: List[ComponentPreviewItem] = []  # Embedding service and metadata definition of the silo
+
+
 class AgentImportPreviewSchema(BaseModel):
     """Complete preview of agent import."""
 
@@ -155,6 +167,8 @@ class AgentImportPreviewSchema(BaseModel):
     export_version: str
     agent: ComponentPreviewItem
     ai_service: Optional[ComponentPreviewItem] = None
+    silos: List[AgentSiloPreviewSchema] = []  # Every silo of the file, in order
+    # The first silo, when bundled (kept until the import wizard reads `silos`).
     silo: Optional[ComponentPreviewItem] = None
     silo_embedding_service: Optional[ComponentPreviewItem] = None
     silo_output_parser: Optional[ComponentPreviewItem] = None

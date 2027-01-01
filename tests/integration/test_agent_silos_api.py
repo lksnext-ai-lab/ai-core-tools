@@ -510,8 +510,8 @@ def test_an_import_writes_the_silo_in_both_places(db, fake_app, fake_ai_service,
         db.commit()
         return summary.component_id
 
-    assert _attached(db, run(ConflictMode.RENAME, b)) == ([(b, True)], b)
-    # An override replaces the silos; the row that stays keeps its setting.
+    assert _attached(db, run(ConflictMode.RENAME, b)) == ([(b, True), (a, False)], b)
+    # An override replaces the silos; both entries resolve to a, attached once with the stricter setting.
     assert run(ConflictMode.OVERRIDE, a) == agent.agent_id
     assert _attached(db, agent.agent_id) == ([(a, False)], a)
 

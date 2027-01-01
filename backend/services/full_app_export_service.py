@@ -107,7 +107,8 @@ class FullAppExportService(BaseExportService):
         repositories = self._export_all_repositories(app_id)
         domains = self._export_all_domains(app_id)
         middlewares = self.middleware_export.export_all(app_id)
-        agents = self._export_all_agents(app_id)
+        warnings: List[str] = []
+        agents = self._export_all_agents(app_id, warnings)
 
         # Build app metadata
         app_schema = ExportAppSchema(
@@ -133,6 +134,7 @@ class FullAppExportService(BaseExportService):
             domains=domains,
             middlewares=middlewares,
             agents=agents,
+            warnings=list(dict.fromkeys(warnings)),
         )
 
         logger.info(
@@ -367,11 +369,14 @@ class FullAppExportService(BaseExportService):
         )
         return exported
 
-    def _export_all_agents(self, app_id: int) -> List[ExportAgentSchema]:
+    def _export_all_agents(
+        self, app_id: int, warnings: Optional[List[str]] = None
+    ) -> List[ExportAgentSchema]:
         """Export all agents for app with all dependencies bundled.
 
         Args:
             app_id: App ID
+            warnings: Receives what the export of each agent left out
 
         Returns:
             List of agent export schemas
@@ -403,6 +408,8 @@ class FullAppExportService(BaseExportService):
                     include_a2a_connections=False,  # exported once at app level
                 )
                 exported.append(export_file.agent)
+                if warnings is not None:
+                    warnings.extend(export_file.warnings)
             except Exception as e:
                 logger.warning(
                     f"Failed to export agent {agent.agent_id}: {e}",

@@ -1,0 +1,107 @@
+{
+  "metadata": {
+    "export_version": "1.0.0",
+    "export_date": "2027-01-01T03:22:16.032840",
+    "exported_by": null,
+    "source_app_id": 1
+  },
+  "app": {
+    "name": "Test Workspace",
+    "agent_rate_limit": 0,
+    "enable_langsmith": false
+  },
+  "ai_services": [
+    {
+      "end_of_service_at": null,
+      "deprecation_notice": null,
+      "name": "Test OpenAI Service",
+      "api_key": null,
+      "provider": "OpenAI",
+      "model_name": "gpt-4o-mini",
+      "endpoint": null,
+      "description": null,
+      "api_version": null
+    }
+  ],
+  "embedding_services": [
+    {
+      "end_of_service_at": null,
+      "deprecation_notice": null,
+      "name": "Test Embedding Service",
+      "api_key": null,
+      "provider": "OpenAI",
+      "model_name": "text-embedding-3-small",
+      "endpoint": null,
+      "description": null,
+      "api_version": null
+    }
+  ],
+  "output_parsers": [
+    {
+      "name": "Handbook metadata",
+      "description": null,
+      "fields": [
+        {
+          "name": "region",
+          "type": "str",
+          "description": "Region",
+          "optional": false,
+          "parser_name": null,
+          "list_item_type": null,
+          "list_item_parser_name": null
+        }
+      ]
+    }
+  ],
+  "mcp_configs": [],
+  "a2a_connections": [],
+  "silos": [
+    {
+      "name": "Handbook",
+      "type": "CUSTOM",
+      "vector_db_type": "PGVECTOR",
+      "embedding_service_name": "Test Embedding Service",
+      "metadata_definition_name": "Handbook metadata",
+      "fixed_metadata": false,
+      "description": "A test silo",
+      "chunk_size": 2000,
+      "chunk_overlap": 400,
+      "pdf_loader": "pymupdf",
+      "pdf_loader_options": null
+    }
+  ],
+  "repositories": [],
+  "domains": [],
+  "middlewares": [],
+  "agents": [
+    {
+      "a2a_enabled": false,
+      "a2a_card_visibility": "public",
+      "a2a_name_override": null,
+      "a2a_description_override": null,
+      "a2a_skill_tags": [],
+      "a2a_examples": [],
+      "name": "Legacy assistant",
+      "description": null,
+      "system_prompt": "You help.",
+      "prompt_template": "{question}",
+      "service_name": "Test OpenAI Service",
+      "silo_name": "Handbook",
+      "output_parser_name": null,
+      "agent_tool_refs": [],
+      "agent_mcp_refs": [],
+      "agent_a2a_refs": [],
+      "middleware_names": [],
+      "is_tool": false,
+      "has_memory": false,
+      "skill_router_enabled": false,
+      "memory_max_messages": 20,
+      "memory_max_tokens": 4000,
+      "memory_summarize_threshold": 20,
+      "temperature": 0.7,
+      "vision_service_name": null,
+      "vision_system_prompt": null,
+      "text_system_prompt": null
+    }
+  ]
+}
