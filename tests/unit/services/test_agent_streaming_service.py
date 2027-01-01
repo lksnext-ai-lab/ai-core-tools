@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from services.agent_execution_service import PauseDelivery
+
 
 async def _empty_stream():
     if False:
@@ -407,6 +409,8 @@ async def _run_hitl(chain, *, approvals_overrides=None, **kwargs):
     execution_service._finalize_turn = AsyncMock(return_value={
         "parsed_response": "ok", "effective_conv_id": 7, "files_data": []})
     execution_service._reject_in_place = AsyncMock()
+    execution_service._deliver_pause_outputs = AsyncMock()
+    execution_service._await_pause_delivery = AsyncMock(return_value=PauseDelivery())
     service = AgentStreamingService()
     service.execution_service = execution_service
     fakes = {
@@ -467,6 +471,7 @@ async def test_pause_in_non_interactive_channel_is_rejected_in_place():
     # Recorded already claimed: a reload must never show a pause nobody can answer.
     assert fakes["open_approval"].await_args.kwargs["answerable"] is False
     execution_service._reject_in_place.assert_awaited_once()
+    execution_service._deliver_pause_outputs.assert_awaited_once()
     assert any('"error"' in e and "approval_not_supported_in_channel" in e for e in events)
     assert not any('"hitl_interrupt"' in e for e in events)
 

@@ -228,7 +228,7 @@ data: {"type":"token","data":{"content":" your"}}
 data: {"type":"done","data":{"response":"To reset your password, ...","conversation_id":42,"files":[],"status":"completed"}}
 ```
 
-Every event is `{"type": ..., "data": {...}}`. The `done` data carries `response`, `conversation_id`, `files` and `status` (`completed` or `requires_approval`), plus `outputs_skipped` when output files were skipped (see [Response fields](#response-fields)).
+Every event is `{"type": ..., "data": {...}}`. The `done` data carries `response`, `conversation_id`, `files` and `status` (`completed` or `requires_approval`), plus `outputs_skipped` when output files were skipped and `files_pending` when a paused turn's files are not ready yet (see [Response fields](#response-fields)).
 
 #### Response fields
 
@@ -239,10 +239,12 @@ Every event is `{"type": ..., "data": {...}}`. The `done` data carries `response
 | `status` | string | `completed` or `requires_approval` |
 | `response` | string or object | The answer (an object when the agent has an output parser) |
 | `conversation_id` | int or null | Conversation of the turn |
-| `usage` | object or null | Turn metadata: `agent_name`, `agent_type`, `files_processed`, `has_memory` and, only when greater than 0, `outputs_skipped` |
+| `usage` | object or null | Turn metadata: `agent_name`, `agent_type`, `files_processed`, `has_memory` and, only when set, `outputs_skipped` and `files_pending` |
 | `pending_approval` | object or null | Present when `status` is `requires_approval` |
 
 `usage.outputs_skipped` (integer) is the number of files the agent's code interpreter produced that could not be delivered, because of the output limits (20 files, 50 MB per file, 100 MB in total, a 20 s time budget; see [Environment Variables](../reference/environment-variables.md#sandbox-providers)) or an error while pulling them. It is omitted when no file was skipped. The answer text is never changed. On `/call/stream` the same count is sent as `outputs_skipped` in the data of the `done` event, again only when greater than 0.
+
+A turn that pauses for approval (`status: "requires_approval"`) delivers the files produced so far and reports `outputs_skipped` the same way. If the delivery takes more than a few seconds the paused response is returned without waiting: `usage.files_pending` (`files_pending` in the `done` data) is `true`, the files are added to the conversation shortly after, and the skipped count is not known at that point. Both keys are omitted otherwise.
 
 **File handling**:
 - New files uploaded with request are automatically persisted

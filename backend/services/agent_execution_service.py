@@ -66,6 +66,7 @@ from repositories.hitl_approval_repository import HITLApprovalRepository
 
 if TYPE_CHECKING:
     from services.internal_chat.resolved_config import ResolvedChatConfig
+    from services.sandbox_output_pull import FetchResult
 
 logger = get_logger(__name__)
 
@@ -153,6 +154,8 @@ class _LazySandboxHandle:
         self._handle = None
         self._remote_pre_existing_files: set = set()
         self._remote_inputs_prepared = False
+        self._fetch_budget = None  # FetchBudget of this turn, created by the first fetch_output_file
+        self._expired_this_turn = False  # invalidate() ran: files of this turn may be gone with that sandbox
         # Files a tool added to input/ during the turn (e.g. get_repository_file): (filename, abs_path).
         # Pushed with the uploads when the sandbox is first prepared, and again after a recreation.
         self._staged_inputs: list[tuple[str, str]] = []
@@ -276,6 +279,68 @@ class _LazySandboxHandle:
     def get_if_created(self) -> Any | None:
         return self._handle
 
+    async def fetch_output_file(self, name: str, dest_dir: str) -> "FetchResult":
+        """Copy one ``output/`` file of the remote sandbox to ``dest_dir``, in the middle of the turn.
+
+        The handle is new on every turn and approval resume, so a sandbox left by an earlier turn is looked up in
+        this process's sessions (conversation sandboxes only); none is ever created, resumed or shared across
+        keys. Same ``SANDBOX_PULL_*`` limits, slots, lease and session key as the turn-end pull, with its own
+        per-turn counter.
+
+        What the caller may do with a file it wants to save (no sandbox handle at all = no code interpreter, as
+        ``LOCAL``):
+
+        * ``FETCHED``: use the fetched copy.
+        * ``LOCAL``: shared-disk provider, the local output files are current.
+        * ``NOT_FOUND`` (checked, not in the sandbox) or ``GONE`` (the sandbox of earlier turns is not here any
+          more): a local copy may be used, saying it is the last delivered version.
+        * ``OVER_LIMIT`` or ``FAILED``: refuse generated files, a newer one may exist.
+
+        After a process restart (or when another worker holds the sandbox) there is no session to look into and no
+        way to tell whether one existed: the result is ``GONE``, so that files of earlier turns can still be saved.
+        A sandbox that expired during this turn is ``FAILED``.
+        """
+        from services.sandbox_output_pull import FetchBudget, FetchResult, FetchStatus, fetch_output_file
+        from services.sandbox_session_service import sandbox_session_service as _sss
+
+        if not self._provider.requires_file_sync:
+            return FetchResult(FetchStatus.LOCAL)
+        handle = self.get_if_created()
+        earlier_turn = handle is None
+        if earlier_turn:
+            if self._expired_this_turn:
+                return FetchResult(FetchStatus.FAILED, reason="the sandbox expired during this turn")
+            # Only a conversation's sandbox is looked into: other keys can be shared by several callers, so what
+            # they hold is nobody's earlier turn in particular.
+            if not self.session_key.startswith("conv_"):
+                return FetchResult(FetchStatus.GONE)
+            handle = _sss.get_live(
+                self.session_key, self._provider,
+                sandbox_service_id=self.sandbox_service_id, owner=self._owner,
+            )
+            if handle is None:
+                if _sss.has_session(self.session_key):
+                    return FetchResult(FetchStatus.FAILED, reason="the sandbox could not be checked")
+                return FetchResult(FetchStatus.GONE)
+        if self._fetch_budget is None:
+            self._fetch_budget = FetchBudget()
+
+        def lease():
+            return _sss.use(self.session_key, conversation=None, db=None, expected_seconds=30,
+                            sandbox_service_id=self.sandbox_service_id)
+
+        return await fetch_output_file(
+            self._provider, handle, name, dest_dir,
+            is_output_file=_is_remote_output_file, to_relative=_remote_workspace_relative,
+            budget=self._fetch_budget, lease=lease, chat=self._chat, log_key=str(self.session_key),
+            earlier_turn=earlier_turn, replaced=self._expired_this_turn,
+        )
+
+    def detach_from_request(self) -> None:
+        """Forget the request's ORM objects, for work that may outlive the request (persistence uses the key)."""
+        self._conversation = None
+        self._db = None
+
     def invalidate(self) -> None:
         """Drop the cached handle and evict the underlying session.
 
@@ -288,6 +353,7 @@ class _LazySandboxHandle:
         own resets this proxy's private ``_handle``.
         """
         with self._lock:
+            self._expired_this_turn = True
             self._handle = None
             self._remote_inputs_prepared = False
             self._remote_pre_existing_files = set()
@@ -963,6 +1029,90 @@ def last_ai_message_id(state: Any, *, current_turn_only: bool = False) -> Option
     return None
 
 
+# Output deliveries of paused turns still running, by conversation id (per process). A disconnected client does not
+# stop one, and the conversation's next turn waits for it before listing what is already in output/.
+_pause_deliveries: Dict[int, "asyncio.Task"] = {}
+PAUSE_RESPONSE_WAIT_S = 5.0  # how long a paused response waits for its files before saying they are pending
+PAUSE_DELIVERY_MARGIN_S = 10.0  # on top of the pull budget (slot wait included): registering the files
+PAUSE_DELIVERY_MAX_WAIT_S = 60.0  # when the pull has no time budget
+# Whatever the pull budget: uvicorn (20 s) and the A2A runtime (10 s) already use most of the 45 s stop grace period.
+SHUTDOWN_DELIVERY_WAIT_S = 10.0
+
+
+@dataclass(frozen=True)
+class PauseDelivery:
+    """What the delivery at an approval pause gave by the time the response is built."""
+
+    files_data: tuple = ()
+    skipped: int = 0  # files that could not be delivered (limits / time / errors)
+    pending: bool = False  # still running: the files appear in the conversation shortly
+
+    def response_extras(self) -> Dict[str, Any]:
+        """Optional keys of a paused response (metadata / ``done`` data), only when they say something."""
+        return {
+            **({"outputs_skipped": self.skipped} if self.skipped else {}),
+            **({"files_pending": True} if self.pending else {}),
+        }
+
+
+def _delivery_wait_s() -> float:
+    """Longest a delivery can reasonably take: the next turn waits no longer than this."""
+    from services.sandbox_output_pull import PullLimits
+
+    budget = PullLimits.from_settings().time_budget_s
+    return budget + PAUSE_DELIVERY_MARGIN_S if budget else PAUSE_DELIVERY_MAX_WAIT_S
+
+
+def _running_pause_delivery(conversation_id: Optional[int]) -> Optional["asyncio.Task"]:
+    task = _pause_deliveries.get(conversation_id)
+    if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+        return None
+    return task
+
+
+async def _wait_for_pause_delivery(conversation_id: Optional[int], db: Optional[Session] = None) -> None:
+    """Wait for the conversation's running delivery, if any, without holding a database transaction."""
+    task = _running_pause_delivery(conversation_id)
+    if task is None:
+        return
+    if db is not None:
+        db.commit()
+    done, _ = await asyncio.wait({task}, timeout=_delivery_wait_s())  # never cancels the delivery
+    if not done:
+        logger.warning("Outputs of a paused turn are still being delivered (conversation %s)", conversation_id)
+
+
+async def wait_for_pause_deliveries() -> None:
+    """Shutdown: give the running deliveries a short, fixed time."""
+    loop = asyncio.get_running_loop()
+    tasks = {task for task in _pause_deliveries.values() if not task.done() and task.get_loop() is loop}
+    if tasks:
+        _, unfinished = await asyncio.wait(tasks, timeout=SHUTDOWN_DELIVERY_WAIT_S)
+        if unfinished:
+            logger.warning("Shutting down with %d output deliveries unfinished", len(unfinished))
+
+
+def _is_conversation_free(db: Session, conversation_id: int) -> bool:
+    try:
+        approvals.check_conversation_free(db, conversation_id)
+    except approvals.ApprovalPendingError:
+        return False
+    return True
+
+
+def _end_transaction(db: Session) -> None:
+    """Release the connection before waiting on something slow; never raises."""
+    try:
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not end the transaction of a paused turn (%s)", type(exc).__name__)
+        db.rollback()
+
+
+def _files_data(refs: list) -> List[Dict[str, Any]]:
+    return [{"file_id": f.file_id, "filename": f.filename, "file_type": f.file_type} for f in refs]
+
+
 def _quota_user_id(user_context: Optional[Dict]) -> Any:
     """User charged for system-LLM usage: scheduled tasks bill their creator (billing_user_id)."""
     if not user_context:
@@ -1132,6 +1282,7 @@ class AgentExecutionService:
                 conversation_id=conversation_id,
                 db=db,
                 turn_config=turn_config,
+                resuming=resume_approval is not None,
             )
             if resume_approval is None and _may_be_paused(ctx) and db is not None:
                 expired = approvals.check_conversation_free(db, ctx.conversation.conversation_id)
@@ -1321,7 +1472,8 @@ class AgentExecutionService:
             raise HTTPException(status_code=500, detail="Agent execution failed")
 
         if answerable:
-            return {
+            # Everything that reads the database comes first: no transaction stays open during the delivery.
+            response = {
                 "status": "requires_approval",
                 "response": "",
                 "agent_id": ctx.agent_id,
@@ -1335,10 +1487,30 @@ class AgentExecutionService:
                 "pending_approval": approvals.pending_schema(approval),
                 "parsed_response": "",
                 "effective_conv_id": ctx.effective_conv_id,
-                "files_data": [],
             }
+            _end_transaction(db)
+            # After the approval is recorded, so a slow, failing or interrupted delivery cannot lose the pause.
+            delivery = await self._deliver_pause_outputs(ctx)
+            response["metadata"].update(delivery.response_extras())
+            response["files_data"] = list(delivery.files_data)
+            return response
 
-        await self._reject_in_place(paused, approval, db)
+        cancelled = False
+        try:
+            await self._reject_in_place(paused, approval, db)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        except Exception:
+            db.rollback()  # the commit below must not persist anything half-written
+            raise
+        finally:
+            # After the rejection: the agent may have run more code while answering it.
+            if cancelled:
+                self._start_pause_delivery(ctx)
+            else:
+                _end_transaction(db)
+                await self._deliver_pause_outputs(ctx)
         tools = ", ".join(a["name"] for a in approval.actions)
         raise approvals.ApprovalNotSupportedError(
             f"This agent needs human approval before running {tools}, which this channel cannot provide. "
@@ -1460,6 +1632,7 @@ class AgentExecutionService:
         conversation_id: int = None,
         db: Session = None,
         turn_config: Optional["ResolvedChatConfig"] = None,
+        resuming: bool = False,
     ) -> AgentExecutionContext:
         """Run all setup steps for one agent chat turn.
 
@@ -1611,6 +1784,14 @@ class AgentExecutionService:
                 user_context=user_context,
                 conversation_id=session_suffix,
             )
+
+        # 6b. Files of a paused turn may still be on their way to output/: let them arrive before it is listed.
+        # A conversation still waiting for an approval is refused by the caller right after: do not wait then.
+        delivering_for = getattr(conversation, "conversation_id", None)
+        if _running_pause_delivery(delivering_for) is not None and (
+            resuming or db is None or _is_conversation_free(db, delivering_for)
+        ):
+            await _wait_for_pause_delivery(delivering_for, db)
 
         # 7. Re-query agent with all relationships eagerly loaded
         fresh_agent = self.agent_execution_repo.get_agent_with_relationships(db, agent_id)
@@ -1928,19 +2109,68 @@ class AgentExecutionService:
         are registered in the conversation.
         """
         try:
-            await self._pull_outputs(ctx)
-            output_dir = _ensure_local_workspace_layout(ctx.working_dir)["output"] if ctx.working_dir else None
-            if output_dir:
-                with redacted_logs(ctx.is_chat_turn):
-                    await FileManagementService().sync_output_files(
-                        working_dir=output_dir,
-                        agent_id=ctx.agent_id,
-                        user_context=ctx.user_context,
-                        conversation_id=str(ctx.effective_conv_id) if ctx.effective_conv_id else None,
-                        exclude_filenames=ctx.pre_existing_files,
-                    )
+            await self._register_new_outputs(ctx)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not deliver sandbox outputs after a failed turn (%s)", type(exc).__name__)
+
+    async def _register_new_outputs(self, ctx: AgentExecutionContext) -> list:
+        """Pull the sandbox's new files and register what this turn added to ``output/``.
+
+        Returns the new ``FileReference`` objects. The one delivery used at the end of a turn, after a failed Chat
+        turn and when a run pauses for approval.
+        """
+        await self._pull_outputs(ctx)
+        if not ctx.working_dir:
+            return []
+        output_dir = _ensure_local_workspace_layout(ctx.working_dir)["output"]
+        with redacted_logs(ctx.is_chat_turn):  # Chat: no file names / error text in sync errors
+            new_files = await FileManagementService().sync_output_files(
+                working_dir=output_dir,
+                agent_id=ctx.agent_id,
+                user_context=ctx.user_context,
+                conversation_id=str(ctx.effective_conv_id) if ctx.effective_conv_id else None,
+                exclude_filenames=ctx.pre_existing_files,
+            )
+        if new_files:  # a second delivery with this context must not register them again
+            ctx.pre_existing_files = ctx.pre_existing_files | {f.filename for f in new_files}
+        return new_files
+
+    def _start_pause_delivery(self, ctx: AgentExecutionContext) -> "asyncio.Task[PauseDelivery]":
+        """Deliver, in its own task, the files produced so far by a run that paused for approval.
+
+        Done at the pause because the resumed turn treats them as already there (and the sandbox may be gone by
+        then). The task runs to its end whatever happens to the request (it uses no request DB session) and never
+        raises.
+        """
+        if isinstance(ctx.sandbox_handle, _LazySandboxHandle):
+            ctx.sandbox_handle.detach_from_request()
+
+        async def deliver() -> PauseDelivery:
+            try:
+                files = _files_data(await self._register_new_outputs(ctx))
+                return PauseDelivery(tuple(files), skipped=getattr(ctx, "outputs_undelivered", 0))
+            except Exception as exc:  # noqa: BLE001 - the pause must still be answered
+                logger.warning("Could not deliver sandbox outputs at an approval pause (%s)", type(exc).__name__)
+                return PauseDelivery(skipped=max(1, getattr(ctx, "outputs_undelivered", 0)))
+
+        key = getattr(ctx, "effective_conv_id", None)
+        task = asyncio.ensure_future(deliver())
+        _pause_deliveries[key] = task
+
+        def forget(done: asyncio.Task) -> None:
+            if _pause_deliveries.get(key) is done:
+                del _pause_deliveries[key]
+
+        task.add_done_callback(forget)
+        return task
+
+    async def _await_pause_delivery(self, task: "asyncio.Task[PauseDelivery]") -> PauseDelivery:
+        """The delivery's result, or ``pending`` when it takes longer than a response should wait."""
+        done, _ = await asyncio.wait({task}, timeout=PAUSE_RESPONSE_WAIT_S)  # never cancels the task
+        return task.result() if done else PauseDelivery(pending=True)
+
+    async def _deliver_pause_outputs(self, ctx: AgentExecutionContext) -> PauseDelivery:
+        return await self._await_pause_delivery(self._start_pause_delivery(ctx))
 
     async def handle_chat_step_limit(self, ctx: AgentExecutionContext, exc: BaseException) -> None:
         """A Chat turn ended with ``GraphRecursionError``: keep everything, save outputs, log counts only."""
@@ -2079,39 +2309,12 @@ class AgentExecutionService:
         response = raw_response
         files_data: List[Dict[str, Any]] = []
 
-        # 0. Pull new files from the remote sandbox into the local output dir BEFORE sync (bounded, in a
-        # worker thread, never failing the answer). Streaming runs it before the finalize grace window; any
-        # other caller gets it here.
-        await self._pull_outputs(ctx)
-        output_dir = (
-            _ensure_local_workspace_layout(ctx.working_dir)["output"]
-            if ctx.working_dir
-            else None
-        )
-
-        # 1 + 2. Sync output files and inject markers
-        if output_dir:
-            file_service = FileManagementService()
-            with redacted_logs(ctx.is_chat_turn):  # Chat: no file names / error text in sync errors
-                new_files = await file_service.sync_output_files(
-                    working_dir=output_dir,
-                    agent_id=ctx.agent_id,
-                    user_context=ctx.user_context,
-                    conversation_id=(
-                        str(ctx.effective_conv_id) if ctx.effective_conv_id else None
-                    ),
-                    exclude_filenames=ctx.pre_existing_files,
-                )
-            if new_files:
-                response = _inject_file_markers(response, new_files)
-                files_data = [
-                    {
-                        "file_id": f.file_id,
-                        "filename": f.filename,
-                        "file_type": f.file_type,
-                    }
-                    for f in new_files
-                ]
+        # 1 + 2. Pull the sandbox's new files (bounded, in a worker thread, never failing the answer; a streaming
+        # Chat turn already did, before its grace window), register what the turn produced and inject the markers.
+        new_files = await self._register_new_outputs(ctx)
+        if new_files:
+            response = _inject_file_markers(response, new_files)
+            files_data = _files_data(new_files)
 
         # 3. Parse response
         parsed_response = parse_agent_response(response, ctx.agent)

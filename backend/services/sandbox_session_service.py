@@ -892,6 +892,30 @@ class SandboxSessionService:
                     self._pending_creates.discard(session_key)
                     self._pending_owner.pop(session_key, None)
 
+    def get_live(
+        self,
+        session_key: str,
+        provider: SandboxProvider,
+        *,
+        sandbox_service_id: int | None = None,
+        owner: tuple | None = None,
+    ) -> SandboxHandle | None:
+        """The sandbox ``session_key`` has in this process, or None. Never creates, resumes or touches one.
+
+        Same service rule as :meth:`get_or_create` (a Chat sandbox of another service is not returned), plus the
+        provider class must match. A caller that reads from it must do so inside :meth:`use` and check that the
+        lease was taken.
+        """
+        with self._lock:
+            entry = self._sessions.get(session_key)
+            if (
+                entry is None
+                or type(entry.provider) is not type(provider)
+                or self._service_switched(entry, sandbox_service_id, provider, owner)
+            ):
+                return None
+            return entry.handle
+
     # ------------------------------------------------------------------
     # Per-owner limits / switched service
     # ------------------------------------------------------------------

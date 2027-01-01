@@ -294,6 +294,31 @@ class SandboxProvider(ABC):
                 sizes[name] = -1
         return sizes
 
+    shell_workspace: str | None = None
+    """Directory a workspace-relative shell command must ``cd`` into first; None = its shell already starts there."""
+
+    def output_file_absent(self, handle: SandboxHandle, name: str) -> bool:
+        """True only when the sandbox's own shell reports that no entry called ``name`` is under ``output/``.
+
+        ``list_files`` answers ``[]`` when it fails, so an empty listing proves nothing. Anything short of the
+        positive answer (no bash, no ``output/``, an unreadable subfolder, an error) is False. ``name`` is a plain
+        file name; it is matched literally.
+        """
+        if "bash" not in self.get_supported_languages():
+            return False
+        pattern = "".join(f"\\{char}" if char in "*?[]\\" else char for char in name)
+        marker = uuid.uuid4().hex
+        cd = f"cd {shlex.quote(self.shell_workspace)} && " if self.shell_workspace else ""
+        # The marker is printed in two parts so that an error echoing the command cannot contain it.
+        out = self.run_code(
+            handle,
+            f'( {cd}cd ./output && found=$(find . -name {shlex.quote(pattern)} -print -quit) && [ -z "$found" ] '
+            f"&& printf '%s-%s\\n' {marker} absent ); true",
+            language="bash",
+            timeout=15,
+        )
+        return f"{marker}-absent" in str(out or "")
+
     def renew_sandbox(self, handle: SandboxHandle, duration: timedelta) -> None:
         """Extend the provider TTL by *duration*.
 

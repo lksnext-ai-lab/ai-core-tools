@@ -312,6 +312,8 @@ class OpenSandboxProvider(SandboxProvider):
     """
 
     PROVIDER_NAME = "opensandbox"
+    # The bash context keeps its working directory between calls: a proof command must not rely on it.
+    shell_workspace = _SANDBOX_WORKSPACE
 
     def __init__(self, credentials: dict | None = None) -> None:
         """Detect SDK resume/renew capability and store flags.

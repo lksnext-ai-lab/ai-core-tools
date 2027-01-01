@@ -52,6 +52,7 @@ from services.agent_execution_service import (
     finish_if_agent_unavailable,
     AgentExecutionService,
     RunPausedForApproval,
+    _end_transaction,
     _may_be_paused,
     last_ai_message_id,
     pii_blocked_message,
@@ -319,6 +320,7 @@ class AgentStreamingService:
                 conversation_id=conversation_id,
                 db=effective_db,
                 turn_config=turn_config,
+                resuming=resume is not None,
             )
             # Same rule as the sync path. (Bare test doubles may lack the property; hence the helper.)
             chat_turn = is_chat_turn(ctx)
@@ -640,24 +642,54 @@ class AgentStreamingService:
                     answerable=answerable,
                 )
                 if answerable:
-                    yield AgentStreamEvent(SSE_HITL_INTERRUPT, approvals.sse_payload(approval))
+                    # Read what the events need, then release the connection for the delivery.
+                    interrupt, approval_id = approvals.sse_payload(approval), approval.id
+                    _end_transaction(effective_db)
+                    # Started after the approval is recorded, so it cannot lose the pause, and before the first
+                    # event, so a client leaving there does not lose the files. API clients get the interrupt
+                    # without waiting for them; the web UI shows its card when the stream ends.
+                    delivering = self.execution_service._start_pause_delivery(ctx)
+                    # The turn's outcome is settled: a client leaving from here on is not a failed run.
                     terminal_event_yielded = True
+                    yield AgentStreamEvent(SSE_HITL_INTERRUPT, interrupt)
+                    delivery = await self.execution_service._await_pause_delivery(delivering)
+                    files_data = list(delivery.files_data)
                     yield AgentStreamEvent(
                         "done",
                         {
                             "response": "",
                             "conversation_id": ctx.effective_conv_id,
-                            "files": [],
+                            "files": files_data,
                             "hitl_paused": True,
                             "status": "requires_approval",
-                            "approval_id": approval.id,
+                            "approval_id": approval_id,
+                            **delivery.response_extras(),
                         },
-                        extra={"conversation_id": ctx.effective_conv_id, "approval_id": approval.id},
+                        extra={
+                            "conversation_id": ctx.effective_conv_id,
+                            "approval_id": approval_id,
+                            "files_data": files_data,
+                        },
                     )
                     return
-                await self.execution_service._reject_in_place(
-                    RunPausedForApproval(agent_chain, config), approval, effective_db
-                )
+                cancelled = False
+                try:
+                    await self.execution_service._reject_in_place(
+                        RunPausedForApproval(agent_chain, config), approval, effective_db
+                    )
+                except asyncio.CancelledError:
+                    cancelled = True
+                    raise
+                except Exception:
+                    effective_db.rollback()  # the commit below must not persist anything half-written
+                    raise
+                finally:
+                    # After the rejection: the agent may have run more code while answering it.
+                    if cancelled:
+                        self.execution_service._start_pause_delivery(ctx)
+                    else:
+                        _end_transaction(effective_db)
+                        await self.execution_service._deliver_pause_outputs(ctx)
                 tools = ", ".join(a["name"] for a in approval.actions)
                 exc = approvals.ApprovalNotSupportedError(
                     f"This agent needs human approval before running {tools}, which this chat cannot provide. "

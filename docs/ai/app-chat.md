@@ -177,7 +177,7 @@ Files the code writes under `output/` are pulled from the sandbox into the turn'
 | Size of one file | `SANDBOX_PULL_MAX_FILE_BYTES` (50 MB) |
 | Total size per turn | `SANDBOX_PULL_MAX_TOTAL_BYTES` (100 MB) |
 | Time budget of the whole pull | `SANDBOX_PULL_TIME_BUDGET_S` (20 s; `0` = no budget) |
-| Pulls at once, per process | `SANDBOX_PULL_MAX_CONCURRENT` (2; a pull that finds every slot busy is skipped at once, not queued) |
+| Pulls at once, per process | `SANDBOX_PULL_MAX_CONCURRENT` (2; a pull that finds every slot busy waits up to 5 s, within its time budget, and is then skipped) |
 
 `0` means "no cap" for the three count/size settings. Do **not** set both size caps to `0`: the pull then reverts to an unbounded read of each file. With at least one size cap set, every read is bounded (the provider stops after cap + 1 bytes) and the size reported by `stat` inside the sandbox is only a pre-filter.
 
@@ -441,7 +441,7 @@ When `AICT_BASE_URL` is set, the images of a Chat conversation are sent to the m
 
 ### Known limits and follow-ups (release)
 
-- **Output-file caps apply to every agent channel**, not only the Chat: 20 files, 50 MB per file, 100 MB in total, a 20 s time budget and 2 concurrent pulls per process. A slow App can degrade others (shared pull slots; a pull that finds them busy is skipped at once). Non-Chat channels get no user-visible warning except `usage.outputs_skipped` (public API) / `outputs_skipped` in the SSE `done` event.
+- **Output-file caps apply to every agent channel**, not only the Chat: 20 files, 50 MB per file, 100 MB in total, a 20 s time budget and 2 concurrent pulls per process. A slow App can degrade others (shared pull slots; a pull that finds them busy is skipped after waiting up to 5 s). Non-Chat channels get no user-visible warning except `usage.outputs_skipped` (public API) / `outputs_skipped` in the SSE `done` event.
 - **Step limit.** A Chat turn that spends `AICT_CHAT_RECURSION_LIMIT` steps ends with `STEP_LIMIT_REACHED` and the user has to write "continue" (see [Step limit](#step-limit)); the playground and public API keep their generic error for the same condition.
 - **Summarization depends on private LangChain names.** The Chat's summarization middleware is a subclass that reads private names of the installed LangChain version. If they are missing it falls back to the plain library middleware with one warning (class name). The contract is checked by tests against the installed version (`test_summarization_contract.py`); re-run them on every LangChain bump.
 - **Unbounded growth of storage.** Checkpoints, `data/tmp/conversations` and sandbox outputs have no age-based sweep for the Chat. The operator must monitor disk, which on the single-host deployment is shared with PostgreSQL.
