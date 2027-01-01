@@ -275,7 +275,6 @@ def _make_orchestrator(db, app_id, exposed_chat_filters, sub_agents):
         description="Orchestrator description",
         system_prompt="",
         app_id=app_id,
-        silo_id=None,
         has_memory=False,
         exposed_chat_filters=exposed_chat_filters,
     )

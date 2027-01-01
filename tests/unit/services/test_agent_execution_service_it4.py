@@ -63,7 +63,6 @@ def _make_agent(enable_code_interpreter: bool = True, has_memory: bool = False):
     agent.name = "TestAgent"
     agent.type = "agent"
     agent.has_memory = has_memory
-    agent.silo_id = None
     agent.output_parser_id = None
     agent.request_count = 0
     agent.is_frozen = False

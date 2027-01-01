@@ -38,8 +38,6 @@ def _agent(**over):
         server_tools=["web_search"],
         ai_service=None,
         vision_service_rel=None,
-        silo_id=None,
-        silo=None,
         skill_associations=[],
         mcp_associations=[],
         skill_router_enabled=False,

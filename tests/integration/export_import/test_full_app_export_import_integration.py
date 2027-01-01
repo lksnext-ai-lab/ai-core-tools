@@ -170,7 +170,6 @@ def populated_app(db_session: Session, test_app: App):
         description="General assistant",
         system_prompt="You are a helpful assistant",
         service_id=ai_service1.service_id,
-        silo_id=silo.silo_id,
         has_memory=True,
         memory_max_messages=10,
         temperature=0.7,
@@ -185,6 +184,7 @@ def populated_app(db_session: Session, test_app: App):
         has_memory=False,
         temperature=0.3,
     )
+    agent1.set_silo_ids([silo.silo_id])
     db_session.add_all([agent1, agent2])
     
     db_session.commit()

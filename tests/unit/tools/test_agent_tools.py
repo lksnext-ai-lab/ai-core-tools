@@ -49,7 +49,6 @@ def _make_orchestrator(exposed_chat_filters=None, tool_agents=None) -> Agent:
         description="Orchestrator description",
         system_prompt="",
         output_parser_id=None,
-        silo_id=None,
         has_memory=False,
         enable_code_interpreter=False,
     )
@@ -227,7 +226,6 @@ async def test_iact_tool_create_uses_sub_agent_rag_config():
 async def test_iact_tool_create_skips_retriever_without_silo():
     """A sub-agent without a silo builds no retriever tool and never resolves params."""
     agent = _make_agent("No-Silo Sub-Agent")
-    agent.silo_id = None
 
     with (
         patch("tools.agentTools.get_llm", return_value=object()),
@@ -336,11 +334,8 @@ async def test_create_agent_gate1_empty_exposed_chat_filters_is_never_null():
 def _make_silo_stub(fields: list, vector_db_type: str = "PGVECTOR") -> Silo:
     """Build a transient (un-persisted) Silo with a fake metadata_definition.
 
-    Must be a real ``Silo`` ORM instance (not a bare SimpleNamespace): assigning
-    to ``Agent.silo`` fires a back_populates backref event that requires the
-    assigned object to carry SQLAlchemy instance state. ``metadata_definition``
-    itself has no back_populates, so a plain SimpleNamespace duck-type works
-    fine there (mirrors the ``test_resolve_search_params.py`` convention).
+    ``metadata_definition`` has no back_populates, so a plain SimpleNamespace
+    duck-type works there (mirrors the ``test_resolve_search_params.py`` convention).
     """
     silo = Silo(vector_db_type=vector_db_type)
     silo.metadata_definition = types.SimpleNamespace(fields=fields)

@@ -96,9 +96,6 @@ class Agent(Base):
     sandbox_service_id = Column(Integer,
                         ForeignKey('SandboxService.service_id', ondelete='SET NULL'),
                         nullable=True)
-    silo_id = Column(Integer,
-                        ForeignKey('Silo.silo_id'),
-                        nullable=True)
     app_id = Column(Integer,
                         ForeignKey('App.app_id'),
                         nullable=True)
@@ -201,15 +198,13 @@ class Agent(Base):
     def set_silo_ids(self, silo_ids: list[int]) -> None:
         """Attach exactly ``silo_ids`` (distinct ids), in that order.
 
-        Rows that stay are only moved, so their settings survive. Until migration agsilo002 the first silo is also
-        written to ``silo_id``, which the rest of the code still reads.
+        Rows that stay are only moved, so their settings survive.
         """
         kept = {association.silo_id: association for association in self.silo_associations}
         associations = [kept.get(silo_id) or AgentSilo(silo_id=silo_id) for silo_id in silo_ids]
         for position, association in enumerate(associations):
             association.position = position
         self.silo_associations = associations
-        self.silo_id = silo_ids[0] if silo_ids else None
 
     @property
     def is_internal_chat(self) -> bool:
@@ -230,10 +225,6 @@ class Agent(Base):
 
     sandbox_service = relationship('SandboxService',
                            foreign_keys=[sandbox_service_id])
-
-    silo = relationship('Silo',
-                           back_populates='agents',
-                           foreign_keys=[silo_id])
 
     app = relationship('App',
                            back_populates='agents',
@@ -266,7 +257,6 @@ class Agent(Base):
                                      back_populates='agent')
 
     # Attached silos. Both foreign keys of AgentSilo are ON DELETE CASCADE.
-    # Until migration agsilo002, ``silo_id`` still holds the silo that the rest of the code reads.
     silo_associations = relationship('AgentSilo',
                                      back_populates='agent',
                                      order_by=(AgentSilo.position, AgentSilo.silo_id),

@@ -3,6 +3,9 @@
 import pytest
 from models.agent import Agent, AgentSilo
 from models.silo import Silo
+from repositories.agent_repository import AgentRepository
+from services.app_service import AppService
+from services.silo_service import SiloService
 from sqlalchemy import select
 
 from tests.factories import AppFactory, SiloFactory, configure_factories
@@ -15,7 +18,7 @@ def attached(db):
     app = AppFactory()
     first, second, third = (SiloFactory(app=app) for _ in range(3))
     db.flush()
-    agent = Agent(name="agent", app_id=app.app_id, silo_id=third.silo_id)
+    agent = Agent(name="agent", app_id=app.app_id)
     agent.silo_associations = [
         AgentSilo(silo=silo, position=position) for position, silo in enumerate((third, first, second))
     ]
@@ -43,7 +46,6 @@ def test_deleting_a_silo_detaches_only_that_one(db, attached):
     db.expire_all()
 
     assert rows(db, agent.agent_id) == others == agent.silo_ids
-    assert agent.silo_id is None
 
 
 def test_deleting_an_agent_keeps_its_silos(db, attached):
@@ -63,3 +65,38 @@ def test_a_detached_silo_loses_only_its_row(db, attached):
 
     assert rows(db, agent.agent_id) == [first, third]
     assert db.get(Silo, second) is not None
+
+
+@pytest.mark.parametrize("loaded", [True, False], ids=["silos loaded", "silos not loaded"])
+def test_the_agent_repository_deletes_an_agent_and_keeps_its_silos(db, attached, loaded):
+    agent, silo_ids = attached
+    agent_id = agent.agent_id
+    if loaded:
+        assert agent.silo_ids == silo_ids
+    assert AgentRepository.delete(db, agent) is True
+
+    assert rows(db, agent_id) == []
+    assert set(db.scalars(select(Silo.silo_id).where(Silo.silo_id.in_(silo_ids)))) == set(silo_ids)
+
+
+def test_deleting_a_silo_through_the_service_keeps_the_agent(db, attached):
+    agent, (first, *others) = attached
+    agent_id = agent.agent_id
+    assert agent.silo_ids  # loaded in the session, as a caller may have it
+    SiloService.delete_silo(first, db)
+    db.expire_all()
+
+    assert db.get(Silo, first) is None
+    assert db.get(Agent, agent_id).silo_ids == others
+
+
+def test_deleting_the_app_removes_the_attachments(db, attached):
+    agent, silo_ids = attached
+    agent_id, app_id = agent.agent_id, agent.app_id
+
+    assert AppService(db).delete_app(app_id) is True
+    db.expire_all()
+
+    assert rows(db, agent_id) == []
+    assert db.get(Agent, agent_id) is None
+    assert list(db.scalars(select(Silo.silo_id).where(Silo.silo_id.in_(silo_ids)))) == []

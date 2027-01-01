@@ -21,8 +21,6 @@ def _make_agent():
         output_parser_id=None,
         server_tools=[],
         tool_associations=[],
-        silo_id=None,
-        silo=None,
         skill_associations=[],
         mcp_associations=[],
         system_prompt="You are useful.",

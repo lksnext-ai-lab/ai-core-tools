@@ -25,7 +25,6 @@ def _make_fake_agent(app_id: int, agent_id: int) -> MagicMock:
     agent.name = "Fake Agent"
     agent.type = "agent"
     agent.has_memory = False
-    agent.silo_id = None
     agent.output_parser_id = None
     agent.ai_service = None
     agent.ai_service_id = None

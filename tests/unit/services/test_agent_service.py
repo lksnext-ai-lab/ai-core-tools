@@ -26,7 +26,6 @@ def make_agent(
     name: str = "Test Agent",
     app_id: int = 1,
     service_id: int = None,
-    silo_id: int = None,
     output_parser_id: int = None,
     is_tool: bool = False,
     has_memory: bool = False,
@@ -43,8 +42,7 @@ def make_agent(
     agent.created_at = datetime(2024, 1, 1)
     agent.create_date = datetime(2024, 1, 1)
     agent.service_id = service_id
-    agent.silo_id = silo_id
-    agent.silo_ids = [silo_id] if silo_id else []
+    agent.silo_ids = []
     agent.silo_associations = []
     agent.rag_fixed_filters = None
     agent.output_parser_id = output_parser_id

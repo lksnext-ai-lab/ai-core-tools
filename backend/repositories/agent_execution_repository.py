@@ -28,13 +28,12 @@ class AgentExecutionRepository:
         - Lazy loading issues in async contexts
         
         This is critical when agents use other agents as tools, as the tool agents
-        also need their relationships (ai_service, silo, tool_associations,
+        also need their relationships (ai_service, tool_associations,
         mcp_associations) loaded. The attached silos are read by
         ``get_silo_associations_of_agent_tree``, when the tools are built.
         """
         agent = db.query(Agent).options(
             # Main agent relationships
-            joinedload(Agent.silo).joinedload(Silo.embedding_service),
             joinedload(Agent.mcp_associations).joinedload(AgentMCP.mcp),
             joinedload(Agent.ai_service),
             joinedload(Agent.output_parser),
@@ -45,7 +44,6 @@ class AgentExecutionRepository:
             selectinload(Agent.middleware_associations).joinedload(AgentMiddleware.middleware),
             # Tool agents and their relationships (critical for IACTTool)
             selectinload(Agent.tool_associations).joinedload(AgentTool.tool).joinedload(Agent.ai_service),
-            selectinload(Agent.tool_associations).joinedload(AgentTool.tool).joinedload(Agent.silo),
             selectinload(Agent.tool_associations).joinedload(AgentTool.tool).selectinload(Agent.mcp_associations).joinedload(AgentMCP.mcp),
             selectinload(Agent.tool_associations).joinedload(AgentTool.tool).joinedload(Agent.tool_associations)
         ).filter(Agent.agent_id == agent_id).first()

@@ -48,7 +48,6 @@ async def test_every_silo_is_searched_directly_and_through_tool_agents(db, fake_
     agent = make_agent(db, fake_app, "Both", *two_silos, is_tool=True, rag_fixed_filters=EU, rag_k=3)
     middle = make_agent(db, fake_app, "Middle", tools=[agent], is_tool=True)
     boss = make_agent(db, fake_app, "Boss", tools=[middle])
-    agent.silo_id = None  # what deleting the old single silo leaves: only the associations count
     agent_id, boss_id = agent.agent_id, boss.agent_id
     off_loop_queries = []
 

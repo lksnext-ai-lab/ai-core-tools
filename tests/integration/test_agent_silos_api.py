@@ -64,10 +64,10 @@ def api_key(fake_api_key, db):
 
 
 def _attached(db, agent_id):
-    """What is stored: ([(silo_id, can_get_files)] in order, Agent.silo_id)."""
+    """What is stored: [(silo_id, can_get_files)] in order."""
     db.expire_all()
     agent = db.get(Agent, agent_id)
-    return [(a.silo_id, a.can_get_files) for a in agent.silo_associations], agent.silo_id
+    return [(a.silo_id, a.can_get_files) for a in agent.silo_associations]
 
 
 def _agent_count(db, app_id):
@@ -115,7 +115,7 @@ def test_the_requested_order_is_kept_and_read_back(internal, db, silos):
 
     assert internal.saved(agent_id, silo_ids=order[::-1])["silo_ids"] == order[::-1]
     assert internal.get(agent_id).json()["silo_ids"] == order[::-1]
-    assert _attached(db, agent_id) == ([(i, True) for i in order[::-1]], silos["b"])
+    assert _attached(db, agent_id) == [(i, True) for i in order[::-1]]
 
 
 def test_omitted_keeps_the_silos_and_empty_detaches_them(internal, db, silos):
@@ -123,7 +123,7 @@ def test_omitted_keeps_the_silos_and_empty_detaches_them(internal, db, silos):
 
     assert internal.saved(agent_id, name="renamed")["silo_ids"] == [silos["a"], silos["b"]]
     assert internal.saved(agent_id, silo_ids=[])["silo_ids"] == []
-    assert _attached(db, agent_id) == ([], None)
+    assert _attached(db, agent_id) == []
 
 
 @pytest.mark.parametrize("body", [
@@ -161,7 +161,7 @@ def test_silo_id_is_rejected_whatever_its_value(internal, db, fake_app, silos, e
         assert response.status_code == 422 and message in response.text, response.text
 
     assert _agent_count(db, fake_app.app_id) == before
-    assert _attached(db, agent_id) == ([(silos["b"], True)], silos["b"])
+    assert _attached(db, agent_id) == [(silos["b"], True)]
 
 
 def test_an_ocr_agent_takes_no_silos(internal, db, fake_app, silos):
@@ -187,7 +187,7 @@ def test_a_silo_outside_the_app_is_like_a_missing_one(internal, db, fake_app, si
         )
 
     assert _agent_count(db, fake_app.app_id) == before
-    assert _attached(db, agent_id) == ([(silos["a"], True)], silos["a"])
+    assert _attached(db, agent_id) == [(silos["a"], True)]
 
 
 def test_a_viewer_reads_the_silos_but_cannot_change_them(internal, db, silos, app_viewer_headers):
@@ -198,7 +198,7 @@ def test_a_viewer_reads_the_silos_but_cannot_change_them(internal, db, silos, ap
         assert internal.post(agent_id, headers=app_viewer_headers, **body).status_code == 403
 
     assert internal.get(agent_id, headers=app_viewer_headers).json()["silo_ids"] == [silos["a"]]
-    assert _attached(db, agent_id) == ([(silos["a"], True)], silos["a"])
+    assert _attached(db, agent_id) == [(silos["a"], True)]
 
 
 def test_the_read_setting_survives_until_the_silo_is_detached(internal, db, silos):
@@ -208,15 +208,15 @@ def test_the_read_setting_survives_until_the_silo_is_detached(internal, db, silo
     assert [s["can_get_files"] for s in detail["attached_silos"]] == [False, True]
 
     internal.saved(agent_id, name="renamed")
-    assert _attached(db, agent_id)[0] == [(a, False), (b, True)]
+    assert _attached(db, agent_id) == [(a, False), (b, True)]
     internal.saved(agent_id, silo_ids=[b, a])
-    assert _attached(db, agent_id)[0] == [(b, True), (a, False)]
+    assert _attached(db, agent_id) == [(b, True), (a, False)]
     internal.saved(agent_id, silo_settings=[{"silo_id": b, "can_get_files": False}])
-    assert _attached(db, agent_id)[0] == [(b, False), (a, False)]  # only the listed silo changes
+    assert _attached(db, agent_id) == [(b, False), (a, False)]  # only the listed silo changes
 
     internal.saved(agent_id, silo_ids=[b])
     internal.saved(agent_id, silo_ids=[b, a])
-    assert _attached(db, agent_id)[0] == [(b, False), (a, True)]
+    assert _attached(db, agent_id) == [(b, False), (a, True)]
 
 
 @pytest.mark.parametrize("which, reason", [("b", "is not attached to this agent"), ("plain", "has no repository")])
@@ -233,7 +233,7 @@ def test_a_setting_for_a_silo_that_cannot_have_it_is_rejected(internal, db, fake
         assert response.json()["detail"] == f"silo_settings: silo {silos[which]} {reason}"
 
     assert _agent_count(db, fake_app.app_id) == before
-    assert _attached(db, agent_id)[0] == [(silos["a"], True), (silos["plain"], True)]
+    assert _attached(db, agent_id) == [(silos["a"], True), (silos["plain"], True)]
 
 
 @pytest.mark.parametrize("clause, reason", [
@@ -268,7 +268,7 @@ def test_attaching_a_silo_checks_the_stored_filters(internal, db, silos):
 
     assert response.status_code == 400
     assert response.json()["detail"] == "rag_fixed_filters: silo 'plain' does not declare the field 'region'"
-    assert _attached(db, agent_id) == ([(a, True)], a)
+    assert _attached(db, agent_id) == [(a, True)]
     assert internal.saved(agent_id, silo_ids=[a, b])["rag_fixed_filters"] == REGION
 
 
@@ -402,9 +402,9 @@ def test_public_silo_ids_sets_the_list_in_order(public, db, silos):
     assert listed[agent_id]["silo_ids"] == order and "silo_id" not in listed[agent_id]
     assert _ok(public.update(agent_id, silo_ids=order[::-1]))["silo_ids"] == order[::-1]
     assert _ok(public.update(agent_id))["silo_ids"] == order[::-1]
-    assert _attached(db, agent_id)[1] == silos["a"]
+    assert [silo_id for silo_id, _ in _attached(db, agent_id)] == order[::-1]
     assert _ok(public.update(agent_id, silo_ids=[]))["silo_ids"] == []
-    assert _attached(db, agent_id) == ([], None)
+    assert _attached(db, agent_id) == []
     assert _ok(public.create())["silo_ids"] == []
 
 
@@ -423,7 +423,7 @@ def test_public_rejects_bad_silo_bodies(public, db, fake_app, silos, body, messa
         assert response.status_code == 422 and message in response.text, response.text
 
     assert _agent_count(db, fake_app.app_id) == before
-    assert _attached(db, agent_id) == ([(silos["a"], True)], silos["a"])
+    assert _attached(db, agent_id) == [(silos["a"], True)]
 
 
 def test_public_ocr_endpoints_have_no_silos(public, db, fake_app, silos):
@@ -457,7 +457,7 @@ def test_public_silo_outside_the_app_is_like_a_missing_one(public, db, fake_app,
         )
 
     assert _agent_count(db, fake_app.app_id) == before
-    assert _attached(db, agent_id) == ([(silos["a"], True)], silos["a"])
+    assert _attached(db, agent_id) == [(silos["a"], True)]
 
 
 def test_public_returns_the_reason_a_filter_was_rejected(public, db, fake_app, silos):
@@ -472,7 +472,7 @@ def test_public_returns_the_reason_a_filter_was_rejected(public, db, fake_app, s
         assert response.status_code == 400 and response.json()["detail"] == reason
 
     assert _agent_count(db, fake_app.app_id) == before
-    assert _attached(db, agent_id) == ([(silos["a"], True)], silos["a"])
+    assert _attached(db, agent_id) == [(silos["a"], True)]
 
 
 def test_public_neither_shows_nor_changes_the_read_setting(public, db, silos):
@@ -483,15 +483,15 @@ def test_public_neither_shows_nor_changes_the_read_setting(public, db, silos):
 
     _ok(public.update(agent_id, silo_ids=[b, a], silo_settings=[{"silo_id": a, "can_get_files": True}]))
 
-    assert _attached(db, agent_id)[0] == [(b, True), (a, False)]
+    assert _attached(db, agent_id) == [(b, True), (a, False)]
     _ok(public.update(agent_id, name="renamed"))
-    assert _attached(db, agent_id)[0] == [(b, True), (a, False)]
+    assert _attached(db, agent_id) == [(b, True), (a, False)]
 
 
 # ==================== IMPORT ====================
 
 
-def test_an_import_writes_the_silo_in_both_places(db, fake_app, fake_ai_service, fake_user, silos):
+def test_an_import_attaches_the_silos_in_order(db, fake_app, fake_ai_service, fake_user, silos):
     a, b, plain = silos["a"], silos["b"], silos["plain"]
     agent = Agent(name="exported", app_id=fake_app.app_id, service_id=fake_ai_service.service_id, has_memory=False)
     agent.set_silo_ids([plain, a])
@@ -510,10 +510,10 @@ def test_an_import_writes_the_silo_in_both_places(db, fake_app, fake_ai_service,
         db.commit()
         return summary.component_id
 
-    assert _attached(db, run(ConflictMode.RENAME, b)) == ([(b, True), (a, False)], b)
+    assert _attached(db, run(ConflictMode.RENAME, b)) == [(b, True), (a, False)]
     # An override replaces the silos; both entries resolve to a, attached once with the stricter setting.
     assert run(ConflictMode.OVERRIDE, a) == agent.agent_id
-    assert _attached(db, agent.agent_id) == ([(a, False)], a)
+    assert _attached(db, agent.agent_id) == [(a, False)]
 
 
 def test_a_boolean_filter_is_saved_as_true_or_false_and_an_older_spelling_does_not_block_edits(internal, db, fake_app):
