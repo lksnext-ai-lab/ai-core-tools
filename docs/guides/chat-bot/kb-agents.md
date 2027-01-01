@@ -45,6 +45,8 @@ The Knowledge tab also holds:
 
 A fixed filter that is not complete is shown as an error and the agent cannot be saved: complete it or remove it with its delete button. With no silos attached, changes to the fixed filters are not saved; the filters already saved are kept.
 
+> **Chat filters only apply to silos that have the field.** If a user filters by year and one of the silos has no year field, that silo is searched without the filter, so its results can be from any year.
+
 > **Fixed filters limit what is searched, not which files can be fetched.** If users must only see some documents, turn **Get files from the repository** off. The form warns you when both are on.
 
 OCR agents have no Knowledge tab.
