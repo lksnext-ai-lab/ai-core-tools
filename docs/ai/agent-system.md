@@ -57,7 +57,7 @@ class Agent(Base):
 
 **Linked resources**:
 - `ai_service`: LLM configuration (OpenAI, Anthropic, etc.)
-- `silo_associations`: AgentSilo (many-to-many with Silo, with `position` and `can_get_files`)
+- `silo_associations`: AgentSilo (many-to-many with Silo, with `position`, `can_get_files` and `can_save_files`)
 - `output_parser`: Structured output schema
 - `skill_associations`: AgentSkill (many-to-many)
 - `mcp_associations`: AgentMCP (many-to-many)
@@ -191,6 +191,82 @@ example a meeting-minutes template the agent must fill in, so users don't have t
 
 Prompt example: *"Before writing the minutes, call `get_repository_file` with `plantilla_acta.docx` and follow
 that template exactly."*
+
+A `not_indexed` file is copied like any other. The result says when there is no text extraction for its type.
+
+### Saving files to a repository (`save_file_to_repository`)
+
+The tool adds a file of the conversation to a document repository. It is **write access**: anyone who can use the
+agent can then add files there. Read [the risks](../guides/chat-bot/kb-agents.md#saving-files-to-a-repository).
+Code: `backend/tools/repository_save_tool.py` (what the model sees) and
+`backend/services/agent_file_save_service.py` (the rules).
+
+**When it is offered**
+
+- At least one attached silo has "save files" on (`agent_silos.can_save_files`, default off) and belongs to a
+  repository of the agent's App.
+- On every channel that runs the agent, such as the playground, marketplace, public API, OpenAI-compatible API, MCP,
+  A2A and scheduled tasks.
+- **Not** in the App Chat, not for OCR agents, and not for an agent used as a tool by another agent.
+
+**Arguments**: `file` and, when several repositories are available, `repository` (name or id). The description tells
+the model to use the tool only when the user or the agent's instructions ask for it. The platform cannot enforce that.
+The setting is checked again when the tool runs.
+
+**What can be saved**
+
+| Source | Notes |
+|--------|-------|
+| Files uploaded to the conversation | By name or file id |
+| Files in `output/`, also from earlier turns | By name or `output/<name>`. Includes files brought there by other tools (URL download, remote A2A agents) |
+
+- Paths, URLs, symlinks and files of other conversations or users are refused. A name that matches several files
+  returns the candidates.
+- Images generated natively by the model are written after the run, so they can be saved from the next turn.
+- An upload sent with the message that opens a conversation (no `conversation_id` yet) can be saved in that turn, not
+  in a later one (A2A excepted). If that turn pauses for approval, the upload is kept until the approval is answered.
+- Without a conversation (agents without memory), only this turn's uploads and newly generated files can be saved. An
+  unidentified caller cannot save generated files at all.
+- With a remote code sandbox, the current file is fetched from it first, within the `SANDBOX_PULL_*` limits. If the
+  sandbox cannot be checked, generated files are refused. If it no longer has the file (for example after a backend
+  restart, or on another worker), the platform's last copy may be saved, and the result says it can be an earlier
+  version.
+
+**Refused types**: files without an extension, and the deny list in `utils/file_type_policy.py` (executables,
+installers, disk images, shell and Windows scripts, macro documents, HTML, SVG, XML, JavaScript). The check uses the
+extension and the type it implies, not the content. Code scripts such as `.py`, `.php` and `.rb` are **allowed**.
+Archives are stored as they are and never unpacked.
+
+**Target**: `agent-output/<agent id>-<agent name>/`. The folder is found by the agent id, so renaming the agent keeps
+the folder, and it is created again if someone removes it. A used name gets a suffix. The model cannot choose the
+folder.
+
+**Results**
+
+| Result | Meaning |
+|--------|---------|
+| Searchable | `.pdf`, `.docx`, `.txt` or `.md`, indexed |
+| Stored, not searchable (type) | Any other type. Status `not_indexed`, no embedding or transcription call |
+| Stored, not searchable yet | Indexing continues in the background |
+| Stored, indexing error | Status `error`, as with uploads. Also when the embedding service is retired |
+| Stored, not indexed (busy) | Too many files were being indexed. Status `error`: re-index it |
+
+**Human approval**: a rule can target `save_file_to_repository` by name. The approval covers the arguments (the file
+name), not the file's content or the destination, and the request shows no repository when only one is enabled.
+Nothing is saved on rejection or expiry, or on a channel that cannot ask a person (MCP, A2A, scheduled tasks,
+OpenAI-compatible API, platform chatbot).
+
+**Limits**
+
+- No limit on the number or size of the files saved.
+- The saves of one turn run one after another. They share the upload slots (`REPOSITORY_UPLOAD_*`). At most 4 saves
+  per App (and backend process) wait for a slot; the rest are refused as busy.
+- A turn waits at most 60 s in total for indexing. In each backend process, at most two turns of an App index saved files at once (with the
+  default `REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP`); a third one stores its files without indexing them.
+- Files still queued for indexing when the backend restarts stay "Indexing has not finished" until re-indexed.
+- Calling the same tool call again returns the first result (conversations only), unless the file changed. A retried
+  turn or scheduled run can still save a second copy.
+- The platform records no user on the file. Each save logs one INFO line with the agent, repository and resource ids.
 
 ## Memory Management
 

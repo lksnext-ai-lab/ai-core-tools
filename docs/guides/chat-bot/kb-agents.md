@@ -39,6 +39,7 @@ The Knowledge tab also holds:
 | Setting | What it does |
 |---------|--------------|
 | **Get files from the repository** | Only for silos with a repository. Lets the agent read a whole file, not just passages. On by default. |
+| **Save files to the repository** | Only for silos with a repository. Lets the agent add files to it. Off by default. [Read the risks first](#saving-files-to-a-repository). |
 | **Search settings** | Apply to all silos. The limit on searches per turn is shared by all of them. |
 | **Fixed filters** | Conditions added to every search. Every silo must have the filtered fields. |
 | **Chat filters** | Filters the people chatting can choose. Also available for an agent without silos. |
@@ -50,6 +51,49 @@ A fixed filter that is not complete is shown as an error and the agent cannot be
 > **Fixed filters limit what is searched, not which files can be fetched.** If users must only see some documents, turn **Get files from the repository** off. The form warns you when both are on.
 
 OCR agents have no Knowledge tab.
+
+## Saving files to a repository
+
+With **Save files to the repository** on, users can ask the agent things like "save this report in the repository". Editors, administrators and the owner can turn it on.
+
+> **Anyone who can use the agent can then add files to that repository**, including marketplace users, API clients and external channels. It does not matter what their own role in the App is. The setting stays on until someone turns it off, even if the person who turned it on leaves the App.
+
+### Risks to accept before turning it on
+
+| Risk | What can happen |
+|------|-----------------|
+| Prompt injection | Text in a message, document, web page or tool result tricks the agent into saving harmful or false content. Later answers that search that silo can rely on it |
+| Saving without being asked | The agent is told to save only when asked, but this is guidance to the model, not a guarantee |
+| Files from other tools | Content downloaded from a URL or received from a remote agent can be saved like a file the agent wrote |
+| Harmful scripts | Code scripts (`.py` and similar) are allowed. Somebody could download one from the repository and run it |
+| Incomplete type filter | Refused types are detected by extension, not by content, so a renamed file can pass. Archives such as `.zip` are stored as they are |
+| No limits | There is no limit on the number or size of saved files per turn. A loop, a scheduled task or an API client can fill the disk and add embedding cost |
+| No record of who saved | The file does not say which user or conversation saved it. Only the agent's folder and the server log help |
+| Shared API key | Without a conversation, parallel requests with the same API key share files, so one request can save another's file |
+
+To reduce them:
+
+- Turn it on only for agents whose users you trust.
+- Use a repository meant for this, and check its `agent-output` folder now and then.
+- Add a [human approval](../human-approval.md#saving-files-to-a-repository) rule for the tool. The approval covers the file name, not its content or where it goes. Channels that cannot ask a person then save nothing.
+
+### What gets saved, and where
+
+- **Files**: those the user uploaded or the agent generated in the conversation. Not web addresses or server paths.
+- **Folder**: `agent-output/<agent number>-<agent name>/`. It keeps working if you rename the agent.
+- **Never replaces**: saving the same name again creates `name-2`, `name-3` and so on.
+- **Searchable**: only PDF, Word (`.docx`), TXT and Markdown. Other types are stored and shown as **Not indexed**.
+- **Refused**: executables, installers, disk images, shell and Windows scripts, Office documents with macros, HTML, SVG, XML, JavaScript and files without an extension.
+- **Not available** in the App Chat, in OCR agents, or when the agent is used as a tool by another agent.
+
+Some timing limits:
+
+- API clients: a file sent with the very first message of a conversation can be saved in that reply, not in a later one. Files attached in the playground stay available.
+- An image the model itself generates can be saved from the next message.
+- Agents without memory can save only the files of the current message.
+- A scheduled task that fails after saving is retried and can save another copy.
+
+Deleting the agent keeps the files it saved. Technical details: [Agent System](../../ai/agent-system.md#saving-files-to-a-repository-save_file_to_repository).
 
 ## Memory
 

@@ -246,6 +246,8 @@ Every event is `{"type": ..., "data": {...}}`. The `done` data carries `response
 
 A turn that pauses for approval (`status: "requires_approval"`) delivers the files produced so far and reports `outputs_skipped` the same way. If the delivery takes more than a few seconds the paused response is returned without waiting: `usage.files_pending` (`files_pending` in the `done` data) is `true`, the files are added to the conversation shortly after, and the skipped count is not known at that point. Both keys are omitted otherwise.
 
+**Files of a paused turn**: on `/call/stream` (and `/decisions/stream`) they are listed in `done.files`. The `/call` and `/decisions` JSON bodies have no files field; list the conversation's files with `GET /public/v1/app/{app_id}/files/{agent_id}/attached-files?conversation_id=...`.
+
 **File handling**:
 - New files uploaded with request are automatically persisted
 - If `file_references` not provided, ALL attached files included
@@ -416,6 +418,10 @@ curl -X POST "http://localhost:8000/public/v1/app/1/resources/5" \
 ```
 
 Accepted types: `.pdf`, `.docx`, `.txt`, `.md`. Check `failed_files`: the request succeeds even if some files were rejected.
+
+**Document `status`**: `indexed`, `error` (see `error_message`), `not_indexed`, or `null` for old documents. A file an agent has just saved is `error` with the message "Indexing has not finished..." until it is indexed: that is not a failure. `not_indexed` is a file [saved by an agent](../ai/agent-system.md#saving-files-to-a-repository-save_file_to_repository) whose type is never indexed: any extension outside the list above, except the refused ones. It has no `error_message` and cannot be searched. The public API cannot turn the agent's "save files" setting on, and ignores it if sent.
+
+**Downloads** always answer `Content-Type: application/octet-stream`, `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. Take the file type from the file name.
 
 #### Errors on repository files
 
