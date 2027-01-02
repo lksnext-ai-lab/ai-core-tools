@@ -973,7 +973,7 @@ async def test_iact_ocr_tool_uses_attached_pdf_files():
         {
             "filename": "invoice.pdf",
             "type": "pdf",
-            "file_path": "/tmp/invoice.pdf",
+            "file_path": "ephemeral/session/invoice.pdf",
         }
     ]
 
@@ -1015,7 +1015,7 @@ async def test_iact_ocr_tool_reports_missing_pdf():
         {
             "filename": "missing.pdf",
             "type": "pdf",
-            "file_path": "/tmp/missing.pdf",
+            "file_path": "ephemeral/session/missing.pdf",
         }
     ]
 
@@ -1050,12 +1050,12 @@ async def test_iact_ocr_tool_processes_multiple_pdfs():
         {
             "filename": "a.pdf",
             "type": "pdf",
-            "file_path": "/tmp/a.pdf",
+            "file_path": "ephemeral/session/a.pdf",
         },
         {
             "filename": "b.pdf",
             "type": "pdf",
-            "file_path": "/tmp/b.pdf",
+            "file_path": "ephemeral/session/b.pdf",
         },
     ]
 

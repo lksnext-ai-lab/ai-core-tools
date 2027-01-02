@@ -28,6 +28,8 @@ logger = get_logger(__name__)
 #   It lives under ``data/tmp/persistent/{session_key}/`` and is removed by
 #   the background cleanup worker after TMP_PERSISTENT_TTL_DAYS of inactivity.
 STORAGE_STRATEGY_EPHEMERAL = "ephemeral"
+# In a session directory, the folder of the original files: each in a folder of its own, apart from the sidecars.
+_ORIGINALS_DIR = "files"
 STORAGE_STRATEGY_PERSISTENT = "persistent"
 
 
@@ -625,7 +627,7 @@ class FileManagementService:
             self._files[session_key][file_id] = file_ref
 
             # Persist metadata so it survives restarts
-            session_dir = os.path.join(self._persistent_dir, session_key)
+            session_dir = self._child_dir(self._persistent_dir, session_key)
             os.makedirs(session_dir, exist_ok=True)
             metadata_file = os.path.join(session_dir, f"{file_id}.json")
             await write_json(metadata_file, file_ref.to_dict())
@@ -822,15 +824,15 @@ class FileManagementService:
 
         Layout:
 
-        - ``ephemeral``: original file, ``{file_id}.json`` and
-          ``{file_id}.content`` are co-located under
-          ``ephemeral/{session_key}/`` so cleanup is a single ``rmdir``.
+        - ``ephemeral``: ``{file_id}.json`` and ``{file_id}.content`` go in
+          ``ephemeral/{session_key}/`` and the original file in its own
+          folder there, ``files/{file_id}/``.
         - ``persistent`` with ``conversation_id``: keeps the legacy layout —
           original file goes to ``conversations/{conversation_id}/`` while
           metadata sidecars stay in ``persistent/{session_key}/`` so
           ``_load_session_files`` keeps working.
-        - ``persistent`` without ``conversation_id``: everything in
-          ``persistent/{session_key}/`` (same as before).
+        - ``persistent`` without ``conversation_id``: as ``ephemeral``, under
+          ``persistent/{session_key}/``.
         """
         try:
             base_dir = (
@@ -838,22 +840,18 @@ class FileManagementService:
                 if storage_strategy == STORAGE_STRATEGY_EPHEMERAL
                 else self._persistent_dir
             )
-            session_dir = resolve_within(base_dir, session_key)
+            session_dir = self._child_dir(base_dir, session_key)
             os.makedirs(session_dir, exist_ok=True)
 
             # Save original file FIRST (to set file_path before saving metadata)
             if original_file_path and os.path.exists(original_file_path):
-                # Ephemeral files always co-locate with their sidecars; this
-                # keeps cleanup atomic. Persistent + conversation keeps the
-                # legacy `conversations/{id}/` layout.
-                if storage_strategy == STORAGE_STRATEGY_EPHEMERAL:
-                    target_dir = session_dir
-                elif conversation_id:
+                # Persistent + conversation keeps the legacy `conversations/{id}/` layout.
+                if storage_strategy != STORAGE_STRATEGY_EPHEMERAL and conversation_id:
                     target_dir = resolve_within(
                         self._tmp_base_folder, "conversations", str(conversation_id),
                     )
                 else:
-                    target_dir = session_dir
+                    target_dir = resolve_within(session_dir, _ORIGINALS_DIR, file_id)
 
                 os.makedirs(target_dir, exist_ok=True)
 
@@ -869,7 +867,7 @@ class FileManagementService:
                 shutil.copy2(original_file_path, original_file)
 
                 # Calculate relative path from TMP_BASE_FOLDER
-                relative_path = os.path.relpath(original_file, self._tmp_base_folder)
+                relative_path = os.path.relpath(original_file, os.path.realpath(self._tmp_base_folder))
                 # Ensure forward slashes for URLs
                 file_ref.file_path = relative_path.replace(os.sep, '/')
 
@@ -906,8 +904,8 @@ class FileManagementService:
         Each ephemeral ref has at most three on-disk artifacts to clean:
         the original file (via ``file_path``), the ``{file_id}.json``
         metadata sidecar, and the ``{file_id}.content`` sidecar — all under
-        ``ephemeral/{session_key}/``. After removing the per-file artifacts
-        the session directory is removed if it becomes empty.
+        ``ephemeral/{session_key}/``, and nothing outside it is removed.
+        Directories left empty are removed too.
         """
         session_keys_seen: set = set()
         removed_count = 0
@@ -919,24 +917,29 @@ class FileManagementService:
             session_key = getattr(ref, "_session_key", None)
             file_id = ref.file_id
             try:
-                # Original file (relative to tmp_base_folder).
-                if ref.file_path:
-                    abs_path = os.path.join(self._tmp_base_folder, ref.file_path)
-                    if os.path.isfile(abs_path):
-                        os.remove(abs_path)
-                # Sidecars live next to each other under ephemeral/{session_key}/.
                 if session_key:
-                    session_dir = os.path.join(self._ephemeral_dir, session_key)
-                    for suffix in (".json", ".content"):
-                        sidecar = os.path.join(session_dir, f"{file_id}{suffix}")
-                        if os.path.isfile(sidecar):
-                            os.remove(sidecar)
+                    session_dir = self._child_dir(self._ephemeral_dir, session_key)
+                    artifacts = [
+                        resolve_within(session_dir, f"{file_id}{suffix}") for suffix in (".json", ".content")
+                    ]
+                    if ref.file_path:
+                        artifacts.append(
+                            resolve_within(session_dir, os.path.join(self._tmp_base_folder, ref.file_path))
+                        )
+                    for path in artifacts:
+                        if os.path.isfile(path):
+                            os.remove(path)
+                    self._remove_empty_originals_dir(session_dir, file_id)
                     session_keys_seen.add(session_key)
                 # Drop in-memory registry entry too so a subsequent
                 # list_attached_files() in the same process doesn't surface it.
                 if session_key and session_key in self._files:
                     self._files[session_key].pop(file_id, None)
                 removed_count += 1
+            except UnsafePathError:
+                logger.warning(
+                    "Ephemeral cleanup skipped %s: it is not in its session directory", sanitize_for_log(file_id)
+                )
             except OSError as exc:
                 logger.warning(
                     "Best-effort ephemeral cleanup failed for %s: %s",
@@ -961,6 +964,57 @@ class FileManagementService:
                 # The background sweep will catch this on the next pass.
                 pass
 
+    @staticmethod
+    def _remove_empty_originals_dir(session_dir: str, file_id: str) -> None:
+        """Remove the folder of an original file, and the one that holds them all, if they are empty."""
+        originals = os.path.join(session_dir, _ORIGINALS_DIR)
+        for path in (os.path.join(originals, file_id), originals):
+            try:
+                os.rmdir(path)
+            except OSError:  # missing, or not empty
+                pass
+
+    @staticmethod
+    def _child_dir(base_dir: str, name: str) -> str:
+        """Resolved path of the directory ``name`` directly under ``base_dir``, which may not exist yet.
+
+        Session keys include ids given by callers, so staying under ``base_dir`` is not enough: the result must
+        be the directory of that very name. Raises ``UnsafePathError`` otherwise.
+        """
+        try:
+            path = resolve_within(base_dir, name)
+        except ValueError as exc:  # also a NUL byte
+            raise UnsafePathError("Not the name of a directory") from exc
+        if not name or os.sep in name or path != os.path.join(os.path.realpath(base_dir), name):
+            raise UnsafePathError("Not the name of a directory")
+        return path
+
+    def _session_dirs(self, session_key: str, strategy: str) -> List[str]:
+        """The directories that may hold the files of a session's records, resolved.
+
+        Ephemeral: its own. Persistent: its own, its conversation's, and the workspace of the same caller
+        without a conversation.
+        """
+        if strategy == STORAGE_STRATEGY_EPHEMERAL:
+            return [self._child_dir(self._ephemeral_dir, session_key)]
+        caller, _, conversation = session_key.rpartition("_conv_")
+        dirs = [self._child_dir(self._persistent_dir, session_key)]
+        if caller and conversation.isdecimal():
+            dirs.append(self._child_dir(self._persistent_dir, caller))
+            dirs.append(self._child_dir(os.path.join(self._tmp_base_folder, "conversations"), conversation))
+        elif session_key.endswith("_anonymous"):
+            workspace = f"{session_key.removesuffix('_anonymous')}_user_anonymous_app_default"
+            dirs.append(self._child_dir(self._persistent_dir, workspace))
+        return dirs
+
+    def _is_session_path(self, session_key: str, file_path: str, strategy: str) -> bool:
+        """Whether a stored ``file_path`` is a path inside one of the session's directories."""
+        try:
+            path = resolve_within(self._tmp_base_folder, file_path)
+            return any(path.startswith(directory + os.sep) for directory in self._session_dirs(session_key, strategy))
+        except UnsafePathError:
+            return False
+
     def _load_session_files(self, session_key: str):
         """Load existing files from disk for a specific session.
 
@@ -970,6 +1024,9 @@ class FileManagementService:
         so the visible file list survives across uvicorn workers (the
         in-memory ``self._files`` cache is per-process, but the on-disk
         layout is shared).
+
+        A record is ignored if its id is not its file name, or if its
+        ``file_path`` is not in the session's own directories.
         """
         try:
             session_path = None
@@ -983,7 +1040,7 @@ class FileManagementService:
                 try:
                     # session_key embeds caller-supplied ids: never probe a path
                     # outside the storage dir (filesystem oracle).
-                    candidate = resolve_within(base_dir, session_key)
+                    candidate = self._child_dir(base_dir, session_key)
                 except UnsafePathError:
                     return
                 if os.path.isdir(candidate):
@@ -1011,6 +1068,13 @@ class FileManagementService:
                             with open(metadata_file, 'r') as f:
                                 metadata = json.load(f)
 
+                            if metadata['file_id'] != file_id:
+                                logger.warning(
+                                    "Ignoring file record %s of session %s: its id is not its name",
+                                    sanitize_for_log(file_id), sanitize_for_log(session_key),
+                                )
+                                continue
+
                             with open(content_file, 'r', encoding='utf-8') as f:
                                 content = f.read()
 
@@ -1036,12 +1100,10 @@ class FileManagementService:
                             if not file_ref.file_path:
                                 # Search: session dir (UUID-named legacy files) and
                                 # conversation dir (original-named files)
-                                conv_id = metadata.get('conversation_id')
-                                search_dirs = [session_path]
-                                if conv_id:
-                                    search_dirs.append(os.path.join(
-                                        self._tmp_base_folder, "conversations", str(conv_id)
-                                    ))
+                                search_dirs = [session_path] + [
+                                    path for path in self._session_dirs(session_key, loaded_strategy)
+                                    if os.path.basename(os.path.dirname(path)) == "conversations"
+                                ]
                                 found = False
                                 for search_dir in search_dirs:
                                     if not os.path.isdir(search_dir):
@@ -1055,7 +1117,7 @@ class FileManagementService:
                                         if is_match and not fname.endswith(('.json', '.content')):
                                             candidate = os.path.join(search_dir, fname)
                                             if os.path.exists(candidate):
-                                                relative_path = os.path.relpath(candidate, self._tmp_base_folder)
+                                                relative_path = os.path.relpath(candidate, os.path.realpath(self._tmp_base_folder))
                                                 file_ref.file_path = relative_path
                                                 metadata['file_path'] = relative_path
                                                 with open(metadata_file, 'w') as f:
@@ -1066,6 +1128,16 @@ class FileManagementService:
                                     if found:
                                         break
                             
+                            if file_ref.file_path and not self._is_session_path(
+                                session_key, file_ref.file_path, loaded_strategy
+                            ):
+                                logger.warning(
+                                    "Ignoring file record %s of session %s: its path is not in the session",
+                                    sanitize_for_log(file_id), sanitize_for_log(session_key),
+                                )
+                                self._files[session_key].pop(file_id, None)
+                                continue
+
                             self._files[session_key][file_id] = file_ref
                             logger.info(f"Loaded persistent file {file_id} for session {session_key}")
                             logger.info(f"Loaded file_path: {file_ref.file_path}")
@@ -1154,8 +1226,8 @@ class FileManagementService:
             targets.append((os.path.join(self._tmp_base_folder, "conversations"), str(conversation_id)))
         for base_dir, part in targets:
             try:
-                path = resolve_within(base_dir, part)
-                if path != os.path.realpath(base_dir) and os.path.isdir(path):
+                path = self._child_dir(base_dir, part)
+                if os.path.isdir(path):
                     shutil.rmtree(path)
             except UnsafePathError:
                 logger.warning("Refusing to delete conversation storage outside %s", sanitize_for_log(base_dir))
@@ -1187,7 +1259,7 @@ class FileManagementService:
     async def _remove_file_from_disk(self, session_key: str, file_id: str):
         """Remove file from disk"""
         try:
-            session_dir = resolve_within(self._persistent_dir, session_key)
+            session_dir = self._child_dir(self._persistent_dir, session_key)
             metadata_file = resolve_within(session_dir, f"{file_id}.json")
             content_file = resolve_within(session_dir, f"{file_id}.content")
 
@@ -1199,9 +1271,11 @@ class FileManagementService:
                     file_path = metadata.get('file_path')
                     if file_path:
                         # file_path is read back from a sidecar, so it must
-                        # still resolve inside TMP_BASE_FOLDER before deleting.
+                        # still be in the session's directories before deleting.
                         abs_path = resolve_within(self._tmp_base_folder, file_path)
-                        if os.path.isfile(abs_path):
+                        if not self._is_session_path(session_key, file_path, STORAGE_STRATEGY_PERSISTENT):
+                            logger.warning("Not removing the original of %s: not in its session", sanitize_for_log(file_id))
+                        elif os.path.isfile(abs_path):
                             os.remove(abs_path)
                             logger.info(f"Removed original file {abs_path}")
                 except Exception as e:
@@ -1210,6 +1284,8 @@ class FileManagementService:
 
             if os.path.exists(content_file):
                 os.remove(content_file)
+
+            self._remove_empty_originals_dir(session_dir, file_id)
 
             # Fallback: also remove any file with the file_id prefix inside session_dir
             if os.path.exists(session_dir):

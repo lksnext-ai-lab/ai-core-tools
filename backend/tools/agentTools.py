@@ -35,6 +35,7 @@ from datetime import datetime
 from urllib.parse import parse_qsl, urlparse
 from utils.logger import get_logger
 from utils.config import get_app_config
+from utils.path_safety import UnsafePathError, resolve_within
 from utils.mcp_auth_utils import prepare_mcp_headers, get_user_token_from_context
 from utils.mcp_ssl_utils import inject_ssl_config
 from services.a2a_client.remote_call import A2ATurnContext
@@ -1406,6 +1407,11 @@ def build_human_message(
 
         # Normalise to forward slashes and strip leading slash
         file_path = file_path.replace("\\", "/").lstrip("/")
+        try:
+            full_path = resolve_within(tmp_base_folder, file_path)
+        except UnsafePathError:
+            logger.warning("Image file is not under the temporary folder: skipping (file_id=%s)", img.get("file_id"))
+            continue
 
         if aict_base_url:
             # Production mode — generate a signed static URL
@@ -1429,7 +1435,6 @@ def build_human_message(
             content.append({"type": "image_url", "image_url": {"url": url}})
         else:
             # Development mode — inline as base64 data URI
-            full_path = os.path.join(tmp_base_folder, file_path)
             if os.path.exists(full_path):
                 try:
                     mime_type, _ = mimetypes.guess_type(full_path)
@@ -2341,11 +2346,11 @@ class IACTOCRTool(BaseTool):
                     })
                     continue
 
-                if not os.path.isabs(pdf_path):
-                    pdf_path = os.path.join(
-                        get_app_config()["TMP_BASE_FOLDER"],
-                        pdf_path
-                    )
+                try:
+                    pdf_path = resolve_within(get_app_config()["TMP_BASE_FOLDER"], pdf_path)
+                except UnsafePathError:
+                    results.append({"file": filename, "error": "PDF file path not found"})
+                    continue
 
                 if not os.path.exists(pdf_path):
                     results.append({

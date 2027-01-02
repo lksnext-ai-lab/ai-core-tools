@@ -6,6 +6,7 @@ validate ownership; this module only performs the upload (+ vectorization), list
 steps on top of ``FileManagementService`` and ``PlaygroundMediaService``. Responses keep the exact shape the
 playground has always returned.
 """
+import re
 import asyncio
 import os
 import threading
@@ -72,6 +73,9 @@ def open_indexing_session() -> Iterator[Session]:
     finally:
         session.close()
 
+# A conversation id that is only a label; it becomes part of a directory name.
+_CONVERSATION_LABEL = re.compile(r"[A-Za-z0-9_.:@-]{1,128}")
+
 
 class ChatAttachmentService:
     """Stateless helpers; every method takes the already-authorized scope (agent, user context, conversation)."""
@@ -90,7 +94,8 @@ class ChatAttachmentService:
         and conversation ids are global, so a client-supplied id must be checked BEFORE the first byte is written.
         "Owns" is the ``ConversationService`` rule: same user, or same API key. The agent is already known to belong
         to the caller's App, so filtering by ``agent_id`` also pins the App. Agents without memory store uploads
-        per caller in the ephemeral area (no shared path), so any id is only a grouping label there and is allowed.
+        per caller in the ephemeral area (no shared path), so an id is only a grouping label there: any short name
+        without separators is allowed.
 
         Returns:
             The id to use from now on: the canonical decimal string (``"012"`` -> ``"12"``, so it cannot name a
@@ -100,7 +105,11 @@ class ChatAttachmentService:
         Raises:
             HTTPException: 404 (the same answer for missing / not yours / other agent or App).
         """
-        if conversation_id in (None, "") or not has_memory:
+        if conversation_id in (None, ""):
+            return conversation_id
+        if not has_memory:
+            if not _CONVERSATION_LABEL.fullmatch(str(conversation_id)):
+                raise HTTPException(status_code=404, detail="Conversation not found")
             return conversation_id
         from services.conversation_service import ConversationService
 
