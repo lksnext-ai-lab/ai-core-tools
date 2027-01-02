@@ -58,7 +58,8 @@ def _file_script(e2e, name: str, content: bytes, text_: str = "made a file"):
     async def script(entry, kwargs):
         cid = entry["conversation_id"]
         fms = FileManagementService()
-        folder = os.path.join(e2e.out_dir, uuid.uuid4().hex[:8])
+        assert cid  # the remote agent has memory, so its output goes to the conversation's workspace
+        folder = os.path.join(fms.tmp_base_folder, "conversations", str(cid), "output")
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, name)
         await asyncio.to_thread(Path(path).write_bytes, content)

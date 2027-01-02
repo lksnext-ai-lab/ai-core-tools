@@ -240,7 +240,6 @@ class E2E:
             f"/a2a/v1/apps/{world.app_slug}/agents/{world.agent_public_id}"
         )
         self._agents: list[int] = []
-        self.out_dir = ""  # set by the fixture: a unique folder under the platform tmp folder, removed at teardown
         with SessionLocal() as s:
             user = s.get(User, world.user_id)
             user.platform_role = "editor"
@@ -560,24 +559,14 @@ def e2e(a2a_committed_world, monkeypatch):
     monkeypatch.setattr(AgentStreamingService, "stream_agent_events", dispatch)
 
     # A fixed client address keeps this module's requests out of any other test's rate-limit bucket.
-    env = None
     rate_limit_service.reset_for_tests()
     try:
         with TestClient(
             app, raise_server_exceptions=True, client=("203.0.113.77", 1)
         ) as tc:
-            env = E2E(world, tc, rec, app, monkeypatch)
-            # The remote's file registration only accepts paths under the platform tmp folder.
-            env.out_dir = os.path.join(
-                FileManagementService().tmp_base_folder,
-                "e2e_remote_out",
-                uuid.uuid4().hex,
-            )
-            yield env
+            yield E2E(world, tc, rec, app, monkeypatch)
     finally:
         try:
-            if env is not None:
-                shutil.rmtree(env.out_dir, ignore_errors=True)
             _cleanup(world)
         finally:
             rate_limit_service.reset_for_tests()

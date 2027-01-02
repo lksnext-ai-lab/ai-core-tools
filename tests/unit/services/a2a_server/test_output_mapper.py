@@ -570,8 +570,8 @@ async def test_default_file_resolver_finds_a_registered_output_file(tmp_path, mo
     from services.file_management_service import FileManagementService
 
     fms = FileManagementService()
-    out_dir = tmp_path / "outputs"
-    out_dir.mkdir()
+    out_dir = tmp_path / "conversations" / "7" / "output"
+    out_dir.mkdir(parents=True)
     produced = out_dir / "report.csv"
     produced.write_bytes(b"a,b\n1,2\n")
 
@@ -608,8 +608,8 @@ async def _register_report(tmp_path, *, agent_id, user_context, conversation_id)
     from services.file_management_service import FileManagementService
 
     fms = FileManagementService()
-    out_dir = tmp_path / f"outputs-{agent_id}-{conversation_id}"
-    out_dir.mkdir()
+    out_dir = tmp_path / "conversations" / conversation_id / "output"
+    out_dir.mkdir(parents=True)
     (out_dir / "report.csv").write_bytes(b"a,b\n1,2\n")
 
     new_files = await fms.sync_output_files(

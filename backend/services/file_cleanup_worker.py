@@ -89,8 +89,8 @@ def _protected_output_paths(tmp_base: str) -> set[str]:
     protected: set[str] = set()
     for tree in ("persistent", "ephemeral"):
         for directory, subdirectories, filenames in os.walk(os.path.join(tmp_base, tree)):
-            # "held" has originals of uploads, whatever their names: no metadata records.
-            subdirectories[:] = [name for name in subdirectories if name != "held"]
+            # These have originals of uploads, whatever their names: no metadata records.
+            subdirectories[:] = [name for name in subdirectories if name not in ("files", "held")]
             for filename in filenames:
                 if not filename.endswith(".json") or filename[:-5] not in file_ids:
                     continue

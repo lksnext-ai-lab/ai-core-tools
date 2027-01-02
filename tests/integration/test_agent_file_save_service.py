@@ -8,6 +8,7 @@ scratch directory. Uploads and generated files are registered by the real ``File
 import asyncio
 import hashlib
 import io
+import json
 import logging
 import os
 import threading
@@ -376,6 +377,28 @@ def test_without_a_conversation_only_this_turns_files_are_saved(world):
     assert content_of(world, save(world, "new.csv", **turn)) == b"generated"
     for reference in ("earlier.csv", earlier_upload, "old.csv", "output/old.csv", old_id):
         refused(world, reference, SaveErrorCode.NOT_FOUND, **turn)
+
+
+def test_uploads_of_one_name_without_a_conversation_keep_their_own_content(world):
+    first = upload(world, "data.csv", b"one", conversation=None, memory=False)
+    second = upload(world, "data.csv", b"two", conversation=None, memory=False)
+    turn = {"conversation_id": None, "turn_upload_ids": [first, second]}
+
+    refused(world, "data.csv", SaveErrorCode.AMBIGUOUS, **turn)
+
+    assert content_of(world, save(world, first, **turn)) == b"one"
+    assert content_of(world, save(world, second, **turn)) == b"two"
+
+
+@pytest.mark.parametrize("field", ["file_id", "file_path"])
+def test_a_record_with_the_id_or_the_folder_of_another_upload_is_not_used(world, field):
+    other = upload(world, "other.csv", b"other", conversation=None, memory=False)
+    mine = upload(world, "mine.csv", b"mine", conversation=None, memory=False)
+    session = world.tmp / "ephemeral" / FileManagementService()._get_session_key(world.agent_id, world.user, None)
+    record, others = (json.loads((session / f"{file_id}.json").read_text()) for file_id in (mine, other))
+    (session / f"{mine}.json").write_text(json.dumps({**record, field: others[field]}))
+
+    refused(world, mine, SaveErrorCode.NOT_FOUND, conversation_id=None, turn_upload_ids=[mine])
 
 
 @pytest.mark.parametrize("user", [{}, {"api_key_id": 3, "source": "mcp"}, None, {"user_id": "anonymous"}])

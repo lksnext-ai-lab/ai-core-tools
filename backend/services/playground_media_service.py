@@ -634,6 +634,8 @@ class PlaygroundMediaService:
             return False
 
         from utils.config import get_app_config
+        from utils.path_safety import UnsafePathError, resolve_within
+
         app_config = get_app_config()
         tmp_base = app_config['TMP_BASE_FOLDER']
 
@@ -643,8 +645,12 @@ class PlaygroundMediaService:
             "source": "playground_upload",
         }
 
-        docs_indexed = bool(file_path) and PlaygroundMediaService._index_file_documents(
-            repo.silo_id, os.path.join(tmp_base, file_path), filename, base_metadata, db
+        try:
+            stored_path = resolve_within(tmp_base, file_path) if file_path else None
+        except UnsafePathError:
+            stored_path = None
+        docs_indexed = bool(stored_path) and PlaygroundMediaService._index_file_documents(
+            repo.silo_id, stored_path, filename, base_metadata, db
         )
 
         # Fallback: use pre-extracted text content

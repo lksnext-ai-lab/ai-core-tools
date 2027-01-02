@@ -42,7 +42,7 @@ from repositories.folder_repository import FolderRepository
 from repositories.repository_repository import RepositoryRepository
 from repositories.resource_repository import ResourceRepository
 from services import bulkheads, resource_service, silo_service
-from services.file_management_service import FileManagementService
+from services.file_management_service import ORIGINALS_DIR, FileManagementService
 from services.folder_service import FolderService
 from services.repository_storage import (
     check_folder_not_being_deleted,
@@ -689,9 +689,11 @@ def _registered_candidates(
             if wanted not in (file_id, filename, disk_name):
                 continue
             parts = _parts_under(fms.tmp_base_folder, os.path.join(fms.tmp_base_folder, file_path))
-            # An upload kept for an approval: only in the folder of its own id.
-            held = [["persistent", key, "held", file_id]] if session_conversation is not None else []
-            if parts is None or parts[:-1] not in allowed + held:
+            # Uploads, also those kept for an approval: only in the folder of their own id.
+            own_folders = [[*directory, ORIGINALS_DIR, file_id] for directory in own_dirs]
+            if session_conversation is not None:
+                own_folders.append(["persistent", key, "held", file_id])
+            if parts is None or parts[:-1] not in allowed + own_folders:
                 # The session's own earlier outputs are not uploads: skipped without a warning.
                 if parts is None or parts[:2] not in own_dirs:
                     _warn_unsafe(request, "a file record points outside its session")

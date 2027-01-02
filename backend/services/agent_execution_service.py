@@ -57,6 +57,7 @@ from utils.logger import get_logger
 from utils.turn_failure_log import chat_failure_summary, log_turn_failure
 from utils.service_lifecycle import ServiceRetiredError, agent_turn_context_kwargs, service_call_context
 from utils.config import get_app_config
+from utils.path_safety import UnsafePathError, resolve_within
 import config as settings
 from services.chat_attachment_service import ATTACHMENT_INDEXING_TIMEOUT_SECONDS
 from utils.async_files import write_temp_file
@@ -580,9 +581,7 @@ class _LazySandboxHandle:
                 if not filename:
                     continue
                 try:
-                    abs_file_path = file_path or ""
-                    if abs_file_path and not os.path.isabs(abs_file_path):
-                        abs_file_path = os.path.join(self._tmp_base, abs_file_path)
+                    abs_file_path = _attached_file_path(self._tmp_base, file_path)
                     if abs_file_path and os.path.isfile(abs_file_path):
                         with open(abs_file_path, "rb") as fh:
                             raw = fh.read()
@@ -971,6 +970,17 @@ def _workspace_dir(tmp_base: str, *parts: str) -> str:
     if not path.startswith(base + os.sep):
         raise HTTPException(status_code=400, detail="Invalid workspace path")
     return path
+
+
+def _attached_file_path(tmp_base: str, file_path: Optional[str]) -> Optional[str]:
+    """Absolute path of an attached file, or None if it has none or it is not under ``tmp_base``."""
+    if not file_path:
+        return None
+    try:
+        return resolve_within(tmp_base, file_path)
+    except UnsafePathError:
+        logger.warning("An attached file is not under the temporary folder; its path is ignored")
+        return None
 
 
 def _ensure_local_workspace_layout(working_dir: str) -> dict[str, str]:
@@ -1932,10 +1942,8 @@ class AgentExecutionService:
             _file_path = pf.get("file_path")
             if not _filename or not _file_path:
                 continue
-            _abs_file_path = _file_path
-            if not os.path.isabs(_abs_file_path):
-                _abs_file_path = os.path.join(tmp_base, _file_path)
-            if not os.path.isfile(_abs_file_path):
+            _abs_file_path = _attached_file_path(tmp_base, _file_path)
+            if not _abs_file_path or not os.path.isfile(_abs_file_path):
                 continue
             try:
                 shutil.copy2(_abs_file_path, os.path.join(workspace_paths["input"], _filename))

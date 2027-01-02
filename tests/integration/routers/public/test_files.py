@@ -243,3 +243,51 @@ class TestDownloadFile:
             )
 
         assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Conversation ids of agents without memory: a label chosen by the caller
+# ---------------------------------------------------------------------------
+
+
+class TestConversationLabel:
+    @pytest.fixture(autouse=True)
+    def storage(self, tmp_path, monkeypatch, fake_agent, db):
+        import utils.config as config
+
+        real = config.get_app_config
+        monkeypatch.setattr(config, "get_app_config", lambda: {**real(), "TMP_BASE_FOLDER": str(tmp_path)})
+        fake_agent.has_memory = False
+        db.flush()
+        return tmp_path
+
+    @pytest.mark.parametrize("label", ["a/b", "a/../b", "..%2Fb", "a\\b", "a b", "x" * 129])
+    def test_every_route_answers_404_unless_it_is_a_plain_name(
+        self, client, fake_app, fake_agent, fake_api_key, storage, label
+    ):
+        def call(method, path, **kwargs):
+            url = files_url(fake_app.app_id, fake_agent.agent_id, path)
+            return client.request(method, url, headers=api_headers(fake_api_key.key), **kwargs).status_code
+
+        params = {"conversation_id": label}
+        assert call("GET", "/attached-files", params=params) == 404
+        assert call("GET", "/files/some-id/download", params=params) == 404
+        assert call("DELETE", "/detach-file/some-id", params=params) == 404
+        assert call("POST", "/attach-file", data=params, files={"file": ("a.txt", b"text")}) == 404
+        assert [p for p in storage.rglob("*") if p.is_file() and p.name != ".cleanup.lock"] == []
+
+    @pytest.mark.parametrize("label", ["12", "session-1", "2f1c9a30-0d7b-4f3e-9a55-b6c1a2d3e4f5", "user@example.com:1"])
+    def test_a_plain_name_keeps_its_own_files(self, client, fake_app, fake_agent, fake_api_key, label):
+        url = files_url(fake_app.app_id, fake_agent.agent_id)
+        headers = api_headers(fake_api_key.key)
+        sent = client.post(
+            f"{url}/attach-file", data={"conversation_id": label}, files={"file": ("a.txt", b"text")}, headers=headers
+        )
+        assert sent.status_code == 200, sent.text
+
+        def names(conversation_id):
+            listed = client.get(f"{url}/attached-files", params={"conversation_id": conversation_id}, headers=headers)
+            return [f["filename"] for f in listed.json()["files"]]
+
+        assert names(label) == ["a.txt"]
+        assert names("another") == []
