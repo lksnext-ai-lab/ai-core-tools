@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from services.agent_service import AgentService
+from services.agent_service import AgentConfigError, AgentService
 from db.database import get_db
 
 from schemas.agent_schemas import (
@@ -18,18 +18,21 @@ from schemas.agent_schemas import (
 from .auth import get_api_key_auth, validate_api_key_for_app, validate_agent_ownership
 
 from models.ai_service import AIService
-from models.silo import Silo
-from repositories.silo_repository import SiloRepository
 from repositories.output_parser_repository import OutputParserRepository
 from models.output_parser import OutputParser
 
+from routers.controls.app_error_route import app_error_route
+from services.a2a_client.errors import A2AClientAppError, safe_message
+from utils.error_handlers import ConflictError, NotFoundError
 from utils.logger import get_logger
 
 from typing import Annotated
 
 logger = get_logger(__name__)
 
-agents_router = APIRouter()
+agents_router = APIRouter(
+    route_class=app_error_route(A2AClientAppError, ConflictError, NotFoundError, message_for=safe_message)
+)
 
 AGENT_NOT_FOUND = "Agent not found"
 OCR_AGENT_NOT_FOUND = "OCR Agent not found"
@@ -37,8 +40,9 @@ OCR_AGENT_NOT_FOUND = "OCR Agent not found"
 
 def _validate_referenced_resources(db: Session, agent_dict: dict, app_id: int):
     """
-    Validate that service_id, silo_id, and output_parser_id belong to the same app.
+    Validate that service_id and output_parser_id belong to the same app.
     Raises HTTPException 400 if any referenced resource belongs to a different app.
+    Silos are validated by AgentService.
     """
     service_id = agent_dict.get("service_id")
     if service_id:
@@ -50,19 +54,6 @@ def _validate_referenced_resources(db: Session, agent_dict: dict, app_id: int):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid service_id: not found in this app",
-            )
-
-    silo_id = agent_dict.get("silo_id")
-    if silo_id:
-        silo = db.query(Silo).filter(
-            Silo.silo_id == silo_id,
-            Silo.app_id == app_id,
-            SiloRepository.visible_clause(),  # never the hidden temp silo of a conversation
-        ).first()
-        if not silo:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid silo_id: not found in this app",
             )
 
     output_parser_id = agent_dict.get("output_parser_id")
@@ -146,9 +137,10 @@ async def create_agent(
         agent_dict["app_id"] = app_id
 
         _validate_referenced_resources(db, agent_dict, app_id)
+        a2a_ids = agent_dict.pop("a2a_connection_ids", None)
 
         agent_service = AgentService()
-        agent_id = agent_service.create_or_update_agent(db, agent_dict, "agent")
+        agent_id = agent_service.save_agent(db, app_id, agent_dict, "agent", a2a_connection_ids=a2a_ids)
 
         created_agent = agent_service.get_agent(db, agent_id)
         public_agent = PublicAgentDetailSchema.model_validate(created_agent)
@@ -158,6 +150,10 @@ async def create_agent(
 
     except HTTPException:
         raise
+    except (A2AClientAppError, ConflictError, NotFoundError):
+        raise
+    except AgentConfigError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Error creating agent for app {app_id}: {str(e)}")
         raise HTTPException(
@@ -186,9 +182,10 @@ async def create_ocr_agent(
         agent_dict = agent_data.model_dump()
         agent_dict["app_id"] = app_id
         agent_dict["type"] = "ocr_agent"
+        a2a_ids = agent_dict.pop("a2a_connection_ids", None)
 
         agent_service = AgentService()
-        agent_id = agent_service.create_or_update_agent(db, agent_dict, "ocr_agent")
+        agent_id = agent_service.save_agent(db, app_id, agent_dict, "ocr_agent", a2a_connection_ids=a2a_ids)
 
         created_agent = agent_service.get_agent(db, agent_id, "ocr_agent")
         public_agent = PublicAgentDetailSchema.model_validate(created_agent)
@@ -198,6 +195,10 @@ async def create_ocr_agent(
 
     except HTTPException:
         raise
+    except (A2AClientAppError, ConflictError, NotFoundError):
+        raise
+    except AgentConfigError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Error creating OCR agent for app {app_id}: {str(e)}")
         raise HTTPException(
@@ -230,9 +231,10 @@ async def update_agent(
         update_dict["app_id"] = app_id
 
         _validate_referenced_resources(db, update_dict, app_id)
+        a2a_ids = update_dict.pop("a2a_connection_ids", None)
 
         agent_service = AgentService()
-        updated_agent_id = agent_service.create_or_update_agent(db, update_dict, existing_agent.type)
+        updated_agent_id = agent_service.save_agent(db, app_id, update_dict, existing_agent.type, a2a_connection_ids=a2a_ids)
 
         updated_agent = agent_service.get_agent(db, updated_agent_id)
         public_agent = PublicAgentDetailSchema.model_validate(updated_agent)
@@ -242,6 +244,10 @@ async def update_agent(
 
     except HTTPException:
         raise
+    except (A2AClientAppError, ConflictError, NotFoundError):
+        raise
+    except AgentConfigError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Error updating agent {agent_id} for app {app_id}: {str(e)}")
         raise HTTPException(
@@ -278,8 +284,9 @@ async def update_ocr_agent(
         update_dict["agent_id"] = agent_id
         update_dict["app_id"] = app_id
         update_dict["type"] = "ocr_agent"
+        a2a_ids = update_dict.pop("a2a_connection_ids", None)
 
-        updated_agent_id = agent_service.create_or_update_agent(db, update_dict, "ocr_agent")
+        updated_agent_id = agent_service.save_agent(db, app_id, update_dict, "ocr_agent", a2a_connection_ids=a2a_ids)
 
         updated_agent = agent_service.get_agent(db, updated_agent_id, "ocr_agent")
         public_agent = PublicAgentDetailSchema.model_validate(updated_agent)
@@ -289,6 +296,10 @@ async def update_ocr_agent(
 
     except HTTPException:
         raise
+    except (A2AClientAppError, ConflictError, NotFoundError):
+        raise
+    except AgentConfigError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Error updating OCR agent {agent_id} for app {app_id}: {str(e)}")
         raise HTTPException(
@@ -303,7 +314,7 @@ async def update_ocr_agent(
     tags=["Agents"],
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_agent(
+def delete_agent(
     app_id: int,
     agent_id: int,
     api_key: Annotated[str, Depends(get_api_key_auth)],

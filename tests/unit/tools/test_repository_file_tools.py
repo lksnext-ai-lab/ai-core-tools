@@ -10,8 +10,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from services.agent_execution_service import _LazySandboxHandle
+from tools.agentTools import AttachedSilo
 from tools.repository_file_tools import (
     RepositoryFile,
+    _listing,
     _match,
     create_repository_file_tool,
     repository_id_for_silo,
@@ -20,10 +22,10 @@ from tools.repository_file_tools import (
 REPO_ID = 12
 
 FILES = [
-    RepositoryFile(resource_id=1, name="Plantilla acta", path="templates/acta.txt"),
-    RepositoryFile(resource_id=2, name="notes.md", path="notes.md"),
-    RepositoryFile(resource_id=3, name="dup.txt", path="a/dup.txt"),
-    RepositoryFile(resource_id=4, name="dup.txt", path="b/dup.txt"),
+    RepositoryFile(resource_id=1, name="Plantilla acta", path="templates/acta.txt", repository_id=REPO_ID),
+    RepositoryFile(resource_id=2, name="notes.md", path="notes.md", repository_id=REPO_ID),
+    RepositoryFile(resource_id=3, name="dup.txt", path="a/dup.txt", repository_id=REPO_ID),
+    RepositoryFile(resource_id=4, name="dup.txt", path="b/dup.txt", repository_id=REPO_ID),
 ]
 
 
@@ -54,25 +56,25 @@ def _invoke(tool, **kwargs):
     "Plantilla acta",              # resource display name
 ])
 def test_match_resolves_one_file(query):
-    found, candidates = _match(FILES, query, REPO_ID)
+    found, candidates = _match(FILES, query)
     assert found is FILES[0]
     assert candidates == []
 
 
 def test_match_ambiguous_returns_candidates():
-    found, candidates = _match(FILES, "dup.txt", REPO_ID)
+    found, candidates = _match(FILES, "dup.txt")
     assert found is None
     assert {f.path for f in candidates} == {"a/dup.txt", "b/dup.txt"}
 
 
 def test_match_full_path_disambiguates():
-    found, _ = _match(FILES, "b/dup.txt", REPO_ID)
+    found, _ = _match(FILES, "b/dup.txt")
     assert found is FILES[3]
 
 
 def test_match_unknown_and_empty():
-    assert _match(FILES, "missing.docx", REPO_ID) == (None, [])
-    assert _match(FILES, "   ", REPO_ID) == (None, [])
+    assert _match(FILES, "missing.docx") == (None, [])
+    assert _match(FILES, "   ") == (None, [])
 
 
 def test_repository_id_for_silo():
@@ -85,7 +87,7 @@ def test_repository_id_for_silo():
 # ── tool ─────────────────────────────────────────────────────────────────────
 
 def test_default_destination_is_hidden_input_and_returns_text(env):
-    tool = create_repository_file_tool(REPO_ID, str(env.work))
+    tool = create_repository_file_tool({REPO_ID: "repo"}, str(env.work))
 
     result = _invoke(tool, file="12/templates/acta.txt")
 
@@ -97,7 +99,7 @@ def test_default_destination_is_hidden_input_and_returns_text(env):
 
 
 def test_output_destination_goes_to_output(env):
-    tool = create_repository_file_tool(REPO_ID, str(env.work))
+    tool = create_repository_file_tool({REPO_ID: "repo"}, str(env.work))
 
     result = _invoke(tool, file="notes.md", destination="output")
 
@@ -109,7 +111,7 @@ def test_output_destination_goes_to_output(env):
 def test_input_is_staged_on_sandbox(env):
     handle = MagicMock()
     handle.stage_input_file.return_value = True
-    tool = create_repository_file_tool(REPO_ID, str(env.work), sandbox_handle=handle)
+    tool = create_repository_file_tool({REPO_ID: "repo"}, str(env.work), sandbox_handle=handle)
 
     result = _invoke(tool, file="acta.txt")
 
@@ -119,7 +121,7 @@ def test_input_is_staged_on_sandbox(env):
 
 def test_output_is_not_staged_on_sandbox(env):
     handle = MagicMock()
-    tool = create_repository_file_tool(REPO_ID, str(env.work), sandbox_handle=handle)
+    tool = create_repository_file_tool({REPO_ID: "repo"}, str(env.work), sandbox_handle=handle)
 
     _invoke(tool, file="acta.txt", destination="output")
 
@@ -127,7 +129,7 @@ def test_output_is_not_staged_on_sandbox(env):
 
 
 def test_not_found_lists_available_files(env):
-    tool = create_repository_file_tool(REPO_ID, str(env.work))
+    tool = create_repository_file_tool({REPO_ID: "repo"}, str(env.work))
 
     result = _invoke(tool, file="missing.docx")
 
@@ -136,7 +138,7 @@ def test_not_found_lists_available_files(env):
 
 
 def test_ambiguous_name_is_an_error(env):
-    tool = create_repository_file_tool(REPO_ID, str(env.work))
+    tool = create_repository_file_tool({REPO_ID: "repo"}, str(env.work))
 
     result = _invoke(tool, file="dup.txt")
 
@@ -145,7 +147,7 @@ def test_ambiguous_name_is_an_error(env):
 
 
 def test_listed_but_missing_on_disk(env):
-    tool = create_repository_file_tool(REPO_ID, str(env.work))
+    tool = create_repository_file_tool({REPO_ID: "repo"}, str(env.work))
 
     result = _invoke(tool, file="a/dup.txt")
 
@@ -156,7 +158,7 @@ def test_path_escaping_the_repository_is_refused(env):
     (env.repo_base / "secret.txt").write_text("nope", encoding="utf-8")
     evil = [RepositoryFile(resource_id=9, name="secret.txt", path="../secret.txt")]
     with patch("tools.repository_file_tools._list_repository_files", return_value=evil):
-        tool = create_repository_file_tool(REPO_ID, str(env.work))
+        tool = create_repository_file_tool({REPO_ID: "repo"}, str(env.work))
         result = _invoke(tool, file="../secret.txt")
 
     assert result == "[Error] The file could not be read."
@@ -167,7 +169,7 @@ def test_file_without_text_extraction_is_still_copied(env):
     (env.repo_base / str(REPO_ID) / "sheet.xlsx").write_bytes(b"PK\x03\x04")
     files = [RepositoryFile(resource_id=5, name="sheet.xlsx", path="sheet.xlsx")]
     with patch("tools.repository_file_tools._list_repository_files", return_value=files):
-        tool = create_repository_file_tool(REPO_ID, str(env.work))
+        tool = create_repository_file_tool({REPO_ID: "repo"}, str(env.work))
         result = _invoke(tool, file="sheet.xlsx")
 
     assert (env.work / "input" / "sheet.xlsx").read_bytes() == b"PK\x03\x04"
@@ -242,37 +244,53 @@ def test_restaging_same_name_replaces_entry(tmp_path):
 
 # ── build_repository_file_tool (when the tool is offered) ───────────────────
 
-def _run(coro):
-    import asyncio
-    return asyncio.run(coro)
+def _attached(repositories, can_get_files=True):
+    return AttachedSilo(SimpleNamespace(name="s", repository=repositories), None, can_get_files)
+
+
+_REPOSITORY = [SimpleNamespace(repository_id=REPO_ID, name="repo")]
 
 
 def test_tool_offered_for_a_repository_silo(tmp_path):
     from tools.repository_file_tools import TOOL_NAME, build_repository_file_tool
 
-    agent = SimpleNamespace(agent_id=1, silo_id=3, silo=SimpleNamespace(repository=[SimpleNamespace(repository_id=REPO_ID)]))
-    tool = _run(build_repository_file_tool(agent, str(tmp_path)))
+    tool = build_repository_file_tool([_attached(_REPOSITORY)], str(tmp_path))
     assert tool is not None and tool.name == TOOL_NAME
 
 
-@pytest.mark.parametrize("agent", [
-    SimpleNamespace(agent_id=1, silo_id=None, silo=None),                         # no silo
-    SimpleNamespace(agent_id=1, silo_id=3, silo=SimpleNamespace(repository=[])),  # custom/domain silo
-])
-def test_tool_not_offered_without_a_repository(tmp_path, agent):
+@pytest.mark.parametrize("silos", [
+    [],                                         # no silo
+    [_attached([])],                            # custom/domain silo
+    [_attached(_REPOSITORY, False)],            # "get files" off
+], ids=["no-silo", "no-repository", "get-files-off"])
+def test_tool_not_offered_without_a_repository(tmp_path, silos):
     from tools.repository_file_tools import build_repository_file_tool
 
-    assert _run(build_repository_file_tool(agent, str(tmp_path))) is None
+    assert build_repository_file_tool(silos, str(tmp_path)) is None
 
 
 def test_tool_lookup_failure_degrades_to_no_tool(tmp_path):
     from tools.repository_file_tools import build_repository_file_tool
 
     class Broken:
-        agent_id, silo_id = 1, 3
-
         @property
-        def silo(self):
+        def repository(self):
             raise RuntimeError("detached")
 
-    assert _run(build_repository_file_tool(Broken(), str(tmp_path))) is None
+    assert build_repository_file_tool([AttachedSilo(Broken(), None)], str(tmp_path)) is None
+
+
+def test_a_reference_with_thousands_of_digits_matches_nothing():
+    files = [RepositoryFile(resource_id=1, name="a.txt", path="a.txt", repository_id=1)]
+
+    assert _match(files, "9" * 5000 + "/b.txt", hidden_ids={1}) == (None, [])
+
+
+def test_listing_of_several_repositories_is_capped_in_total():
+    files = [
+        RepositoryFile(resource_id=i, name=f"{i}.txt", path=f"{i}.txt", repository_id=1 + i % 2) for i in range(60)
+    ]
+    listed = _listing(files, {1: "One", 2: "Two"})
+
+    assert listed.count("(ref ") == 50 and listed.endswith(" (and 10 more)")
+    assert listed.startswith("'One' (ref 1/0.txt); 'Two' (ref 2/1.txt)")

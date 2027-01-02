@@ -1,17 +1,18 @@
 """Column-only lookups used to compute end-of-service dependency warnings without N+1 queries.
 
-Every method issues exactly one statement, whatever the number of rows involved, and selects plain
-columns (no ORM entities), so the results stay cheap and detached from the session.
+Every method issues a fixed number of statements (one, or two when the agents' silos are read too), whatever
+the number of rows involved, and selects plain columns (no ORM entities), so the results stay cheap and
+detached from the session.
 """
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, Iterable, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from models.agent import Agent
+from models.agent import Agent, AgentSilo
 from models.ai_service import AIService
 from models.app import App
 from models.embedding_service import EmbeddingService
@@ -57,9 +58,9 @@ class AgentRefs:
     transcription_service_id: Optional[int]
     video_ai_service_id: Optional[int]
     media_embedding_service_id: Optional[int]
-    silo_id: Optional[int]
     sandbox_service_id: Optional[int] = None
     enable_code_interpreter: bool = False
+    silo_ids: Tuple[int, ...] = ()  # attached silos, in order
 
 
 @dataclass(frozen=True)
@@ -170,8 +171,31 @@ class ServiceUsageRepository:
         return result
 
     @staticmethod
+    def agent_silo_ids(
+        db: Session, app_id: Optional[int], agent_ids: Optional[Sequence[int]] = None
+    ) -> Dict[int, Tuple[int, ...]]:
+        """``{agent_id: (silo_id, ...)}``, silos in their order. One query.
+
+        ``app_id`` limits the rows to that app's agents (``None``: any app, for the platform-admin scope).
+        ``agent_ids=None`` means every agent (no unbounded IN list); an empty sequence runs no query.
+        """
+        if agent_ids is not None and not agent_ids:
+            return {}
+        stmt = select(AgentSilo.agent_id, AgentSilo.silo_id).order_by(
+            AgentSilo.agent_id, AgentSilo.position, AgentSilo.silo_id
+        )
+        if app_id is not None:
+            stmt = stmt.join(Agent, Agent.agent_id == AgentSilo.agent_id).where(Agent.app_id == app_id)
+        if agent_ids is not None:
+            stmt = stmt.where(AgentSilo.agent_id.in_(list(agent_ids)))
+        result: Dict[int, List[int]] = {}
+        for agent_id, silo_id in db.execute(stmt):
+            result.setdefault(agent_id, []).append(silo_id)
+        return {agent_id: tuple(silo_ids) for agent_id, silo_ids in result.items()}
+
+    @staticmethod
     def agent_refs(db: Session, app_id: int, agent_ids: Optional[Iterable[int]] = None) -> Dict[int, AgentRefs]:
-        """Service ids of the app's agents (OCR vision service included). One query.
+        """Service and silo ids of the app's agents (OCR vision service included). Two queries.
 
         ``agent_ids=None`` means every agent of the app; an empty iterable runs no query.
         """
@@ -183,7 +207,7 @@ class ServiceUsageRepository:
         stmt = (
             select(
                 Agent.agent_id, Agent.service_id, ocr.c.vision_service_id, Agent.transcription_service_id,
-                Agent.video_ai_service_id, Agent.media_embedding_service_id, Agent.silo_id,
+                Agent.video_ai_service_id, Agent.media_embedding_service_id,
                 Agent.sandbox_service_id, Agent.enable_code_interpreter,
             )
             .select_from(Agent)
@@ -192,7 +216,11 @@ class ServiceUsageRepository:
         )
         if ids is not None:
             stmt = stmt.where(Agent.agent_id.in_(ids))
-        return {row.agent_id: AgentRefs(*row) for row in db.execute(stmt)}
+        rows = db.execute(stmt).all()
+        silo_ids = ServiceUsageRepository.agent_silo_ids(db, app_id, ids)
+        return {
+            row.agent_id: AgentRefs(**row._asdict(), silo_ids=silo_ids.get(row.agent_id, ())) for row in rows
+        }
 
 
 # ==================== "Used by" and bulk move ====================
@@ -211,9 +239,9 @@ class UsageAgentRow:
     transcription_service_id: Optional[int]
     video_ai_service_id: Optional[int]
     media_embedding_service_id: Optional[int]
-    silo_id: Optional[int]
     sandbox_service_id: Optional[int] = None
     enable_code_interpreter: bool = False
+    silo_ids: Tuple[int, ...] = ()  # attached silos, in order
 
 
 @dataclass(frozen=True)
@@ -253,7 +281,8 @@ class UsageAppRow:
 
 class ServiceUsageQueries:
     """"Used by" lookups. ``app_id`` set -> only that app's rows (tenant scope); ``None`` -> every app
-    (platform-admin scope). Each method is one statement; ``App`` is joined for the app name."""
+    (platform-admin scope). Each method is one statement (two for ``embedding_agents``, which also reads their silos);
+    ``App`` is joined for the app name."""
 
     @staticmethod
     def _scope(stmt, model, app_id: Optional[int]):
@@ -274,13 +303,13 @@ class ServiceUsageQueries:
         return ServiceUsageQueries._scope(stmt, Silo, app_id)
 
     @staticmethod
-    def _agents(db: Session, condition, app_id: Optional[int]) -> List[UsageAgentRow]:
+    def _agents(db: Session, condition, app_id: Optional[int], with_silos: bool = False) -> List[UsageAgentRow]:
         ocr = OCRAgent.__table__
         stmt = (
             select(
                 Agent.agent_id, Agent.name, Agent.app_id, App.name.label("app_name"), Agent.service_id,
                 ocr.c.vision_service_id, Agent.transcription_service_id, Agent.video_ai_service_id,
-                Agent.media_embedding_service_id, Agent.silo_id, Agent.sandbox_service_id,
+                Agent.media_embedding_service_id, Agent.sandbox_service_id,
                 Agent.enable_code_interpreter,
             )
             .select_from(Agent)
@@ -289,7 +318,9 @@ class ServiceUsageQueries:
             .where(condition, Agent.visible_clause())
             .order_by(Agent.agent_id)
         )
-        return [UsageAgentRow(*r) for r in db.execute(ServiceUsageQueries._scope(stmt, Agent, app_id))]
+        rows = db.execute(ServiceUsageQueries._scope(stmt, Agent, app_id)).all()
+        silo_ids = ServiceUsageRepository.agent_silo_ids(db, app_id, [r.agent_id for r in rows]) if with_silos else {}
+        return [UsageAgentRow(**r._asdict(), silo_ids=silo_ids.get(r.agent_id, ())) for r in rows]
 
     @staticmethod
     def _silos(db: Session, condition, app_id: Optional[int]) -> List[UsageSiloRow]:
@@ -374,11 +405,13 @@ class ServiceUsageQueries:
     @staticmethod
     def _embedding_agent_condition(service_id: int, app_id: Optional[int]):
         silo_ids = ServiceUsageQueries._silo_ids_where(Silo.embedding_service_id == service_id, app_id)
-        return or_(Agent.media_embedding_service_id == service_id, Agent.silo_id.in_(silo_ids))
+        attached = select(AgentSilo.agent_id).where(AgentSilo.silo_id.in_(silo_ids))  # any of the agent's silos
+        return or_(Agent.media_embedding_service_id == service_id, Agent.agent_id.in_(attached))
 
     @staticmethod
     def embedding_agents(db: Session, service_id: int, app_id: Optional[int]) -> List[UsageAgentRow]:
-        return ServiceUsageQueries._agents(db, ServiceUsageQueries._embedding_agent_condition(service_id, app_id), app_id)
+        condition = ServiceUsageQueries._embedding_agent_condition(service_id, app_id)
+        return ServiceUsageQueries._agents(db, condition, app_id, with_silos=True)
 
     @staticmethod
     def embedding_silos(db: Session, service_id: int, app_id: Optional[int]) -> List[UsageSiloRow]:

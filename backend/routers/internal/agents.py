@@ -1,11 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File, Form, Query, BackgroundTasks
 from fastapi.responses import StreamingResponse
 import os
-from typing import Annotated, Any, AsyncGenerator, List, Optional
+import re
+from typing import Annotated, Any, AsyncGenerator, Dict, List, Optional
 from lks_idprovider import AuthContext
 from sqlalchemy.orm import Session
 import json
 
+from services.a2a_client.errors import A2AClientAppError, safe_message
 from services.agent_service import AgentService
 from services.agent_export_service import AgentExportService
 from services.agent_import_service import AgentImportService
@@ -36,19 +38,24 @@ from services.file_management_service import FileManagementService
 from services.playground_media_service import PlaygroundMediaService
 from routers.internal.auth_utils import get_current_user_oauth
 from routers.controls.file_size_limit import enforce_file_size_limit
-from routers.controls.role_authorization import require_min_role, AppRole
+from routers.controls.app_error_route import app_error_route
+from routers.controls.role_authorization import require_min_role, AppRole, has_min_role
 from models.agent import MarketplaceVisibility
 
 from utils.logger import get_logger
-from utils.error_handlers import ValidationError
+from utils.error_handlers import ConflictError, NotFoundError, ValidationError
 from utils.service_lifecycle import ServiceRetiredError
 
 logger = get_logger(__name__)
 
-agents_router = APIRouter()
+agents_router = APIRouter(
+    route_class=app_error_route(A2AClientAppError, ConflictError, NotFoundError, message_for=safe_message)
+)
 
 AGENT_NOT_FOUND_ERROR = "Agent not found"
 INTERNAL_SERVER_ERROR = "Internal server error"
+_SILO_SELECTION = re.compile(r"([0-9]{1,3}):([0-9]{1,10})")
+_MAX_DB_ID = 2_147_483_647
 
 #DEPENDENCIES
 
@@ -112,6 +119,21 @@ def _try_increment_marketplace_usage(agent, auth_context: AuthContext, db: Sessi
         logger.error(f"Failed to increment marketplace usage for user {user.user_id}: {e}")
 
 
+def _parse_silo_selection(values: Optional[List[str]]) -> Dict[int, int]:
+    """``["0:12", "1:7"]`` -> ``{0: 12, 1: 7}``; 400 on a malformed or repeated index."""
+    selection: Dict[int, int] = {}
+    for value in values or []:
+        match = _SILO_SELECTION.fullmatch(value)
+        index, silo_id = (int(match[1]), int(match[2])) if match else (0, 0)
+        if not 0 < silo_id <= _MAX_DB_ID or index in selection:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "silo_selection must be <index>:<silo_id>, with each index given once",
+            )
+        selection[index] = silo_id
+    return selection
+
+
 class ImportOptions:
     """Grouped import query parameters for the import endpoint."""
 
@@ -120,22 +142,33 @@ class ImportOptions:
         conflict_mode: Annotated[ConflictMode, Query()] = ConflictMode.FAIL,
         new_name: Annotated[Optional[str], Query()] = None,
         selected_ai_service_id: Annotated[Optional[int], Query()] = None,
-        selected_silo_id: Annotated[Optional[int], Query()] = None,
+        selected_silo_id: Annotated[Optional[int], Query(
+            description="Silo for the first position; ignored when the file bundles that silo",
+        )] = None,
+        silo_selection: Annotated[Optional[List[str]], Query(
+            description=(
+                "Repeated <index>:<silo_id>, index being the position of the silo in the file; "
+                "the chosen silo is used instead of the one of the file, bundled or not"
+            ),
+        )] = None,
         selected_output_parser_id: Annotated[Optional[int], Query()] = None,
         import_bundled_silo: Annotated[bool, Query()] = True,
         import_bundled_output_parser: Annotated[bool, Query()] = True,
         import_bundled_mcp_configs: Annotated[bool, Query()] = True,
         import_bundled_agent_tools: Annotated[bool, Query()] = True,
+        import_bundled_a2a_connections: Annotated[bool, Query()] = True,
     ):
         self.conflict_mode = conflict_mode
         self.new_name = new_name
         self.selected_ai_service_id = selected_ai_service_id
         self.selected_silo_id = selected_silo_id
+        self.silo_selection = silo_selection
         self.selected_output_parser_id = selected_output_parser_id
         self.import_bundled_silo = import_bundled_silo
         self.import_bundled_output_parser = import_bundled_output_parser
         self.import_bundled_mcp_configs = import_bundled_mcp_configs
         self.import_bundled_agent_tools = import_bundled_agent_tools
+        self.import_bundled_a2a_connections = import_bundled_a2a_connections
 
 
 #AGENT MANAGEMENT
@@ -233,6 +266,8 @@ async def import_agent(
             import_bundled_output_parser=import_options.import_bundled_output_parser,
             import_bundled_mcp_configs=import_options.import_bundled_mcp_configs,
             import_bundled_agent_tools=import_options.import_bundled_agent_tools,
+            import_bundled_a2a_connections=import_options.import_bundled_a2a_connections,
+            silo_selection=_parse_silo_selection(import_options.silo_selection),
         )
         
         return ImportResponseSchema(
@@ -322,6 +357,9 @@ async def export_agent(
     include_output_parser: Annotated[bool, Query(description="Bundle output parser in export")] = True,
     include_mcp_configs: Annotated[bool, Query(description="Bundle MCP configs in export")] = True,
     include_agent_tools: Annotated[bool, Query(description="Bundle agent tools in export")] = True,
+    include_a2a_connections: Annotated[
+        bool, Query(description="Bundle linked A2A connections (credentials removed) in export")
+    ] = True,
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)] = None,
     role: Annotated[AppRole, Depends(require_min_role("viewer"))] = None,
     db: Annotated[Session, Depends(get_db)] = None,
@@ -334,6 +372,7 @@ async def export_agent(
     - include_output_parser: Bundle the output parser configuration
     - include_mcp_configs: Bundle all MCP configurations
     - include_agent_tools: Bundle all agent tool (other agents) configurations
+    - include_a2a_connections: Bundle the linked A2A connections (credentials removed)
     """
     _get_agent_or_404(db, agent_id, app_id)
     try:
@@ -347,6 +386,9 @@ async def export_agent(
             include_output_parser=include_output_parser,
             include_mcp_configs=include_mcp_configs,
             include_agent_tools=include_agent_tools,
+            include_a2a_connections=include_a2a_connections,
+            # Connections with credentials are bundled for administrators only; refs are always kept.
+            include_authenticated_a2a=has_min_role(role, AppRole.ADMINISTRATOR),
         )
         return export_data
     except ValueError as e:
@@ -374,8 +416,7 @@ async def create_or_update_agent(
     """
     # Verify the target agent (if updating an existing one) belongs to this app before
     # mutating it — otherwise a caller could overwrite/move another app's agent.
-    if agent_id != 0:
-        _get_agent_or_404(db, agent_id, app_id)
+    stored_agent = _get_agent_or_404(db, agent_id, app_id) if agent_id != 0 else None
 
     # Prepare agent data
     agent_dict = {
@@ -396,7 +437,6 @@ async def create_or_update_agent(
         'memory_summarize_threshold': agent_data.memory_summarize_threshold,
         'service_id': agent_data.service_id,
         'sandbox_service_id': agent_data.sandbox_service_id,
-        'silo_id': agent_data.silo_id,
         'output_parser_id': agent_data.output_parser_id,
         'temperature': agent_data.temperature,
         # tool_ids is included here (in addition to being used below for
@@ -413,7 +453,6 @@ async def create_or_update_agent(
         'rag_search_type': agent_data.rag_search_type,
         'rag_score_threshold': agent_data.rag_score_threshold,
         'rag_max_retrieval_calls': agent_data.rag_max_retrieval_calls,
-        'rag_fixed_filters': agent_data.rag_fixed_filters,
         # Orchestrator-level chat-time dropdown filter whitelist
         'exposed_chat_filters': agent_data.exposed_chat_filters,
         # Media processing configuration (playground media upload)
@@ -425,6 +464,22 @@ async def create_or_update_agent(
         'media_chunk_max_duration': agent_data.media_chunk_max_duration,
         'media_chunk_overlap': agent_data.media_chunk_overlap,
     }
+
+    # Omitted = unchanged: an outdated client must not detach silos or drop a fixed filter.
+    agent_dict.update(
+        agent_data.model_dump(include={'silo_ids', 'silo_settings', 'rag_fixed_filters'}, exclude_unset=True)
+    )
+    # A tab opened before silo_ids existed sees no silo and sends an empty filter list, which would remove a filter
+    # that may restrict access.
+    if (
+        stored_agent is not None
+        and 'rag_fixed_filters' in agent_dict and 'silo_ids' not in agent_dict
+        and (agent_dict['rag_fixed_filters'] or []) != (stored_agent.rag_fixed_filters or [])
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Fixed filters can only be changed together with silo_ids. Reload the page and try again.",
+        )
 
     # A2A (Agent2Agent protocol) configuration (step_009, FR-3). Only include a key
     # the caller actually sent: today's frontend doesn't send any A2A field yet, and
@@ -441,8 +496,8 @@ async def create_or_update_agent(
 
     # Avoid logging full prompt bodies / filter values at INFO; log identity + shape only.
     logger.info(
-        "Creating/updating agent id=%s app=%s type=%s name=%r silo_id=%s",
-        agent_id, app_id, agent_data.type, agent_data.name, agent_data.silo_id,
+        "Creating/updating agent id=%s app=%s type=%s name=%r",
+        agent_id, app_id, agent_data.type, agent_data.name,
     )
 
     try:
@@ -456,11 +511,14 @@ async def create_or_update_agent(
             # Chain not sent: it stays as is, but must still fit the agent's new settings
             # (e.g. memory cannot be turned off under a human-approval middleware).
             AgentService.validate_current_middlewares(db, app_id, agent_id, bool(agent_data.has_memory))
-        # Create or update agent
-        created_agent_id = agent_service.create_or_update_agent(db, agent_dict, agent_data.type)
+        # Create or update the agent; A2A connection ids are validated first (400, nothing saved) and
+        # linked after the save (None = unchanged).
+        created_agent_id = agent_service.save_agent(
+            db, app_id, agent_dict, agent_data.type, a2a_connection_ids=agent_data.a2a_connection_ids
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    
+
     # Update tools, MCPs, and skills (always call to handle empty arrays for unselecting)
     agent_service.update_agent_tools(db, created_agent_id, agent_data.tool_ids, {})
     agent_service.update_agent_mcps(db, created_agent_id, agent_data.mcp_config_ids, {})
@@ -475,7 +533,7 @@ async def create_or_update_agent(
 @agents_router.delete("/{agent_id}",
                      summary="Delete agent",
                      tags=["Agents"])
-async def delete_agent(
+def delete_agent(
     app_id: int,
     agent_id: int,
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
@@ -540,19 +598,19 @@ async def get_available_chat_filter_fields(
     db: Annotated[Session, Depends(get_db)],
     agent_service: Annotated[AgentService, Depends(get_agent_service)],
     tool_ids: Annotated[List[int], Query()] = [],
-    silo_id: Annotated[Optional[int], Query()] = None,
+    silo_ids: Annotated[List[int], Query()] = [],
 ):
     """
     Get the union of metadata filter fields available to expose as end-user
     chat-time dropdown filters, aggregated from the given candidate subagents'
-    silos plus the given silo (typically the orchestrator's own).
+    silos plus the given silos (typically the orchestrator's own).
 
     agent_id is accepted for REST consistency / future permission scoping, but
-    the fields are computed purely from the tool_ids/silo_id query params — the
+    the fields are computed purely from the tool_ids/silo_ids query params — the
     agent itself need not exist yet (e.g. this endpoint is also called while
     still creating a new agent, using the "new agent" sentinel agent_id=0).
     """
-    fields = agent_service.get_available_chat_filter_fields(db, tool_ids, silo_id, app_id=app_id)
+    fields = agent_service.get_available_chat_filter_fields(db, tool_ids, silo_ids, app_id=app_id)
     return {"fields": fields}
 
 
@@ -1494,7 +1552,7 @@ async def list_playground_media(
     summary="Delete playground temp repository and media",
     tags=["Agents"],
 )
-async def delete_playground_media(
+def delete_playground_media(
     app_id: int,
     agent_id: int,
     session_id: str,

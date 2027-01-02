@@ -4,6 +4,7 @@ import type { AgentImportPreview } from '../../../types/import';
 import {
   COMPONENT_TYPE_ICONS,
 } from '../../../types/import';
+import { fileSiloNames } from '../../../utils/agentImportSilos';
 import { FormField } from '../../ui/FormField';
 import { LoadingState } from '../../ui/LoadingState';
 import CardApp from '../../ui/CardApp';
@@ -41,10 +42,10 @@ function AgentStepUpload({
             icon: COMPONENT_TYPE_ICONS.ai_service,
             name: preview.ai_service.component_name,
           },
-          preview.silo && {
-            label: t('importModal.agentUpload.components.silo'),
+          preview.silos.length > 0 && {
+            label: t('importModal.agentUpload.components.silos', { count: preview.silos.length }),
             icon: COMPONENT_TYPE_ICONS.silo,
-            name: preview.silo.component_name,
+            name: [...fileSiloNames(preview.silos).values()].join(', '),
           },
           preview.output_parser && {
             label: t('importModal.agentUpload.components.outputParser'),
@@ -58,6 +59,15 @@ function AgentStepUpload({
             icon: COMPONENT_TYPE_ICONS.mcp_config,
             name: preview.mcp_configs
               .map((m) => m.component_name)
+              .join(', '),
+          },
+          preview.a2a_connections.length > 0 && {
+            label: t('importModal.agentUpload.components.a2aConnections', {
+              count: preview.a2a_connections.length,
+            }),
+            icon: COMPONENT_TYPE_ICONS.a2a_connection,
+            name: preview.a2a_connections
+              .map((c) => c.component_name)
               .join(', '),
           },
           preview.agent_tools.length > 0 && {

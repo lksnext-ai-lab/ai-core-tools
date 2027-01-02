@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -82,3 +83,45 @@ class TestGetMetadataFieldValuesValidation:
                 SiloService.get_metadata_field_values(silo_id=7, field=field, db=db)
 
         get_by_id.assert_not_called()
+
+
+class TestFilterValuesAreNotLogged:
+    FILTER = {"empresa": {"$eq": "secret-value"}, "year": {"$gt": 1987, "$ne": 1999}, "plain": "secret-too"}
+    SHAPE = "'empresa' $eq, 'year' $gt,$ne, 'plain' $eq"
+
+    @pytest.fixture
+    def logs(self, caplog, monkeypatch):
+        from services import silo_service
+
+        monkeypatch.setattr(silo_service.logger, "propagate", True)
+        with caplog.at_level(logging.DEBUG, logger=silo_service.logger.name):
+            yield caplog
+
+    def _assert_shape_only(self, logs):
+        assert self.SHAPE in logs.text
+        assert not any(value in logs.text for value in ("secret", "1987", "1999"))
+
+    def test_updating_by_metadata(self, vector_store, cache_invalidate, logs):
+        exists, get_by_id = _patch_silo(silo=MagicMock())
+        with exists, get_by_id:
+            SiloService.update_docs_metadata(
+                silo_id=7, filter_metadata=self.FILTER, metadata_updates={"empresa": "NEW"}, db=MagicMock(),
+            )
+
+        self._assert_shape_only(logs)
+
+    def test_deleting_by_metadata(self, vector_store, cache_invalidate, logs):
+        vector_store.count_documents.return_value = 2
+        _, get_by_id = _patch_silo(silo=MagicMock())
+        with patch("services.silo_service.SiloService._has_collection", return_value=True), get_by_id:
+            assert SiloService.delete_docs_by_metadata(7, self.FILTER, db=MagicMock()) == 2
+
+        self._assert_shape_only(logs)
+
+    def test_getting_a_retriever(self, vector_store, logs):
+        with patch("services.silo_service.SessionLocal"), \
+             patch("services.silo_service.SiloService.get_silo", return_value=MagicMock()), \
+             patch("services.silo_service._ensure_embedding_active"):
+            SiloService.get_silo_retriever(7, {"k": 5, "filter": self.FILTER})
+
+        self._assert_shape_only(logs)

@@ -39,6 +39,7 @@
 - [MCP Integration](ai/mcp-integration.md) — Model Context Protocol servers, handlers, and configuration
 - [App Chat](ai/app-chat.md) — Per-App Chat: hidden internal agent, per-turn model/source/skills/MCP selection, code interpreter (sandbox), API, isolation, privacy, migrations `ichat001`-`ichat004`
 - [A2A Integration](ai/a2a-integration.md) — Agent2Agent protocol JSON-RPC server, visibility, task lifecycle, and deployment runbook
+- [A2A Client](ai/a2a-client.md) — Consuming remote A2A agents as tools: connections, SSRF policy and allowlist, credentials, continuity, file exchange, limits, error codes
 
 ### API Reference
 - [Internal API](api/internal-api.md) — Frontend-backend communication endpoints (session/OIDC auth)
@@ -57,7 +58,7 @@
 - [Git Workflow & Release Process](guides/git-workflow.md) — GitFlow branching model, release workflow, hotfix process, versioning convention, and commit rules
 - [SharePoint Sync](guides/sharepoint-sync.md) — Index SharePoint and OneDrive drives into silos via Microsoft Graph delta queries; Azure setup and sync behaviour
 - [Agent Metrics](guides/agent-metrics.md) — Platform, app and agent dashboards: executions, errors, latency, time to first token, tokens, tools and channels; how runs are captured and counted
-- [User Deletion and App Ownership Transfer](guides/user-deletion-and-app-transfer.md) — Safe user deletion (deletion taxonomy, cascade and transfer modes), admin-direct and voluntary app ownership transfer, migration `userdel001`, and operator runbook
+- [Permissions Matrix](guides/permissions-matrix.md) — Safe user deletion (deletion taxonomy, cascade and transfer modes), admin-direct and voluntary app ownership transfer, migration `userdel001`, and operator runbook
 
 ### Copilot Agents & Tooling
 - [Copilot Agents, Skills & Instructions](guides/copilot-agents.md) — Multi-agent Copilot architecture, agent directory, skills, auto-applied instructions, and delegation graph

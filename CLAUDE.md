@@ -6,16 +6,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Mattin AI** is an extensible AI toolbox platform providing LLM integration, RAG systems, vector databases, and AI agent management. The project uses a **FastAPI backend** and a **React frontend**, both shipped as Docker images.
 
-**Tech Stack**: Python 3.11+, FastAPI, SQLAlchemy, Alembic, LangChain/LangGraph, PostgreSQL + pgvector, React 18, TypeScript, Vite, Tailwind CSS.
+**Tech Stack**: Python 3.11+, FastAPI, SQLAlchemy, Alembic, LangChain/LangGraph, PostgreSQL + pgvector, React 19, TypeScript, Vite, Tailwind CSS.
 
 ## Claude Code Agent System (`.claude/`)
 
-This repo ships a native **Claude Code** multi-agent system under [`.claude/`](.claude/README.md) — separate from and parallel to the `.github/` GitHub Copilot ecosystem (the two never modify each other). It provides spec-driven development, issue resolution, full-stack implementation experts, and a **self-correcting review board** that audits every change before it is committed.
+This repo ships a native **Claude Code** multi-agent system under [`.claude/`](.claude/README.md) — separate from and parallel to the `.github/` GitHub Copilot ecosystem (the two never modify each other). It provides spec-driven development, issue resolution, full-stack implementation experts, and a **risk-based review** of every change before it is committed.
 
-Because Claude Code subagents cannot spawn other subagents, the **main conversation orchestrates**: a slash-command spawns specialist subagents, runs auditors in parallel on the diff, loops expert ⇄ auditors until the change converges, then commits behind confirmation gates.
+The **main conversation orchestrates**: a slash-command spawns specialist subagents, reviews the diff with `code-reviewer` plus the specialist its main risk calls for, fixes serious findings, re-checks once, then commits behind confirmation gates.
 
-**Entry commands:** `/spec` · `/plan` · `/implement` · `/solve-issue` · `/fix` · `/review` · `/production-audit` · `/ship` · `/new-agent`.
-**21 agents** (research · discovery/spec/plan · 7 implementation experts · 8-auditor review board incl. a `reliability-auditor` for concurrency / fault tolerance / isolation · system maintenance), **4 shared skills** (incl. a `production-standards` best-practice rubric), and **PowerShell hooks** (secret guards + frontend eslint + session context).
+**Entry commands:** `/spec` · `/plan` · `/implement` · `/solve-issue` · `/fix` · `/review` · `/production-audit` · `/release-check` · `/new-agent`.
+**21 agents** (research · discovery/spec/plan · 7 implementation experts · 8-auditor review board incl. a `reliability-auditor` for concurrency / fault tolerance / isolation · system maintenance), **4 shared skills** (incl. a `production-standards` best-practice rubric), and **Python hooks** (secret guards + frontend eslint + session context).
 
 Full roster, delegation graph, and conventions: **[`.claude/README.md`](.claude/README.md)**. Specs live (untracked) under `.claude/specs/`.
 
@@ -66,7 +66,7 @@ pytest -k "test_name" -v
 pytest -v --cov=backend --cov-report=term-missing
 ```
 
-Test DB connection: `postgresql://test_user:test_pass@localhost:5433/test_db`. Config in `pyproject.toml` under `[tool.pytest.ini_options]` — `pytest-env` sets env vars before module load (critical for DB URL).
+Test DB connection: `postgresql://test_user:test_pass@localhost:5433/test_db`. Config in `pytest.ini` — `pytest-env` sets env vars before module load (critical for DB URL).
 
 ### Docker
 
@@ -124,7 +124,7 @@ docker compose down -v           # Parar y borrar volúmenes
 
 | Entity | Purpose |
 |--------|---------|
-| **Agent** | Core AI agent. Configured with system prompt, LLM (AIService), optional RAG (Silo), memory settings, output parser, skills, and MCP tool configs. Agents with `is_tool=True` can be used as tools by other agents. |
+| **Agent** | Core AI agent. Configured with system prompt, LLM (AIService), optional RAG (any number of Silos, ordered, table `agent_silos` / `AgentSilo`; one search tool per silo, shared retrieval budget; `can_get_files` per silo gates `get_repository_file`; API field `silo_ids`, `silo_id` is rejected), memory settings, output parser, skills, and MCP tool configs. Agents with `is_tool=True` can be used as tools by other agents. |
 | **OCRAgent** | Agent subclass (STI via `type` column). Dual-LLM: vision model for scanned pages + text model for structuring output. |
 | **AIService** | LLM provider config (OpenAI, Anthropic, MistralAI, Azure, Google, Custom). |
 | **EmbeddingService** | Embedding model config for vector stores. Providers: OpenAI, MistralAI, Ollama, Custom/HuggingFace, Azure OpenAI, Google AI Studio, Google Cloud Vertex AI. |
@@ -137,7 +137,7 @@ docker compose down -v           # Parar y borrar volúmenes
 | **Domain** | Web scraping source. Crawled URLs vectorized into linked Silo. |
 | **MCPServer** | Exposes agents as MCP tools to external clients (Claude Desktop, Cursor). |
 | **MCPConfig** | Connection config for external MCP servers consumed as tool sources by agents. |
-| **APIKey** | 64-character key for public API + MCP access. Scoped to an App. Shown once on creation. |
+| **APIKey** | 64-character key for public API + MCP access. Scoped to an App. Shown once on creation; only its SHA-256 digest and first 8 characters are stored. |
 
 ### Key Entity Relationships
 
@@ -149,7 +149,7 @@ App ──has──► Agent, Silo, Repository, Domain, AIService, EmbeddingServ
              OutputParser, Skill, MCPServer, MCPConfig, APIKey (all 1:N)
 
 Agent ──uses──► AIService (N:1)
-Agent ──links──► Silo (N:1, optional)
+Agent ◄──► Silo (M:N via agent_silos: position, can_get_files)
 Agent ──uses──► OutputParser (N:1, optional)
 Agent ◄──► Skill, MCPConfig, Agent (M:N — agent-as-tool composition)
 
@@ -325,6 +325,15 @@ A2A_PUBLIC_BASE_URL=             # Base for absolute card/RPC URLs; falls back t
 A2A_MAX_REQUEST_MB=32            # SendMessage/SendStreamingMessage body cap
 A2A_TASK_RETENTION_DAYS=30       # How long terminal tasks/events/links are kept
 
+# A2A client (outbound calls to remote A2A agents) — all optional, defaults shown.
+# Full reference: docs/ai/a2a-client.md, docs/reference/environment-variables.md#a2a-client
+# Read once at startup (restart to change). Other A2A_CLIENT_* caps (timeouts, card/response/result sizes,
+# MAX_CONCURRENT_CALLS=16, ADMIN_RATE_LIMIT_PER_MINUTE=10, SEND_*/RECEIVE_* file caps): see the reference above.
+# A2A_CLIENT_ENABLED=true                     # Kill switch: false -> discover/create/test/refresh 503, no A2A tools built
+# A2A_CLIENT_ALLOWED_PRIVATE_HOSTS=           # OPERATOR ONLY: hostnames/IPs/CIDRs allowed to resolve private; malformed entry fails startup
+# A2A_CLIENT_MAX_HOPS=5                       # Delegation depth (0-100; 0 = no outbound delegation)
+# A2A_CLIENT_CALL_TIMEOUT_S=120               # (max 900; also bounded by AICT_AGENT_RUN_TIMEOUT_SECONDS=600 minus 30 s)
+
 # Sandbox / code interpreter (all optional, defaults shown). Session caps are per backend process (0 = unlimited);
 # the execution budget is per turn (0 refuses every execution); pull caps are per turn (0 = no cap)
 # Full reference: docs/reference/environment-variables.md#sandbox-providers
@@ -367,6 +376,7 @@ Local dev: port 5173 (Vite). Docker: port 3000.
 - **LangSmith tracing**: Per-App key in `App.langsmith_api_key` (project = app name) with optional global env-var fallback (`LANGSMITH_TRACING=true` + `LANGSMITH_API_KEY` + `LANGSMITH_PROJECT`). Validated via `POST /internal/apps/{id}/langsmith/test`. Central module: `backend/tools/langsmith_config.py`
 - **MCP dual-role**: Mattin AI acts as both MCP server (exposing agents) and MCP client (consuming external tool servers)
 - **A2A server**: per-agent opt-in (`Agent.a2a_enabled`) Agent2Agent protocol v1.0 JSON-RPC server at `/a2a/v1/apps/{app_slug}/agents/{agent_id}` (`backend/services/a2a_server/`, `backend/routers/a2a_server/`). The SDK's task/event tables are Alembic-managed under `a2a_*` names and bound through `backend/services/a2a_server/sdk_models.py` + `storage.py` (narrow injection of three private SDK attributes); the `a2a-sdk` dependency is an **exact pin**, re-validated by `tests/integration/a2a_server/test_sdk_contract.py` on every bump. By convention no module under `backend/` is ever named `a2a` (it would shadow the SDK package on `sys.path`). Full reference: `docs/ai/a2a-integration.md`
+- **A2A client**: per-App `A2AConnection` (`services/a2a_client/`, `/internal/apps/{id}/a2a-connections`, ADMINISTRATOR writes, VIEWER reads/exports only connections without credentials); tables `a2a_connection`, `agent_a2a_connection`, `a2a_connection_context` (migration `a2ac001`). Each usable connection is a tool `a2a_<name>` (renaming changes it, so HITL rules stop matching), not offered in App Chat. `A2A_CLIENT_ALLOWED_PRIVATE_HOSTS` is operator-only (a hostname trusts its DNS; list IPs/CIDRs to pin; malformed entry fails startup). Credentials go only to the pinned origin, with re-entry on retarget. File sending is opt-in. Continuity per (conversation, connection), removed with the conversation/connection/agent/App. Risks and limits: `docs/ai/a2a-client.md`
 - **No plugin system**: SharePoint sync (`services/sharepoint/`) and agent metrics (`services/agent_metrics_collector.py` + `agent_metrics_recorder.py`, `routers/internal/metrics.py`, dashboards at platform/app/agent level) are regular core features — the former open-core `mattin.plugins` entry-point loader and `/internal/capabilities` endpoint were removed
 - **Scheduled tasks** (DBOS, `backend/scheduling/`): runs execute as the task, not a user (`task_user_context`) — conversations carry `Conversation.scheduled_task_id` with `user_id` NULL, system-LLM usage bills the creator, metrics use the `SCHEDULED_TASK` channel. Each run stores its answer + produced files (`scheduled_task_run.output_text/output_files`); only the newest `max_runs_retained` (default 10) are kept. Deleting a task (or its agent/app) removes its schedule, conversations, history, files and temp silos. Published tasks (`marketplace_visibility`) show read-only results in the marketplace's "Scheduled tasks" tab
 - **Video/audio indexing lives on the silo**: `Silo.transcription_service_id` (required for media) and `Silo.video_ai_service_id` (optional, `supports_video`) drive `tasks/media_tasks.py`. Repositories still configure them in their form, but the values are stored on the repository's silo (`Repository.transcription_service_id` is a read-through property). `Media.silo_id` is always set; `Media.repository_id` is NULL for media sent straight to a silo: the public `POST /silos/{id}/docs/index-file` queues video/audio (202 + `media_id`; status at `GET /silos/{id}/media/{media_id}` while processing — once indexed its file and row are deleted, only the vectors remain, like documents), plus `POST /silos/{id}/media/youtube`; caller `metadata` is attached to every chunk (`Media.custom_metadata`)

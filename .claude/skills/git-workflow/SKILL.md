@@ -1,21 +1,20 @@
 ---
 name: git-workflow
 description: Confirmation-gated git/GitHub procedure (branch, stage, commit, push, PR) used by orchestrating commands. Pauses for explicit user approval before every commit, push, and PR.
-disable-model-invocation: true
 allowed-tools: Bash, Read
 ---
 
 # git-workflow — Confirmation-gated git/GitHub procedure
 
-This skill defines **how** any orchestrating command (`/implement`, `/solve-issue`, `/fix`) performs version control. The golden rule: **publishing actions pause for explicit user approval; local actions run freely.**
+This skill defines **how** any orchestrating command (`/implement`, `/solve-issue`, `/fix`) performs version control. The golden rule: **every commit, push and PR waits for explicit user approval; other local actions run freely.**
 
 ## Operation classes
 
-**Non-publishing (run freely, no pause):**
-`git status`, `git log`, `git diff`, `git branch`, `git checkout`, `git add`, `git commit -S`. Staging is the review point — the commit itself follows once staging is approved.
+**Ungated (run freely, no pause):**
+`git status`, `git log`, `git diff`, `git branch`, `git checkout`, `git add`. Staging is the review point: show it before asking to commit.
 
-**Publishing (ALWAYS pause for an explicit `yes` before running):**
-`git push`, `gh pr create`, `gh issue create`, `gh release create`. Pushing to a remote, opening PRs, creating issues/releases.
+**Gated (ALWAYS pause for an explicit `yes` before running):**
+`git commit -S`, `git push`, `gh pr create`, `gh issue create`, `gh release create`. Each approval covers that action only.
 
 **Exception:** if the user's prior message already contains the action verb ("commit it", "push it", "open the PR"), that message *is* the confirmation — do not pause again.
 
@@ -99,7 +98,7 @@ gh pr create --base develop --head <branch> --title "<title>" --body-file <tempf
 
 ## Hard rules
 
-- Never push, open a PR, or create an issue/release without an explicit gate.
+- Never commit, push, open a PR, or create an issue/release without an explicit gate.
 - Never use `git add -A`, `git add .`, `git commit -a`, `git reset --hard`, `git push --force` unless the user explicitly asks.
 - Never skip hooks (`--no-verify`) or signing (`--no-gpg-sign`) unless explicitly told.
 - Never add `Co-Authored-By` or "Generated with Claude Code" lines (project policy).

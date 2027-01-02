@@ -9,6 +9,7 @@ COMPONENT_AI_SERVICE = "ai_service"
 COMPONENT_EMBEDDING_SERVICE = "embedding_service"
 COMPONENT_OUTPUT_PARSER = "output_parser"
 COMPONENT_MCP_CONFIG = "mcp_config"
+COMPONENT_A2A_CONNECTION = "a2a_connection"
 COMPONENT_SILO = "silo"
 COMPONENT_REPOSITORY = "repository"
 COMPONENT_DOMAIN = "domain"
@@ -67,6 +68,8 @@ def get_component_type_from_file(file_data: dict) -> str:
         return COMPONENT_OUTPUT_PARSER
     elif "mcp_config" in file_data:
         return COMPONENT_MCP_CONFIG
+    elif "a2a_connection" in file_data:
+        return COMPONENT_A2A_CONNECTION
     elif "silo" in file_data:
         return COMPONENT_SILO
     elif "repository" in file_data:

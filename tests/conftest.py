@@ -19,8 +19,11 @@ Transaction isolation strategy:
   It will be replaced with the SA 3.0 API when that version is adopted.
 """
 
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
@@ -71,6 +74,8 @@ os.environ.setdefault("FRONTEND_URL", "http://localhost:5173")
 os.environ.setdefault("AUTH_BOOTSTRAP_OMNIADMINS", "false")
 # Same for the HITL expiry sweeper: it reads and resolves approvals with its own sessions.
 os.environ.setdefault("HITL_EXPIRY_SWEEPER_ENABLED", "false")
+# Same for the file cleanup sweep: it also deletes old files under the developer's real TMP_BASE_FOLDER.
+os.environ.setdefault("TMP_CLEANUP_ENABLED", "false")
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -108,10 +113,14 @@ _validate_test_db_url(TEST_DATABASE_URL)
 # when backend.main is imported by the test client fixture.
 os.environ["SQLALCHEMY_DATABASE_URI"] = TEST_DATABASE_URL
 
-# Provide a default REPO_BASE_FOLDER before any backend import: services.silo_service
-# resolves it at module load time, so importing tools.agentTools (and anything that
-# pulls it in) fails if the variable is unset.
-os.environ.setdefault("REPO_BASE_FOLDER", "./data/repositories")
+# SAFETY: Force the file storage to an empty temporary folder BEFORE any backend import (modules
+# resolve it at load time, and load_dotenv() does not override it). Ids of the test DB also exist
+# in the dev DB, so with the developer's own folders the tests would delete real files.
+_TEST_STORAGE = tempfile.mkdtemp(prefix="mattin-test-storage-")
+atexit.register(shutil.rmtree, _TEST_STORAGE, ignore_errors=True)
+for _variable, _name in (("REPO_BASE_FOLDER", "repositories"), ("TMP_BASE_FOLDER", "tmp")):
+    os.environ[_variable] = os.path.join(_TEST_STORAGE, _name)
+    os.mkdir(os.environ[_variable])
 
 
 # ---------------------------------------------------------------------------
@@ -326,11 +335,11 @@ def fake_agent(db, fake_app, fake_ai_service):
 @pytest.fixture
 def fake_api_key(db, fake_app, fake_user):
     """An active APIKey for fake_app."""
-    from models.api_key import APIKey
     from datetime import datetime
+    from tests.factories import build_api_key
 
-    key = APIKey(
-        key="test-api-key-for-integration-tests-only",  # pragma: allowlist secret
+    key = build_api_key(
+        "test-api-key-for-integration-tests-only",  # pragma: allowlist secret
         name="Test API Key",
         app_id=fake_app.app_id,
         user_id=fake_user.user_id,

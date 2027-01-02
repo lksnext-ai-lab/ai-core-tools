@@ -66,6 +66,14 @@ function AppStepUpload({
           count: preview.component_counts.mcp_configs ?? 0,
         },
         {
+          key: 'a2aConnections',
+          icon: COMPONENT_TYPE_ICONS.a2a_connection,
+          label: t('importModal.appUpload.components.a2aConnections', {
+            count: preview.component_counts.a2a_connections ?? 0,
+          }),
+          count: preview.component_counts.a2a_connections ?? 0,
+        },
+        {
           key: 'silos',
           icon: COMPONENT_TYPE_ICONS.silo,
           label: t('importModal.appUpload.components.silos', {

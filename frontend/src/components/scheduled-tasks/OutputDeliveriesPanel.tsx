@@ -7,6 +7,7 @@ import CardApp from '../ui/CardApp';
 import ButtonApp from '../ui/ButtonApp';
 import Alert from '../ui/Alert';
 import ExpansionDetails from '../ui/ExpansionDetails';
+import { formatDateTime as formatYmdHm } from '../../utils/dateFormat';
 
 interface Props { appId: number; taskId: number; runId: number; }
 
@@ -73,7 +74,7 @@ export function OutputDeliveriesPanel({ appId, taskId, runId }: Readonly<Props>)
         <Alert
           type="info"
           className="mt-1"
-          message={`${t('scheduledTaskDetailPage.results.outputDeliveries.nextAttempt')}: ${new Date(delivery.next_attempt_at).toLocaleString()}`}
+          message={`${t('scheduledTaskDetailPage.results.outputDeliveries.nextAttempt')}: ${formatYmdHm(delivery.next_attempt_at)}`}
         />
       )}
       {delivery.attempts.length > 0 && (

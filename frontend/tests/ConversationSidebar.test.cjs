@@ -11,6 +11,15 @@ const locales = {
   eu: require('../src/i18n/locales/eu/common.json'),
 };
 const source = fs.readFileSync(path.join(__dirname, '../src/components/playground/ConversationSidebar.tsx'), 'utf8');
+// The real app-wide date helper (yyyy/mm/dd), loaded once for the component and the assertions.
+const dateFormat = {};
+vm.runInNewContext(
+  ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/utils/dateFormat.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText,
+  { exports: dateFormat, Intl, Date, Map, Number },
+);
+
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
 }).outputText;
@@ -69,6 +78,7 @@ function mount(language, props, api = {}, intl = Intl) {
     '../ui/Alert': { __esModule: true, default: 'Alert' },
     '../ui/LoadingState': { LoadingState: 'LoadingState' },
     '../ui/SidePanel': { SidePanel: 'SidePanel' },
+    '../../utils/dateFormat': dateFormat,
   };
   const exports = {};
   vm.runInNewContext(compiled, {
@@ -156,8 +166,9 @@ for (const language of ['en', 'es', 'eu']) {
     assert.equal(del.props['aria-label'], t('conversationSidebar.deleteNamed', { title: t('conversationSidebar.untitled') }));
     const labels = elements(view).filter((n) => n.props?.['data-action']).map((n) => n.props['aria-label']);
     assert.equal(new Set(labels).size, labels.length, 'accessible names are unique');
-    // Old dates use the active locale, not a hardcoded es-ES.
-    const expectedDate = new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short' }).format(new Date(old));
+    // Old dates use the app-wide yyyy/mm/dd format, whatever the language.
+    const expectedDate = dateFormat.formatDate(old);
+    assert.match(expectedDate, /^\d{4}\/\d{2}\/\d{2}$/);
     assert.ok(content.includes(expectedDate), `expected ${expectedDate} in ${content}`);
     assert.doesNotMatch(content, language === 'en' ? /mensajes|Hace|Nueva/ : /messages|ago/);
   });
@@ -239,8 +250,8 @@ test('an invalid language tag (cimode) falls back instead of throwing, and forma
   let dateFormats = 0;
   const countingIntl = new Proxy(Intl, {
     get(target, prop) {
-      if (prop === 'DateTimeFormat') {
-        return new Proxy(target.DateTimeFormat, { construct(Ctor, args) { dateFormats += 1; return new Ctor(...args); } });
+      if (prop === 'RelativeTimeFormat') {
+        return new Proxy(target.RelativeTimeFormat, { construct(Ctor, args) { dateFormats += 1; return new Ctor(...args); } });
       }
       return target[prop];
     },

@@ -106,31 +106,80 @@ Content-Type: application/json
 
 ## Endpoints
 
-### Agent Execution
+### Agents
 
-**Base**: `/public/v1/agents`
+**Base**: `/public/v1/app/{app_id}/agents`
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/` | List agents in app |
 | GET | `/{agent_id}` | Get agent details |
+| POST | `/` | Create an agent (`201`) |
+| POST | `/ocr` | Create an OCR agent (`201`) |
+| PUT | `/{agent_id}` | Update an agent |
+| PUT | `/ocr/{agent_id}` | Update an OCR agent |
+| DELETE | `/{agent_id}` | Delete an agent (`204`) |
+| GET | `/{agent_id}/chat-filters/{field_name}` | Values of one chat filter |
 
 **Example: List Agents**
 
 ```http
-GET /public/v1/agents?app_id=1
+GET /public/v1/app/1/agents/
 X-API-Key: mattin_...
 
 Response:
-[
-  {
+{
+  "agents": [
+    {
+      "agent_id": 10,
+      "name": "Customer Support Bot",
+      "type": "agent",
+      "is_tool": false,
+      "request_count": 3,
+      "silo_ids": [2, 5]
+    }
+  ]
+}
+```
+
+#### Silos of an agent (`silo_ids`)
+
+An agent can have several silos. `silo_ids` is the ordered list, in responses and in requests. It replaces `silo_id`: see the [migration note](../../CHANGELOG.md#agents-can-have-several-silos-silo_id-is-now-silo_ids).
+
+```http
+PUT /public/v1/app/1/agents/10
+X-API-Key: mattin_...
+Content-Type: application/json
+
+{
+  "name": "Customer Support Bot",
+  "system_prompt": "You are a helpful support agent.",
+  "service_id": 1,
+  "silo_ids": [2, 5]
+}
+
+Response:
+{
+  "agent": {
     "agent_id": 10,
     "name": "Customer Support Bot",
-    "description": "Answers customer questions",
-    "type": "agent"
+    "service_id": 1,
+    "silo_ids": [2, 5],
+    "rag_max_retrieval_calls": 4,
+    "rag_fixed_filters": null
   }
-]
+}
 ```
+
+The response is shortened. In requests:
+
+- `silo_ids` omitted keeps the silos; `[]` detaches all; `null` or a repeated id is `422`.
+- `silo_id` is rejected with `422`, whatever its value.
+- Each silo must belong to the App (`400` otherwise). OCR agents have no silos.
+- `rag_fixed_filters` must apply to every attached silo. Otherwise the request is `400` and `detail` names the silo and the field, and nothing changes.
+- Each silo has a "get files" setting, which lets the agent read whole files of the silo's repository. It is not part of the public API and responses do not show it. A newly attached silo has it **on**; updates keep it while the silo stays attached, and detaching a silo and attaching it again turns it back on. Fixed filters do not limit which files can be read: to restrict that, turn the setting off in the agent form.
+
+**A `PUT` is not a partial update** for most fields: `name` is required, and `description`, `system_prompt`, `service_id`, `output_parser_id`, `temperature`, `is_tool` and `has_memory` are reset when omitted. Settings that only the web interface has (code interpreter, sandbox service, server tools) are cleared too. `silo_ids`, `prompt_template`, the `rag_*` fields and the memory limits are kept.
 
 ### Chat
 
@@ -288,33 +337,43 @@ Use the returned `file_id` in subsequent `/chat` calls via `file_references` par
 
 ### Repositories
 
-**Base**: `/public/v1/repositories`
+**Base**: `/public/v1/app/{app_id}/repositories`
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/` | List repositories |
-| GET | `/{repo_id}/resources` | List files in repository |
+| POST | `/` | Create repository |
+| GET / PUT / DELETE | `/{repo_id}` | Get, update or delete a repository |
+| POST | `/{repo_id}/docs/find` | Find indexed chunks |
+| GET / POST | `/{repo_id}/media` | List or upload video and audio |
+| POST | `/{repo_id}/media/youtube` | Add a YouTube video |
+| GET / DELETE | `/{repo_id}/media/{media_id}` | Media status, or delete |
+| POST | `/{repo_id}/media/{media_id}/move` | Move media (form `new_folder_id`) |
 
 **Example: List Repositories**
 
 ```http
-GET /public/v1/repositories?app_id=1
+GET /public/v1/app/1/repositories/
 X-API-Key: mattin_...
 
 Response:
-[
-  {
-    "repository_id": 5,
-    "name": "Documentation",
-    "silo_id": 2,
-    "status": "active"
-  }
-]
+{
+  "repositories": [
+    {
+      "repository_id": 5,
+      "name": "Documentation",
+      "app_id": 1,
+      "type": null,
+      "status": "active",
+      "create_date": "..."
+    }
+  ]
+}
 ```
 
 ### Silos
 
-**Base**: `/public/v1/silos`
+**Base**: `/public/v1/app/{app_id}/silos`
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
@@ -323,23 +382,52 @@ Response:
 
 ### Resources
 
-**Base**: `/public/v1/resources`
+**Base**: `/public/v1/app/{app_id}/resources`
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| GET | `/{resource_id}` | Get resource details |
-| GET | `/{resource_id}/content` | Download resource file |
+| GET | `/{repo_id}` | List documents of a repository |
+| POST | `/{repo_id}` | Upload documents (`files`, optional `folder_id`), answers `201` |
+| DELETE | `/{repo_id}/{resource_id}` | Delete a document |
+| GET | `/{repo_id}/{resource_id}/download` | Download a document |
 
-**Example: Download File**
+**Uploading does not replace files.** A name already used in the folder is stored as `name-2.ext`, `name-3.ext`, and so on. Read the stored name from `created_resources[].uri`; `original_filename` is the name you sent. To replace a document, delete the old one first, then upload.
 
-```http
-GET /public/v1/resources/42/content?app_id=1
-X-API-Key: mattin_...
+```bash
+curl -X DELETE "http://localhost:8000/public/v1/app/1/resources/5/42" \
+  -H "X-API-Key: mattin_..."
 
-Response: (file content)
-Content-Type: application/pdf
-Content-Disposition: attachment; filename="document.pdf"
+curl -X POST "http://localhost:8000/public/v1/app/1/resources/5" \
+  -H "X-API-Key: mattin_..." \
+  -F "files=@report.pdf"
 ```
+
+```json
+{
+  "message": "Successfully uploaded 1 files to repository 5",
+  "created_resources": [
+    { "resource_id": 43, "uri": "report.pdf", "original_filename": "report.pdf", "repository_id": 5, "content_type": ".pdf", "status": "indexed", "error_message": null, "create_date": "...", "size": null }
+  ],
+  "failed_files": [],
+  "indexing_failures": []
+}
+```
+
+Accepted types: `.pdf`, `.docx`, `.txt`, `.md`. Check `failed_files`: the request succeeds even if some files were rejected.
+
+#### Errors on repository files
+
+| Status | When | What to do |
+|--------|------|------------|
+| `409` | Repository busy: document upload and delete; media move, delete and YouTube add; repository deletion | Retry after a few seconds |
+| `409` | A video or audio item is still being processed (media move) | Retry when it has finished, or delete the item |
+| `409` | Media move out of a folder that is being deleted | Retry when the deletion has ended |
+| `500` | A document, media item or repository could not be deleted, for example because the vector store is down | Repeat the deletion later |
+| `503` | No free slot: document upload; document, repository media and silo media deletion | Wait the `Retry-After` seconds and retry |
+
+A media file upload reports a busy repository in `failed_files` instead of answering `409`. Deleting or resetting a conversation can also answer `409` "repository busy". After a `409` or `500` on a deletion, an item can still be listed but no longer be searchable: repeat the deletion. Slot limits: see [Environment Variables](../reference/environment-variables.md).
+
+Media sent straight to a silo is deleted with `DELETE /public/v1/app/{app_id}/silos/{silo_id}/media/{media_id}`. It answers `500` and keeps the item if its content cannot be removed, and `503` when no slot is free.
 
 ### OCR
 
@@ -521,9 +609,10 @@ See [A2A Integration](../ai/a2a-integration.md) for the full reference: URLs, vi
 | 401 | Unauthorized (invalid API key) |
 | 403 | Forbidden (revoked API key) |
 | 404 | Not Found |
-| 409 | Conflict: a service the request needs is past its end of service (`error_code: "SERVICE_RETIRED"`) |
+| 409 | Conflict: a service the request needs is past its end of service (`error_code: "SERVICE_RETIRED"`), or a resource is busy (see [Errors on repository files](#errors-on-repository-files)) |
 | 429 | Too Many Requests (rate limit exceeded) |
 | 500 | Internal Server Error |
+| 503 | Busy, retry after `Retry-After` seconds |
 
 **Retired services**: chat and silo endpoints (including indexing and search) return `409` with `{"detail": "<service name, retirement date and deprecation notice>", "error_code": "SERVICE_RETIRED"}` when the agent's LLM, or the silo's embedding, transcription or video service, is retired. Streaming responses send an SSE `error` event with `code: "service_retired"`. The OpenAI-compatible endpoint returns `409`, or an error chunk when streaming. Retired services are not retried, so fix it by selecting another service. Public silo responses do not include `lifecycle_warnings` (internal API only). See [Service End of Service](../guides/chat-bot/kb-ai-services.md#service-end-of-service).
 

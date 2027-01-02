@@ -20,6 +20,7 @@ from schemas.export_schemas import RepositoryExportFileSchema
 from routers.internal.auth_utils import get_current_user_oauth
 from routers.controls import enforce_file_size_limit
 from routers.controls.role_authorization import require_min_role, AppRole
+from routers.controls.upload_bulkhead import DELETE_SLOT, UPLOAD_SLOT
 from utils.error_handlers import ValidationError
 from utils.service_lifecycle import ServiceRetiredError
 
@@ -40,6 +41,9 @@ logger.info("Repositories router loaded successfully")
 
 
 REPOSITORY_IN_APP = Depends(require_repository_in_app)
+# Also listed ahead of a slot: who may not make the request must not wait for one.
+_require_editor = require_min_role("editor")
+EDITOR_BEFORE_SLOT = Depends(_require_editor)
 
 
 # ==================== REPOSITORY MANAGEMENT ====================
@@ -209,7 +213,7 @@ async def update_repository(
 @repositories_router.delete("/{repository_id}", dependencies=[REPOSITORY_IN_APP],
                            summary="Delete repository",
                            tags=["Repositories"])
-async def delete_repository(
+def delete_repository(
     app_id: int,
     repository_id: int,
     db: Annotated[Session, Depends(get_db)],
@@ -220,7 +224,8 @@ async def delete_repository(
     Delete a repository and all its resources.
     """
 
-    RepositoryService.delete_repository_router(repository_id, db)
+    if not RepositoryService.delete_repository_router(repository_id, db):
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to delete repository")
     
     return {"message": "Repository deleted successfully"}
 
@@ -288,16 +293,17 @@ async def export_repository(
 
 # ==================== RESOURCE MANAGEMENT ====================
 
-@repositories_router.post("/{repository_id}/resources", dependencies=[REPOSITORY_IN_APP],
+@repositories_router.post("/{repository_id}/resources",
+                         dependencies=[REPOSITORY_IN_APP, EDITOR_BEFORE_SLOT, UPLOAD_SLOT],
                          summary="Upload resources",
                          tags=["Resources"])
-async def upload_resources(
+def upload_resources(
     app_id: int,
     repository_id: int,
     files: Annotated[List[UploadFile], File(...)],
     db: Annotated[Session, Depends(get_db)],
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
-    role: Annotated[AppRole, Depends(require_min_role("editor"))],
+    role: Annotated[AppRole, Depends(_require_editor)],
     folder_id: Annotated[Optional[int], Form()] = None,
 ):
     """
@@ -323,7 +329,7 @@ async def upload_resources(
 @repositories_router.post("/{repository_id}/resources/{resource_id}/move", dependencies=[REPOSITORY_IN_APP],
                          summary="Move resource to different folder",
                          tags=["Resources"])
-async def move_resource(
+def move_resource(
     app_id: int,
     repository_id: int,
     resource_id: int,
@@ -350,16 +356,17 @@ async def move_resource(
     return result
 
 
-@repositories_router.delete("/{repository_id}/resources/{resource_id}", dependencies=[REPOSITORY_IN_APP],
+@repositories_router.delete("/{repository_id}/resources/{resource_id}",
+                           dependencies=[REPOSITORY_IN_APP, EDITOR_BEFORE_SLOT, DELETE_SLOT],
                            summary="Delete resource",
                            tags=["Resources"])
-async def delete_resource(
+def delete_resource(
     app_id: int,
     repository_id: int,
     resource_id: int,
     db: Annotated[Session, Depends(get_db)],
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
-    role: Annotated[AppRole, Depends(require_min_role("editor"))],
+    role: Annotated[AppRole, Depends(_require_editor)],
 ):
     """
     Delete a specific resource from a repository.
@@ -552,7 +559,7 @@ async def list_media(
 @repositories_router.post("/{repository_id}/media/{media_id}/move", dependencies=[REPOSITORY_IN_APP],
                          summary="Move media to different folder",
                          tags=["Media"])
-async def move_media(
+def move_media(
     app_id: int,
     repository_id: int,
     media_id: int,
@@ -590,14 +597,15 @@ async def get_media_status(
 ):
     return MediaService.get_repository_media(repository_id, media_id, db)
 
-@repositories_router.delete("/{repository_id}/media/{media_id}", dependencies=[REPOSITORY_IN_APP])
-async def delete_media(
+@repositories_router.delete("/{repository_id}/media/{media_id}",
+                           dependencies=[REPOSITORY_IN_APP, EDITOR_BEFORE_SLOT, DELETE_SLOT])
+def delete_media(
     app_id: int,
     repository_id: int,
     media_id: int,
     db: Annotated[Session, Depends(get_db)],
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
-    role: Annotated[AppRole, Depends(require_min_role("editor"))],
+    role: Annotated[AppRole, Depends(_require_editor)],
 ):
     """
     Delete a media file and all derived data (chunks, transcripts, embeddings).

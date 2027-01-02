@@ -10,6 +10,7 @@ export function ToolsTable({ tools }: { tools: ToolStats[] | null }) {
   const typeLabels: Record<ToolStats['tool_type'], string> = {
     AGENT: t('metricsDashboard.tools.types.subAgent'),
     MCP: 'MCP',
+    A2A: 'A2A',
     RETRIEVER: t('metricsDashboard.tools.types.knowledgeBase'),
     BUILTIN: t('metricsDashboard.tools.types.builtIn'),
   };

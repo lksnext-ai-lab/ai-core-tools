@@ -236,7 +236,7 @@ class Repository(Base):
 
 ### File Processing
 
-1. **Upload file** to repository via `/internal/repositories/{repo_id}/files`
+1. **Upload file** to repository via `/internal/apps/{app_id}/repositories/{repository_id}/resources` (or the [public API](../api/public-api.md#resources))
 2. **Extract text** from file:
    - **PDF**: `extract_text_from_pdf()` or OCR if no text layer
    - **DOCX**: Text extraction via `python-docx`
@@ -258,6 +258,21 @@ splitter = RecursiveCharacterTextSplitter(
 )
 chunks = splitter.split_text(extracted_text)
 ```
+
+### Files, Folders and Deletion
+
+Repository files live under `REPO_BASE_FOLDER/<repository_id>/`, in one directory per folder.
+
+| Operation | Behaviour |
+|-----------|-----------|
+| Upload, move | Never overwrites. A used name gets a suffix (`report-2.pdf`) |
+| Folder rename or move | Moves the directory and updates media file paths and search metadata. Refused if the target exists or media in it is being processed |
+| Delete document or media | Removes the vectors, then the database row, then the file. If the vector store fails, the item is kept |
+| Delete folder | Deletes its documents and media one by one, the folder last. Stops at the first failure and can be repeated. Files on disk that belong to no row are kept, and then renaming or moving another folder to that name gives `409` |
+| Delete repository | Removes the vector collection, then the database rows, then the files. If the vector store fails, the repository is kept. If the silo is not only its own (an import can reuse one), only its own content is removed |
+| Delete while processing | Allowed. What the indexing wrote meanwhile is removed |
+
+Operations that change a repository's files take a per-repository database lock, so they are safe across backend processes. A request that waits more than 5 seconds for it gets `409`. Concurrent uploads and deletions are limited per process (`REPOSITORY_*` in [Environment Variables](../reference/environment-variables.md)). Folder rename and move have no such limit and update search metadata inside the request. Error codes: [Internal API](../api/internal-api.md#file-operation-behaviour).
 
 ### Embedding Generation
 
@@ -376,31 +391,34 @@ docs = store.search_similar_documents(
 
 ### Retriever Integration with Agent Execution
 
-Agents use silos for RAG via the `silo_id` foreign key:
+An agent can have several silos, kept in order in the `agent_silos` table (see [Database Schema](../architecture/database.md#agentsilo)). For each one `agentTools.py` builds a search tool, `search_<silo name>_<silo id>`, and the model calls the ones it needs. Search settings, the shared call limit and `get_repository_file` are described in [Agent System](agent-system.md#rag-context).
 
-```python
-class Agent(Base):
-    silo_id = Column(Integer, ForeignKey('Silo.silo_id'))
-    silo = relationship('Silo')
-```
+### Fixed filters of an agent
 
-**Agent execution flow with RAG**:
+`rag_fixed_filters` is a list of `{field, op, value}` conditions added to every search of the agent, in every attached silo. The model and API callers cannot remove them. They are **applied completely or not at all**: if one condition cannot be applied to a silo, the search there returns no documents and a `WARNING` is logged (agent, silo and field names, never values). Saving such a filter is rejected.
 
-1. **User sends message** to agent
-2. **Agent checks for silo** association
-3. **If silo exists**, perform similarity search to retrieve context
-4. **Augment prompt** with retrieved documents
-5. **Send to LLM** with full context
+A condition cannot be applied when:
 
-**In code** (`agentTools.py`):
-```python
-if agent.silo_id:
-    retriever = get_vector_store_retriever(agent.silo, k=agent.silo.retrieval_count)
-    # Add retriever as a tool to the agent
-    tools.append(create_retriever_tool(retriever, name="knowledge_base"))
-```
+- the silo does not declare the field (`page`, `name`, `url` and `file_type` always count), or the operator is not one of `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`;
+- a range is neither on a numeric field nor an ISO 8601 date on a `date` or `str` field;
+- the value cannot be converted exactly to the field's type (for example a fraction on an `int` field), a list is used with an operator other than `$in`, or an `$in` list is empty;
+- one field and operator have two different values;
+- on PGVector, the field name starts with `$`;
+- on Qdrant, the field name contains `.`, `[`, `]`, `\` or `"`, or is `must`, `should`, `must_not` or `min_should`.
 
-The LLM can then invoke the `knowledge_base` tool to retrieve relevant context on demand.
+When saving, a filter on a `bool` field must be `true` or `false`. Older filters written as `yes` or `1` still apply and log a `WARNING`: correct and save them.
+
+`$ne` never matches documents without the field, nor lists that contain the value. This is the same in both stores, also for update and delete by metadata.
+
+Fixed filters limit searches only, not which files `get_repository_file` can fetch.
+
+**Known limits of filters on Qdrant:**
+
+- Range filters (`$gt`, `$lt`...) with limits of 16 digits or more may be off by one, also when deleting.
+- `$eq` can miss very small decimals and very large whole numbers stored as decimals.
+- Very long lists of decimals are slow.
+- `$ne` with a whole number of 16 digits or more also leaves out documents with numbers very close to it (a few units at 16 digits, from about one to eight thousand at 19). It never returns the excluded one. If you exclude long ids, store them as text.
+- `$ne` also returns documents whose field holds an object or a nested list (PGVector leaves them out).
 
 **Important**: `SiloService.get_silo_retriever` passes `search_type` as a top-level argument to LangChain's `as_retriever()`, not inside `search_kwargs`. This ensures MMR and threshold modes work correctly for production agents (a latent bug where `search_type` was silently ignored has been fixed).
 

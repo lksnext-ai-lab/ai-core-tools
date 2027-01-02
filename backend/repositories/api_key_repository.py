@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from models.api_key import APIKey
 from models.app import App
 from utils.logger import get_logger
+from utils.security import hash_api_key
 from datetime import datetime
 from sqlalchemy.orm import joinedload
 
@@ -34,18 +35,20 @@ class APIKeyRepository:
         Args:
             db: Database session
             app_id: ID of the app
-            api_key: API key value
+            api_key: Raw API key value, as sent by the caller
 
         Returns:
             API key or None if not found/active
         """
         return (
             db.query(APIKey)
+            .join(App, APIKey.app_id == App.app_id)
             .options(joinedload(APIKey.app).joinedload(App.owner))
             .filter(
                 APIKey.app_id == app_id,
-                APIKey.key == api_key,
-                APIKey.is_active.is_(True)
+                APIKey.key_hash == hash_api_key(api_key),
+                APIKey.is_active.is_(True),
+                App.is_admin_blocked.is_(False),
             )
             .first()
         )
@@ -66,6 +69,14 @@ class APIKeyRepository:
         return db.query(APIKey).filter(
             APIKey.key_id == key_id,
             APIKey.app_id == app_id
+        ).first()
+
+    @staticmethod
+    def get_by_id_and_user(db: Session, key_id: int, user_id: int) -> Optional[APIKey]:
+        """Get an API key only when it belongs to the specified user."""
+        return db.query(APIKey).filter(
+            APIKey.key_id == key_id,
+            APIKey.user_id == user_id
         ).first()
     
     @staticmethod

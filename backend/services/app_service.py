@@ -28,9 +28,9 @@ class AppService:
         """Get all apps."""
         return self.app_repo.get_all()
 
-    def get_apps(self, user_id: int) -> List[App]:
+    def get_apps(self, user_id: int, include_blocked: bool = False) -> List[App]:
         """Get all apps for a specific user (owned + collaborated) ordered by creation date"""
-        return self.collaboration_repo.get_user_accessible_apps(user_id)
+        return self.collaboration_repo.get_user_accessible_apps(user_id, include_blocked=include_blocked)
 
     def get_app(self, app_id: int) -> Optional[App]:
         """Get a specific app by ID"""
@@ -126,9 +126,9 @@ class AppService:
         from .mcp_config_service import MCPConfigService
         from .middleware_service import MiddlewareService
         from repositories.middleware_repository import MiddlewareRepository
-        from .resource_service import ResourceService
         from .skill_service import SkillService
         from .mcp_server_service import MCPServerService
+        from .repository_storage import RepositoryBusyError, check_repository_is_free
         
         # Get the app
         app = self.app_repo.get_by_id(app_id)
@@ -150,7 +150,11 @@ class AppService:
             sandbox_service_service = SandboxServiceService()
             api_key_service = APIKeyService()
             mcp_config_service = MCPConfigService()
-            resource_service = ResourceService()
+
+            # A busy repository refuses the request before anything is removed.
+            repository_ids = [r.repository_id for r in self.app_repo.get_repositories_by_app_id(app_id)]
+            for repository_id in repository_ids:
+                check_repository_is_free(self.db, repository_id)
 
             # Delete in the correct order to respect foreign key constraints
             
@@ -178,14 +182,6 @@ class AppService:
                 logger.info(f"Deleting MCP server {server.server_id}: {server.name}")
                 MCPServerService.delete_mcp_server(self.db, app_id, server.server_id)
 
-            # 4. Delete resources (they depend on repositories)
-            repositories = self.app_repo.get_repositories_by_app_id(app_id)
-            for repository in repositories:
-                resources = resource_service.get_resources_by_repo_id(repository.repository_id, self.db)
-                for resource in resources:
-                    logger.info(f"Deleting resource {resource.resource_id}: {resource.name}")
-                    resource_service.delete_resource(resource.resource_id, self.db)
-            
             # 5. Get domains (for later deletion; DomainUrl/CrawlPolicy/CrawlJob cascade from domain FK)
             domains = self.app_repo.get_domains_by_app_id(app_id)
 
@@ -201,8 +197,8 @@ class AppService:
                 if silo_id:
                     silo_service.delete_silo(silo_id, self.db)
 
-            # 6. Delete repositories (they depend on silos)
-            for repository in repositories:
+            # 6. Delete repositories with their documents and media (they depend on silos)
+            for repository in self.app_repo.get_repositories_by_app_id(app_id):
                 logger.info(f"Deleting repository {repository.repository_id}: {repository.name}")
                 repository_service.delete_repository(repository, self.db)
             
@@ -229,6 +225,15 @@ class AppService:
                 logger.info(f"Deleting MCP config {config.config_id}: {config.name}")
                 mcp_config_service.delete_mcp_config(self.db, app_id, config.config_id)
             
+            # 10b. Delete A2A connections (agent links and continuity rows go by FK cascade)
+            a2a_connections = self.app_repo.get_a2a_connections_by_app_id(app_id)
+            if a2a_connections:
+                from services.a2a_client.factory import build_offline_a2a_connection_service
+                a2a_service = build_offline_a2a_connection_service(self.db)
+                for connection in a2a_connections:
+                    logger.info(f"Deleting A2A connection {connection.id}")
+                    a2a_service.delete(app_id, connection.id)
+
             # 11. Delete API keys
             api_keys = self.app_repo.get_api_keys_by_app_id(app_id)
             for api_key in api_keys:
@@ -288,6 +293,11 @@ class AppService:
 
             return success
                 
+        except RepositoryBusyError:
+            # A repository is in use: answer 409 so the caller retries, instead of a generic failure.
+            logger.warning(f"Deletion of app {app_id} stopped: one of its repositories is busy")
+            self.db.rollback()
+            raise
         except Exception as e:
             logger.error(f"Error during cascade deletion of app {app_id}: {str(e)}")
             # Rollback the transaction

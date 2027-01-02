@@ -1,6 +1,7 @@
 """Service for importing complete app configuration."""
 
 import time
+from collections import Counter
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime
 from sqlalchemy.orm import Session
@@ -20,12 +21,15 @@ from services.embedding_service_import_service import (
 )
 from services.output_parser_import_service import OutputParserImportService
 from services.mcp_config_import_service import MCPConfigImportService
+from services.a2a_client.import_service import A2AConnectionImportService
 from services.silo_import_service import SiloImportService
 from services.repository_import_service import RepositoryImportService
 from services.domain_import_service import DomainImportService
 from services.agent_import_service import AgentImportService
+from services.agent_silo_transfer import agent_silo_names, is_ocr_export, safe_reason
 from repositories.app_repository import AppRepository
 from models.app import App
+from utils.error_handlers import AppError
 import logging
 
 logger = logging.getLogger(__name__)
@@ -44,6 +48,7 @@ class FullAppImportService:
         "embedding_services",
         "output_parsers",
         "mcp_configs",
+        "a2a_connections",  # before agents: agents link them by name
         "silos",
         "repositories",
         "domains",
@@ -65,6 +70,7 @@ class FullAppImportService:
         self.embedding_import = EmbeddingServiceImportService(session)
         self.parser_import = OutputParserImportService(session)
         self.mcp_import = MCPConfigImportService(session)
+        self.a2a_import = A2AConnectionImportService(session)
         self.silo_import = SiloImportService(session)
         self.repository_import = RepositoryImportService(session)
         self.domain_import = DomainImportService(session)
@@ -122,6 +128,7 @@ class FullAppImportService:
             ),
             "output_parsers": len(export_data.output_parsers),
             "mcp_configs": len(export_data.mcp_configs),
+            "a2a_connections": len(export_data.a2a_connections),
             "silos": len(export_data.silos),
             "repositories": len(export_data.repositories),
             "domains": len(export_data.domains),
@@ -168,6 +175,11 @@ class FullAppImportService:
                 component_name=m.name,
                 bundled=True,
             ))
+
+        # Preview A2A connections (a full app import always creates a new app: no name conflicts, hence app 0)
+        a2a_previews = [
+            self.a2a_import.preview_item(c, 0) for c in export_data.a2a_connections
+        ]
 
         # Preview silos + dependency edges
         silo_previews = []
@@ -264,18 +276,23 @@ class FullAppImportService:
                         for s in export_data.ai_services
                     ),
                 ))
-            if a.silo_name:
+            for silo_name in [] if is_ocr_export(a) else agent_silo_names(a):
                 dependencies.append(DependencyInfo(
                     source_type="agent",
                     source_name=a.name,
                     depends_on_type="silo",
-                    depends_on_name=a.silo_name,
+                    depends_on_name=silo_name,
                     mandatory=False,
                     bundled=any(
-                        s.name == a.silo_name
+                        s.name == silo_name
                         for s in export_data.silos
                     ),
                 ))
+            if a.has_fixed_filters:
+                global_warnings.append(
+                    f"Agent '{a.name}' had fixed filters where it was exported. They are not in the file: "
+                    f"set them again after the import."
+                )
             if a.output_parser_name:
                 dependencies.append(DependencyInfo(
                     source_type="agent",
@@ -298,6 +315,18 @@ class FullAppImportService:
                     bundled=any(
                         m.name == mcp_ref.mcp_name
                         for m in export_data.mcp_configs
+                    ),
+                ))
+            for a2a_ref in a.agent_a2a_refs:
+                dependencies.append(DependencyInfo(
+                    source_type="agent",
+                    source_name=a.name,
+                    depends_on_type="a2a_connection",
+                    depends_on_name=a2a_ref.connection_name,
+                    mandatory=False,
+                    bundled=any(
+                        c.name == a2a_ref.connection_name
+                        for c in export_data.a2a_connections
                     ),
                 ))
             for tool_ref in a.agent_tool_refs:
@@ -335,6 +364,7 @@ class FullAppImportService:
             embedding_services=embedding_previews,
             output_parsers=parser_previews,
             mcp_configs=mcp_previews,
+            a2a_connections=a2a_previews,
             silos=silo_previews,
             repositories=repo_previews,
             domains=domain_previews,
@@ -383,6 +413,7 @@ class FullAppImportService:
                 "embedding_service": "embedding_services",
                 "output_parser": "output_parsers",
                 "mcp_config": "mcp_configs",
+                "a2a_connection": "a2a_connections",
                 "silo": "silos",
                 "repository": "repositories",
                 "domain": "domains",
@@ -452,11 +483,15 @@ class FullAppImportService:
                 component_data = getattr(export_data, component_type, [])
                 logger.info(f"Starting import of {len(component_data)} {component_type}")
                 try:
+                    item_errors: List[str] = []  # Components that failed on their own
                     count, warnings, mappings = self._import_component_type(
                         component_type, export_data, app_id, conflict_mode,
-                        component_id_mappings, api_keys=api_keys,
+                        component_id_mappings, api_keys=api_keys, errors=item_errors,
                     )
                     components_imported[component_type] = count
+                    if item_errors:
+                        all_errors.extend(item_errors)
+                        components_skipped[component_type] = len(item_errors)
                     all_warnings.extend(warnings)
                     # Update mappings for dependency resolution
                     if component_type in component_id_mappings:
@@ -484,7 +519,7 @@ class FullAppImportService:
             else:
                 self.session.rollback()
                 logger.error(
-                    f"Rolling back full app import due to errors: {all_errors}"
+                    f"Full app import of '{app_name}' completed with errors; what was imported is kept: {all_errors}"
                 )
 
         except Exception as e:
@@ -598,6 +633,7 @@ class FullAppImportService:
         conflict_mode: ConflictMode,
         component_id_mappings: dict,
         api_keys: Optional[Dict[str, str]] = None,
+        errors: Optional[List[str]] = None,
     ) -> Tuple[int, List[str], dict]:
         """Import all components of a specific type.
 
@@ -610,6 +646,7 @@ class FullAppImportService:
                 dependency resolution
             api_keys: Optional dict of original service name -> API key
                 to apply after creation.
+            errors: Receives the silos that failed; the others are still imported.
 
         Returns:
             Tuple of (count_imported, warnings, new_mappings)
@@ -744,25 +781,43 @@ class FullAppImportService:
                 warnings.extend(result.warnings)
                 count += 1
 
+        elif component_type == "a2a_connections":
+            # A connection that fails validation is skipped with a warning; the rest of the app still imports.
+            for item in component_data:
+                try:
+                    result = self.a2a_import.import_item(item, app_id, conflict_mode)
+                except AppError as e:
+                    logger.warning("Skipped A2A connection import: %s", type(e).__name__)
+                    warnings.append(f"A2A connection '{item.name}' was not imported: {e.message}")
+                    continue
+                warnings.extend(result.warnings)
+                count += 1
+
         elif component_type == "silos":
+            # A failed silo is rolled back on its own: nothing earlier may still be pending (the new App included).
+            self.session.commit()
             for item in component_data:
                 from schemas.export_schemas import SiloExportFileSchema
 
-                item_export = SiloExportFileSchema(
-                    metadata=export_data.metadata, silo=item
-                )
                 original_name = item.name
                 logger.debug(f"Importing silo: {original_name}")
-                result = self.silo_import.import_silo(
-                    export_data=item_export,
-                    app_id=app_id,
-                    conflict_mode=conflict_mode,
-                    embedding_service_id_map=component_id_mappings["embedding_services"],
-                    output_parser_id_map=component_id_mappings["output_parsers"],
-                )
+                try:
+                    result = self.silo_import.import_silo(
+                        export_data=SiloExportFileSchema(metadata=export_data.metadata, silo=item),
+                        app_id=app_id,
+                        conflict_mode=conflict_mode,
+                        embedding_service_id_map=component_id_mappings["embedding_services"],
+                        output_parser_id_map=component_id_mappings["output_parsers"],
+                    )
+                except Exception as e:  # noqa: BLE001 - later silos must still import
+                    self.session.rollback()
+                    logger.warning("Failed to import silo '%s': %s", original_name, type(e).__name__)
+                    if errors is not None:
+                        errors.append(f"silos: '{original_name}': {safe_reason(e)}")
+                    continue
                 warnings.extend(result.warnings)
-                # Track silo name -> ID for repos/domains
-                new_mappings[original_name] = result.component_id
+                # Recorded at once: repositories, domains and agents find the silo through this map
+                component_id_mappings["silos"][original_name] = result.component_id
                 logger.debug(
                     f"Mapped silo '{original_name}' "
                     f"-> ID {result.component_id}"
@@ -843,6 +898,16 @@ class FullAppImportService:
                 count += 1
 
         elif component_type == "agents":
+            # Agents refer to silos by name: two silos with one name cannot be told apart.
+            silo_name_counts = Counter(silo.name for silo in export_data.silos)
+            warnings.extend(
+                f"Several silos in the file are named '{name}': check the silos of agent '{agent.name}'."
+                for agent in component_data
+                for name in dict.fromkeys(agent_silo_names(agent))
+                if silo_name_counts[name] > 1
+            )
+            # A failed agent is rolled back on its own: nothing earlier may still be pending.
+            self.session.commit()
             # Tool agents first, so the agents using them can resolve them by name.
             for item in _agents_in_dependency_order(component_data):
                 from schemas.export_schemas import AgentExportFileSchema
@@ -858,16 +923,15 @@ class FullAppImportService:
                         conflict_mode=conflict_mode,
                         ai_service_id_map=component_id_mappings["ai_services"],
                         middleware_id_map=component_id_mappings["middlewares"],
+                        silo_id_map=component_id_mappings["silos"],
                     )
                     warnings.extend(result.warnings)
                     count += 1
                 except Exception as e:
                     # Log error but continue with next agent (allows partial import)
-                    logger.warning(
-                        f"Failed to import agent '{item.name}': {e}", 
-                        exc_info=True
-                    )
-                    warnings.append(f"Agent '{item.name}' import failed: {str(e)}")
+                    self.session.rollback()
+                    logger.warning("Failed to import agent '%s': %s", item.name, type(e).__name__)
+                    warnings.append(f"Agent '{item.name}' import failed: {safe_reason(e)}")
 
         return count, warnings, new_mappings
 

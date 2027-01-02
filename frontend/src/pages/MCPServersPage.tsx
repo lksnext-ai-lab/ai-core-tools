@@ -21,10 +21,11 @@ import Alert from '../components/ui/Alert';
 import Title from '../components/ui/Title';
 import { SidePanel } from '../components/ui/SidePanel';
 import MCPServerDetailPage from './MCPServerDetailPage';
+import { formatDate as formatYmd } from '../utils/dateFormat';
 
 function MCPServersPage() {
   const { appId } = useParams();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const { hasMinRole, userRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.ADMINISTRATOR);
   const confirm = useConfirm();
@@ -222,7 +223,7 @@ function MCPServersPage() {
             },
             {
               header: t('mcpServersPage.columns.created'),
-              render: (server) => server.create_date ? new Date(server.create_date).toLocaleDateString(i18n.resolvedLanguage) : t('mcpServersPage.notAvailable'),
+              render: (server) => server.create_date ? formatYmd(server.create_date) : t('mcpServersPage.notAvailable'),
               className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark'
             },
             {

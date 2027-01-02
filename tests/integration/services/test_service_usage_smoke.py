@@ -31,7 +31,8 @@ def test_app_scope_isolated_and_move(db, fake_app):
     db.flush()
     mk = lambda cls, app, svc, **kw: cls(name=f"usage-{cls.__name__}-{app}-{svc}", description="d",  # noqa: E731
                                          system_prompt="s", app_id=app, service_id=svc, temperature=0.5, **kw)
-    a_mine = mk(Agent, fake_app.app_id, system.service_id, silo_id=silo.silo_id)
+    a_mine = mk(Agent, fake_app.app_id, system.service_id)
+    a_mine.set_silo_ids([silo.silo_id])
     a_ocr = mk(OCRAgent, fake_app.app_id, system.service_id, vision_service_id=system.service_id)
     a_other = mk(Agent, other.app_id, system.service_id)
     db.add_all([a_mine, a_ocr, a_other])

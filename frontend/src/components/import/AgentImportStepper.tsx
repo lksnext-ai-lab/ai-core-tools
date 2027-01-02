@@ -15,12 +15,15 @@ import AgentStepReview from './steps/AgentStepReview';
 import AgentStepResult from './steps/AgentStepResult';
 import Modal from '../ui/Modal';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
+import { siloSelectionPayload } from '../../utils/agentImportSilos';
 
 interface Props {
   appId: number;
   isOpen: boolean;
   onClose: () => void;
-  onImportComplete: () => void;
+  /** `keepOpen`: the result has warnings to read, so the dialog must stay. */
+  onImportComplete: (keepOpen: boolean) => void;
 }
 
 function AgentImportStepper({
@@ -30,6 +33,7 @@ function AgentImportStepper({
   onImportComplete,
 }: Readonly<Props>) {
   const { t } = useTranslation('common');
+  const navigate = useNavigate();
 
   const steps: StepDefinition[] = [
     { id: 'upload', label: t('importModal.agentSteps.upload') },
@@ -67,9 +71,14 @@ function AgentImportStepper({
     ServiceOptionLike[]
   >([]);
   const [importBundledSilo, setImportBundledSilo] = useState(true);
+  const [siloSelection, setSiloSelection] = useState<Record<number, number>>({});
+  const [appSilos, setAppSilos] = useState<Array<{ silo_id: number; name: string }>>([]);
+  const [appSilosFailed, setAppSilosFailed] = useState(false);
   const [importBundledOutputParser, setImportBundledOutputParser] =
     useState(true);
   const [importBundledMCPConfigs, setImportBundledMCPConfigs] =
+    useState(true);
+  const [importBundledA2AConnections, setImportBundledA2AConnections] =
     useState(true);
   const [importBundledAgentTools, setImportBundledAgentTools] =
     useState(true);
@@ -107,10 +116,44 @@ function AgentImportStepper({
     void loadAIServices();
   }, [isOpen, appId]);
 
+  // The silos of the App are offered for the silos of the file that are missing.
+  const hasFileSilos = !!preview && preview.silos.length > 0;
+  useEffect(() => {
+    if (!isOpen || !hasFileSilos) return;
+    setAppSilosFailed(false);
+    apiService
+      .getSilos(appId)
+      .then((silos) => setAppSilos(silos ?? []))
+      .catch(() => setAppSilosFailed(true));
+  }, [isOpen, appId, hasFileSilos]);
+
+  const handleSiloSelection = useCallback((index: number, siloId: number | null) => {
+    setSiloSelection((previous) => {
+      const next = { ...previous };
+      if (siloId === null) delete next[index];
+      else next[index] = siloId;
+      return next;
+    });
+  }, []);
+
   const handleFileSelect = useCallback(
     async (selectedFile: File) => {
       setFile(selectedFile);
       setPreview(null);
+      // Every choice was made about the previous file.
+      setUseExistingAIService(false);
+      setSelectedAIServiceId(null);
+      setImportBundledSilo(true);
+      setSiloSelection({});
+      setImportBundledOutputParser(true);
+      setImportBundledMCPConfigs(true);
+      setImportBundledA2AConnections(true);
+      setImportBundledAgentTools(true);
+      setConflictMode('fail');
+      setNewName('');
+      setImportResult(null);
+      setImportError(null);
+      setStepStatuses({});
       setValidationError(null);
       setIsValidating(true);
 
@@ -227,7 +270,9 @@ function AgentImportStepper({
           importBundledSilo,
           importBundledOutputParser,
           importBundledMCPConfigs,
+          importBundledA2AConnections,
           importBundledAgentTools,
+          siloSelection: siloSelectionPayload(preview?.silos ?? [], importBundledSilo, siloSelection),
         }
       );
       setImportResult(result);
@@ -236,7 +281,7 @@ function AgentImportStepper({
           ...prev,
           result: 'completed',
         }));
-        onImportComplete();
+        onImportComplete((result.summary?.warnings?.length ?? 0) > 0);
       } else {
         setStepStatuses((prev) => ({
           ...prev,
@@ -271,6 +316,8 @@ function AgentImportStepper({
 
   const handleViewAgent = () => {
     onClose();
+    const agentId = importResult?.summary?.component_id;
+    if (agentId) navigate(`/apps/${appId}/agents/${agentId}`);
   };
 
   const handleStepClick = (stepIndex: number) => {
@@ -338,10 +385,14 @@ function AgentImportStepper({
               setSelectedAIServiceId
             }
             availableAIServices={availableAIServices}
-            importBundledSilo={importBundledSilo}
-            onImportBundledSiloChange={
-              setImportBundledSilo
-            }
+            siloChoices={{
+              importBundled: importBundledSilo,
+              onImportBundledChange: setImportBundledSilo,
+              selection: siloSelection,
+              onSelectionChange: handleSiloSelection,
+              appSilos,
+              appSilosFailed,
+            }}
             importBundledOutputParser={
               importBundledOutputParser
             }
@@ -353,6 +404,12 @@ function AgentImportStepper({
             }
             onImportBundledMCPConfigsChange={
               setImportBundledMCPConfigs
+            }
+            importBundledA2AConnections={
+              importBundledA2AConnections
+            }
+            onImportBundledA2AConnectionsChange={
+              setImportBundledA2AConnections
             }
             importBundledAgentTools={
               importBundledAgentTools
@@ -380,11 +437,16 @@ function AgentImportStepper({
             selectedAIServiceId={selectedAIServiceId}
             availableAIServices={availableAIServices}
             importBundledSilo={importBundledSilo}
+            siloSelection={siloSelection}
+            appSilos={appSilos}
             importBundledOutputParser={
               importBundledOutputParser
             }
             importBundledMCPConfigs={
               importBundledMCPConfigs
+            }
+            importBundledA2AConnections={
+              importBundledA2AConnections
             }
             importBundledAgentTools={
               importBundledAgentTools

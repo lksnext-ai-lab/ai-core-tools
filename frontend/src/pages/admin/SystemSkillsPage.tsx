@@ -26,9 +26,10 @@ import { ButtonApp } from '../../components/ui/ButtonApp';
 import { Spinner } from '../../components/ui/Spinner';
 import Title from '../../components/ui/Title';
 import BackgroundImage from '../../components/ui/BackgroundImage';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 function SystemSkillsPage() {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const confirm = useConfirm();
   const mutate = useApiMutation();
 
@@ -271,7 +272,7 @@ function SystemSkillsPage() {
             },
             {
               header: t('skillsPage.columns.created'),
-              render: (skill) => (skill.created_at ? new Date(skill.created_at).toLocaleDateString(i18n.language) : t('skillsPage.notAvailable')),
+              render: (skill) => (skill.created_at ? formatYmd(skill.created_at) : t('skillsPage.notAvailable')),
               className: 'px-6 py-4 whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark',
             },
             {

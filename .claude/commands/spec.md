@@ -8,7 +8,7 @@ allowed-tools: [Agent, Read, Glob, Grep, Bash, Skill]
 
 Request: **$ARGUMENTS**
 
-You are the tech lead orchestrating spec-driven development. Drive this sequence from the main conversation (subagents cannot spawn subagents — you pass each one's output to the next).
+You are the tech lead orchestrating spec-driven development. Drive this sequence from the main conversation (you spawn every agent and pass each one's output to the next).
 
 ## Steps
 

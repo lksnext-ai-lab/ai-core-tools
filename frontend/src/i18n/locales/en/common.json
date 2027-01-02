@@ -1,7 +1,11 @@
 {
+  "stepper": {
+    "completed": "Step {{number}}, {{label}}: completed"
+  },
   "save": "Save",
   "confirm": "Confirm",
   "cancel": "Cancel",
+  "confirmTypeExactly": "Type exactly: {{phrase}}",
   "delete": "Delete",
   "edit": "Edit",
   "close": "Close",
@@ -100,6 +104,7 @@
       "embeddingServices": "Embedding Services",
       "sandboxServices": "Sandbox Services",
       "mcpConfigs": "MCP Configs",
+      "remoteAgentsA2a": "Remote agents (A2A)",
       "apiKeys": "API Keys",
       "dataStructures": "Data Structures",
       "collaboration": "Collaboration",
@@ -292,6 +297,8 @@
       "leaveApp": "Leave app",
       "deleteApp": "Delete app"
     },
+    "blocked": "Blocked",
+    "blockedApp": "{{name}} (blocked)",
     "configured": "Configured",
     "notConfigured": "Not configured",
     "roles": {
@@ -306,7 +313,9 @@
       "domains": "Domains",
       "silos": "Silos",
       "collaborators": "Collabs"
-    }
+    },
+    "blockedReason": "Reason: {{reason}}",
+    "blockedSince": "Blocked since {{date}}"
   },
   "appForm": {
     "name": "App Name",
@@ -387,6 +396,22 @@
     "openAiApiImpactExisting": "Does not affect your existing internal APIs or agent functionality",
     "appConfigurationTitle": "App Configuration",
     "appConfigurationMessage": "These settings affect the overall behavior of your app. The app name is used in navigation and API responses. Changes to these settings are applied immediately.",
+    "ownershipTitle": "Transfer ownership",
+    "ownershipDescription": "Offer this app to another user. The transfer only takes effect once they accept it.",
+    "ownershipSearchLabel": "Recipient",
+    "ownershipSearchPlaceholder": "Search by name or email",
+    "ownershipError": "The ownership action could not be completed.",
+    "ownershipOfferConfirmTitle": "Offer ownership",
+    "ownershipOfferConfirmMessage": "Offer ownership of {{app}} to {{name}}? They must accept before the transfer takes effect.",
+    "ownershipOfferConfirm": "Send offer",
+    "ownershipOfferSent": "Ownership offer sent to {{name}}.",
+    "ownershipCancelConfirmTitle": "Cancel ownership offer",
+    "ownershipCancelConfirmMessage": "Cancel the pending ownership offer for {{app}}?",
+    "ownershipCancelConfirm": "Cancel offer",
+    "ownershipCancelled": "Ownership offer cancelled.",
+    "ownershipSelected": "Selected: {{name}} ({{email}})",
+    "ownershipOffer": "Offer ownership",
+    "ownershipCancelOffer": "Cancel pending offer",
     "aboutSandboxServicesTitle": "About Sandbox Services",
     "aboutSandboxServicesMessageBeforeSettings": "A Sandbox Service controls the isolated environment where agents execute Python code when the Code Interpreter capability is enabled. Configure OpenSandbox (self-hosted, container-isolated), Daytona, or E2B (managed cloud sandboxes) services under",
     "selectService": "Select a service",
@@ -632,6 +657,7 @@
     "entity": "Middleware"
   },
   "middlewareForm": {
+    "a2aSource": "Remote agent (A2A)",
     "validation": {
       "summaryTitle_one": "Check {{count}} field",
       "summaryTitle_other": "Check {{count}} fields",
@@ -702,6 +728,8 @@
       "timeoutHelp": "Requests nobody answers in time are rejected: the tool is not executed and the agent answers without it.",
       "agentsAsTools": "Agents used as tools",
       "noAgents": "No agents in this app are marked as tools.",
+      "a2aTools": "Remote agents (A2A)",
+      "noA2a": "No remote agents (A2A) connected in this app.",
       "mcpTools": "MCP server tools",
       "noMcpServers": "No MCP servers configured in this app.",
       "loadingTools": "Loading…",
@@ -1684,6 +1712,9 @@
       "uploading": "Uploading...",
       "upload": "Upload"
     },
+    "renamed": {
+      "savedAs": "\"{{original}}\" was saved as \"{{stored}}\"."
+    },
     "errors": {
       "loadRepository": "Failed to load repository",
       "uploadFailed": "Upload failed:\n{{messages}}",
@@ -1725,6 +1756,8 @@
     "loadingWorkspace": "Loading workspace...",
     "appNotFound": "App Not Found",
     "requestedAppNotFound": "The requested app could not be found.",
+    "appBlockedTitle": "App blocked by administrator",
+    "appBlockedMessage": "This app has been blocked by an administrator. Please contact the administrator for more information.",
     "backToApps": "Back to Apps",
     "subtitle": "Manage your AI components and data resources",
     "workspace": "Workspace",
@@ -1812,7 +1845,9 @@
       "calls_other": "{{usage}}/{{limit}} calls",
       "resetsIn": "Resets in {{time}}",
       "overLimit": "Over limit!"
-    }
+    },
+    "appBlockedReason": "Reason: {{reason}}",
+    "appBlockedSince": "Blocked since {{date}}."
   },
   "compactServiceEditor": {
     "panelLabel": "Service",
@@ -2208,8 +2243,12 @@
         "outputParser": "Output Parser",
         "mcpConfigs_one": "MCP Config ({{count}})",
         "mcpConfigs_other": "MCP Configs ({{count}})",
+        "a2aConnections_one": "Remote agent ({{count}})",
+        "a2aConnections_other": "Remote agents ({{count}})",
         "agentTools_one": "Agent Tool ({{count}})",
-        "agentTools_other": "Agent Tools ({{count}})"
+        "agentTools_other": "Agent Tools ({{count}})",
+        "silos_one": "Silo ({{count}})",
+        "silos_other": "Silos ({{count}})"
       }
     },
     "agentSteps": {
@@ -2235,6 +2274,8 @@
         "outputParsers_other": "Output Parsers",
         "mcpConfigs_one": "MCP Config",
         "mcpConfigs_other": "MCP Configs",
+        "a2aConnections_one": "Remote agent",
+        "a2aConnections_other": "Remote agents",
         "silos_one": "Silo",
         "silos_other": "Silos",
         "repositories_one": "Repository",
@@ -2304,10 +2345,13 @@
       "counts": {
         "mcpConfigs_one": "{{count}} config",
         "mcpConfigs_other": "{{count}} configs",
+        "a2aConnections_one": "{{count}} remote agent",
+        "a2aConnections_other": "{{count}} remote agents",
         "agentTools_one": "{{count}} tool",
         "agentTools_other": "{{count}} tools"
       },
-      "apiKeysWarning": "API keys for imported services will need to be configured after import."
+      "apiKeysWarning": "API keys for imported services will need to be configured after import.",
+      "skippedSilos": "These silos will not be attached: {{names}}."
     },
     "agentResult": {
       "importing": "Importing agent...",
@@ -2326,7 +2370,8 @@
       "warnings_other": "Warnings ({{count}})",
       "errors_one": "Error ({{count}})",
       "errors_other": "Errors ({{count}})",
-      "openAppDashboard": "Open App Dashboard"
+      "openAppDashboard": "Open App Dashboard",
+      "partialTitle": "Imported with errors"
     },
     "agentDependencies": {
       "description": "Configure how dependencies are resolved for this agent.",
@@ -2337,12 +2382,22 @@
       "selectAIService": "-- Select AI Service --",
       "apiKeyWarning": "The API key must be configured after import.",
       "missingAIService": "Agent \"{{name}}\" requires an AI service, but none is bundled. Select an existing one.",
-      "siloTitle": "Silo (Knowledge Base)",
+      "siloTitle": "Silos (Knowledge Base)",
       "importComponent": "Import: {{name}}",
       "includesEmbeddingService": "Includes embedding service: {{name}}",
       "includesOutputParser": "Includes output parser: {{name}}",
       "importAllMCPConfigs": "Import all MCP configs",
-      "importAllAgentTools": "Import all agent tools"
+      "importAllA2AConnections": "Import all remote agents (A2A)",
+      "importAllAgentTools": "Import all agent tools",
+      "importBundledSilos": "Import the silos included in the file",
+      "siloState": {
+        "bundled": "Included in the file",
+        "found": "Found in this App",
+        "missing": "Missing"
+      },
+      "replaceSilo": "Silo to use instead of {{name}}",
+      "withoutSilo": "Import without it",
+      "silosLoadFailed": "Could not load the silos of this App."
     },
     "appConfig": {
       "conflictWarning": "An app named \"{{name}}\" already exists. Choose how to handle the conflict.",
@@ -2570,12 +2625,34 @@
       "name": "Name",
       "description": "Description",
       "fields": "Fields",
+      "usage": "Usage",
       "created": "Created",
       "actions": "Actions"
     },
     "fieldCount_one": "{{count}} field",
     "fieldCount_other": "{{count}} fields",
+    "usage": {
+      "notUsed": "Not used",
+      "agentsLabel": "Agents",
+      "usedInLabel": "Used in",
+      "usesLabel": "Uses",
+      "moreCount": "+{{count}} more",
+      "viewDetails": "View usage",
+      "panelBadge": "Usage",
+      "panelSubtitle": "Agents and data structures connected to {{name}}.",
+      "usedByAgents_one": "{{count}} agent",
+      "usedByAgents_other": "{{count}} agents",
+      "usedByStructures_one": "Used by {{count}} structure",
+      "usedByStructures_other": "Used by {{count}} structures",
+      "usesStructures_one": "Uses {{count}} structure",
+      "usesStructures_other": "Uses {{count}} structures"
+    },
+    "tree": {
+      "sharedBadge": "Shared · ×{{count}}",
+      "sharedTooltip": "Same structure reused in {{count}} places. Editing or deleting it affects all of them."
+    },
     "actions": {
+      "usedBy": "Used by",
       "edit": "Edit",
       "delete": "Delete",
       "menuForStructure": "Actions for {{name}}"
@@ -2747,6 +2824,295 @@
     "activeHelp": "Inactive keys cannot be used to access the API",
     "securityTitle": "API Key Security",
     "securityMessage": "Your API key will be generated automatically and shown only once. Make sure to copy and store it securely before closing this dialog."
+  },
+  "a2aConnectionsPage": {
+    "title": "Remote agents (A2A)",
+    "subtitle": "Connect agents to remote A2A agents so they can call them as tools",
+    "loading": "Loading remote agents...",
+    "loadFailed": "Failed to load remote agents",
+    "retry": "Retry",
+    "appIdNotFound": "App ID not found",
+    "entity": "remote agent connection",
+    "confirmDeleteNamed": "Are you sure you want to delete \"{{name}}\"? This action cannot be undone.",
+    "usageUnknown": "Could not check which agents use this connection.",
+    "usedByAgents_one": "{{count}} agent uses this connection and will lose access to the remote agent:",
+    "usedByAgents_other": "{{count}} agents use this connection and will lose access to the remote agent:",
+    "notUsed": "No agent uses this connection.",
+    "usageFailed": "Failed to load the agents using this connection",
+    "deleting": "Deleting remote agent connection...",
+    "deleted": "Remote agent connection deleted",
+    "deleteFailed": "Failed to delete remote agent connection",
+    "import": "Import",
+    "imported": "Remote agent connection imported",
+    "importFailed": "Failed to import remote agent connection",
+    "addConnection": "Add remote agent",
+    "addFirstConnection": "Add first remote agent",
+    "export": "Export",
+    "exporting": "Exporting...",
+    "exportAdminOnlyLabel": "Export (administrators only)",
+    "exportAdminOnly": "Only administrators can export a connection that uses credentials.",
+    "exportFailed": "Failed to export remote agent connection",
+    "exportSuccess": "Connection exported without credentials. Re-enter them after importing it.",
+    "test": "Test connection",
+    "testing": "Testing...",
+    "testOk": "The remote agent responded correctly",
+    "testFailed": "The connection test failed",
+    "refresh": "Refresh card",
+    "refreshing": "Refreshing...",
+    "refreshed": "Agent card refreshed",
+    "refreshChanged": "Agent card refreshed. The remote agent changed: review the connection.",
+    "refreshFailed": "Failed to refresh the agent card",
+    "edit": "Edit",
+    "delete": "Delete",
+    "close": "Close",
+    "noRemoteName": "Not verified yet",
+    "opensInNewTab": "opens in a new tab",
+    "usable": "Usable",
+    "unusable": "Unusable",
+    "usedByCount_one": "{{count}} agent",
+    "usedByCount_other": "{{count}} agents",
+    "filesEnabled": "Receives files",
+    "filesDisabled": "No files",
+    "componentLabel": "Remote agent connection",
+    "editTitle": "Edit remote agent",
+    "createTitle": "Add remote agent",
+    "created": "Remote agent connection created",
+    "updated": "Remote agent connection updated",
+    "security": {
+      "title": "Security notice",
+      "message": "Remote agent connections export without credentials. Re-enter the credentials after importing a connection."
+    },
+    "disabled": {
+      "title": "Remote agents are disabled",
+      "message": "The A2A client is turned off on this server, so connections cannot be tested, refreshed or used by agents. Contact your administrator."
+    },
+    "about": {
+      "title": "About remote agents (A2A)",
+      "description": "A connection points to the agent card of a remote agent that speaks the A2A protocol. Agents linked to it can delegate tasks to the remote agent as a tool. What the remote agent returns is treated as untrusted text."
+    },
+    "columns": {
+      "name": "Name",
+      "remoteAgent": "Remote agent",
+      "verification": "Verification",
+      "availability": "Availability",
+      "usedBy": "Used by",
+      "files": "Files",
+      "actions": "Actions"
+    },
+    "actions": {
+      "menuForConnection": "Actions for {{name}}"
+    },
+    "empty": {
+      "title": "No remote agents",
+      "subtitle": "Add a connection to let your agents call agents hosted elsewhere through the A2A protocol."
+    },
+    "status": {
+      "ok": "Verified",
+      "error": "Check failed",
+      "unverified": "Not verified"
+    },
+    "hints": {
+      "A2A_NOT_VERIFIED": "The agent card was never checked. Use Refresh card to verify it.",
+      "A2A_RPC_ORIGIN_NOT_CONFIRMED": "The remote agent now uses a different address that has not been confirmed. Edit the connection to review and confirm it."
+    },
+    "unusableReasons": {
+      "NOT_VERIFIED": "Not verified yet: use Refresh card.",
+      "MISSING_CREDENTIALS": "Credentials are missing: edit the connection.",
+      "NO_SNAPSHOT": "No agent card is stored: use Refresh card.",
+      "NO_COMPATIBLE_BINDING": "The remote agent offers no supported protocol binding.",
+      "UNKNOWN": "The connection cannot be used."
+    },
+    "errors": {
+      "rateLimited": "Too many requests. Please wait a moment and try again.",
+      "rateLimitedRetry_one": "Too many requests. Try again in {{count}} second.",
+      "rateLimitedRetry_other": "Too many requests. Try again in {{count}} seconds.",
+      "connectionChanged": "The connection was changed by someone else. The list has been reloaded."
+    }
+  },
+  "a2aConnectionForm": {
+    "loading": "Loading remote agent...",
+    "loadFailed": "Failed to load the remote agent connection",
+    "saveFailed": "Failed to save the remote agent connection",
+    "discover": "Discover",
+    "discovering": "Discovering...",
+    "discovered": "Agent card discovered",
+    "discoverFailed": "Failed to discover the agent card",
+    "stalePreview": "The card URL or the authentication changed after this preview was loaded. Discover again to refresh it.",
+    "unverified": {
+      "title": "This connection was never verified",
+      "message": "It was imported or never checked against the live agent card. Use Discover to verify it with the live card; saving credentials re-discovers the card and may ask you to confirm the address and re-enter the secrets."
+    },
+    "fields": {
+      "name": "Name",
+      "nameHelp": "Agents call this connection as a tool named a2a_ followed by this name (normalized).",
+      "nameHelpEdit": "Current tool name: {{tool}}. It is derived from this name.",
+      "renameWarning": "Renaming changes the tool name {{tool}}. Approval rules that reference the old tool name stop matching.",
+      "cardUrl": "Agent card URL",
+      "cardUrlHelp": "The URL of the agent card, or the base URL of the remote agent (the well-known card path is added). Do not include credentials or a query string.",
+      "descriptionOverride": "Tool description (optional)",
+      "descriptionOverrideHelp": "Replaces the description built from the agent card. Written for the model that decides when to call this agent."
+    },
+    "validation": {
+      "nameRequired": "Enter a name",
+      "cardUrlRequired": "Enter the agent card URL",
+      "cardUrlInvalid": "Enter a valid http(s) URL",
+      "apiKeyNameRequired": "Enter the name of the header or query parameter",
+      "usernameRequired": "Enter the username",
+      "secretRequired": "Enter the secret again",
+      "discoverRequired": "Discover the agent card before saving",
+      "confirmRequired": "Confirm the address of the remote agent to continue"
+    },
+    "confirm": {
+      "title": "The remote agent is served from a different address",
+      "message": "The card asks Mattin to send requests (and credentials, if any) to {{origin}}, which is not the origin of the card URL. Only continue if you trust that address.",
+      "checkbox": "I trust {{origin}} and want to send requests there",
+      "discoverFirst": "The address of the remote agent must be confirmed. Use Discover to see it, then confirm it."
+    },
+    "auth": {
+      "legend": "Authentication",
+      "scheme": "Scheme",
+      "schemes": {
+        "none": "None",
+        "api_key": "API key",
+        "bearer": "Bearer token",
+        "basic": "Basic (username and password)"
+      },
+      "location": "Send the key in",
+      "locations": {
+        "header": "HTTP header",
+        "query": "Query parameter"
+      },
+      "apiKeyName": "Header or parameter name",
+      "apiKeyValue": "API key",
+      "token": "Bearer token",
+      "username": "Username",
+      "password": "Password",
+      "applyToCardFetch": "Send credentials when fetching the card",
+      "applyToCardFetchHelp": "Only needed when the agent card itself is protected. The credentials are sent to the card origin only.",
+      "discoverNote": "Discover does not use the stored secrets. Type them again if the card needs authentication.",
+      "secretKept": "The stored secret is kept unless you type a new one.",
+      "secretCleared": "The secret will be removed when you save.",
+      "secretReentry": "Required: type the secret again.",
+      "clearSecret": "Clear",
+      "clearSecretFor": "Clear the stored {{field}}",
+      "reentryTitle": "Re-enter the secrets",
+      "reentryMessage": "A stored secret is never moved to another target. Because of the following changes, type the secrets again before saving:",
+      "reentryReasons": {
+        "cardOrigin": "The card URL points to a different origin.",
+        "rpcOrigin": "The confirmed address of the remote agent changed.",
+        "scheme": "The authentication scheme changed.",
+        "cardFetch": "Sending credentials when fetching the card changed.",
+        "apiKeyTarget": "The API key header or parameter name or location changed.",
+        "basicUsername": "The username changed."
+      }
+    },
+    "files": {
+      "label": "Allow sending conversation files to this agent",
+      "help": "Off by default. Only administrators can turn it on, and it is reset when the connection is imported.",
+      "privacyTitle": "Files leave Mattin",
+      "privacyNote": "Files from the conversation that the model chooses to send are uploaded to the remote agent, which is operated by a third party. Make sure you are allowed to share them.",
+      "acceptedTypes": "The remote agent accepts these file types: {{types}}.",
+      "noAcceptedTypes": "The remote agent declares no supported file types: no file can be sent to it."
+    },
+    "actions": {
+      "title": "Check the connection",
+      "testFailed": "Failed to test the connection",
+      "refreshFailed": "Failed to refresh the agent card"
+    },
+    "refresh": {
+      "title": "Agent card refreshed",
+      "noChanges": "The agent card did not change.",
+      "rpcUrlChanged": "The address of the remote agent changed.",
+      "rpcOriginNowDiffers": "The remote agent is now served from a different origin that is not confirmed yet.",
+      "removedSkills_one": "{{count}} selected skill no longer exists: {{skills}}.",
+      "removedSkills_other": "{{count}} selected skills no longer exist: {{skills}}.",
+      "securityChanged": "The security requirements changed.",
+      "inputModesChanged": "The accepted input types changed."
+    },
+    "errors": {
+      "rateLimitedRetry_one": "Too many requests. Try again in {{count}} second.",
+      "rateLimitedRetry_other": "Too many requests. Try again in {{count}} seconds.",
+      "validation": "The request is not valid. Check the fields and try again.",
+      "notFound": "The connection or the resource was not found.",
+      "conflict": "The request conflicts with the current state. Reload and try again."
+    },
+    "warnings": {
+      "AUTH_MISMATCH": "The configured authentication does not match what the card requires.",
+      "AUTH_UNSUPPORTED_SCHEME": "The card requires an authentication scheme Mattin does not support.",
+      "EXTENDED_CARD_UNAVAILABLE": "The extended agent card could not be loaded; the public card is used.",
+      "EXTENDED_CARD_SKIPPED_CROSS_ORIGIN": "The extended agent card was skipped because it is served from another origin.",
+      "CARD_REDIRECTED_CROSS_ORIGIN": "The card URL redirected to another origin.",
+      "INVALID_INPUT_MODES": "The card declares input types that are not valid MIME types. Files may not be accepted by this agent.",
+      "UNKNOWN": "The card produced a warning."
+    },
+    "preview": {
+      "title": "Agent card",
+      "storedSnapshot": "Stored snapshot",
+      "name": "Name",
+      "description": "Description",
+      "provider": "Provider",
+      "version": "Version",
+      "documentation": "Documentation",
+      "openDocumentation": "Open documentation",
+      "rpcUrl": "RPC address",
+      "noBinding": "No supported binding",
+      "capabilities": "Capabilities",
+      "streaming": "Streaming",
+      "pushNotifications": "Push notifications",
+      "extendedCard": "Extended card",
+      "inputModes": "Input types",
+      "outputModes": "Output types",
+      "acceptedFiles": "File types accepted",
+      "anyType": "Any type",
+      "noModes": "None declared",
+      "noAcceptedTypes": "No supported types",
+      "security": "Security",
+      "noSecurity": "No security schemes declared",
+      "skills": "Skills",
+      "skillsHelp": "Optional. Select the skills to describe to the model; select none to use all of them. The remote agent does not enforce this choice.",
+      "noSkills": "The agent declares no skills.",
+      "skillId": "ID",
+      "tags": "Tags",
+      "originDiffersTitle": "Different address",
+      "originDiffers": "The remote agent receives requests at {{origin}}, which is not the origin of the card URL. You must confirm it before saving.",
+      "capabilityOn": "{{capability}}: supported",
+      "capabilityOff": "{{capability}}: not supported"
+    },
+    "errorTitles": {
+      "save": "The connection could not be saved",
+      "discover": "The agent card could not be discovered"
+    },
+    "skillsDropped_one": "{{count}} selected skill is not in the new card and was deselected.",
+    "skillsDropped_other": "{{count}} selected skills are not in the new card and were deselected."
+  },
+  "a2aErrors": {
+    "A2A_CLIENT_DISABLED": "Remote agents (A2A) are disabled on this server.",
+    "A2A_CREDENTIALS_REQUIRED": "The connection target changed: re-enter the credentials before saving.",
+    "A2A_BLOCKED_DESTINATION": "This address is not allowed. Ask your administrator if internal hosts should be permitted.",
+    "A2A_INVALID_URL": "The URL is not valid.",
+    "A2A_INVALID_CARD": "The remote agent card is not valid.",
+    "A2A_CARD_TOO_LARGE": "The remote agent card is too large.",
+    "A2A_NO_COMPATIBLE_BINDING": "The remote agent offers no supported protocol binding (JSON-RPC is required).",
+    "A2A_UNSUPPORTED_PROTOCOL_VERSION": "The remote agent uses a protocol version that is not supported.",
+    "A2A_UNREACHABLE": "The remote agent could not be reached.",
+    "A2A_AUTH_FAILED": "The remote agent rejected the credentials.",
+    "A2A_PROTOCOL_ERROR": "The remote agent answered in an unexpected way.",
+    "A2A_TIMEOUT": "The remote agent took too long to answer.",
+    "A2A_RESPONSE_TOO_LARGE": "The remote agent answered with too much data.",
+    "A2A_CONTEXT_REJECTED": "The remote agent rejected the conversation context.",
+    "A2A_HOP_LIMIT": "Too many remote agents are chained together.",
+    "A2A_FILE_NOT_FOUND": "A file to send was not found.",
+    "A2A_FILE_REJECTED": "A file was rejected and cannot be sent.",
+    "A2A_FILES_TOO_LARGE": "The files to send are too large.",
+    "A2A_FILE_TYPE_NOT_ACCEPTED": "The remote agent does not accept this file type.",
+    "A2A_NAME_CONFLICT": "A connection or tool with this name already exists. Choose another name.",
+    "A2A_CONNECTION_NOT_FOUND": "The connection no longer exists.",
+    "A2A_RPC_ORIGIN_NOT_CONFIRMED": "The remote agent is served from a different address. Confirm it and try again.",
+    "A2A_CONNECTION_CHANGED": "The connection was changed by someone else. The latest version was reloaded: review it and try again.",
+    "A2A_NOT_VERIFIED": "The connection was never verified against the live agent card. Use Discover to verify it, then try again.",
+    "A2A_REMOTE_FAILED": "The remote agent reported a failure.",
+    "A2A_LINK_CONFLICT": "A set of agents could not be linked: choose a different combination and try again.",
+    "A2A_RATE_LIMITED": "Too many requests. Please wait a moment and try again."
   },
   "mcpConfigsPage": {
     "title": "MCP Configs",
@@ -3138,24 +3504,20 @@
       "queued": "Queued"
     },
     "results": {
+      "openResults": "Open results",
+      "newerRun": "Newer",
+      "olderRun": "Older",
+      "historyLabel": "Run history",
+      "copyOutput": "Copy",
+      "copied": "Report copied to the clipboard",
+      "copyFailed": "Could not copy the report",
+      "savePdf": "Save as PDF",
       "conversation": "Conversation",
       "runs": "Runs",
       "retention_one": "The last {{count}} run is retained",
       "retention_other": "The last {{count}} runs are retained",
       "loading": "Loading runs…",
       "empty": "No runs yet.",
-      "outputLoading": "Loading result…",
-      "outputEmpty": "No responses yet.",
-      "outputLoadFailed": "Could not load the result.",
-      "taskFallback": "Scheduled task",
-      "conversationSubtitle": "Continuous conversation responses",
-      "runSubtitle": "Run result",
-      "backToTask": "Back to task",
-      "responses_one": "{{count}} response",
-      "responses_other": "{{count}} responses",
-      "lastResponse": "· latest {{date}}",
-      "failedCount_one": "{{count}} failed",
-      "failedCount_other": "{{count}} failed",
       "imageMarker": "[image]",
       "fileCount_one": "{{count}} file",
       "fileCount_other": "{{count}} files",
@@ -3164,7 +3526,6 @@
       "noOutput": "The agent returned no text.",
       "notFinished": "The run has not finished yet.",
       "generatedFiles": "Generated files",
-      "noGeneratedFiles": "This run did not generate any files.",
       "outputDeliveries": {
         "title": "Output notifications",
         "confirmUnknownRetry": "Teams may have received this card. Resending it could publish a duplicate. Do you want to continue?",
@@ -3591,6 +3952,7 @@
       "paused": "Paused"
     },
     "actions": {
+      "viewResults": "View results",
       "trigger": "Actions",
       "forTask": "Actions for {{name}}",
       "edit": "Edit task",
@@ -3835,6 +4197,7 @@
     "totalUsers": "Users ({{count}} total)",
     "user": "User",
     "noName": "No name",
+    "viewDetails": "View details",
     "omniadmin": "Omniadmin",
     "role": "Role",
     "roleAdmin": "Admin",
@@ -3899,6 +4262,38 @@
     "roleUpdated": "Role updated",
     "updateRoleFailed": "Failed to update role",
     "passwordResetLinkTitle": "Password reset link"
+  },
+  "adminAppManagement": {
+    "block": "Block app",
+    "unblock": "Unblock app",
+    "delete": "Delete app",
+    "blocked": "Blocked by admin",
+    "blockedDescription": "Access is blocked for all members. API keys that were active before the block are disabled and will be restored when the app is unblocked.",
+    "keysPaused": "Unavailable while the app is blocked",
+    "blockConfirmTitle": "Block app?",
+    "blockConfirmMessage": "Block {{app}}? This removes access for all members and disables its active API keys. Unblocking restores keys disabled by this block.",
+    "adminPromotionWarning": "This change can be reversed until {{until}}. After that, it becomes permanent and can no longer be downgraded from this screen.",
+    "adminPromotionNotice": "Recent admin change: reversible until {{until}}. After that, it becomes permanent.",
+    "deleteConfirmTitle": "Delete app permanently?",
+    "deleteConfirmMessage": "Delete {{app}} and all its associated resources, data, API keys, and memberships? This cannot be undone.",
+    "blocking": "Blocking app...",
+    "unblocking": "Unblocking app...",
+    "deleting": "Deleting app...",
+    "blockedSuccess": "App blocked. Its members have lost access and its active API keys have been disabled.",
+    "unblockedSuccess": "App unblocked. API keys disabled by the block have been restored.",
+    "deletedSuccess": "App and its associated data deleted.",
+    "transferApp": "Transfer app",
+    "transferModalTitle": "Transfer app",
+    "transferModalDescription": "Choose the user who will become the new owner of {{app}}.",
+    "transferRecipientLabel": "New owner",
+    "transferConfirmTitle": "Transfer app?",
+    "transferConfirmMessage": "Transfer {{app}} to {{user}}? You will no longer be its owner.",
+    "transferring": "Transferring app...",
+    "transferSuccess": "App ownership transferred.",
+    "blockReasonLabel": "Reason for the block",
+    "blockReasonHelp": "The app's owner and members will see this reason and the date of the block.",
+    "blockedReason": "Reason: {{reason}}",
+    "blockedSince": "Blocked since {{date}}"
   },
   "deleteUserDialog": {
     "title": "Delete user: {{name}}",
@@ -4104,7 +4499,8 @@
       "advanced": "Advanced",
       "marketplace": "Marketplace",
       "metrics": "Metrics",
-      "saveBeforeA2a": "Save the agent first to configure A2A settings"
+      "saveBeforeA2a": "Save the agent first to configure A2A settings",
+      "knowledge": "Knowledge"
     },
     "fields": {
       "name": "Name",
@@ -4127,18 +4523,17 @@
       "title": "Configuration",
       "aiService": "AI Service",
       "selectAiService": "Select AI Service",
-      "knowledgeBase": "Knowledge Base (Silo)",
-      "selectKnowledgeBase": "Select Knowledge Base",
       "temperature": "Temperature",
       "temperatureHelp": "Controls randomness: 0 = deterministic, 2 = very creative"
     },
     "ragConfig": {
+      "filterRemoved": "Filter {{row}} removed.",
       "title": "Retrieval (RAG)",
-      "subtitle": "How this agent searches its knowledge base",
+      "subtitle": "How this agent searches its silos. These settings apply to all of them.",
       "documentsToRetrieve": "Documents to retrieve (k)",
       "documentsToRetrieveHelp": "Number of chunks fetched per search (1–100).",
       "maxRetrievalCalls": "Max retrieval calls per turn",
-      "maxRetrievalCallsHelp": "Caps how often the agent can search in one turn (1–20). Empty = unlimited.",
+      "maxRetrievalCallsHelp": "Caps how often the agent can search in one turn, across all its silos (1–20). Empty = unlimited.",
       "unlimited": "Unlimited",
       "searchStrategy": "Search strategy",
       "searchTypes": {
@@ -4168,7 +4563,8 @@
         "lessThan": "less than",
         "lessThanOrEqual": "less or equal",
         "in": "in (comma-separated)"
-      }
+      },
+      "fieldNotDeclared": "\"{{field}}\" is not declared by: {{silos}}. No documents are returned from there."
     },
     "middlewares": {
       "title": "Middlewares",
@@ -4185,6 +4581,7 @@
       "moveDown": "Move {{name}} down"
     },
     "validation": {
+      "filterIncomplete": "Enter a value or delete the filter.",
       "nameRequired": "The agent name is required.",
       "aiServiceRequired": "Select an AI service for the agent.",
       "summaryTitle_one": "Check {{count}} field",
@@ -4215,7 +4612,8 @@
       "description": "Configure chat-time filters for this agent",
       "loading": "Loading available fields…",
       "loadFailed": "Could not load available filter fields.",
-      "empty": "No metadata fields are available from the selected tools or silo yet."
+      "empty": "No metadata fields available from the selected tools or silos yet.",
+      "unavailable": "No current silo or tool has this field. Untick it to save."
     },
     "capabilities": {
       "title": "Capabilities",
@@ -4301,6 +4699,20 @@
       "noMcpServers": "No MCP Servers Available",
       "noMcpServersDescription": "You haven't configured any MCP servers yet. Create MCP configurations in the settings to enable external tool access.",
       "configureMcpServers": "Configure MCP Servers",
+      "a2aTitle": "Remote agents (A2A)",
+      "a2aProtocol": "A2A protocol",
+      "a2aSelected_one": "{{count}} remote agent selected",
+      "a2aSelected_other": "{{count}} remote agents selected",
+      "a2aInfoTitle": "What are remote agents?",
+      "a2aInfoMessage": "Remote agents are agents hosted elsewhere that speak the A2A protocol. Select the connections this agent can call as tools.\nWhen a message or files are sent to a remote agent, they leave Mattin.",
+      "noA2a": "No Remote Agents Available",
+      "noA2aDescription": "You haven't set up any remote agent connections yet. Create one in the settings to let this agent call it.",
+      "configureA2a": "Configure remote agents",
+      "manageA2a": "Manage remote agents",
+      "a2aLoadFailed": "Could not load the remote agent connections.",
+      "a2aCanReceiveFiles": "Can receive files",
+      "a2aNoFiles": "Does not receive files",
+      "a2aToggle": "Toggle {{name}}",
       "skills": "Skills",
       "skillsDescription": "Assign specialized behaviors that the agent can activate on-demand",
       "systemSkill": "System skill.",
@@ -4357,6 +4769,24 @@
       "savingProfile": "Saving marketplace profile...",
       "profileSaved": "Marketplace profile saved",
       "profileSaveFailed": "Failed to save marketplace profile"
+    },
+    "knowledge": {
+      "fieldsLoadFailed": "Could not read the metadata fields of: {{silos}}.",
+      "unsavedFilters": "Your changes to the fixed filters will not be saved unless you attach a silo.",
+      "title": "Silos",
+      "help": "The agent searches these silos. Use the arrows to change their order.",
+      "addLabel": "Add a silo",
+      "selectSilo": "Select a silo",
+      "add": "Add",
+      "empty": "No silos attached.",
+      "remove": "Remove {{name}}",
+      "getFiles": "Get files from the repository",
+      "added": "{{name}} added. Position {{position}} of {{total}}.",
+      "removed": "{{name}} removed.",
+      "moved": "{{name}} moved to position {{position}} of {{total}}.",
+      "fixedFiltersWarning": "Fixed filters limit what is searched, not which files can be fetched. \"Get files\" is on for: {{silos}}.",
+      "storedFilters": "Saved fixed filters: {{count}}. They are kept and apply to the silos you attach.",
+      "showInTab": "Show in the Knowledge tab"
     }
   },
   "promptModal": {
@@ -5232,5 +5662,224 @@
       "stepLimitReached": "The assistant ran out of steps before finishing. Your conversation and any files created so far were kept: write \"continue\" to let it carry on.",
       "tooManyFiles": "Too many files in one message. Send fewer files at a time."
     }
+  },
+  "userDetailPage": {
+    "tabs": {
+      "details": "Details"
+    },
+    "defaultDisplayName": "User",
+    "unavailable": "Unavailable",
+    "appFallback": "app {{id}}",
+    "appOptionFallback": "App {{id}}",
+    "appWithId": "{{name}} (ID {{id}})",
+    "backToUsers": "Return to users",
+    "loading": "Loading user details…",
+    "notFoundTitle": "User not found",
+    "notFoundMessage": "This user may have been removed or the address may be invalid.",
+    "loadErrorTitle": "Unable to load user details",
+    "loadErrorFallback": "Unable to load this user.",
+    "loadAppsFailed": "Unable to load apps.",
+    "tryAgain": "Try again",
+    "availability": {
+      "available": "Available",
+      "pausedByPlan": "Paused by plan limit",
+      "pausedByAppPlan": "Paused by app plan limit"
+    },
+    "metricsModal": {
+      "title": "Metrics · {{app}}",
+      "dashboardTitle": "App {{id}} metrics",
+      "description": "Read-only usage, performance and reliability metrics for this app."
+    },
+    "header": {
+      "platformUser": "Platform user",
+      "userId": "User ID {{id}}",
+      "accountActive": "Account active",
+      "accountInactive": "Account inactive"
+    },
+    "summary": {
+      "ownedApps": "Owned apps",
+      "ownedAppsDetail": "Apps owned by this user",
+      "memberships": "App memberships",
+      "membershipsDetail": "Invitations and memberships",
+      "apiKeys": "API keys",
+      "apiKeysDetail": "Keys owned by this user",
+      "llmCalls": "System LLM calls",
+      "since": "Since {{date}}"
+    },
+    "identity": {
+      "title": "Identity and account",
+      "description": "Account identity and sign-in information. Missing values are shown as unavailable rather than inferred.",
+      "userId": "User ID",
+      "name": "Name",
+      "email": "Email",
+      "created": "Created",
+      "authMethod": "Authentication method",
+      "emailVerification": "Email verification",
+      "verified": "Verified",
+      "notVerified": "Not verified"
+    },
+    "pausedAlert": {
+      "title": "Some access is paused by plan limits",
+      "message": "An owned app can be paused when the owner's plan allows fewer apps than they currently have. A collaboration can be paused when its app exceeds the plan's collaborator limit. Review the relevant plan limits; removing resources or changing the plan may restore access."
+    },
+    "ownedApps": {
+      "title": "Owned apps ({{count}})",
+      "description": "Apps this user owns. A paused app may be unavailable because the owner's plan limit was exceeded.",
+      "empty": "This user does not own any apps.",
+      "appId": "App ID",
+      "availability": "App availability",
+      "frozenNotice": "This app is paused because the owner's plan allows fewer apps than they currently own.",
+      "viewMetrics": "View metrics for {{app}}"
+    },
+    "memberships": {
+      "title": "App memberships ({{count}})",
+      "description": "Roles here apply only to the named app; they do not change platform access.",
+      "viewerAlertTitle": "Viewer platform role",
+      "viewerAlertMessage": "This user has the Viewer platform role, so only Viewer app access can be granted. Change their platform role to Editor or Admin first to assign Editor or Administrator app access.",
+      "appField": "App",
+      "roleField": "Role",
+      "selectApp": "Select an app",
+      "grantAccess": "Grant access",
+      "noApps": "No apps are available.",
+      "allAppsAssigned": "This user already owns or has access to every app.",
+      "empty": "This user has no app collaborations.",
+      "appId": "App ID",
+      "collaborationRole": "Collaboration role",
+      "status": "Status",
+      "memberAccess": "Member access",
+      "invited": "Invited",
+      "accepted": "Accepted",
+      "frozenNotice": "This member's access is paused because the app has exceeded its plan's collaborator limit.",
+      "setRole": "Set role",
+      "roleFor": "Role for {{app}}",
+      "legacyRole": "{{role}} (legacy)",
+      "removeAccess": "Remove access"
+    },
+    "apiKeys": {
+      "title": "API keys ({{count}})",
+      "description": "Keys are shown as metadata only. The secret value is never returned or displayed here.",
+      "empty": "This user has no API keys.",
+      "columns": {
+        "name": "Name",
+        "keyId": "Key ID",
+        "app": "App",
+        "status": "Status",
+        "created": "Created",
+        "lastUsed": "Last used",
+        "actions": "Actions"
+      },
+      "neverUsed": "Never used",
+      "deactivate": "Deactivate",
+      "reactivate": "Reactivate",
+      "deactivateAria": "Deactivate API key {{name}}",
+      "reactivateAria": "Reactivate API key {{name}}"
+    },
+    "account": {
+      "title": "Edit account",
+      "description": "Administrative actions are performed here so the account and its relationships can be reviewed before making changes.",
+      "platformRole": {
+        "title": "Platform role",
+        "current": "Current role:",
+        "help": "Viewer: read-only access. Editor: can create and edit resources. Admin: can manage platform users and settings. These settings do not change app membership roles.",
+        "setRole": "Set {{role}}",
+        "updating": "Updating…"
+      },
+      "signIn": {
+        "title": "Sign-in access",
+        "description": "Deactivating blocks the account from signing in. Reactivate it to restore sign-in access."
+      },
+      "password": {
+        "title": "Password assistance",
+        "description": "Generate a one-time link for this local account to set a new password. The link is shown once.",
+        "generate": "Generate reset link",
+        "generating": "Generating link…"
+      },
+      "quota": {
+        "title": "Marketplace quota",
+        "description": "Reset only the user's marketplace invocation quota. This does not change the system LLM-call count shown above.",
+        "reset": "Reset marketplace quota",
+        "resetting": "Resetting quota…"
+      },
+      "delete": {
+        "title": "Delete account",
+        "description": "Permanently remove this account. If the user owns apps, you will be asked to transfer them or confirm deleting them too.",
+        "button": "Delete user",
+        "deleting": "Deleting…",
+        "ownsApps_one": "This user currently owns {{count}} app.",
+        "ownsApps_other": "This user currently owns {{count}} apps."
+      }
+    },
+    "actions": {
+      "updatingRole": "Updating role",
+      "grantingAccess": "Granting app access",
+      "updatingAppRole": "Updating app role",
+      "removingAccess": "Removing app access",
+      "reactivatingKey": "Reactivating API key",
+      "deactivatingKey": "Deactivating API key",
+      "generatingResetLink": "Generating reset link",
+      "inProgress": "{{action}} in progress",
+      "failed": "{{action}} failed.",
+      "failedTitle": "Action failed",
+      "completedTitle": "Action completed",
+      "refreshFailed": "The action completed, but the latest user details could not be loaded: {{error}}"
+    },
+    "success": {
+      "roleUpdated": "Platform role updated.",
+      "accessGranted": "App access granted.",
+      "appRoleUpdated": "App role updated.",
+      "accessRemoved": "App access removed.",
+      "keyReactivated": "API key reactivated.",
+      "keyDeactivated": "API key deactivated.",
+      "quotaReset": "Marketplace quota reset.",
+      "resetLinkGenerated": "Password reset link generated."
+    },
+    "confirm": {
+      "grantAdminTitle": "Grant admin access?",
+      "makeAppAdminTitle": "Make app admin?",
+      "removeAccessTitle": "Remove app access?",
+      "removeAccessMessage": "Remove {{name}}'s access to {{app}}?",
+      "deactivateKeyTitle": "Deactivate API key?",
+      "deactivateKeyMessage": "Deactivate \"{{name}}\"? Applications using it will no longer be able to authenticate.",
+      "deactivateKey": "Deactivate key"
+    },
+    "history": {
+      "title": "History",
+      "description": "Administrative actions done by this user, to this user or on their apps, newest first.",
+      "empty": "No administrative actions recorded yet.",
+      "loading": "Loading history...",
+      "error": "Could not load the history.",
+      "loadMore": "Show more",
+      "deletedUser": "a deleted user",
+      "deletedApp": "a deleted app",
+      "noRole": "no role",
+      "reason": "Reason: {{reason}}",
+      "actions": {
+        "app_block": "{{actor}} blocked {{app}}",
+        "app_unblock": "{{actor}} unblocked {{app}}",
+        "app_delete": "{{actor}} deleted the app {{app}} of {{related}}",
+        "app_transfer": "{{actor}} transferred {{app}} from {{related}} to {{target}}",
+        "app_ownership_offer": "{{actor}} offered the ownership of {{app}} to {{target}}",
+        "app_ownership_offer_cancel": "{{actor}} cancelled the ownership offer of {{app}} to {{target}}",
+        "app_ownership_accept": "{{target}} accepted the ownership of {{app}} from {{related}}",
+        "app_ownership_decline": "{{target}} declined the ownership offer of {{app}} from {{related}}",
+        "app_access_grant": "{{actor}} gave {{target}} access to {{app}} as {{to}}",
+        "app_access_change": "{{actor}} changed the role of {{target}} in {{app}} from {{from}} to {{to}}",
+        "app_access_remove": "{{actor}} removed the access of {{target}} to {{app}}",
+        "api_key_enable": "{{actor}} enabled the API key {{key}} of {{target}} in {{app}}",
+        "api_key_disable": "{{actor}} disabled the API key {{key}} of {{target}} in {{app}}",
+        "user_activate": "{{actor}} activated the account of {{target}}",
+        "user_deactivate": "{{actor}} deactivated the account of {{target}}",
+        "user_delete": "{{actor}} deleted the user {{target}}",
+        "user_platform_role": "{{actor}} changed the platform role of {{target}} from {{from}} to {{to}}",
+        "user_marketplace_quota_reset": "{{actor}} reset the marketplace quota of {{target}} ({{calls}} calls this month)",
+        "user_create_local": "{{actor}} created the account {{target}}",
+        "user_set_password": "{{actor}} set a new password for {{target}}",
+        "user_reset_link": "{{actor}} issued a password reset link for {{target}}",
+        "user_revoke_sessions": "{{actor}} signed {{target}} out of all sessions"
+      }
+    }
+  },
+  "exportWarnings": {
+    "title": "Exported with warnings"
   }
 }

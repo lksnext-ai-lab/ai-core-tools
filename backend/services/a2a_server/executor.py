@@ -106,7 +106,9 @@ from services.a2a_server.runtime import get_runtime
 from services.agent_streaming_service import AgentStreamingService
 from services.file_management_service import FileManagementService
 from services.public_auth_service import create_api_key_user_context
+from utils.a2a_client_config import get_a2a_client_config
 from utils.a2a_config import get_a2a_config
+from utils.a2a_hops import A2A_HOP_CONTEXT_KEY, read_hop
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -121,6 +123,8 @@ _STRUCTURED_ARTIFACT_ID = "structured"
 _FILES_ARTIFACT_ID = "files"
 
 _GENERIC_FAILURE_TEXT = "Agent execution failed."
+# Fixed caller-facing text for a refused delegation hop (FR-15); never echoes the hop value.
+_HOP_LIMIT_TEXT = "Delegation hop limit reached"
 
 # Fix round 2, item 1: total wall-clock budget `_await_pending_to_completion`
 # will wait for the streamed generator's own teardown before giving up and
@@ -245,6 +249,18 @@ class MattinAgentExecutor(AgentExecutor):
             # FR-20: the public-API-style context plus the override metrics/
             # conversation-source resolution reads to attribute this turn to A2A.
             user_context["caller_type_override"] = "A2A"
+
+            # FR-15 / AD-17: server-side delegation hop limit. A present-but-malformed
+            # hop reads as A2A_HOP_MALFORMED (> any allowed max), so it is refused too.
+            # Refused before any context binding or agent run; log carries no content.
+            message = context.message
+            hop = read_hop(message.metadata if message is not None and message.HasField("metadata") else None)
+            if hop > get_a2a_client_config().max_hops:
+                logger.info("a2a.executor.hop_limit task_id=%s hop=%s", context.task_id, hop)
+                await updater.failed(updater.new_agent_message([Part(text=_HOP_LIMIT_TEXT)]))
+                outcome = "hop_limit"
+                return
+            user_context[A2A_HOP_CONTEXT_KEY] = hop
 
             try:
                 binding = bind_context(

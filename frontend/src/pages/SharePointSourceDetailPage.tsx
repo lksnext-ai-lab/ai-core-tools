@@ -18,6 +18,7 @@ import { Spinner } from '../components/ui/Spinner';
 import { Badge, type BadgeVariant } from '../components/ui/Badge';
 import Title from '../components/ui/Title';
 import CardApp from '../components/ui/CardApp';
+import { formatDateTime as formatYmdHm } from '../utils/dateFormat';
 
 const STATUS_BADGE: Record<SharePointSyncStatus, { label: string; variant: BadgeVariant }> = {
   IDLE: { label: 'sharePointSourcesPage.statuses.idle', variant: 'default' },
@@ -30,7 +31,7 @@ const STATUS_BADGE: Record<SharePointSyncStatus, { label: string; variant: Badge
 function SharePointSourceDetailPage() {
   const { appId, sourceId } = useParams<{ appId: string; sourceId: string }>();
   const navigate = useNavigate();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const { hasMinRole } = useAppRole(appId);
   const canEdit = hasMinRole(AppRole.EDITOR);
   const canDelete = hasMinRole(AppRole.ADMINISTRATOR);
@@ -276,7 +277,7 @@ function SharePointSourceDetailPage() {
               className="text-sm text-fg dark:text-fg-dark mt-1"
               title={
                 source.last_synced_at
-                  ? new Date(source.last_synced_at).toLocaleString(i18n.resolvedLanguage)
+                  ? formatYmdHm(source.last_synced_at)
                   : t('sharePointSourcesPage.relativeTime.never')
               }
             >

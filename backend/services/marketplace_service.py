@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import or_, func, case, desc, asc, Text, cast
 from typing import List, Optional, Tuple
 from datetime import datetime, timezone
@@ -20,6 +20,7 @@ from schemas.marketplace_schemas import (
     AgentRatingResponseSchema,
     UserRatingResponseSchema,
 )
+from utils.app_block import app_not_blocked_clause
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -34,7 +35,12 @@ class MarketplaceService:
         Get the set of app_ids where the user is owner or an accepted collaborator.
         """
         # Apps owned by the user
-        owned = db.query(App.app_id).filter(App.owner_id == user_id).all()
+        # Blocked apps give their members no marketplace access (private agents, scheduled tasks).
+        owned = (
+            db.query(App.app_id)
+            .filter(App.owner_id == user_id, App.is_admin_blocked.is_(False))
+            .all()
+        )
         owned_ids = {row.app_id for row in owned}
 
         # Apps where user is an accepted collaborator
@@ -43,6 +49,7 @@ class MarketplaceService:
             .filter(
                 AppCollaborator.user_id == user_id,
                 AppCollaborator.status == CollaborationStatus.ACCEPTED,
+                app_not_blocked_clause(AppCollaborator.app_id),
             )
             .all()
         )
@@ -128,10 +135,13 @@ class MarketplaceService:
             db.query(Agent, AgentMarketplaceProfile, App)
             .join(AgentMarketplaceProfile, Agent.agent_id == AgentMarketplaceProfile.agent_id)
             .join(App, Agent.app_id == App.app_id)
+            # One extra query for the whole page (has_knowledge_base).
+            .options(selectinload(Agent.silo_associations))
             .filter(
                 Agent.is_tool == False,  # noqa: E712
                 Agent.marketplace_visibility != MarketplaceVisibility.UNPUBLISHED,
                 Agent.visible_clause(),
+                App.is_admin_blocked.is_(False),
             )
         )
 
@@ -170,7 +180,7 @@ class MarketplaceService:
                     icon_url=profile.icon_url,
                     app_name=app.name,
                     app_id=app.app_id,
-                    has_knowledge_base=agent.silo_id is not None,
+                    has_knowledge_base=bool(agent.silo_associations),
                     published_at=profile.published_at,
                     conversation_count=profile.conversation_count,
                     rating_avg=profile.rating_avg,
@@ -203,7 +213,11 @@ class MarketplaceService:
                 joinedload(Agent.marketplace_profile),
                 joinedload(Agent.app),
             )
-            .filter(Agent.agent_id == agent_id, Agent.visible_clause())
+            .filter(
+                Agent.agent_id == agent_id,
+                Agent.visible_clause(),
+                app_not_blocked_clause(Agent.app_id),
+            )
             .first()
         )
 
@@ -231,7 +245,7 @@ class MarketplaceService:
             cover_image_url=profile.cover_image_url,
             app_name=agent.app.name,
             app_id=agent.app.app_id,
-            has_knowledge_base=agent.silo_id is not None,
+            has_knowledge_base=bool(agent.silo_associations),
             has_memory=bool(agent.has_memory),
             published_at=profile.published_at,
             conversation_count=profile.conversation_count,
@@ -411,7 +425,11 @@ class MarketplaceService:
         profile = (
             db.query(AgentMarketplaceProfile)
             .join(Agent, Agent.agent_id == AgentMarketplaceProfile.agent_id)
-            .filter(AgentMarketplaceProfile.agent_id == agent_id, Agent.visible_clause())
+            .filter(
+                AgentMarketplaceProfile.agent_id == agent_id,
+                Agent.visible_clause(),
+                app_not_blocked_clause(Agent.app_id),
+            )
             .first()
         )
         if not profile:
@@ -444,6 +462,8 @@ class MarketplaceService:
                 Conversation.user_id == user_id,
                 Conversation.source == ConversationSource.MARKETPLACE,
                 Agent.visible_clause(),
+                # Hidden while the app is blocked; they come back unchanged when it is unblocked.
+                App.is_admin_blocked.is_(False),
             )
         )
 
@@ -501,7 +521,11 @@ class MarketplaceService:
         agent = (
             db.query(Agent)
             .options(joinedload(Agent.app))
-            .filter(Agent.agent_id == agent_id, Agent.visible_clause())
+            .filter(
+                Agent.agent_id == agent_id,
+                Agent.visible_clause(),
+                app_not_blocked_clause(Agent.app_id),
+            )
             .first()
         )
         if not agent:
@@ -576,6 +600,7 @@ class MarketplaceService:
                 AgentMarketplaceProfile.agent_id == agent_id,
                 Agent.marketplace_visibility != MarketplaceVisibility.UNPUBLISHED,
                 Agent.visible_clause(),
+                app_not_blocked_clause(Agent.app_id),
             )
             .first()
         )
@@ -660,7 +685,11 @@ class MarketplaceService:
         profile = (
             db.query(AgentMarketplaceProfile)
             .join(Agent, Agent.agent_id == AgentMarketplaceProfile.agent_id)
-            .filter(AgentMarketplaceProfile.agent_id == agent_id, Agent.visible_clause())
+            .filter(
+                AgentMarketplaceProfile.agent_id == agent_id,
+                Agent.visible_clause(),
+                app_not_blocked_clause(Agent.app_id),
+            )
             .first()
         )
         if not profile:

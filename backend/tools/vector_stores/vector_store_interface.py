@@ -6,10 +6,56 @@ It provides abstraction over different vector database backends (PGVector, Qdran
 while maintaining a consistent API for the rest of the application.
 """
 
+import math
 from abc import ABC, abstractmethod
 from typing import List, Optional, Dict, Any
 from langchain_core.documents import Document
 from langchain_core.vectorstores.base import VectorStoreRetriever
+
+from tools.vector_stores.metadata_filters import PGVECTOR_OPS, QDRANT_OPS, RANGE_OPS
+
+_FILTER_OPERATORS = PGVECTOR_OPS | QDRANT_OPS
+
+
+def _is_not_finite(value: Any) -> bool:
+    """Infinity or NaN, also as text ("NaN", "1e999")."""
+    try:
+        return not math.isfinite(float(value))
+    except OverflowError:  # an integer too large for a float
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def check_filter_is_complete(filter_metadata: Dict[str, Any]) -> None:
+    """Refuse a filter with a condition the stores would ignore. Call it before deleting or updating by filter.
+
+    Ignoring a condition makes a search return more results, but a deletion remove documents nobody asked for,
+    up to the whole collection.
+
+    Raises:
+        ValueError: The filter is empty, or has an unknown operator, no operator, an empty ``$in``, an operator
+            without a simple value (``$ne`` with a list would match every document that has the field) or a number
+            that is not finite (nothing equals it, so ``$ne`` would match them all).
+    """
+    if not filter_metadata:
+        raise ValueError("The metadata filter is empty")
+    for field, condition in filter_metadata.items():
+        if not isinstance(condition, dict):  # plain equality
+            if isinstance(condition, (int, float)) and _is_not_finite(condition):
+                raise ValueError(f"The metadata filter of '{field}' needs a finite number")
+            continue
+        if not condition or not condition.keys() <= _FILTER_OPERATORS:
+            raise ValueError(f"The metadata filter of '{field}' needs one of: {', '.join(sorted(_FILTER_OPERATORS))}")
+        if "$in" in condition and not (isinstance(condition["$in"], list) and condition["$in"]):
+            raise ValueError(f"The metadata filter of '{field}' needs a list with values for $in")
+        for operator, value in condition.items():
+            values = value if operator == "$in" else [value]
+            if any(v is None or isinstance(v, (list, dict)) for v in values):
+                raise ValueError(f"The metadata filter of '{field}' needs a simple value for {operator}")
+            # As a limit, text such as "NaN" is read as a number too; elsewhere it is just text.
+            if any((operator in RANGE_OPS or isinstance(v, (int, float))) and _is_not_finite(v) for v in values):
+                raise ValueError(f"The metadata filter of '{field}' needs a finite number for {operator}")
 
 
 class VectorStoreInterface(ABC):
@@ -20,7 +66,11 @@ class VectorStoreInterface(ABC):
     This allows the application to switch between different vector databases without
     changing the business logic.
     """
-    
+
+    def check_deletion_filter(self, filter_metadata: Dict[str, Any]) -> None:
+        """Raise ``ValueError`` if a deletion or update with this filter would ignore one of its conditions."""
+        check_filter_is_complete(filter_metadata)
+
     @abstractmethod
     def index_documents(
         self, 
@@ -184,6 +234,10 @@ class VectorStoreInterface(ABC):
 
         Returns:
             True if the collection exists, False otherwise
+
+        Raises:
+            Exception: The store could not be asked. Never answered as False: callers would take the content
+                for already deleted.
         """
         pass
 

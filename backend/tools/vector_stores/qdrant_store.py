@@ -8,15 +8,93 @@ Note: Requires qdrant-client package to be installed:
     pip install qdrant-client
 """
 
+import math
 import logging
+import re
 from typing import List, Optional, Dict, Any
 from langchain_core.documents import Document
 from langchain_core.vectorstores.base import VectorStoreRetriever
 
-from tools.vector_stores.vector_store_interface import VectorStoreInterface
+from tools.vector_stores.metadata_filters import (
+    MAX_FLAT_FILTER_IN_VALUES,
+    QDRANT_CLAUSE_NAMES,
+    equivalent_values,
+)
+from tools.vector_stores.vector_store_interface import VectorStoreInterface, check_filter_is_complete
 from tools.embeddingTools import get_embeddings_model
 
 logger = logging.getLogger(__name__)
+
+# Up to here a range around an integer cannot reach its neighbour. Its limits go as floats, which the server reads
+# back inexactly from about 16 digits on (seen on 1.19.1).
+_MAX_RANGE_INTEGER = 2 ** 53 // 10
+# The server reads some decimals, stored values and limits alike, up to two floats off (seen on 1.19.1, where one
+# step on each side still let a few excluded values through).
+_EXCLUSION_MARGIN_ULPS = 8
+# A range is one condition per number, each checked against every point: only short lists get them.
+_MAX_RANGED_VALUES = 10
+# What ``match`` takes; the server refuses the whole request for a larger integer.
+_MIN_MATCH_INTEGER, _MAX_MATCH_INTEGER = -2 ** 63, 2 ** 63 - 1
+# Matches no point.
+_NOTHING = {'has_id': []}
+
+
+def _payload_key(field: str) -> str:
+    """Payload path of a metadata field. ``.`` and ``[]`` keep meaning nested values; other names Qdrant cannot
+    read as they are get quoted."""
+    if re.fullmatch(r'[\w-]+', field) or any(char in field for char in '.[]"'):
+        return f'metadata.{field}'
+    return f'metadata."{field}"'
+
+
+def _number_range(key: str, number: float, widen: bool) -> Dict[str, Any]:
+    """The range holding ``number`` alone or, with ``widen``, also the floats next to it."""
+    margin = _EXCLUSION_MARGIN_ULPS * math.ulp(number) if widen else 0
+    return {'key': key, 'range': {'gte': number - margin, 'lte': number + margin}}
+
+
+def _equality_conditions(key: str, values: List[Any], excluding: bool = False) -> List[Dict[str, Any]]:
+    """Conditions of which any one means: the field holds one of ``values`` (``equivalent_values``), by itself or
+    as an element of a list. ``excluding`` says the caller negates them (``$ne``).
+
+    Texts and integers go as one ``match any`` each, which is exact and tells 5 from 5.0. A range per number also
+    finds it stored as a float, in a list of up to ``_MAX_RANGED_VALUES`` values (``MAX_FLAT_FILTER_IN_VALUES`` for
+    float values, which are likely stored so) and, for an integer, up to ``_MAX_RANGE_INTEGER``; otherwise it is
+    missed. A number with decimals has only its range.
+
+    A miss only ever finds less. A negation must not miss, so it always has its ranges, and a slightly wider one
+    around a number with decimals and an integer above ``_MAX_RANGE_INTEGER``, as the server may read its limits
+    inexactly: matching a neighbour then leaves more out instead of letting more in.
+    """
+    texts: Dict[str, None] = {}  # dicts keep the order without repeating a value
+    booleans: Dict[bool, None] = {}
+    integers: Dict[int, None] = {}
+    numbers: Dict[float, None] = {}
+    for value in values:
+        ranged = len(values) <= (MAX_FLAT_FILTER_IN_VALUES if isinstance(value, float) else _MAX_RANGED_VALUES)
+        for same in equivalent_values(value, excluding=excluding):
+            if isinstance(same, str):
+                texts[same] = None
+            elif isinstance(same, bool):
+                booleans[same] = None
+            elif isinstance(same, float):
+                numbers[same] = None  # not a whole number: only a range can find it
+            else:
+                if _MIN_MATCH_INTEGER <= same <= _MAX_MATCH_INTEGER:
+                    integers[same] = None
+                if excluding or (ranged and abs(same) <= _MAX_RANGE_INTEGER):
+                    numbers[same] = None
+
+    conditions: List[Dict[str, Any]] = [
+        _number_range(key, n, widen=excluding and (isinstance(n, float) or abs(n) > _MAX_RANGE_INTEGER))
+        for n in numbers
+    ]
+    conditions += [{'key': key, 'match': {'value': b}} for b in booleans]
+    for matched in (list(texts), list(integers)):
+        if matched:
+            match = {'value': matched[0]} if len(matched) == 1 else {'any': matched}
+            conditions.append({'key': key, 'match': match})
+    return conditions
 
 
 class QdrantStore(VectorStoreInterface):
@@ -138,14 +216,19 @@ class QdrantStore(VectorStoreInterface):
             
             from qdrant_client.models import Distance, VectorParams
             
-            self.client.create_collection(
-                collection_name=collection_name,
-                vectors_config=VectorParams(
-                    size=vector_size,
-                    distance=Distance.COSINE
+            try:
+                self.client.create_collection(
+                    collection_name=collection_name,
+                    vectors_config=VectorParams(
+                        size=vector_size,
+                        distance=Distance.COSINE
+                    )
                 )
-            )
-            logger.info(f"Created collection {collection_name} with vector size {vector_size}")
+                logger.info(f"Created collection {collection_name} with vector size {vector_size}")
+            except Exception:
+                # Another upload may have created it between the check and here.
+                if not self.collection_exists(collection_name):
+                    raise
         
         # Always use the same method to get vector store
         vector_store = self._get_vector_store(collection_name, embedding_service)
@@ -154,17 +237,7 @@ class QdrantStore(VectorStoreInterface):
         ids = vector_store.add_documents(documents)
         logger.info(f"Successfully added {len(ids)} documents with embeddings to collection {collection_name}")
     
-    # Top-level keys that identify an already-formatted Qdrant native filter
-    _QDRANT_NATIVE_KEYS: frozenset = frozenset({'must', 'should', 'must_not', 'min_should'})
-
-    _PGVECTOR_TO_QDRANT_OPERATOR: Dict[str, str] = {
-        '$eq': 'match',
-        '$ne': 'must_not_match',
-        '$gt': 'gt',
-        '$gte': 'gte',
-        '$lt': 'lt',
-        '$lte': 'lte',
-    }
+    _RANGE_OPERATORS: Dict[str, str] = {'$gt': 'gt', '$gte': 'gte', '$lt': 'lt', '$lte': 'lte'}
 
     _QDRANT_METADATA_PREFIX = 'metadata.'
 
@@ -175,7 +248,7 @@ class QdrantStore(VectorStoreInterface):
         Qdrant native filters use only the clause keys: must, should, must_not, min_should.
         PGVector-style filters use field names as keys with operator dicts as values.
         """
-        return bool(filter_dict) and all(key in self._QDRANT_NATIVE_KEYS for key in filter_dict)
+        return bool(filter_dict) and all(key in QDRANT_CLAUSE_NAMES for key in filter_dict)
 
     def _translate_pgvector_filter_to_qdrant(self, filter_dict: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -184,44 +257,48 @@ class QdrantStore(VectorStoreInterface):
         PGVector format:  {"field": {"$op": value}, ...}
         Qdrant format:    {"must": [...], "must_not": [...]}
 
-        Supported operators: $eq, $ne, $gt, $gte, $lt, $lte, $in
+        Supported operators: $eq, $ne, $gt, $gte, $lt, $lte, $in. They mean what they do in PGVector: values are
+        compared as ``equivalent_values`` says, and ``$ne`` does not match a point without a value in the field.
+        One difference: Qdrant has no condition on the type of a value, so ``$ne`` also matches a point whose field
+        holds an object or a nested list, which PGVector leaves out.
         """
         must: List[Dict[str, Any]] = []
         must_not: List[Dict[str, Any]] = []
 
+        def require_one_of(conditions: List[Dict[str, Any]]) -> None:
+            if not conditions:
+                must.append(_NOTHING)
+            else:
+                must.append(conditions[0] if len(conditions) == 1 else {'should': conditions})
+
         for field_name, condition in filter_dict.items():
+            key = _payload_key(field_name)
             if not isinstance(condition, dict):
                 # Plain equality shorthand: {"field": value}
-                must.append({
-                    'key': f'{self._QDRANT_METADATA_PREFIX}{field_name}',
-                    'match': {'value': condition},
-                })
+                require_one_of(_equality_conditions(key, [condition]))
                 continue
 
             for operator, value in condition.items():
-                key = f'{self._QDRANT_METADATA_PREFIX}{field_name}'
-
-                if operator == '$in':
+                if operator == '$eq':
+                    require_one_of(_equality_conditions(key, [value]))
+                elif operator == '$in':
                     if not isinstance(value, list) or not value:
                         logger.warning(
-                            "Qdrant filter: $in value for field '%s' is empty or not a list; condition discarded",
+                            "Qdrant filter: $in value for field '%s' is empty or not a list; it matches nothing",
                             field_name,
                         )
+                        value = []
+                    require_one_of(_equality_conditions(key, value))
+                elif operator == '$ne':
+                    if isinstance(value, (list, dict)):
+                        must.append(_NOTHING)  # it would exclude nothing
                         continue
-                    must.append({'key': key, 'match': {'any': value}})
-                    continue
-
-                native_op = self._PGVECTOR_TO_QDRANT_OPERATOR.get(operator)
-                if native_op is None:
-                    logger.warning(f"Unknown filter operator '{operator}' for Qdrant; skipping field '{field_name}'")
-                    continue
-
-                if native_op == 'must_not_match':
-                    must_not.append({'key': key, 'match': {'value': value}})
-                elif native_op == 'match':
-                    must.append({'key': key, 'match': {'value': value}})
+                    must_not.extend(_equality_conditions(key, [value], excluding=True))
+                    must_not.append({'is_empty': {'key': key}})  # missing, null or empty list
+                elif operator in self._RANGE_OPERATORS:
+                    must.append({'key': key, 'range': {self._RANGE_OPERATORS[operator]: value}})
                 else:
-                    must.append({'key': key, 'range': {native_op: value}})
+                    logger.warning(f"Unknown filter operator '{operator}' for Qdrant; skipping field '{field_name}'")
 
         qdrant_filter: Dict[str, Any] = {}
         if must:
@@ -262,24 +339,24 @@ class QdrantStore(VectorStoreInterface):
         else:
             # Native filter-based delete removes all matching points atomically
             # regardless of collection size (no scroll/page-size limit).
-            if ids is None:
+            if not ids:
                 logger.warning("No valid metadata filter provided for Qdrant deletion; skipping")
                 return
 
-            qdrant_filter = self._build_qdrant_filter(ids)
-            if qdrant_filter is None:
-                logger.warning(
-                    "Qdrant delete_documents: filter translated to None for collection %s; skipping",
-                    collection_name,
-                )
-                return
+            qdrant_filter = self._build_complete_filter(ids)
 
             from qdrant_client.models import FilterSelector
 
-            self.client.delete(
-                collection_name=collection_name,
-                points_selector=FilterSelector(filter=qdrant_filter),
-            )
+            try:
+                self.client.delete(
+                    collection_name=collection_name,
+                    points_selector=FilterSelector(filter=qdrant_filter),
+                )
+            except Exception:
+                # A collection that does not exist holds nothing.
+                if self.collection_exists(collection_name):
+                    raise
+                return
             logger.debug(
                 "Qdrant delete_documents: issued filter-based delete on collection %s",
                 collection_name,
@@ -297,22 +374,15 @@ class QdrantStore(VectorStoreInterface):
 
         from qdrant_client.models import Filter, FieldCondition, MatchValue, FilterSelector
 
-        base = self._build_qdrant_filter(filter_metadata)
-        if base is None:
-            logger.warning(
-                "Qdrant delete_documents_excluding: filter translated to None for %s; skipping",
-                collection_name,
-            )
-            return
+        base = self._build_complete_filter(filter_metadata)
 
         # must_not on the fresh-batch marker preserves the just-written chunks; points
         # lacking the field do not match must_not and are deleted (legacy chunks included).
-        must_not = [FieldCondition(key=f, match=MatchValue(value=v)) for f, v in exclude.items()]
-        combined = Filter(
-            must=list(base.must or []),
-            should=list(base.should or []),
-            must_not=list(base.must_not or []) + must_not,
-        )
+        must_not = [
+            FieldCondition(key=f'{self._QDRANT_METADATA_PREFIX}{f}', match=MatchValue(value=v))
+            for f, v in exclude.items()
+        ]
+        combined = Filter(must=[base], must_not=must_not)
         self.client.delete(
             collection_name=collection_name,
             points_selector=FilterSelector(filter=combined),
@@ -459,12 +529,7 @@ class QdrantStore(VectorStoreInterface):
         return vector_store.as_retriever(search_type=search_type, **kwargs)
 
     def collection_exists(self, collection_name: str) -> bool:
-        try:
-            self.client.get_collection(collection_name)
-            return True
-        except Exception as exc:
-            logger.debug(f"Qdrant collection %s not found: %s", collection_name, exc)
-            return False
+        return self.client.collection_exists(collection_name)
 
     def count_documents(
         self,
@@ -473,24 +538,20 @@ class QdrantStore(VectorStoreInterface):
         min_content_length: Optional[int] = None,
         max_content_length: Optional[int] = None,
     ) -> int:
-        try:
-            qdrant_filter = self._build_qdrant_filter(filter_metadata)
+        qdrant_filter = self._build_qdrant_filter(filter_metadata)
 
-            # Content-length filtering must be done in-memory (no native operator).
-            if min_content_length is not None or max_content_length is not None:
-                return self._count_with_content_length_filter(
-                    collection_name, qdrant_filter, min_content_length, max_content_length
-                )
-
-            response = self.client.count(
-                collection_name=collection_name,
-                count_filter=qdrant_filter,
-                exact=True,
+        # Content-length filtering must be done in-memory (no native operator).
+        if min_content_length is not None or max_content_length is not None:
+            return self._count_with_content_length_filter(
+                collection_name, qdrant_filter, min_content_length, max_content_length
             )
-            return int(response.count)
-        except Exception as exc:
-            logger.debug("Qdrant count_documents error for %s: %s", collection_name, exc)
-            return 0
+
+        response = self.client.count(
+            collection_name=collection_name,
+            count_filter=qdrant_filter,
+            exact=True,
+        )
+        return int(response.count)
 
     def update_documents_metadata(
         self,
@@ -502,9 +563,7 @@ class QdrantStore(VectorStoreInterface):
         if not filter_metadata:
             raise ValueError("filter_metadata is required for update_documents_metadata")
 
-        qdrant_filter = self._build_qdrant_filter(filter_metadata)
-        if qdrant_filter is None:
-            return 0
+        qdrant_filter = self._build_complete_filter(filter_metadata)
 
         updated = 0
         for batch in self._iter_filtered_points(collection_name, qdrant_filter):
@@ -589,8 +648,9 @@ class QdrantStore(VectorStoreInterface):
                 offset = next_offset
         except Exception as exc:
             logger.warning(
-                "Qdrant get_distinct_metadata_values for %s.%s failed; partial results: %s",
-                collection_name, field, exc,
+                # Not the message: it may quote values of an agent's fixed filter.
+                "Qdrant get_distinct_metadata_values for %s.%s failed (%s); partial results",
+                collection_name, field, type(exc).__name__,
             )
             if raise_errors:
                 raise
@@ -616,6 +676,66 @@ class QdrantStore(VectorStoreInterface):
             if contains and contains.lower() not in str_val.lower():
                 continue
             seen.add(str_val)
+
+    def check_deletion_filter(self, filter_metadata: Dict[str, Any]) -> None:
+        self._build_complete_filter(filter_metadata)
+
+    def _build_complete_filter(self, filter_metadata: Dict[str, Any]):
+        """``_build_qdrant_filter`` for deletions and updates, which must not ignore any condition.
+
+        Raises:
+            ValueError: A condition would be ignored.
+        """
+        if self._is_qdrant_native_filter(filter_metadata):
+            self._check_no_null_or_empty_must(filter_metadata)
+        else:
+            check_filter_is_complete(filter_metadata)
+        try:
+            qdrant_filter = self._build_qdrant_filter(filter_metadata)
+        except ValueError as exc:  # pydantic's message is long and technical
+            raise ValueError("The metadata filter is not a valid Qdrant filter") from exc
+        self._check_native_filter_is_complete(qdrant_filter.model_dump(exclude_none=True))
+        return qdrant_filter
+
+    @classmethod
+    def _check_no_null_or_empty_must(cls, node: Any) -> None:
+        """Refuse, in a native filter as sent, an explicit null or an empty ``must``.
+
+        Both are dropped when the filter is built, leaving only the other clauses: a list of conditions that came
+        out empty would then delete far more than meant.
+        """
+        if node is None:
+            raise ValueError("The metadata filter has a null condition")
+        if isinstance(node, dict):
+            if node.get("must") == []:
+                raise ValueError("The metadata filter has an empty condition")
+            node = list(node.values())
+        if isinstance(node, list):
+            for item in node:
+                cls._check_no_null_or_empty_must(item)
+
+    @classmethod
+    def _check_native_filter_is_complete(cls, node: Any) -> None:
+        """Refuse an empty condition at any depth: Qdrant takes it as "matches everything".
+
+        Empty clause lists next to other clauses (``{"must": [...], "should": []}``) are harmless.
+        """
+        if isinstance(node, list):
+            for item in node:
+                cls._check_native_filter_is_complete(item)
+        elif isinstance(node, float) and not math.isfinite(node):
+            raise ValueError("The metadata filter needs finite numbers")  # sent to the server as null
+        elif isinstance(node, dict):
+            present = {key: value for key, value in node.items() if value != []}
+            if not present or present.get("min_count", 1) < 1:
+                raise ValueError("The metadata filter has an empty condition")
+            for key, value in present.items():
+                conditions = value if isinstance(value, list) else [value]
+                if key in QDRANT_CLAUSE_NAMES | {"conditions"} and any(
+                    isinstance(c, dict) and c.keys() == {"key"} for c in conditions
+                ):
+                    raise ValueError("The metadata filter has a field without a condition")
+                cls._check_native_filter_is_complete(value)
 
     def _build_qdrant_filter(self, filter_metadata: Optional[Dict[str, Any]]):
         """

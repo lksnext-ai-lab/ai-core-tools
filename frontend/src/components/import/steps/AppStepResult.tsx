@@ -4,6 +4,7 @@ import type { FullAppImportResponse } from '../../../types/import';
 import { LoadingState } from '../../ui/LoadingState';
 import CardApp from '../../ui/CardApp';
 import { useTranslation } from 'react-i18next';
+import { focusOnMount } from '../../../utils/focusOnMount';
 
 interface Props {
   result: FullAppImportResponse | null;
@@ -19,6 +20,7 @@ const COMPONENT_TYPE_TRANSLATION_KEYS: Record<string, string> = {
   embedding_service: 'embeddingServices',
   output_parser: 'outputParsers',
   mcp_config: 'mcpConfigs',
+  a2a_connection: 'a2aConnections',
   silo: 'silos',
   repository: 'repositories',
   domain: 'domains',
@@ -48,7 +50,12 @@ function AppStepResult({
   if (importError) {
     return (
       <div className="space-y-4">
-        <Alert type="error" message={importError} />
+        <Alert
+          type="error"
+          title={t('importModal.errors.importFailed')}
+          message={importError}
+          titleRef={focusOnMount}
+        />
         <div className="flex justify-center space-x-3">
           <ButtonApp
             label={t('importModal.agentResult.tryAgain')}
@@ -71,14 +78,16 @@ function AppStepResult({
 
   if (!result) return null;
 
-  if (result.success && result.summary) {
+  // With a summary the App exists, even with errors: show what happened and do not offer a plain retry.
+  if (result.summary) {
     const s = result.summary;
     return (
       <div className="space-y-4">
         <Alert
-          type="success"
-          title={t('importModal.result.success')}
+          type={result.success ? 'success' : 'warning'}
+          title={t(result.success ? 'importModal.result.success' : 'importModal.appResult.partialTitle')}
           message={result.message}
+          titleRef={focusOnMount}
         />
 
         <CardApp
@@ -116,7 +125,9 @@ function AppStepResult({
                 {Object.entries(
                   s.components_imported
                 ).map(([type, count]) => {
-                  const translationKey = COMPONENT_TYPE_TRANSLATION_KEYS[type];
+                  const translationKey =
+                    COMPONENT_TYPE_TRANSLATION_KEYS[type] ??
+                    COMPONENT_TYPE_TRANSLATION_KEYS[type.replace(/s$/, '')];
                   const label = translationKey
                     ? t(`importModal.appUpload.components.${translationKey}`, {
                         count,
@@ -141,9 +152,9 @@ function AppStepResult({
                 count: s.total_warnings.length,
               })}
               message={(
-                <ul className="list-disc list-inside space-y-0.5 max-h-32 overflow-y-auto">
-                  {s.total_warnings.map((w) => (
-                    <li key={w}>{w}</li>
+                <ul className="list-disc list-inside space-y-0.5">
+                  {s.total_warnings.map((w, index) => (
+                    <li key={`${index}:${w}`}>{w}</li>
                   ))}
                 </ul>
               )}
@@ -160,8 +171,8 @@ function AppStepResult({
               })}
               message={(
                 <ul className="list-disc list-inside space-y-0.5">
-                  {s.total_errors.map((e) => (
-                    <li key={e}>{e}</li>
+                  {s.total_errors.map((e, index) => (
+                    <li key={`${index}:${e}`}>{e}</li>
                   ))}
                 </ul>
               )}
@@ -197,6 +208,7 @@ function AppStepResult({
         type="error"
         title={t('importModal.errors.importFailed')}
         message={result.message}
+        titleRef={focusOnMount}
       />
       <div className="flex justify-center space-x-3">
         <ButtonApp

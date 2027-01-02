@@ -35,6 +35,8 @@ export class ApiError extends Error {
     readonly detail?: unknown,
     /** Machine-readable `error_code` of the JSON error body (e.g. `SERVICE_RETIRED`), when present. */
     readonly errorCode?: string,
+    /** Seconds from the `Retry-After` header (429 responses), when present and numeric. */
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -62,6 +64,17 @@ import type {
   DomainUrlListResponse,
   DomainUrlActionResponse,
 } from '../types/crawl';
+import type {
+  A2AConnectionCreate,
+  A2AConnectionDetail,
+  A2AConnectionListItem,
+  A2AConnectionUpdate,
+  A2ADiscoverRequest,
+  A2ADiscoverResponse,
+  A2ARefreshResponse,
+  A2ATestResult,
+  A2AUsageResponse,
+} from '../types/a2aConnection';
 import type {
   MCPConfig,
   Skill,
@@ -136,6 +149,11 @@ export interface App {
   onboarding_dismissed?: boolean;
   /** Version of the App image (GET /internal/apps/{id}/image); null/absent = no image. */
   image_updated_at?: string | null;
+  /** True when a platform admin blocked the App; members still see it but cannot open it. */
+  is_admin_blocked?: boolean;
+  /** Why and since when the App is blocked (set only while blocked). */
+  block_reason?: string | null;
+  blocked_at?: string | null;
 }
 
 /** Answer of the picture uploads (user avatar, App image). */
@@ -149,6 +167,22 @@ export interface AgentRagFixedFilter {
   op: '$eq' | '$ne' | '$gt' | '$gte' | '$lt' | '$lte' | '$in';
   value: unknown;
   _key?: string;
+}
+
+/** One silo attached to an agent, as the agent detail returns it. */
+export interface AgentAttachedSilo {
+  silo_id: number;
+  name: string;
+  vector_db_type?: string | null;
+  has_repository: boolean;
+  can_get_files: boolean;
+  metadata_definition?: { fields: Array<{ name: string; type: string; description?: string }> } | null;
+}
+
+/** Per-silo setting sent when saving an agent. Only silos with a repository accept one. */
+export interface AgentSiloSetting {
+  silo_id: number;
+  can_get_files: boolean;
 }
 
 export interface Agent {
@@ -170,11 +204,15 @@ export interface Agent {
   memory_summarize_threshold: number;
   service_id?: number;
   sandbox_service_id?: number;
-  silo_id?: number;
+  /** Attached silos, in order (agent list and detail). */
+  silo_ids?: number[];
+  /** Agent detail only: the attached silos, in the order of `silo_ids`. */
+  attached_silos?: AgentAttachedSilo[];
   output_parser_id?: number;
   temperature: number;
   tool_ids?: number[];
   mcp_config_ids?: number[];
+  a2a_connection_ids?: number[];
   skill_ids?: number[];
   exposed_chat_filters?: string[];
   middleware_ids?: number[];
@@ -210,13 +248,8 @@ export interface Agent {
   rag_fixed_filters?: AgentRagFixedFilter[];
   ai_service?: { name: string; model_name: string; provider: string };
   ai_services: Array<{ service_id: number; name: string }>;
-  silo?: {
-    silo_id: number;
-    name: string;
-    vector_db_type?: string;
-    metadata_definition?: { fields: Array<{ name: string; type: string; description?: string }> };
-  };
-  silos: Array<{ silo_id: number; name: string }>;
+  /** Agent detail only: the silos of the App that can be attached. */
+  silos: Array<{ silo_id: number; name: string; has_repository?: boolean }>;
   output_parser?: {
     parser_id: number;
     name: string;
@@ -489,9 +522,15 @@ export interface Repository extends IndexingDetailFields {
 
 export interface UploadResult {
   failed_files?: Array<{ filename: string; error: string }>;
-  created_resources?: unknown[];
+  /** `original_filename` is the name the server received; `uri` the stored one (it may have a suffix). */
+  created_resources?: Array<{ resource_id: number; uri: string; original_filename: string }>;
   // Uploaded but not indexed (kept; reindex once the cause is fixed)
   indexing_failures?: Array<{ resource_id: number; filename: string; error: string }>;
+}
+
+export interface MoveResourceResult {
+  /** Stored file name after the move; suffixed when the target folder already had that name. */
+  uri: string;
 }
 
 export interface DomainListItem {
@@ -692,6 +731,15 @@ export interface SystemEmbeddingServiceImpact {
   affected_silos: Array<{ silo_id: number; silo_name: string; app_id: number; app_name: string }>;
 }
 
+export interface DataStructureUsageRef { id: number; name: string; }
+
+export interface DataStructureListItem extends DataStructure {
+  field_count: number;
+  used_by_agents: DataStructureUsageRef[];
+  referenced_by_parsers: DataStructureUsageRef[];
+  references_parsers: DataStructureUsageRef[];
+}
+
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 // DeploymentModeContext cannot be read here (not a hook), so it writes the
@@ -749,13 +797,11 @@ class ApiService {
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
-    } else {
-      if (MUTATING_METHODS.has(effectiveMethod)) {
+    } else if (MUTATING_METHODS.has(effectiveMethod)){
         const csrf = getCsrfToken();
         if (csrf) {
           headers['X-CSRF-Token'] = csrf;
         }
-      }
     }
 
     return headers;
@@ -793,9 +839,15 @@ class ApiService {
       if (errorData && typeof errorData === 'object' && 'detail' in (errorData as Record<string, unknown>)) {
         detail = (errorData as Record<string, unknown>)['detail'];
       }
-      const rawCode = errorData && typeof errorData === 'object'
-        ? (errorData as Record<string, unknown>)['error_code']
+      const errorRecord = errorData && typeof errorData === 'object'
+        ? errorData as Record<string, unknown>
         : undefined;
+      const detailRecord = detail && typeof detail === 'object'
+        ? detail as Record<string, unknown>
+        : undefined;
+      const rawCode = errorRecord?.['error_code']
+        ?? detailRecord?.['error_code']
+        ?? detailRecord?.['code'];
       if (typeof rawCode === 'string') {
         errorCode = rawCode;
       }
@@ -806,7 +858,14 @@ class ApiService {
       }
     }
 
-    throw new ApiError(message, response.status, detail, errorCode);
+    const retryAfter = Number(response.headers?.get('Retry-After'));
+    throw new ApiError(
+      message,
+      response.status,
+      detail,
+      errorCode,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+    );
   }
 
   async request<T = unknown>(
@@ -954,6 +1013,11 @@ class ApiService {
     return this.request('/internal/me/avatar', { method: 'DELETE' });
   }
 
+  /** Another user's profile picture, for platform admins. */
+  async getUserAvatar(userId: number, version?: string | null): Promise<Blob | null> {
+    return this.fetchImage(`/internal/admin/users/${userId}/avatar`, version);
+  }
+
   async getAppImage(appId: number, version?: string | null): Promise<Blob | null> {
     return this.fetchImage(`/internal/apps/${appId}/image`, version);
   }
@@ -1017,11 +1081,11 @@ class ApiService {
     appId: number,
     agentId: number,
     toolIds: number[],
-    siloId?: number | null,
+    siloIds: readonly number[] = [],
   ): Promise<{ fields: { name: string; type: string; description?: string }[] }> {
     const params = new URLSearchParams();
     toolIds.forEach((id) => params.append('tool_ids', String(id)));
-    if (siloId) params.append('silo_id', String(siloId));
+    siloIds.forEach((id) => params.append('silo_ids', String(id)));
     return this.request(
       `/internal/apps/${appId}/agents/${agentId}/available-chat-filter-fields?${params}`,
     );
@@ -1664,6 +1728,113 @@ class ApiService {
 
     return response.json();
   }
+
+  // ---- Remote agents (A2A connections). Errors carry `ApiError.errorCode` (see `A2AErrorCode`). ----
+
+  async getA2AConnections(appId: number): Promise<A2AConnectionListItem[]> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/`);
+  }
+
+  async getA2AConnection(appId: number, connectionId: number): Promise<A2AConnectionDetail> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}`);
+  }
+
+  async createA2AConnection(appId: number, data: A2AConnectionCreate): Promise<A2AConnectionDetail> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateA2AConnection(
+    appId: number,
+    connectionId: number,
+    data: A2AConnectionUpdate,
+  ): Promise<A2AConnectionDetail> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteA2AConnection(appId: number, connectionId: number): Promise<void> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getA2AConnectionUsage(appId: number, connectionId: number): Promise<A2AUsageResponse> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}/usage`);
+  }
+
+  async discoverA2AConnection(appId: number, data: A2ADiscoverRequest): Promise<A2ADiscoverResponse> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/discover`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async testA2AConnection(appId: number, connectionId: number): Promise<A2ATestResult> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}/test`, {
+      method: 'POST',
+    });
+  }
+
+  async refreshA2AConnection(appId: number, connectionId: number): Promise<A2ARefreshResponse> {
+    return this.request(`/internal/apps/${appId}/a2a-connections/${connectionId}/refresh`, {
+      method: 'POST',
+    });
+  }
+
+  async exportA2AConnection(appId: number, connectionId: number): Promise<Blob> {
+    const headers = this.buildAuthHeaders('POST', false);
+
+    const response = await fetch(
+      `${this.baseURL}/internal/apps/${appId}/a2a-connections/${connectionId}/export`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+      }
+    );
+
+    if (!response.ok) {
+      await this.handleResponseError(response);
+    }
+
+    return response.blob();
+  }
+
+  async importA2AConnection(
+    appId: number,
+    file: File,
+    conflictMode: ConflictMode,
+    newName?: string
+  ): Promise<ImportResponse> {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const headers = this.buildAuthHeaders('POST', true);
+
+    let url = `${this.baseURL}/internal/apps/${appId}/a2a-connections/import?conflict_mode=${conflictMode}`;
+    if (newName) {
+      url += `&new_name=${encodeURIComponent(newName)}`;
+    }
+
+    const response = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      await this.handleResponseError(response);
+    }
+
+    return response.json();
+  }
+
   async getSkills(appId: number): Promise<Skill[]> {
     return this.request(`/internal/apps/${appId}/skills/`);
   }
@@ -1923,7 +2094,7 @@ class ApiService {
     });
   }
 
-  async getOutputParsers(appId: number): Promise<(DataStructure & { field_count: number })[]> {
+  async getOutputParsers(appId: number): Promise<DataStructureListItem[]> {
     return this.request(`/internal/apps/${appId}/output-parsers/`);
   }
 
@@ -2006,6 +2177,17 @@ class ApiService {
 
   async getOmniadminAccounts(): Promise<Array<{ user_id: number; name: string; email: string; platform_role: string; is_omniadmin: boolean }>> {
     return this.request(`/internal/users/omniadmins`);
+  }
+
+  async offerAppOwnership(appId: number, newOwnerId: number): Promise<void> {
+    await this.request(`/internal/apps/${appId}/ownership/offer`, {
+      method: 'POST',
+      body: JSON.stringify({ new_owner_id: newOwnerId }),
+    });
+  }
+
+  async cancelAppOwnershipOffer(appId: number): Promise<void> {
+    await this.request(`/internal/apps/${appId}/ownership/offer`, { method: 'DELETE' });
   }
 
   async getCollaborators(appId: number): Promise<Collaborator[]> {
@@ -2365,7 +2547,7 @@ class ApiService {
       await this.handleResponseError(response);
     }
     const serverMsHeader = response.headers.get('x-server-time-ms');
-    const serverMs = serverMsHeader !== null ? parseInt(serverMsHeader, 10) : null;
+    const serverMs = serverMsHeader !== null ? Number.parseInt(serverMsHeader, 10) : null;
     const data: { results: SearchResult[] } = await response.json();
     return { data, serverMs };
   }
@@ -2478,7 +2660,7 @@ class ApiService {
     });
   }
 
-  async moveResource(appId: number, repositoryId: number, resourceId: number, newFolderId?: number): Promise<void> {
+  async moveResource(appId: number, repositoryId: number, resourceId: number, newFolderId?: number): Promise<MoveResourceResult> {
     const formData = new FormData();
     if (newFolderId !== undefined) {
       formData.append('new_folder_id', newFolderId.toString());
@@ -3379,7 +3561,10 @@ class ApiService {
       importBundledSilo?: boolean;
       importBundledOutputParser?: boolean;
       importBundledMCPConfigs?: boolean;
+      importBundledA2AConnections?: boolean;
       importBundledAgentTools?: boolean;
+      /** Silo of this App to use for the silo at `index` of the file. */
+      siloSelection?: ReadonlyArray<{ index: number; siloId: number }>;
     }
   ): Promise<ImportResponse> {
     const formData = new FormData();
@@ -3402,11 +3587,17 @@ class ApiService {
     if (options.importBundledSilo === false) {
       params.append('import_bundled_silo', 'false');
     }
+    options.siloSelection?.forEach(({ index, siloId }) => {
+      params.append('silo_selection', `${index}:${siloId}`);
+    });
     if (options.importBundledOutputParser === false) {
       params.append('import_bundled_output_parser', 'false');
     }
     if (options.importBundledMCPConfigs === false) {
       params.append('import_bundled_mcp_configs', 'false');
+    }
+    if (options.importBundledA2AConnections === false) {
+      params.append('import_bundled_a2a_connections', 'false');
     }
     if (options.importBundledAgentTools === false) {
       params.append('import_bundled_agent_tools', 'false');

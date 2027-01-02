@@ -14,17 +14,17 @@ response); a given id must be one of the caller's.
 """
 import contextlib
 import json
-from typing import Annotated, Any, AsyncGenerator, Awaitable, Callable, Coroutine, List, Optional
+from typing import Annotated, Any, AsyncGenerator, Awaitable, Callable, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.routing import APIRoute
+from fastapi.responses import StreamingResponse
 from lks_idprovider import AuthContext
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import Session
 
 from db.database import get_db
 from models.hitl_approval import ApprovalChannel
+from routers.controls.app_error_route import app_error_route
 from routers.controls.file_size_limit import enforce_file_size_limit
 from routers.controls.role_authorization import AppRole, require_min_role
 from routers.internal.auth_utils import get_current_user_oauth
@@ -79,25 +79,12 @@ class _ClaimReleasingStreamingResponse(StreamingResponse):
             await self._on_finish()
 
 
-class _ChatRoute(APIRoute):
-    """Map the application errors the Chat services raise to HTTP, once, for every route of this router."""
-
-    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        handler = super().get_route_handler()
-
-        async def mapped(request: Request) -> Response:
-            try:
-                return await handler(request)
-            except (NotFoundError, AppValidationError, ConflictError, ChatStepLimitError, ChatTooManyFilesError) as exc:
-                # Same body shape as the global ``ServiceRetiredError`` handler in ``main.py``
-                # (``detail`` + ``error_code``), so clients parse every Chat error alike.
-                return JSONResponse(
-                    status_code=exc.status_code,
-                    content={"detail": exc.message, "error_code": exc.error_code},
-                    headers=getattr(exc, "headers", None),  # e.g. Retry-After of CONVERSATION_BUSY
-                )
-
-        return mapped
+# Map the application errors the Chat services raise to HTTP, once, for every route of this router. Same body
+# shape as the global ``ServiceRetiredError`` handler in ``main.py`` (``detail`` + ``error_code``), so clients
+# parse every Chat error alike; ``headers`` is forwarded (e.g. Retry-After of CONVERSATION_BUSY).
+_ChatRoute = app_error_route(
+    NotFoundError, AppValidationError, ConflictError, ChatStepLimitError, ChatTooManyFilesError
+)
 
 
 internal_chat_router = APIRouter(route_class=_ChatRoute)

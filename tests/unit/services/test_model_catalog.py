@@ -5,6 +5,7 @@ import pytest
 from schemas.provider_models_schemas import ProviderCapabilities, ProviderModelInfo
 from tools.ai.model_catalog import (
     PROVIDER_ANTHROPIC,
+    PROVIDER_OLLAMA,
     PROVIDER_OPENAI,
     PROVIDER_OPENROUTER,
     drop_dated_snapshots_when_alias_exists,
@@ -37,6 +38,38 @@ class TestHeuristicEmbedding:
         caps = heuristic_capabilities_from_id(PROVIDER_OPENAI, model_id)
         assert caps.embedding is True
         assert caps.chat is False
+
+
+class TestHeuristicOllamaTags:
+    """Ollama ids carry a ``:tag`` (``:4b``, ``:latest``) after the model name."""
+
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            "qwen3-embedding:4b",
+            "qwen3-embedding:latest",
+            "nomic-embed-text:latest",
+            "mxbai-embed-large:335m",
+            "snowflake-arctic-embed:22m",
+        ],
+    )
+    def test_tagged_embedding_ids_are_embedding(self, model_id):
+        caps = heuristic_capabilities_from_id(PROVIDER_OLLAMA, model_id)
+        assert caps.embedding is True
+        assert caps.chat is False
+
+    @pytest.mark.parametrize(
+        "model_id", ["nemotron-3.5-lightning:latest", "inkling-2-mini:latest", "llama3.2:3b"]
+    )
+    def test_tagged_chat_ids_stay_chat(self, model_id):
+        caps = heuristic_capabilities_from_id(PROVIDER_OLLAMA, model_id)
+        assert caps.chat is True
+        assert caps.embedding is False
+
+    def test_tag_is_not_stripped_for_other_providers(self):
+        caps = heuristic_capabilities_from_id(PROVIDER_OPENAI, "ft:gpt-4o-mini:org:custom:id")
+        assert caps.embedding is False
+        assert caps.chat is True
 
 
 class TestHeuristicAudio:

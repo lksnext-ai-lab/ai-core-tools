@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from models.agent import Agent
 from models.ocr_agent import OCRAgent
+from utils.app_block import AppAdminBlockedError, ensure_app_not_blocked
 from services.agent_execution_context import (
     AgentExecutionContext,
     TurnCompleted,
@@ -85,7 +86,7 @@ def finish_if_agent_unavailable(db, approval_id: str, exc: BaseException) -> boo
 
     Releasing it would make the expiry sweep retry a permanent failure forever. Returns True if handled.
     """
-    if not isinstance(exc, AgentUnavailableError):
+    if not isinstance(exc, (AgentUnavailableError, AppAdminBlockedError)):
         return False
     approvals.finish(db, approval_id, ApprovalStatus.CANCELLED, reason="agent_unavailable", error=str(exc.detail))
     return True
@@ -217,11 +218,12 @@ class _LazySandboxHandle:
     _is_lazy_sandbox_proxy = True
 
     def _take_turn_lease(self) -> None:
-        """Chat: hold an active-use lease on the session from its first materialisation to the end of the turn.
+        """Hold an active-use lease on the session from its first materialisation to the end of the turn.
 
         Lazy handles never hold the outer turn lease, so without this a sandbox looks idle between two tool calls
-        of a running turn (and could be evicted by the owner limits or reaped). Released exactly once by
-        :meth:`release_turn_lease` (``_end_sandbox_turn``), on every exit path.
+        of a running turn (and could be evicted by the owner limits or reaped — e.g. a slow model thinking longer
+        than ``SANDBOX_IDLE_TIMEOUT_S`` between two tool calls). Chat and agent turns alike. Released exactly once
+        by :meth:`release_turn_lease` (``_end_sandbox_turn``), on every exit path.
 
         The lease state has its OWN lock (``_lease_lock``), never held across I/O, and is separate from the
         proxy's ``_lock`` (held by ``get()`` during sandbox creation): the release path runs on the event loop and
@@ -443,7 +445,7 @@ class _LazySandboxHandle:
                             exc_info=not self._chat,
                         )
                         self._record_reactivation_failure("*", str(exc))
-            if self._chat and self._lease_state == "none" and not self._turn_closed and self._handle is not None:
+            if self._lease_state == "none" and not self._turn_closed and self._handle is not None:
                 self._take_turn_lease()
             return self._handle
 
@@ -1172,6 +1174,7 @@ class AgentExecutionService:
                     resume=GraphResume.for_approval(resume_approval, resume_decisions),
                     turn_config=ctx.turn_config,
                     turn_outcome=turn_outcome,
+                    conversation_id=ctx.effective_conv_id,
                 )
             except RunPausedForApproval as paused:
                 return await self._handle_pause(ctx, paused, db, channel)
@@ -1524,6 +1527,12 @@ class AgentExecutionService:
                 detail="This agent is frozen because your subscription tier has been downgraded. "
                        "Please upgrade your plan or delete other resources to unfreeze it.",
             )
+
+        # 3b. Administrative app block. Routers already refuse blocked apps; this is the last line
+        # for every caller that does not go through them (scheduled runs, marketplace, approval
+        # resumes/expiry, platform chatbot, and any future entry point).
+        if db is not None:
+            ensure_app_not_blocked(db, agent.app_id)
 
         # 4. System LLM quota (SaaS mode, no-op in self-managed)
         if db and _quota_user_id(user_context):
@@ -1953,11 +1962,10 @@ class AgentExecutionService:
         await self._deliver_outputs_after_failure(ctx)
 
     def _release_turn_lease(self, ctx: AgentExecutionContext) -> None:
-        """Release the Chat turn's sandbox lease taken at first materialisation (see ``_take_turn_lease``).
+        """Release the turn's sandbox lease taken at first materialisation (see ``_take_turn_lease``).
 
         Idempotent and safe to call on every exit path (success, tool/model error, timeout, cancellation): it ends
-        the use exactly once, and does nothing where no lease was taken (never materialised, busy-rejected,
-        agents).
+        the use exactly once, and does nothing where no lease was taken (never materialised, busy-rejected).
         """
         handle = ctx.sandbox_handle
         if not isinstance(handle, _LazySandboxHandle) or not ctx.sandbox_session_key:
@@ -2140,6 +2148,9 @@ class AgentExecutionService:
             try:
                 from services.usage_tracking_service import UsageTrackingService
                 UsageTrackingService.record_system_llm_call(db, _quota_user_id(ctx.user_context))
+                # The request-count update commits before this write; persist usage
+                # here so turns without a conversation are not rolled back on close.
+                db.commit()
             except Exception as _usage_exc:
                 logger.warning(
                     "Failed to record system LLM usage: %s", _usage_exc, exc_info=True
@@ -2297,7 +2308,8 @@ class AgentExecutionService:
                 raise HTTPException(status_code=404, detail="OCR Agent not found")
             
             # Access to this agent is verified by the caller (router) before this
-            # service is invoked.
+            # service is invoked; the administrative block is re-checked here.
+            ensure_app_not_blocked(db, agent.app_id)
 
             # Validate PDF file
             if not pdf_file.filename.lower().endswith('.pdf'):
@@ -2374,6 +2386,7 @@ class AgentExecutionService:
             # service is invoked.
 
             from services.conversation_service import ConversationService
+            from services.repository_storage import RepositoryBusyError
 
             conversation_id = user_context.get("conversation_id") if user_context else None
 
@@ -2468,6 +2481,8 @@ class AgentExecutionService:
                     logger.info(
                         f"Deleted conversation {conversation_id} during reset for agent {agent_id}"
                     )
+                except RepositoryBusyError:
+                    raise  # 409: the conversation and its temp media stay, already without history or files; retry
                 except Exception as e:
                     logger.error(f"Error deleting conversation during reset: {e}")
 
@@ -3099,6 +3114,7 @@ class AgentExecutionService:
         resume: "GraphResume | None" = None,
         turn_config: Optional["ResolvedChatConfig"] = None,
         turn_outcome: Optional[TurnOutcome] = None,
+        conversation_id: Optional[int] = None,
     ) -> Any:
         """Execute agent in FastAPI's event loop using shared checkpointer pool.
 
@@ -3145,6 +3161,7 @@ class AgentExecutionService:
                 temp_silo_ids=temp_silo_ids,
                 user_message=message,
                 turn_config=turn_config,
+                conversation_id=conversation_id,
             )
 
             # Prepare configuration

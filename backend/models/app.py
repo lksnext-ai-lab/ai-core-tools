@@ -3,6 +3,8 @@ from sqlalchemy.orm import relationship
 from db.database import Base
 from datetime import datetime
 
+_SET_NULL = 'SET NULL'
+
 class App(Base):
     '''User model class constructor'''
     __tablename__ = 'App'
@@ -32,6 +34,9 @@ class App(Base):
     
     api_keys = relationship('APIKey', back_populates='app', lazy=True)
     mcp_configs = relationship('MCPConfig', back_populates='app', lazy=True)
+    # A2AConnection.app_id is ON DELETE CASCADE: let the database remove them with the app.
+    a2a_connections = relationship('A2AConnection', back_populates='app', lazy=True,
+                                   cascade='all, delete-orphan', passive_deletes=True)
     # passive_deletes='all': never let the ORM UPDATE Skill.app_id=NULL on app deletion. Skill.app_id
     # IS NULL means "system/platform skill" (see models/skill.py), so an ORM-driven nullify on a
     # leftover row would silently promote a tenant's skill into a platform-wide one visible to every
@@ -54,6 +59,12 @@ class App(Base):
     sharepoint_sources = relationship('SharePointSource', back_populates='app', cascade='all, delete-orphan', lazy=True)
     onboarding_dismissed = Column(Boolean, default=False, nullable=False, server_default='false')
     is_frozen = Column(Boolean, default=False, nullable=False)
+    is_admin_blocked = Column(Boolean, default=False, nullable=False, server_default='false')
+    # The current administrative block (NULL when unblocked, or blocked before migration admlog001).
+    # No relationship: deleting the blocking admin leaves this to ON DELETE SET NULL.
+    blocked_by_user_id = Column(Integer, ForeignKey('User.user_id', ondelete=_SET_NULL), nullable=True)
+    blocked_at = Column(DateTime(timezone=True), nullable=True)
+    block_reason = Column(String(500), nullable=True)
     enable_openai_api = Column(Boolean, default=False, nullable=False, server_default='false')
 
     # Sandbox configuration.
@@ -66,7 +77,7 @@ class App(Base):
     default_sandbox_service_id = Column(Integer,
                         ForeignKey(
                             'SandboxService.service_id',
-                            ondelete='SET NULL',
+                            ondelete=_SET_NULL,
                             use_alter=True,
                             name='App_default_sandbox_service_id_fkey',
                         ),
@@ -81,7 +92,7 @@ class App(Base):
     default_embedding_service_id = Column(Integer,
                         ForeignKey(
                             'embedding_service.service_id',
-                            ondelete='SET NULL',
+                            ondelete=_SET_NULL,
                             use_alter=True,
                             name='App_default_embedding_service_id_fkey',
                         ),

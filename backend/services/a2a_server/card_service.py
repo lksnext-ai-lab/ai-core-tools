@@ -10,7 +10,7 @@ card/catalog endpoints (step_017) must stay well under NFR-8's p95 budget.
 
 **Leak surface (AC-2).** `build_public_card`/`build_extended_card` read only
 the fields `A2AAgentSnapshot` exposes -- never `Agent.system_prompt`,
-`Agent.silo_id`, MCP/tool associations, or any AIService credential. The
+attached silos, MCP/tool associations, or any AIService credential. The
 extended card additionally exposes `a2a_examples`, which are operator-curated
 usage examples (FR-6), not secrets.
 """

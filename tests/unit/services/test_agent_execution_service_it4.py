@@ -63,7 +63,6 @@ def _make_agent(enable_code_interpreter: bool = True, has_memory: bool = False):
     agent.name = "TestAgent"
     agent.type = "agent"
     agent.has_memory = has_memory
-    agent.silo_id = None
     agent.output_parser_id = None
     agent.request_count = 0
     agent.is_frozen = False
@@ -175,7 +174,7 @@ class TestPrepareTurnSandboxHandleCreation:
             patch("services.sandbox_session_service.sandbox_session_service", mock_sss),
         ):
             import asyncio
-            ctx = asyncio.get_event_loop().run_until_complete(
+            ctx = asyncio.run(
                 svc._prepare_turn(
                     agent_id=7,
                     message="run code",
@@ -212,7 +211,7 @@ class TestPrepareTurnSandboxHandleCreation:
             patch("services.sandbox_session_service.sandbox_session_service", MagicMock()),
         ):
             import asyncio
-            ctx_user_a = asyncio.get_event_loop().run_until_complete(
+            ctx_user_a = asyncio.run(
                 svc._prepare_turn(
                     agent_id=7,
                     message="run code",
@@ -221,7 +220,7 @@ class TestPrepareTurnSandboxHandleCreation:
                     user_context={"user_id": "user-a", "app_id": "1"},
                 )
             )
-            ctx_user_b = asyncio.get_event_loop().run_until_complete(
+            ctx_user_b = asyncio.run(
                 svc._prepare_turn(
                     agent_id=7,
                     message="run code",
@@ -267,7 +266,7 @@ class TestPrepareTurnSandboxHandleCreation:
             patch("services.sandbox_session_service.sandbox_session_service", mock_sss),
         ):
             import asyncio
-            ctx = asyncio.get_event_loop().run_until_complete(
+            ctx = asyncio.run(
                 svc._prepare_turn(
                     agent_id=7,
                     message="run code",
@@ -295,7 +294,7 @@ class TestPrepareTurnSandboxHandleCreation:
             patch("services.sandbox_session_service.sandbox_session_service", mock_sss),
         ):
             import asyncio
-            ctx = asyncio.get_event_loop().run_until_complete(
+            ctx = asyncio.run(
                 svc._prepare_turn(
                     agent_id=7,
                     message="hello",
@@ -330,7 +329,7 @@ class TestPrepareTurnSandboxHandleCreation:
             patch("services.sandbox_session_service.sandbox_session_service", mock_sss),
         ):
             import asyncio
-            ctx = asyncio.get_event_loop().run_until_complete(
+            ctx = asyncio.run(
                 svc._prepare_turn(
                     agent_id=7,
                     message="run code",
@@ -388,7 +387,7 @@ class TestPrepareTurnFilePush:
             patch("services.sandbox_session_service.sandbox_session_service", mock_sss),
         ):
             import asyncio
-            ctx = asyncio.get_event_loop().run_until_complete(
+            ctx = asyncio.run(
                 svc._prepare_turn(
                     agent_id=7,
                     message="analyze",
@@ -440,7 +439,7 @@ class TestPrepareTurnFilePush:
             patch("services.sandbox_session_service.sandbox_session_service", mock_sss),
         ):
             import asyncio
-            ctx = asyncio.get_event_loop().run_until_complete(
+            ctx = asyncio.run(
                 svc._prepare_turn(
                     agent_id=7,
                     message="analyze",
@@ -485,7 +484,7 @@ class TestPrepareTurnFilePush:
         ):
             import asyncio
             # Should not raise
-            ctx = asyncio.get_event_loop().run_until_complete(
+            ctx = asyncio.run(
                 svc._prepare_turn(
                     agent_id=7,
                     message="go",
@@ -520,7 +519,7 @@ def _run_finalize(ctx, tmp_path):
         mock_fms.sync_output_files = AsyncMock(return_value=[])
 
         import asyncio
-        result = asyncio.get_event_loop().run_until_complete(
+        result = asyncio.run(
             svc._finalize_turn(ctx, "OK", MagicMock())
         )
     return result
@@ -716,7 +715,7 @@ class TestRequiresFileSyncTruePath:
             patch("services.sandbox_session_service.sandbox_session_service", mock_sss),
         ):
             import asyncio
-            ctx = asyncio.get_event_loop().run_until_complete(
+            ctx = asyncio.run(
                 svc._prepare_turn(
                     agent_id=7,
                     message="analyze",

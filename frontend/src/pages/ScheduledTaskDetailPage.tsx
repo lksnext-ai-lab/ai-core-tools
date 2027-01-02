@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle, ArrowRight, CalendarClock, Pencil, PlayCircle } from 'lucide-react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { apiService, type Agent, type ScheduledTask, type ScheduledTaskRun } from '../services/api';
 import ServiceLifecycleAlert from '../components/services/ServiceLifecycleAlert';
 import { ScheduledTaskResults } from '../components/scheduled-tasks/ScheduledTaskResults';
+import { RunsBrowser } from '../components/scheduled-tasks/RunsBrowser';
+import { OutputDeliveriesPanel } from '../components/scheduled-tasks/OutputDeliveriesPanel';
 import { describeSchedule, formatDateTime } from '../components/scheduled-tasks/format';
 import Title from '../components/ui/Title';
 import ButtonApp from '../components/ui/ButtonApp';
 import ButtonLink from '../components/ui/ButtonLink';
 import CardApp from '../components/ui/CardApp';
+import BackgroundImage from '../components/ui/BackgroundImage';
 import Badge from '../components/ui/Badge';
 import { SegmentedTabs } from '../components/ui/SegmentedTabs';
+import Tabs from '../components/ui/Tabs';
+import LoadingState from '../components/ui/LoadingState';
+import ErrorState from '../components/ui/ErrorState';
 
 function formatInput(input: Record<string, unknown>): string {
   return input.message ? String(input.message) : JSON.stringify(input, null, 2);
@@ -28,6 +34,9 @@ function Field({ label, children, wide = false }: Readonly<{ label: string; chil
 }
 
 type PanelTab = 'info' | 'runs';
+
+/** Upper bound of `max_runs_retained`: every retained run fits in one page. */
+const MAX_RUNS_RETAINED = 100;
 
 const PANEL_CARD_TITLE = 'font-display text-[17px] font-medium text-fg dark:text-fg-dark mb-3';
 const PANEL_DT = 'text-sm text-fg-tertiary dark:text-fg-tertiary-dark';
@@ -172,7 +181,7 @@ function ScheduledTaskPanelView({ task, agent, runs, base, primaryAction, onRunN
           conversationMode={task.conversation_mode}
           runs={runs}
           maxRunsRetained={task.max_runs_retained}
-          resolveFileUrl={(runId, fileId) => apiService.getScheduledTaskRunFileUrl(task.app_id, task.id, runId, fileId)}
+          resultsHref={base}
         />
       )}
     </div>
@@ -198,8 +207,18 @@ export default function ScheduledTaskDetailPage({ taskId: taskIdProp, variant = 
   const [runs, setRuns] = useState<ScheduledTaskRun[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pageTab = searchParams.get('tab') === 'info' ? 'info' : 'runs';
+  const selectedRunId = Number.parseInt(searchParams.get('run') ?? '', 10) || null;
+  const updateParams = (changes: Record<string, string | null>) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      Object.entries(changes).forEach(([key, value]) => (value === null ? next.delete(key) : next.set(key, value)));
+      return next;
+    }, { replace: true });
+  };
 
-  const loadRuns = useCallback(() => apiService.getScheduledTaskRuns(numericAppId, numericTaskId)
+  const loadRuns = useCallback(() => apiService.getScheduledTaskRuns(numericAppId, numericTaskId, 1, MAX_RUNS_RETAINED)
     .then((result) => setRuns(result.items))
     .catch(() => setRuns([])), [numericAppId, numericTaskId]);
 
@@ -234,12 +253,12 @@ export default function ScheduledTaskDetailPage({ taskId: taskIdProp, variant = 
   if (loading) {
     return isPanel
       ? <p className="px-4 py-6 text-sm text-fg-tertiary dark:text-fg-tertiary-dark">{t('scheduledTaskDetailPage.loading')}</p>
-      : <div className="rounded-xl bg-white p-8 text-center text-gray-500 dark:bg-gray-800">{t('scheduledTaskDetailPage.loading')}</div>;
+      : <LoadingState message={t('scheduledTaskDetailPage.loading')} variant="section" />;
   }
   if (!task) {
     return isPanel
       ? <p className="px-4 py-6 text-sm text-fg-tertiary dark:text-fg-tertiary-dark">{t('scheduledTaskDetailPage.notFound')}</p>
-      : <div className="rounded-xl bg-white p-8 text-center text-gray-600 dark:bg-gray-800">{t('scheduledTaskDetailPage.notFound')}</div>;
+      : <ErrorState error={t('scheduledTaskDetailPage.notFound')} />;
   }
 
   const base = `/apps/${appId}/scheduled-tasks/${task.id}`;
@@ -250,12 +269,27 @@ export default function ScheduledTaskDetailPage({ taskId: taskIdProp, variant = 
   };
   if (isPanel) return <ScheduledTaskPanelView task={task} agent={agent} runs={runs} base={base} primaryAction={primaryAction} onRunNow={() => { void runNow(); }} running={running} />;
 
+  const pageTabs = [
+    {
+      id: 'runs',
+      label: task.conversation_mode === 'continuous'
+        ? t('scheduledTaskDetailPage.results.conversation')
+        : t('scheduledTaskDetailPage.tabs.runs'),
+    },
+    { id: 'info', label: t('scheduledTaskDetailPage.tabs.info') },
+  ];
+
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="space-y-6">
       <ServiceLifecycleAlert warnings={task.lifecycle_warnings} variant="full" />
       <div className="flex flex-wrap items-end justify-between gap-4">
         <Title variant="titSecundario" titulo={task.name} subtitulo={task.description || t('scheduledTaskDetailPage.subtitle')} />
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Badge
+            label={task.status === 'active' ? t('scheduledTaskDetailPage.status.active') : t('scheduledTaskDetailPage.status.paused')}
+            variant={task.status === 'active' ? 'success' : 'default'}
+            className="self-center"
+          />
           {task.status === 'active' && (
             <ButtonApp
               label={t('scheduledTaskDetailPage.runNow')}
@@ -276,32 +310,50 @@ export default function ScheduledTaskDetailPage({ taskId: taskIdProp, variant = 
           />
         </div>
       </div>
-      <CardApp>
-        <dl className="grid gap-4 p-6 sm:grid-cols-2 ">
-          <Field label={t('scheduledTaskDetailPage.fields.agent')}>{agent?.name ?? t('scheduledTaskDetailPage.agentFallback', { id: task.agent_id })}</Field>
-          <Field label={t('scheduledTaskDetailPage.fields.status')}>
-            <Badge
-              label={task.status === 'active' ? t('scheduledTaskDetailPage.status.active') : t('scheduledTaskDetailPage.status.paused')}
-              variant={task.status === 'active' ? 'success' : 'default'}
-            />
-          </Field>
-          <Field label={t('scheduledTaskDetailPage.fields.schedule')}>
-            <span className="inline-flex items-center gap-2"><CalendarClock className="h-4 w-4 text-fg dark:text-fg-dark" aria-hidden="true" />{describeSchedule(task.cron_expression, (key, options) => t(key, options))}</span>
-          </Field>
-          <Field label={t('scheduledTaskDetailPage.fields.nextRun')}>{formatDateTime(task.next_run_at)} <span className="text-xs text-gray-500">({task.timezone})</span></Field>
-          <Field label={t('scheduledTaskDetailPage.fields.conversationMode')}>{t(task.conversation_mode === 'continuous' ? 'scheduledTaskDetailPage.conversationModes.continuous' : 'scheduledTaskDetailPage.conversationModes.newPerRun')}</Field>
-          <Field label={t('scheduledTaskDetailPage.fields.visibility')}>{visibilityLabels[task.marketplace_visibility] ?? task.marketplace_visibility}</Field>
-          <Field label={t('scheduledTaskDetailPage.fields.taskInput')} wide>
-            <span className="block whitespace-pre-wrap break-words rounded-lg bg-gray-50 p-3 text-sm text-gray-700 dark:bg-gray-900 dark:text-gray-300">{formatInput(task.input)}</span>
-          </Field>
-        </dl>
-      </CardApp>
-      <ScheduledTaskResults
-        conversationMode={task.conversation_mode}
-        runs={runs}
-        maxRunsRetained={task.max_runs_retained}
-        resolveFileUrl={(runId, fileId) => apiService.getScheduledTaskRunFileUrl(numericAppId, task.id, runId, fileId)}
-      />
+
+      <Tabs tabs={pageTabs} activeTab={pageTab} onChange={(id) => updateParams({ tab: id === 'info' ? 'info' : null })} />
+
+      <div role="tabpanel" id={`${pageTab}-panel`} aria-labelledby={pageTab}>
+        {pageTab === 'runs' ? (
+          <>
+            {runs === null && <LoadingState message={t('scheduledTaskDetailPage.results.loading')} variant="section" />}
+            {runs !== null && runs.length === 0 && (
+              <CardApp className="p-8 text-center">
+                <BackgroundImage icon={CalendarClock} size={64} iconSize={32} className="mx-auto mb-3" />
+                <p className="text-sm text-fg-secondary dark:text-fg-secondary-dark">{t('scheduledTaskDetailPage.results.empty')}</p>
+              </CardApp>
+            )}
+            {runs !== null && runs.length > 0 && (
+              <RunsBrowser
+                title={task.name}
+                runs={runs}
+                selectedRunId={selectedRunId}
+                onSelect={(runId) => updateParams({ run: String(runId) })}
+                maxRunsRetained={task.max_runs_retained}
+                resolveFileUrl={(runId, fileId) => apiService.getScheduledTaskRunFileUrl(numericAppId, task.id, runId, fileId)}
+                renderRunExtras={(run) => (
+                  <OutputDeliveriesPanel key={run.id} appId={numericAppId} taskId={task.id} runId={run.id} />
+                )}
+              />
+            )}
+          </>
+        ) : (
+          <CardApp className="max-w-4xl">
+            <dl className="grid gap-4 p-2 sm:grid-cols-2">
+              <Field label={t('scheduledTaskDetailPage.fields.agent')}>{agent?.name ?? t('scheduledTaskDetailPage.agentFallback', { id: task.agent_id })}</Field>
+              <Field label={t('scheduledTaskDetailPage.fields.schedule')}>
+                <span className="inline-flex items-center gap-2"><CalendarClock className="h-4 w-4 text-fg dark:text-fg-dark" aria-hidden="true" />{describeSchedule(task.cron_expression, (key, options) => t(key, options))}</span>
+              </Field>
+              <Field label={t('scheduledTaskDetailPage.fields.nextRun')}>{formatDateTime(task.next_run_at)} <span className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">({task.timezone})</span></Field>
+              <Field label={t('scheduledTaskDetailPage.fields.conversationMode')}>{t(task.conversation_mode === 'continuous' ? 'scheduledTaskDetailPage.conversationModes.continuous' : 'scheduledTaskDetailPage.conversationModes.newPerRun')}</Field>
+              <Field label={t('scheduledTaskDetailPage.fields.visibility')}>{visibilityLabels[task.marketplace_visibility] ?? task.marketplace_visibility}</Field>
+              <Field label={t('scheduledTaskDetailPage.fields.taskInput')} wide>
+                <span className="block whitespace-pre-wrap break-words rounded-md bg-surface-tint p-3 text-sm text-fg-secondary dark:bg-surface-tint-dark dark:text-fg-secondary-dark">{formatInput(task.input)}</span>
+              </Field>
+            </dl>
+          </CardApp>
+        )}
+      </div>
     </div>
   );
 }

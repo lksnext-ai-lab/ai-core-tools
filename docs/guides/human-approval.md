@@ -81,6 +81,16 @@ Each human-approval middleware sets `approval_timeout_seconds` (default 1 hour, 
   writes its final answer into the conversation (within about a minute) and the conversation
   accepts new messages again.
 
+## Remote agent (A2A) tools
+
+A call to a remote agent made through an [A2A connection](chat-bot/kb-a2a-connections.md) is a normal tool call, so it can be gated like any other tool:
+
+- The approval rule matches the tool name `a2a_<name>`, where `<name>` is the connection name sanitized (for example "Invoice Bot" gives `a2a_Invoice_Bot`). The exact name is returned as `tool_name` by `GET /internal/apps/{app_id}/a2a-connections` and shown in the connection form.
+- **Renaming a connection changes the tool name**, so a rule written for the old name stops matching. Review the agent's approval rules after a rename.
+- Rules must use the **final** tool name. If the name collided with another tool and got an `_<connection_id>` suffix, a rule for the unsuffixed name no longer gates it (the action's `name` in `pending_approval` is the final one). Check the agent's tools after adding tools whose names start with `a2a_`.
+- The `args` the reviewer sees are the message (and file references) that would be sent to the remote agent, i.e. data leaving Mattin. An `edit` decision can rewrite them.
+- A2A tools of sub-agents (agent-as-tool) are withheld for approval like any gated tool. Non-interactive channels reject the pause as described above.
+
 ## Errors
 
 Errors use `{"detail": {"code": "...", "message": "..."}}`.

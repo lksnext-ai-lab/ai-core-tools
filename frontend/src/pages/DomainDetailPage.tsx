@@ -22,6 +22,7 @@ import CardApp from '../components/ui/CardApp';
 import Table, { type TableColumn } from '../components/ui/Table';
 import TablePagination from '../components/ui/TablePagination';
 import BackgroundImage from '../components/ui/BackgroundImage';
+import { formatDateTime as formatYmdHm } from '../utils/dateFormat';
 
 interface DomainDetail {
   domain_id: number;
@@ -53,9 +54,8 @@ function jobStatusBadge(status: CrawlJobStatus): { text: string; variant: BadgeV
   }
 }
 
-function formatDate(iso: string | null | undefined, language?: string): string {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleString(language);
+function formatDate(iso: string | null | undefined): string {
+  return iso ? formatYmdHm(iso) : '—';
 }
 
 interface JobHistoryTabProps {
@@ -64,7 +64,7 @@ interface JobHistoryTabProps {
 }
 
 function JobHistoryTab({ appId, domainId }: Readonly<JobHistoryTabProps>) {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const [jobs, setJobs] = useState<CrawlJob[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -117,11 +117,11 @@ function JobHistoryTab({ appId, domainId }: Readonly<JobHistoryTabProps>) {
     },
     {
       header: t('domainDetailPage.jobHistory.columns.started'),
-      render: job => <span className="whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark">{formatDate(job.started_at, i18n.resolvedLanguage)}</span>,
+      render: job => <span className="whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark">{formatDate(job.started_at)}</span>,
     },
     {
       header: t('domainDetailPage.jobHistory.columns.finished'),
-      render: job => <span className="whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark">{formatDate(job.finished_at, i18n.resolvedLanguage)}</span>,
+      render: job => <span className="whitespace-nowrap text-xs text-fg-secondary dark:text-fg-secondary-dark">{formatDate(job.finished_at)}</span>,
     },
     { header: t('domainDetailPage.jobHistory.columns.discovered'), accessor: 'discovered_count' },
     { header: t('domainDetailPage.jobHistory.columns.indexed'), accessor: 'indexed_count' },

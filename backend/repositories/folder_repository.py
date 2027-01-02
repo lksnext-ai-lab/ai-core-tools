@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from models.folder import Folder
 from models.resource import Resource
@@ -124,6 +125,17 @@ class FolderRepository:
         db.flush()
         return folder
     
+    @staticmethod
+    def get_by_id_for_update(db: Session, folder_id: int) -> Optional[Folder]:
+        """The folder as committed now, its row locked against other writers until the transaction ends."""
+        statement = (
+            select(Folder)
+            .where(Folder.folder_id == folder_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        return db.execute(statement).scalar_one_or_none()
+
     @staticmethod
     def update(db: Session, folder: Folder) -> Folder:
         """

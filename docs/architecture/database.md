@@ -100,7 +100,6 @@ Mattin AI uses **PostgreSQL 16+** with the **pgvector extension** for vector sim
 | `status` | String(45) | Agent status (active, inactive) |
 | `is_tool` | Boolean | Whether agent is a tool |
 | `service_id` | Integer (FK → AIService) | LLM service configuration |
-| `silo_id` | Integer (FK → Silo) | Default vector store for RAG |
 | `kind` | String(32) | `standard` (default) or `internal_chat`: the hidden per-App agent behind the [App Chat](../ai/app-chat.md), at most one per App, never exposed |
 | `request_count` | Integer | Number of requests served |
 | `create_date` | DateTime | Agent creation timestamp |
@@ -108,11 +107,25 @@ Mattin AI uses **PostgreSQL 16+** with the **pgvector extension** for vector sim
 **Relationships**:
 - `app` → Owning app
 - `service` → AIService (LLM configuration)
-- `silo` → Default Silo (vector store for RAG)
+- `silo_associations` → AgentSilo, ordered by `position` (`silos` and `silo_ids` are read-only shortcuts)
 - `conversations` → List of conversations
 - `skill_associations` → AgentSkill (many-to-many)
 - `mcp_associations` → AgentMCP (many-to-many)
 - `tool_associations` → AgentTool (many-to-many, self-referential)
+
+### AgentSilo
+
+**Table**: `agent_silos`  
+**Purpose**: Silos attached to an agent (many-to-many, ordered)
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `agent_id` | Integer (PK, FK → Agent, CASCADE) | Agent |
+| `silo_id` | Integer (PK, FK → Silo, CASCADE) | Attached silo (indexed) |
+| `position` | Integer (default 0) | Order chosen by the user |
+| `can_get_files` | Boolean (default `true`) | Whether the agent can fetch files of the silo's repository; search is not affected |
+
+Deleting a silo or an agent removes its rows; the other attachments stay. Migration `agsilo001` creates the table and copies each agent's former `silo_id`; `agsilo002` drops that column. Read the [upgrade and rollback steps](../../CHANGELOG.md#upgrading-and-rolling-back-the-database) first.
 
 ### Silo (Vector Store)
 
@@ -134,6 +147,7 @@ Mattin AI uses **PostgreSQL 16+** with the **pgvector extension** for vector sim
 - `app` → Owning app
 - `embedding_service` → EmbeddingService configuration
 - `repositories` → List of associated repositories
+- Agents that use it, through `agent_silos`
 
 ### Repository
 
@@ -523,18 +537,21 @@ Indexes of `"Conversation"` added by `ichat004` (plain `CREATE INDEX IF NOT EXIS
 
 ### APIKey
 
-**Table**: `api_keys`  
-**Purpose**: API keys for public API access
+**Table**: `APIKey`  
+**Purpose**: API keys for public API, MCP and A2A access
 
 | Column | Type | Description |
 |--------|------|-------------|
 | `key_id` | Integer (PK) | Unique key identifier |
-| `app_id` | Integer (FK → App) | Owning app |
+| `key_hash` | String(64), unique | SHA-256 digest of the key. The key itself is never stored |
+| `key_prefix` | String(8) | First 8 characters, shown in the UI to recognise the key |
 | `name` | String(255) | Key name/description |
-| `key_hash` | String(255) | Hashed API key |
-| `rate_limit` | Integer | Rate limit (requests/minute) |
-| `status` | String(45) | Key status (active, revoked) |
-| `create_date` | DateTime | Key creation timestamp |
+| `app_id` | Integer (FK → App) | Owning app |
+| `user_id` | Integer (FK → User) | User who owns the key |
+| `created_at` | DateTime | Key creation timestamp |
+| `last_used_at` | DateTime | Last successful use |
+| `is_active` | Boolean | Whether the key is accepted |
+| `disabled_by_app` | Boolean | Disabled because its app was blocked |
 
 **Relationships**:
 - `app` → Owning app
@@ -587,7 +604,7 @@ All schema changes are managed via **Alembic**:
 
 **Naming conventions**:
 - **Entity tables**: PascalCase (`Agent`, `Silo`, `User`)
-- **Junction tables**: snake_case (`agent_skills`, `agent_mcps`, `agent_tools`)
+- **Junction tables**: snake_case (`agent_silos`, `agent_skills`, `agent_mcps`, `agent_tools`)
 - **Primary keys**: `<table_name_lower>_id` (e.g., `agent_id`, `silo_id`)
 
 **Common migration commands**:

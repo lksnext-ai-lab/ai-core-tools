@@ -10,7 +10,7 @@ from .mcp_config import MCPConfig
 from .silo import Silo
 from .skill import Skill, SkillFile
 from .middleware import Middleware, AgentMiddleware
-from .agent import Agent
+from .agent import Agent, AgentSilo
 from .agent_marketplace_profile import AgentMarketplaceProfile
 from .conversation_starter import ConversationStarter
 from .agent_marketplace_rating import AgentMarketplaceRating
@@ -38,16 +38,18 @@ from .usage_record import UsageRecord
 from .user_credential import UserCredential
 from .user_avatar import UserAvatar
 from .app_image import AppImage
+from .admin_action_log import AdminActionLog
 from .refresh_token import RefreshToken
 from .scheduled_task import ScheduledTask, ScheduledTaskRun
 from .a2a_context_link import A2AContextLink
+from .a2a_connection import A2AConnection, AgentA2AConnection, A2AConnectionContext
 from .internal_chat import ConversationTurn, ChatUserDefault, ChatConversationState
 from .output_delivery import OutputArtifact, OutputDestination, ScheduledTaskOutputBinding, OutputDelivery, OutputDeliveryAttempt
 
 __all__ = [
     'User', 'App', 'AppCollaborator', 'APIKey',
     'AIService', 'EmbeddingService', 'OutputParser', 'MCPConfig', 'Silo', 'Skill', 'SkillFile',
-    'Agent', 'AgentMarketplaceProfile', 'ConversationStarter', 'AgentMarketplaceRating', 'OCRAgent', 'Conversation', 'HITLApproval',
+    'Agent', 'AgentSilo', 'AgentMarketplaceProfile', 'ConversationStarter', 'AgentMarketplaceRating', 'OCRAgent', 'Conversation', 'HITLApproval',
     'Repository', 'Resource', 'Folder', 'Domain',
     'DomainUrl', 'CrawlPolicy', 'CrawlJob', 'SharePointSource', 'SharePointFile',
     'AIService', 'EmbeddingService', 'OutputParser', 'MCPConfig', 'Silo',
@@ -62,6 +64,7 @@ __all__ = [
     'UserCredential',
     'UserAvatar',
     'AppImage',
+    'AdminActionLog',
     'RefreshToken',
     'SandboxService',
     'ScheduledTask', 'ScheduledTaskRun',

@@ -1,11 +1,14 @@
 """Public silo API: video/audio indexing and media endpoints."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException, Response
 
+from routers.controls.upload_bulkhead import DELETE_SLOT
+from routers.public.v1 import auth as auth_module
 from routers.public.v1 import silos as silos_module
 from routers.public.v1.schemas import SiloYouTubeIndexRequestSchema
 from utils.error_handlers import ValidationError
@@ -171,33 +174,28 @@ class TestMediaEndpoints:
 
         assert exc.value.status_code == 404
 
-    @pytest.mark.asyncio
-    async def test_delete(self, auth, media_service):
+    def test_delete(self, media_service):
         media = _media()
         media_service.delete_media_item.return_value = True
 
-        result = await silos_module.delete_silo_media(app_id=1, silo_id=7, media_id=5, api_key="key",
-                                                      db=_db_returning(first=media))
+        result = silos_module.delete_silo_media(app_id=1, silo_id=7, media_id=5, db=_db_returning(first=media))
 
         assert result.message == "Media deleted"
         assert media_service.delete_media_item.call_args.args[0] is media
 
-    @pytest.mark.asyncio
-    async def test_delete_repository_media_is_409(self, auth, media_service):
+    def test_delete_repository_media_is_409(self, media_service):
         with pytest.raises(HTTPException) as exc:
-            await silos_module.delete_silo_media(app_id=1, silo_id=7, media_id=5, api_key="key",
-                                                 db=_db_returning(first=_media(repository_id=3)))
+            silos_module.delete_silo_media(app_id=1, silo_id=7, media_id=5,
+                                           db=_db_returning(first=_media(repository_id=3)))
 
         assert exc.value.status_code == 409
         media_service.delete_media_item.assert_not_called()
 
-    @pytest.mark.asyncio
-    async def test_delete_failure_is_500(self, auth, media_service):
+    def test_delete_failure_is_500(self, media_service):
         media_service.delete_media_item.return_value = False
 
         with pytest.raises(HTTPException) as exc:
-            await silos_module.delete_silo_media(app_id=1, silo_id=7, media_id=5, api_key="key",
-                                                 db=_db_returning(first=_media()))
+            silos_module.delete_silo_media(app_id=1, silo_id=7, media_id=5, db=_db_returning(first=_media()))
 
         assert exc.value.status_code == 500
 
@@ -213,3 +211,13 @@ class TestCreateSiloValidation:
             await silos_module.create_silo(app_id=1, silo_data=MagicMock(), api_key="key", db=MagicMock())
 
         assert exc.value.status_code == 422
+
+
+def test_delete_runs_in_a_worker_thread_with_a_slot_after_the_access_check():
+    [route] = [
+        route for route in silos_module.silos_router.routes
+        if route.path == "/{silo_id}/media/{media_id}" and "DELETE" in route.methods
+    ]
+
+    assert not asyncio.iscoroutinefunction(route.endpoint)
+    assert [d.dependency for d in route.dependencies] == [auth_module.require_silo_access, DELETE_SLOT.dependency]

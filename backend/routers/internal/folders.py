@@ -17,6 +17,7 @@ from .auth_utils import get_current_user_oauth
 from db.database import get_db
 from routers.controls.repository_scope import require_repository_in_app
 from routers.controls.role_authorization import require_min_role, AppRole
+from routers.controls.upload_bulkhead import DELETE_SLOT
 
 # Import logger
 from utils.logger import get_logger
@@ -194,7 +195,7 @@ async def get_folder_details(
                     tags=["Folders"],
                     response_model=FolderResponseSchema,
                     status_code=201)
-async def create_folder(
+def create_folder(
     app_id: int,
     repository_id: int,
     folder_data: CreateFolderSchema,
@@ -245,7 +246,7 @@ async def create_folder(
                    summary="Update folder",
                    tags=["Folders"],
                    response_model=FolderResponseSchema)
-async def update_folder(
+def update_folder(
     app_id: int,
     repository_id: int,
     folder_id: int,
@@ -299,17 +300,22 @@ async def update_folder(
         )
 
 
+# Also listed ahead of the slot: who may not delete must not wait for one.
+_require_editor = require_min_role("editor")
+
+
 @folders_router.delete("/{folder_id}",
+                      dependencies=[Depends(_require_editor), DELETE_SLOT],
                       summary="Delete folder",
                       tags=["Folders"],
                       response_model=MessageResponseSchema)
-async def delete_folder(
+def delete_folder(
     app_id: int,
     repository_id: int,
     folder_id: int,
     db: Annotated[Session, Depends(get_db)],
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
-    role: Annotated[AppRole, Depends(require_min_role("editor"))],
+    role: Annotated[AppRole, Depends(_require_editor)],
 ):
     """
     Delete a folder and all its contents (subfolders and resources).
@@ -345,7 +351,7 @@ async def delete_folder(
                     summary="Move folder",
                     tags=["Folders"],
                     response_model=FolderResponseSchema)
-async def move_folder(
+def move_folder(
     app_id: int,
     repository_id: int,
     folder_id: int,

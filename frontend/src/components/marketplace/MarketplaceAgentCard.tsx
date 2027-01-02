@@ -10,6 +10,7 @@ import { useApiMutation } from '../../hooks/useApiMutation';
 import { errorMessage } from '../../constants/messages';
 import type { MarketplaceAgentCard as MarketplaceAgentCardType } from '../../types/marketplace';
 import { useTranslation } from 'react-i18next';
+import { formatDate as formatYmd } from '../../utils/dateFormat';
 
 interface MarketplaceAgentCardProps {
   readonly agent: MarketplaceAgentCardType;
@@ -45,7 +46,7 @@ const CATEGORY_LABEL_KEYS: Record<string, string> = {
 export function MarketplaceAgentCard({ agent, onClick }: MarketplaceAgentCardProps) {
   const navigate = useNavigate();
   const mutate = useApiMutation();
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const [starting, setStarting] = useState(false);
 
   const handleStartChat = async () => {
@@ -77,7 +78,7 @@ export function MarketplaceAgentCard({ agent, onClick }: MarketplaceAgentCardPro
           <span className="block text-ink dark:text-ink-dark">{agent.display_name}</span>
           <span className="block text-[12.5px] text-fg-secondary dark:text-fg-secondary-dark">
             {agent.app_name} • {agent.published_at
-              ? new Date(agent.published_at).toLocaleDateString(i18n.resolvedLanguage ?? i18n.language)
+              ? formatYmd(agent.published_at)
               : '—'}
           </span>
         </div>

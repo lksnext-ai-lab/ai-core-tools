@@ -2,6 +2,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg_pool import AsyncConnectionPool
 from psycopg.rows import dict_row
 from psycopg.errors import UniqueViolation
+import asyncio
 import logging
 import os
 
@@ -141,6 +142,14 @@ class CheckpointerCacheService:
         cls._is_setup_done = False
 
     @classmethod
+    def owner_loop(cls) -> asyncio.AbstractEventLoop | None:
+        """The event loop the shared checkpointer belongs to, or None if there is no pool.
+
+        Its lock and its pool only work on that loop.
+        """
+        return cls._checkpointer.loop if cls._checkpointer is not None else None
+
+    @classmethod
     async def get_async_checkpointer(cls) -> AsyncPostgresSaver:
         """
         Return the shared AsyncPostgresSaver backed by the connection pool.
@@ -159,7 +168,7 @@ class CheckpointerCacheService:
         return cls._checkpointer
 
     @classmethod
-    async def invalidate_checkpointer_async(cls, agent_id: int, session_id: str = "default"):
+    async def invalidate_checkpointer_async(cls, agent_id: int, session_id: str = "default") -> bool:
         """
         Delete checkpoints for a specific thread (session).
 
@@ -169,6 +178,9 @@ class CheckpointerCacheService:
         Args:
             agent_id: Agent ID
             session_id: Session ID (e.g., "oauth_9_2", "api_1_abc123")
+
+        Returns:
+            False if the checkpoints could not be deleted (the error is logged, not raised).
         """
         try:
             checkpointer = await cls.get_async_checkpointer()
@@ -177,8 +189,10 @@ class CheckpointerCacheService:
             await checkpointer.adelete_thread(thread_id)
 
             logger.info(f"Deleted checkpoints for thread {thread_id} (agent {agent_id}, session {session_id})")
+            return True
         except Exception as e:
             logger.error(f"Error invalidating checkpointer: {str(e)}")
+            return False
 
     @classmethod
     async def get_rollback_checkpoint_id(

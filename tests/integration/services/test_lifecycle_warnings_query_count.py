@@ -38,8 +38,9 @@ def _make_agents(db, app_id, count, llm, silo, middleware):
         extra = {"vision_service_id": llm.service_id} if cls is OCRAgent else {}
         agent = cls(
             name=f"qc-agent-{count}-{i}", description="d", system_prompt="s", app_id=app_id,
-            service_id=llm.service_id, silo_id=silo.silo_id, temperature=0.5, **extra,
+            service_id=llm.service_id, temperature=0.5, **extra,
         )
+        agent.set_silo_ids([silo.silo_id])
         db.add(agent)
         db.flush()
         if i % 2 == 0:

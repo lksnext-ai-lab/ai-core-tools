@@ -49,6 +49,14 @@ from .provider import SandboxExpiredError, SandboxHandle, SandboxProvider
 
 logger = get_logger(__name__)
 
+
+def _is_expiry_error(exc: Exception) -> bool:
+    """Return True for Daytona errors that mean the remote sandbox is gone (e.g. ``DaytonaNotFoundError``)."""
+    if isinstance(exc, SandboxExpiredError):
+        return True
+    message = str(exc).lower()
+    return exc.__class__.__name__ == "DaytonaNotFoundError" or ("sandbox" in message and "not found" in message)
+
 try:
     from daytona import (  # type: ignore[import]
         CreateSandboxFromImageParams,
@@ -566,13 +574,22 @@ class DaytonaProvider(SandboxProvider):
             # a relative chdir would nest (workspace/workspace/...) on every
             # call after the first. Anchor the (relative) root to the home
             # directory instead — idempotent regardless of the current cwd.
+            #
+            # Python adds the user site-packages (~/.local/lib/pythonX.Y/site-packages) to sys.path only if it
+            # already exists when the interpreter starts. The stateful interpreter outlives the skill bootstrap
+            # that `pip install --user`s into it (e.g. python-docx for the `word` skill), so without this every
+            # skill package is importable from bash but `ModuleNotFoundError` in python_repl.
             code = (
-                f"import os as __mattin_os\n"
+                f"import os as __mattin_os, site as __mattin_site, sys as __mattin_sys\n"
                 f"__mattin_ws = __mattin_os.path.join("
                 f"__mattin_os.path.expanduser('~'), {workspace!r})\n"
                 f"__mattin_os.makedirs(__mattin_ws, exist_ok=True)\n"
                 f"__mattin_os.chdir(__mattin_ws)\n"
-                f"del __mattin_os, __mattin_ws\n"
+                f"__mattin_us = __mattin_site.getusersitepackages()\n"
+                f"if __mattin_os.path.isdir(__mattin_us) and __mattin_us not in __mattin_sys.path:\n"
+                f"    __mattin_site.addsitedir(__mattin_us)\n"
+                f"    import importlib as __mattin_il; __mattin_il.invalidate_caches(); del __mattin_il\n"
+                f"del __mattin_os, __mattin_site, __mattin_sys, __mattin_ws, __mattin_us\n"
             ) + code
 
             return _call_with_fallbacks(
@@ -685,6 +702,16 @@ class DaytonaProvider(SandboxProvider):
             finally:
                 self._reset_idle_timeout(sandbox, suppress_errors=True)
         except Exception as exc:
+            if _is_expiry_error(exc):
+                # The remote sandbox is gone (reaped, auto-deleted, deleted by hand). Raise the typed error so
+                # the tool layer evicts the stale session and recreates the sandbox instead of handing the model
+                # an error string it will retry against the same dead sandbox until the step limit.
+                logger.warning(
+                    "DaytonaProvider.run_code: sandbox %s no longer exists: %s", handle.sandbox_id, exc
+                )
+                raise SandboxExpiredError(
+                    f"Daytona sandbox {handle.sandbox_id} no longer exists: {exc}"
+                ) from exc
             logger.error(
                 "DaytonaProvider.run_code error (sandbox_id=%s): %s",
                 handle.sandbox_id,

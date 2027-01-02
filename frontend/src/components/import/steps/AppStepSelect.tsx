@@ -45,6 +45,7 @@ const COMPONENT_TYPE_TRANSLATION_KEYS: Record<string, string> = {
   embedding_service: 'embeddingServices',
   output_parser: 'outputParsers',
   mcp_config: 'mcpConfigs',
+  a2a_connection: 'a2aConnections',
   silo: 'silos',
   repository: 'repositories',
   domain: 'domains',
@@ -111,6 +112,17 @@ function AppStepSelect({
       icon: COMPONENT_TYPE_ICONS.mcp_config,
       items: preview.mcp_configs.map((c) => ({
         key: makeKey('mcp_config', c.component_name),
+        name: c.component_name,
+        needsApiKey: false,
+        deps: [],
+      })),
+    },
+    {
+      type: 'a2a_connection',
+      label: t('importModal.appUpload.components.a2aConnections', { count: preview.a2a_connections.length }),
+      icon: COMPONENT_TYPE_ICONS.a2a_connection,
+      items: preview.a2a_connections.map((c) => ({
+        key: makeKey('a2a_connection', c.component_name),
         name: c.component_name,
         needsApiKey: false,
         deps: [],

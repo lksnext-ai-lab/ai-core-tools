@@ -75,7 +75,7 @@ def test_get_or_create_is_idempotent_and_unexposed(db, world):
     assert agent.kind == "internal_chat" and agent.has_memory is True
     assert agent.is_tool is False and agent.a2a_enabled is False and agent.enable_code_interpreter is False
     assert agent.marketplace_visibility.name == "UNPUBLISHED"
-    assert agent.rag_fixed_filters == [] and agent.service_id is None and agent.silo_id is None
+    assert agent.rag_fixed_filters == [] and agent.service_id is None and agent.silo_ids == []
     assert db.query(Agent).filter(Agent.app_id == app_id, Agent.kind == "internal_chat").count() == 1
 
 

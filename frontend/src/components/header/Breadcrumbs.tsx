@@ -74,6 +74,7 @@ const NAVIGATION_LABELS: Record<string, { name: string; translationKey: string }
   '/apps/:appId/settings/embedding-services': { name: 'Embedding Services', translationKey: 'breadcrumbs.navigation.embeddingServices' },
   '/apps/:appId/settings/sandbox-services': { name: 'Sandbox Services', translationKey: 'breadcrumbs.navigation.sandboxServices' },
   '/apps/:appId/settings/mcp-configs': { name: 'MCP Configs', translationKey: 'breadcrumbs.navigation.mcpConfigs' },
+  '/apps/:appId/settings/a2a-connections': { name: 'Remote agents (A2A)', translationKey: 'breadcrumbs.navigation.remoteAgentsA2a' },
   '/apps/:appId/settings/api-keys': { name: 'API Keys', translationKey: 'breadcrumbs.navigation.apiKeys' },
   '/apps/:appId/settings/data-structures': { name: 'Data Structures', translationKey: 'breadcrumbs.navigation.dataStructures' },
   '/apps/:appId/settings/collaboration': { name: 'Collaboration', translationKey: 'breadcrumbs.navigation.collaboration' },

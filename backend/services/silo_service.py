@@ -1,7 +1,9 @@
 from typing import Optional, List, Dict, Any
+from collections.abc import Callable, Iterator
 import os
 import re
-from contextlib import ExitStack
+import time
+from contextlib import ExitStack, contextmanager
 import uuid
 from models.media import Media
 from models.silo import Silo
@@ -13,6 +15,7 @@ from db.database import db as db_obj
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from utils.logger import get_logger
+from utils.path_safety import UnsafePathError, repository_entry_path
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from tools.document_loaders import (
@@ -31,12 +34,13 @@ from models.silo import SiloType
 from services.output_parser_service import OutputParserService
 from langchain_core.vectorstores.base import VectorStoreRetriever
 from utils.error_handlers import (
-    handle_database_errors, NotFoundError, ValidationError,
+    ConflictError, handle_database_errors, NotFoundError, ValidationError,
     validate_required_fields
 )
 from utils.vector_db_immutability import assert_vector_db_type_immutable, assert_embedding_service_immutable
 from schemas.silo_schemas import SiloListItemSchema, SiloDetailSchema, CreateUpdateSiloSchema
 from schemas.indexing_schemas import IndexingOptionsSchema
+from repositories.resource_repository import ResourceRepository
 from repositories.silo_repository import SiloRepository
 from services.folder_service import FolderService
 from services.service_health_service import ServiceHealthService
@@ -105,6 +109,15 @@ def _get_vector_store(silo: Optional[Silo] = None, vector_db_type: Optional[str]
 
     resolved_type = _resolve_vector_db_type(silo, vector_db_type)
     return VectorStoreFactory.get_vector_store(db_obj, resolved_type)
+
+
+def _forget_metadata_values(silo_id: int) -> None:
+    """Drop the cached metadata values of a silo whose chunk metadata changed. Never raises."""
+    try:
+        from services.metadata_values_cache_service import MetadataValuesCacheService  # noqa: PLC0415
+        MetadataValuesCacheService.invalidate(silo_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("metadata_values_cache: invalidation failed for silo=%d: %s", silo_id, exc)
 
 
 # Patterns produced by PDF loaders when they encounter fonts with non-standard
@@ -219,7 +232,7 @@ def _is_meaningful_chunk(text: str) -> bool:
 
 
 def resolve_search_params(
-    agent: Any, caller_search_params: Optional[dict], *, silo: Any = None
+    agent: Any, caller_search_params: Optional[dict], *, silo: Any, fixed_filter: dict
 ) -> tuple[dict, dict]:
     """Materialize RAG precedence: caller > agent > system.
 
@@ -227,24 +240,23 @@ def resolve_search_params(
     - ``search_params``: tuning-only dict (no 'filter' key) — k, search_type,
       score_threshold, fetch_k, lambda_mult.
     - ``pinned_filter``: backend-ready ``{field: {op: value}}`` dict — the AND
-      combination of caller flat filter and ``agent.rag_fixed_filters``. The
+      combination of the caller flat filter and ``fixed_filter``. The
       agent's fixed filters WIN on (field, op) conflict: they are an
       admin-configured scoping floor a caller must not be able to loosen
       (security). Tuning params (k/search_type/...) keep caller > agent.
 
-    Never raises: filter-building errors are caught and logged as WARNING.
+    The caller filter is lenient (a clause that cannot be built is dropped). The fixed filters are not: they
+    arrive already built, and a silo they cannot be applied to is never resolved (``build_fixed_filter``).
 
     Args:
         agent: Agent ORM instance (or SimpleNamespace in tests).  Must expose
-            ``rag_k``, ``rag_search_type``, ``rag_score_threshold``,
-            ``rag_fixed_filters``, ``rag_max_retrieval_calls`` and
-            optionally ``.silo`` (for metadata_definition + vector_db_type).
+            ``rag_k``, ``rag_search_type`` and ``rag_score_threshold``.
         caller_search_params: Optional search-param dict supplied by the call
             site (e.g. the public API chat endpoint).
+        silo: The silo to be searched (for metadata_definition + vector_db_type), or None.
+        fixed_filter: The agent's fixed filters built for ``silo`` with ``build_fixed_filter`` (empty if none).
     """
     caller: dict = caller_search_params or {}
-    # ``silo`` overrides ``agent.silo`` (flexible chat: per-turn silo, never set on the ORM agent).
-    silo = silo if silo is not None else getattr(agent, "silo", None)
 
     # ---- Tuning params (caller > agent > server_default) ----
     resolved: dict = {}
@@ -329,26 +341,65 @@ def resolve_search_params(
         except Exception as exc:
             logger.warning("resolve_search_params: failed to build caller filter: %s", exc)
 
-    # Agent rag_fixed_filters: list of {field, op, value}
-    agent_backend: dict = {}
-    raw_agent_filters: Optional[list] = getattr(agent, "rag_fixed_filters", None)
-    if raw_agent_filters:
-        try:
-            agent_backend = _build_backend_filter(raw_agent_filters)
-        except Exception as exc:
-            logger.warning("resolve_search_params: failed to build agent fixed filters: %s", exc)
-
     # AND merge. Agent fixed filters passed FIRST so they win on (field, op)
     # conflict — an admin scoping floor the caller cannot loosen (security).
     # merge_filters_and is first-wins per (field, op). Caller filters on other
     # fields still apply (AND).
-    if caller_backend or agent_backend:
+    if caller_backend or fixed_filter:
         from tools.vector_stores.metadata_filters import merge_filters_and  # local import
-        pinned_filter = merge_filters_and(agent_backend, caller_backend)
+        pinned_filter = merge_filters_and(fixed_filter, caller_backend)
     else:
         pinned_filter = {}
 
     return resolved, pinned_filter
+
+
+# Waits before the second and third attempts of a removal that nothing else would repeat.
+REMOVAL_RETRY_DELAYS = (0.5, 2)
+
+
+def remove_with_retries(remove: Callable[[], None], failure_message: str, retry: bool = True) -> None:
+    """Remove the chunks of an item whose row is already gone, trying again briefly. Never raises.
+
+    Blocks while it waits: call it from a worker thread. ``retry=False`` tries once, for a store that has just failed.
+    """
+    for delay in (*(REMOVAL_RETRY_DELAYS if retry else ()), None):
+        try:
+            remove()
+            return
+        except Exception as exc:  # noqa: BLE001
+            if delay is None:
+                logger.error(f"{failure_message}: {exc}")
+            else:
+                time.sleep(delay)
+
+
+REINDEX_RUNNING_MSG = "This document is already being reindexed. Try again when it has finished"
+
+
+@contextmanager
+def _only_reindex_of(resource_id: int) -> Iterator[Callable[[], None]]:
+    """Allow one reindex of a document at a time, across all workers.
+
+    Yields a check to call before deleting the previous chunks: it raises if the lock was lost, because
+    another run may be writing. The lock needs its own connection, which stays idle (outside a transaction)
+    while the document is indexed.
+
+    Raises:
+        ConflictError: the document is already being reindexed.
+    """
+    with db_obj.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        if not ResourceRepository.try_lock_reindex(connection, resource_id):
+            raise ConflictError(REINDEX_RUNNING_MSG)
+        try:
+            yield lambda: ResourceRepository.check_connection(connection)
+        finally:
+            try:
+                ResourceRepository.unlock_reindex(connection, resource_id)
+            except Exception as exc:  # noqa: BLE001
+                # Closing the connection releases the lock: it must not go back to the pool with it.
+                logger.warning(f"Could not release the reindex lock of resource {resource_id}: {exc}")
+                connection.invalidate()
 
 
 class SiloService:
@@ -427,7 +478,13 @@ class SiloService:
                         # Create new filter with these fields
                         merged_search_kwargs['filter'] = filter_fields
                 
-                logger.debug(f"Merged search_kwargs: {merged_search_kwargs}")
+                from tools.vector_stores.metadata_filters import describe_filter  # local import avoids cycles
+
+                logger.debug(
+                    "Merged search_kwargs: %s, filter: %s",
+                    {k: v for k, v in merged_search_kwargs.items() if k != "filter"},
+                    describe_filter(merged_search_kwargs.get("filter")),
+                )
             
             # Extract search_type before passing search_kwargs — it must be a top-level
             # kwarg to `as_retriever`, not nested inside search_kwargs.
@@ -796,7 +853,9 @@ class SiloService:
             metadata_definition_id = silo.metadata_definition_id
             silo_app_id = silo.app_id
             
-            SiloService.delete_collection(silo.silo_id, db)
+            # When the store cannot be asked, go on: callers such as domains have already deleted what used the silo.
+            if SiloService.check_silo_collection_exists(silo.silo_id, db):
+                SiloService.delete_collection(silo.silo_id, db)
             
             silo.embedding_service_id = None
             db.add(silo)
@@ -824,6 +883,10 @@ class SiloService:
 
     @staticmethod
     def check_silo_collection_exists(silo_id: int, db: Session) -> bool:
+        """Whether the silo has a collection. Also False when the store cannot be asked.
+
+        For searches, counts and the deletion of a whole silo. To delete content use ``_has_collection``.
+        """
         collection_name = COLLECTION_PREFIX + str(silo_id)
         try:
             silo = SiloRepository.get_by_id(silo_id, db)
@@ -834,6 +897,16 @@ class SiloService:
         except Exception as exc:
             logger.error(f"Error checking collection for silo {silo_id}: {exc}")
             return False
+
+    @staticmethod
+    def _has_collection(silo_id: int, db: Session) -> bool:
+        """Whether there may be content to delete in the silo.
+
+        Raises:
+            Exception: The store could not be asked, so the content may still be found.
+        """
+        silo = SiloRepository.get_by_id(silo_id, db)
+        return bool(silo) and _get_vector_store(silo).collection_exists(COLLECTION_PREFIX + str(silo_id))
     
     @staticmethod
     def count_docs_in_silo(silo_id: int, db: Session) -> int:
@@ -1060,12 +1133,35 @@ class SiloService:
                     str(resource_with_relations.repository_id), resource_with_relations.uri
                 )
 
-            updated = _get_vector_store(silo).update_documents_metadata(
+            # "source" is the loader's file path. Merged, not replaced, so that page numbers and the like stay.
+            parts = [base_metadata["folder_path"]] if base_metadata["folder_path"] else []
+            try:
+                base_metadata["source"] = repository_entry_path(
+                    os.path.join(REPO_BASE_FOLDER, str(resource_with_relations.repository_id)),
+                    *parts, resource_with_relations.uri,
+                )
+            except UnsafePathError as exc:
+                logger.warning("Resource %s keeps its old source path: %s", resource.resource_id, exc)
+
+            vector_store = _get_vector_store(silo)
+            updated = vector_store.update_documents_metadata(
                 collection_name,
                 filter_metadata={"resource_id": {"$eq": resource.resource_id}},
                 metadata_updates=base_metadata,
-                replace=True,
+                replace=False,
             )
+            # PyMuPDF repeats the path of a PDF in "file_path".
+            if file_extension == ".pdf" and "source" in base_metadata:
+                vector_store.update_documents_metadata(
+                    collection_name,
+                    filter_metadata={
+                        "resource_id": {"$eq": resource.resource_id},
+                        "file_path": {"$ne": base_metadata["source"]},
+                    },
+                    metadata_updates={"file_path": base_metadata["source"]},
+                    replace=False,
+                )
+            _forget_metadata_values(silo.silo_id)
 
             logger.info(
                 "Updated metadata for resource %s in collection %s (%s rows)",
@@ -1117,6 +1213,16 @@ class SiloService:
                 metadata_updates["folder_id"] = None
                 metadata_updates["folder_path"] = ""
 
+            # The paths that index_media_chunk stores.
+            if media_with_relations.file_path:
+                extension = os.path.splitext(media_with_relations.file_path)[1]
+                metadata_updates["source"] = media_with_relations.file_path
+                metadata_updates["ref"] = os.path.join(
+                    str(media_with_relations.repository_id),
+                    metadata_updates["folder_path"],
+                    f"{media_with_relations.media_id}{extension}",
+                ).replace("\\", "/")
+
             updated = _get_vector_store(silo).update_documents_metadata(
                 collection_name,
                 filter_metadata={
@@ -1126,6 +1232,7 @@ class SiloService:
                 metadata_updates=metadata_updates,
                 replace=False,
             )
+            _forget_metadata_values(silo.silo_id)
 
             logger.info(
                 "Updated metadata for media %s in collection %s (%s chunks)",
@@ -1140,8 +1247,8 @@ class SiloService:
                 session.close()
 
     @staticmethod
-    def index_resource(resource: Resource, index_batch: Optional[str] = None) -> str:
-        """Index a resource's file into its silo collection.
+    def index_resource(resource: Resource | int, index_batch: Optional[str] = None) -> str:
+        """Index a resource's file into its silo collection. ``resource`` may be the row or just its id.
 
         Every chunk is stamped with ``index_batch`` (generated if not supplied) so a
         later reindex can delete only the stale chunks. Returns the batch used.
@@ -1156,17 +1263,23 @@ class SiloService:
         return SiloService._index_resource(resource, index_batch)
 
     @staticmethod
-    def _index_resource(resource: Resource, index_batch: str) -> str:
-        """Body of ``index_resource`` (runs inside the call context)."""
+    def _index_resource(resource: Resource | int, index_batch: str, retry_if_moved: bool = True) -> str:
+        """Body of ``index_resource`` (runs inside the call context).
+
+        The file can be moved or deleted meanwhile: the row is read again after loading the file fails (once
+        more from its new path) and after writing the chunks (removed or their metadata updated).
+        """
+        # Only the id is used: the caller's instance may be expired, or its row already deleted.
+        resource_id = resource if isinstance(resource, int) else resource.resource_id
         # For resource operations, we need a fresh session since this might be called from other contexts
         session = SessionLocal()
         resource_with_relations = None
         call_stack = ExitStack()
         try:
             # Load resource with relationships within the session to avoid detached instance issues
-            resource_with_relations = session.query(Resource).filter(Resource.resource_id == resource.resource_id).first()
+            resource_with_relations = session.query(Resource).filter(Resource.resource_id == resource_id).first()
             if not resource_with_relations:
-                logger.error(f"Resource {resource.resource_id} not found for indexing")
+                logger.error(f"Resource {resource_id} not found for indexing")
                 return index_batch
 
             # Set from the loaded resource (no lazy loading of the caller's instance).
@@ -1187,12 +1300,13 @@ class SiloService:
             collection_name = COLLECTION_PREFIX + str(resource_with_relations.repository.silo_id)
             
             # Build the correct file path including folder structure
+            repository_path = os.path.join(REPO_BASE_FOLDER, str(resource_with_relations.repository_id))
             if resource_with_relations.folder_id:
                 from services.folder_service import FolderService
                 folder_path = FolderService.get_folder_path(resource_with_relations.folder_id, session)
-                path = os.path.join(REPO_BASE_FOLDER, str(resource_with_relations.repository_id), folder_path, resource_with_relations.uri)
+                path = repository_entry_path(repository_path, folder_path, resource_with_relations.uri)
             else:
-                path = os.path.join(REPO_BASE_FOLDER, str(resource_with_relations.repository_id), resource_with_relations.uri)
+                path = repository_entry_path(repository_path, resource_with_relations.uri)
             
             file_extension = os.path.splitext(resource_with_relations.uri)[1].lower()
 
@@ -1220,10 +1334,20 @@ class SiloService:
                 base_metadata["folder_path"] = ""
                 base_metadata["ref"] = os.path.join(str(resource_with_relations.repository_id), resource_with_relations.uri)
 
-            docs = SiloService.extract_documents_from_file(
-                path, file_extension, base_metadata,
-                IndexingConfig.for_silo(resource_with_relations.repository.silo),
-            )
+            location = (resource_with_relations.folder_id, base_metadata["folder_path"], resource_with_relations.uri)
+            try:
+                docs = SiloService.extract_documents_from_file(
+                    path, file_extension, base_metadata,
+                    IndexingConfig.for_silo(resource_with_relations.repository.silo),
+                )
+            except Exception:
+                current = SiloService._resource_location(resource_id, session)
+                if current is None:
+                    return index_batch  # deleted meanwhile: nothing to index
+                if current == location or not retry_if_moved:
+                    raise
+                session.close()
+                return SiloService._index_resource(resource_id, index_batch, retry_if_moved=False)
 
             if not docs:
                 logger.warning(f"No content extracted from resource {resource_with_relations.resource_id} ({resource_with_relations.uri}). The file may be empty or contain only images/scans without text.")
@@ -1240,21 +1364,38 @@ class SiloService:
                 SiloService._set_index_status(resource_with_relations, session, message)
                 raise ResourceNotIndexableError(message)
 
+            vector_store = _get_vector_store(resource_with_relations.repository.silo)
+            # End the transaction, keeping the loaded values: no connection is held during the provider call,
+            # and the reads after it use one that is checked again.
+            session.expire_on_commit = False
+            session.commit()
+            failure = error = None
             try:
-                _get_vector_store(resource_with_relations.repository.silo).index_documents(
+                vector_store.index_documents(
                     collection_name,
                     docs,
                     embedding_service
                 )
             except Exception as e:
+                failure = e
                 error = classify_provider_error(e, f"Embedding service '{embedding_service.name}'", step="Indexing")
                 ServiceHealthService.record_failure(EmbeddingService, embedding_service, error)
+            else:
+                # Before the row is read again, which expires the loaded instances.
+                ServiceHealthService.record_success(EmbeddingService, embedding_service)
+
+            # Also after a failure: some chunks may have been written.
+            current = SiloService._resource_location(resource_id, session)
+            if current is None:
+                SiloService._discard_chunks_of_deleted_resource(vector_store, resource_id, silo_id)
+                return index_batch
+            if current != location:
+                SiloService._update_metadata_of_moved_resource(resource_id)
+            if failure:
                 SiloService._set_index_status(resource_with_relations, session, error.message)
-                raise ResourceIndexingError(error.message) from e
-            # Before the status commit expires the loaded instances.
-            ServiceHealthService.record_success(EmbeddingService, embedding_service)
+                raise ResourceIndexingError(error.message) from failure
             SiloService._set_index_status(resource_with_relations, session, None)
-            logger.info(f"Successfully indexed resource {resource.resource_id} in silo {silo_id}")
+            logger.info(f"Successfully indexed resource {resource_id} in silo {silo_id}")
             try:
                 from services.metadata_values_cache_service import MetadataValuesCacheService
                 MetadataValuesCacheService.invalidate(silo_id)
@@ -1264,10 +1405,10 @@ class SiloService:
             # Outcome already stored on the resource.
             if isinstance(e.__cause__, ServiceRetiredError):
                 raise  # already logged once (WARNING) by ensure_service_active
-            logger.exception(f"Error indexing resource {resource.resource_id}: {e}")
+            logger.exception(f"Error indexing resource {resource_id}: {e}")
             raise
         except Exception as e:
-            logger.exception(f"Error indexing resource {resource.resource_id}: {e}")
+            logger.exception(f"Error indexing resource {resource_id}: {e}")
             message = classify_provider_error(e, "Indexing", step="Indexing").message
             if resource_with_relations is not None:
                 SiloService._set_index_status(resource_with_relations, session, message)
@@ -1279,30 +1420,65 @@ class SiloService:
         return index_batch
 
     @staticmethod
+    def _resource_location(resource_id: int, session: Session) -> Optional[tuple]:
+        """Folder id, folder path and file name of a resource as committed now, or None if it was deleted."""
+        session.expire_all()
+        resource = ResourceRepository.get_by_id(session, resource_id)
+        if resource is None:
+            return None
+        folder_path = FolderService.get_folder_path(resource.folder_id, session) if resource.folder_id else ""
+        return resource.folder_id, folder_path, resource.uri
+
+    @staticmethod
+    def _discard_chunks_of_deleted_resource(
+        vector_store: VectorStoreInterface, resource_id: int, silo_id: int
+    ) -> None:
+        """Remove what indexing wrote for a resource that was deleted meanwhile. Never raises."""
+        logger.info(f"Resource {resource_id} was deleted while it was being indexed: removing its chunks")
+
+        def remove() -> None:
+            vector_store.delete_documents(
+                COLLECTION_PREFIX + str(silo_id), ids={"resource_id": {"$eq": resource_id}}
+            )
+            _forget_metadata_values(silo_id)
+
+        remove_with_retries(remove, f"Chunks of deleted resource {resource_id} stay in silo {silo_id}")
+
+    @staticmethod
+    def _update_metadata_of_moved_resource(resource_id: int) -> None:
+        """The resource moved while it was indexed, so its chunks have the old path. Never raises."""
+        try:
+            SiloService.update_resource_metadata(Resource(resource_id=resource_id))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Search metadata of resource {resource_id} was not updated: {exc}")
+
+    @staticmethod
     def _set_index_status(resource: Resource, session: Session, error: Optional[str]) -> None:
         """Record the outcome of indexing ``resource``: ``error`` is None on success.
 
         Never raises: failing to store the outcome must not hide the indexing result itself.
         """
+        resource_id = None
         try:
+            resource_id = resource.resource_id  # read now: after a failed commit it cannot be reloaded
             resource.status = RESOURCE_STATUS_ERROR if error else RESOURCE_STATUS_INDEXED
             resource.error_message = error
             session.commit()
         except Exception as exc:
             session.rollback()
-            logger.warning(f"Could not store indexing status of resource {resource.resource_id}: {exc}")
+            logger.warning(f"Could not store indexing status of resource {resource_id}: {exc}")
 
     @staticmethod
-    def _delete_resource_chunks(resource_id: int, collection_name: str, silo) -> None:
-        """Delete all vector chunks for a resource. Propagates vector-store exceptions.
+    def _delete_resource_chunks(resource_id: int | list[int], collection_name: str, silo) -> None:
+        """Delete all vector chunks of one resource, or of a list of them. Propagates vector-store exceptions.
 
-        Single authoritative point for the ``resource_id`` filter; both
-        ``delete_resource`` (tolerant) and ``reindex_resource`` (fail-fast) delegate here.
+        ``delete_resource`` delegates here.
         """
         embedding_service = silo.embedding_service
+        matches = {"$in": resource_id} if isinstance(resource_id, list) else {"$eq": resource_id}
         _get_vector_store(silo).delete_documents(
             collection_name,
-            ids={"resource_id": {"$eq": resource_id}},
+            ids={"resource_id": matches},
             embedding_service=embedding_service,
         )
 
@@ -1313,22 +1489,30 @@ class SiloService:
         The fresh batch is written first; only after it succeeds are the resource's
         other chunks deleted. If indexing fails, the previous chunks are untouched
         (worst case: transient duplicates that the next successful reindex resolves —
-        never zero chunks).
+        never zero chunks). Two runs at once would each delete the other's chunks, so only one is allowed.
 
         Raises:
+            ConflictError: The document is already being reindexed.
             ValueError: If the silo has no embedding service configured.
             Exception: If the vector-store delete/index fails.
         """
+        resource_id = resource.resource_id
+        with _only_reindex_of(resource_id) as check_lock_is_held:
+            SiloService._reindex_resource(resource_id, check_lock_is_held)
+
+    @staticmethod
+    def _reindex_resource(resource_id: int, check_lock_is_held: Callable[[], None]) -> None:
+        """Body of ``reindex_resource`` (runs with the document's reindex lock)."""
         session = SessionLocal()
         try:
             resource_with_relations = session.scalars(
-                select(Resource).where(Resource.resource_id == resource.resource_id)
+                select(Resource).where(Resource.resource_id == resource_id)
             ).first()
 
             if not resource_with_relations:
                 logger.warning(
                     "reindex_resource: resource %s not found in database; aborting",
-                    resource.resource_id,
+                    resource_id,
                 )
                 return
 
@@ -1346,16 +1530,17 @@ class SiloService:
             session.close()
 
         # 1) Write the fresh batch first — previous chunks remain searchable meanwhile.
-        new_batch = SiloService.index_resource(resource)
+        new_batch = SiloService.index_resource(resource_id)
 
         # 2) Swap: drop this resource's chunks that are not the fresh batch.
         logger.info(
             "reindex_resource: swapping stale chunks for resource %s in collection %s (batch %s)",
-            resource.resource_id, collection_name, new_batch,
+            resource_id, collection_name, new_batch,
         )
+        check_lock_is_held()
         vector_store.delete_documents_excluding(
             collection_name,
-            filter_metadata={"resource_id": {"$eq": resource.resource_id}},
+            filter_metadata={"resource_id": {"$eq": resource_id}},
             exclude={INDEX_BATCH_FIELD: new_batch},
             embedding_service=embedding_service,
         )
@@ -1454,7 +1639,11 @@ class SiloService:
 
     @staticmethod
     def delete_media(media: Media):
-        """Delete all chunks for a media"""
+        """Delete all chunks of a media item.
+
+        Raises:
+            Exception: The vector store failed, so the chunks may still be found: the caller must keep the item.
+        """
         logger.info(f"Eliminando recurso {media.media_id} del silo {media.silo_id}")
         collection_name = COLLECTION_PREFIX + str(media.silo_id)
         
@@ -1467,54 +1656,38 @@ class SiloService:
                 logger.error(f"Silo no encontrado para la media {media.media_id}")
                 return
 
-            # Check if silo has embedding service
-            if not silo.embedding_service:
-                logger.warning(f"Silo {silo.silo_id} has no embedding service, skipping vector deletion for media {media.media_id}")
-                return
-
             _get_vector_store(silo).delete_documents(
                 collection_name,
                 ids={"media_id": {"$eq": media.media_id}},
                 embedding_service=silo.embedding_service
             )
-        except Exception as e:
-            logger.error(f"Error deleting media {media.media_id} from vector store: {str(e)}")
-            # Don't raise the exception - allow the media to be deleted from database and disk
+            _forget_metadata_values(silo.silo_id)
         finally:
             session.close()
 
     @staticmethod
-    def delete_resource(resource: Resource):
+    def delete_resource(resource_id: int | list[int], silo_id: int):
+        """Delete the chunks of a resource, or of a list of resources of one silo, in one call.
+
+        Takes ids so that the caller's session holds no connection during the vector store call.
+
+        Raises:
+            Exception: The vector store failed, so the chunks may still be found: the caller must keep the row.
         """
-        Delete a resource using its silo's embedding service
-        """
-        logger.info(f"Eliminando recurso {resource.resource_id} del silo {resource.repository.silo_id}")
-        collection_name = COLLECTION_PREFIX + str(resource.repository.silo_id)
+        logger.info(f"Eliminando recurso {resource_id} del silo {silo_id}")
+        collection_name = COLLECTION_PREFIX + str(silo_id)
         
         # For resource operations, we need a fresh session since this might be called from other contexts
         session = SessionLocal()
         try:
             # Load silo within the session to avoid detached instance issues
-            silo = SiloRepository.get_by_id(resource.repository.silo_id, session)
+            silo = SiloRepository.get_by_id(silo_id, session)
             if not silo:
-                logger.error(f"Silo no encontrado para el recurso {resource.resource_id}")
+                logger.error(f"Silo no encontrado para el recurso {resource_id}")
                 return
 
-            # Check if silo has embedding service
-            if not silo.embedding_service:
-                logger.warning(f"Silo {silo.silo_id} has no embedding service, skipping vector deletion for resource {resource.resource_id}")
-                return
-
-            SiloService._delete_resource_chunks(resource.resource_id, collection_name, silo)
-            # Only reached when _delete_resource_chunks succeeded — safe to invalidate.
-            try:
-                from services.metadata_values_cache_service import MetadataValuesCacheService
-                MetadataValuesCacheService.invalidate(silo.silo_id)
-            except Exception as _cache_exc:
-                logger.warning("metadata_values_cache: invalidation failed after delete_resource for silo=%d: %s", silo.silo_id, _cache_exc)
-        except Exception as e:
-            logger.error(f"Error deleting resource {resource.resource_id} from vector store: {str(e)}")
-            # Don't raise the exception - allow the resource to be deleted from database and disk
+            SiloService._delete_resource_chunks(resource_id, collection_name, silo)
+            _forget_metadata_values(silo.silo_id)
         finally:
             session.close()
 
@@ -1555,7 +1728,7 @@ class SiloService:
         """
         logger.info(f"Eliminando contenido {content_id} del silo {silo_id}")
         
-        if not SiloService.check_silo_collection_exists(silo_id, db):
+        if not SiloService._has_collection(silo_id, db):
             logger.warning(f"La colección para el silo {silo_id} no existe")
             return
 
@@ -1567,7 +1740,7 @@ class SiloService:
         collection_name = COLLECTION_PREFIX + str(silo_id)
         _get_vector_store(silo).delete_documents(
             collection_name,
-            filter_metadata={"id": {"$eq": content_id}},
+            ids={"id": {"$eq": content_id}},
             embedding_service=silo.embedding_service
         )
         logger.info(f"Contenido {content_id} eliminado correctamente del silo {silo_id}")
@@ -1579,22 +1752,40 @@ class SiloService:
 
     @staticmethod
     def delete_collection(silo_id: int, db: Session):
-        """Delete a collection using its silo's embedding service"""
-        if not SiloService.check_silo_collection_exists(silo_id, db):
-            return
+        """Delete a silo's whole collection. One that does not exist is not an error.
 
+        Raises:
+            Exception: The vector store failed, so the content may still be found: the caller must keep the silo.
+        """
         # Get silo within the session to ensure relationships are loaded
         silo = SiloRepository.get_by_id(silo_id, db)
         if not silo:
             return
 
-        collection_name = COLLECTION_PREFIX + str(silo_id)
-        _get_vector_store(silo).delete_collection(collection_name, silo.embedding_service)
-        try:
-            from services.metadata_values_cache_service import MetadataValuesCacheService
-            MetadataValuesCacheService.invalidate(silo_id)
-        except Exception as _cache_exc:
-            logger.warning("metadata_values_cache: invalidation failed after delete_collection for silo=%d: %s", silo_id, _cache_exc)
+        SiloService.remove_collection(silo_id, silo.vector_db_type)
+
+    @staticmethod
+    def delete_chunks_of(silo_id: int, vector_db_type: Optional[str], resource_ids: List[int], media_ids: List[int]):
+        """Delete the chunks of these documents and media, and keep the rest of the collection.
+
+        Raises:
+            Exception: The vector store failed.
+        """
+        store = _get_vector_store(vector_db_type=vector_db_type)
+        for key, ids in (("resource_id", resource_ids), ("media_id", media_ids)):
+            if ids:
+                store.delete_documents(COLLECTION_PREFIX + str(silo_id), ids={key: {"$in": ids}})
+        _forget_metadata_values(silo_id)
+
+    @staticmethod
+    def remove_collection(silo_id: int, vector_db_type: Optional[str]) -> None:
+        """``delete_collection`` for a silo whose row may be gone. Needs no database session.
+
+        Raises:
+            Exception: The vector store failed.
+        """
+        _get_vector_store(vector_db_type=vector_db_type).delete_collection(COLLECTION_PREFIX + str(silo_id))
+        _forget_metadata_values(silo_id)
 
     @staticmethod
     def delete_docs_in_collection(silo_id: int, ids: List[str], db: Session):
@@ -1603,7 +1794,7 @@ class SiloService:
         """
         logger.info(f"Eliminando documentos {ids} del silo {silo_id}")
         
-        if not SiloService.check_silo_collection_exists(silo_id, db):
+        if not SiloService._has_collection(silo_id, db):
             logger.warning(f"La colección para el silo {silo_id} no existe")
             return
 
@@ -1633,7 +1824,7 @@ class SiloService:
         """
         logger.info(f"Deleting all documents from silo {silo_id}")
         
-        if not SiloService.check_silo_collection_exists(silo_id, db):
+        if not SiloService._has_collection(silo_id, db):
             logger.warning(f"Collection for silo {silo_id} does not exist, nothing to delete")
             return
 
@@ -1663,10 +1854,15 @@ class SiloService:
             
         Returns:
             Number of documents deleted
+
+        Raises:
+            Exception: The vector store failed, so the documents may still be found.
         """
-        logger.info(f"Deleting documents from silo {silo_id} with filter: {filter_metadata}")
+        from tools.vector_stores.metadata_filters import describe_filter  # local import avoids cycles
+
+        logger.info("Deleting documents from silo %s by metadata (%s)", silo_id, describe_filter(filter_metadata))
         
-        if not SiloService.check_silo_collection_exists(silo_id, db):
+        if not SiloService._has_collection(silo_id, db):
             logger.warning(f"Collection for silo {silo_id} does not exist")
             return 0
 
@@ -1676,13 +1872,10 @@ class SiloService:
             logger.error(f"Silo {silo_id} not found")
             return 0
 
-        if not silo.embedding_service:
-            logger.warning(f"Silo {silo_id} has no embedding service configured")
-            return 0
-
         collection_name = COLLECTION_PREFIX + str(silo_id)
         store = _get_vector_store(silo)
 
+        store.check_deletion_filter(filter_metadata)
         # Count matches first via the vector store abstraction (faster than search).
         doc_count = store.count_documents(collection_name, filter_metadata=filter_metadata)
 
@@ -1731,9 +1924,11 @@ class SiloService:
         Returns:
             Number of documents updated
         """
+        from tools.vector_stores.metadata_filters import describe_filter  # local import avoids cycles
+
         logger.info(
-            f"Updating metadata in silo {silo_id} with filter: {filter_metadata} "
-            f"(replace={replace})"
+            "Updating metadata in silo %s by metadata (%s, replace=%s)",
+            silo_id, describe_filter(filter_metadata), replace,
         )
 
         if not SiloService.check_silo_collection_exists(silo_id, db):

@@ -26,7 +26,6 @@ def make_agent(
     name: str = "Test Agent",
     app_id: int = 1,
     service_id: int = None,
-    silo_id: int = None,
     output_parser_id: int = None,
     is_tool: bool = False,
     has_memory: bool = False,
@@ -43,7 +42,9 @@ def make_agent(
     agent.created_at = datetime(2024, 1, 1)
     agent.create_date = datetime(2024, 1, 1)
     agent.service_id = service_id
-    agent.silo_id = silo_id
+    agent.silo_ids = []
+    agent.silo_associations = []
+    agent.rag_fixed_filters = None
     agent.output_parser_id = output_parser_id
     agent.is_tool = is_tool
     agent.has_memory = has_memory
@@ -277,9 +278,9 @@ class TestGetAgentDetail:
             'tool_ids': [],
             'mcp_ids': [],
             'skill_ids': [],
-            'middleware_ids': []
+            'middleware_ids': [],
+            'a2a_connection_ids': []
         })
-        mocker.patch.object(service, '_get_silo_info', return_value=None)
         mocker.patch.object(service, '_get_output_parser_info', return_value=None)
         
         result = service.get_agent_detail(db, app_id=1, agent_id=1)
@@ -321,9 +322,9 @@ class TestGetAgentDetail:
             'tool_ids': [],
             'mcp_ids': [],
             'skill_ids': [],
-            'middleware_ids': []
+            'middleware_ids': [],
+            'a2a_connection_ids': []
         })
-        mocker.patch.object(service, '_get_silo_info', return_value=None)
         mocker.patch.object(service, '_get_output_parser_info', return_value=None)
         
         result = service.get_agent_detail(db, app_id=1, agent_id=1)
@@ -344,7 +345,7 @@ class TestGetAvailableChatFilterFields:
         db = MagicMock()
         service = AgentService()
 
-        db.query.return_value.filter.return_value.all.return_value = [(2, 201)]
+        db.query.return_value.filter.return_value.all.return_value = [(201,)]
 
         def fake_silo_info(_db, silo_id):
             if silo_id == 100:  # own silo
@@ -358,7 +359,7 @@ class TestGetAvailableChatFilterFields:
             side_effect=fake_silo_info,
         )
 
-        result = service.get_available_chat_filter_fields(db, tool_ids=[2], own_silo_id=100)
+        result = service.get_available_chat_filter_fields(db, tool_ids=[2], own_silo_ids=[100])
 
         names = {f['name'] for f in result}
         assert names == {'region', 'machine_model'}
@@ -373,7 +374,7 @@ class TestGetAvailableChatFilterFields:
         service = AgentService()
 
         # tool_ids [2, 3] map to silo_ids 201 and 202 respectively.
-        db.query.return_value.filter.return_value.all.return_value = [(2, 201), (3, 202)]
+        db.query.return_value.filter.return_value.all.return_value = [(201,), (202,)]
 
         def fake_silo_info(_db, silo_id):
             if silo_id == 201:
@@ -387,7 +388,7 @@ class TestGetAvailableChatFilterFields:
             side_effect=fake_silo_info,
         )
 
-        result = service.get_available_chat_filter_fields(db, tool_ids=[2, 3], own_silo_id=None)
+        result = service.get_available_chat_filter_fields(db, tool_ids=[2, 3], own_silo_ids=None)
 
         # Deduped: exactly one "machine_model" entry, no exception raised.
         matching = [f for f in result if f['name'] == 'machine_model']
@@ -403,7 +404,7 @@ class TestGetAvailableChatFilterFields:
         db = MagicMock()
         service = AgentService()
 
-        db.query.return_value.filter.return_value.all.return_value = [(2, 201), (3, 202)]
+        db.query.return_value.filter.return_value.all.return_value = [(201,), (202,)]
 
         def fake_silo_info(_db, silo_id):
             if silo_id == 201:
@@ -417,7 +418,7 @@ class TestGetAvailableChatFilterFields:
             side_effect=fake_silo_info,
         )
 
-        result = service.get_available_chat_filter_fields(db, tool_ids=[2, 3], own_silo_id=None)
+        result = service.get_available_chat_filter_fields(db, tool_ids=[2, 3], own_silo_ids=None)
 
         assert [f['name'] for f in result] == ['machine_model']
 
@@ -435,13 +436,13 @@ class TestGetAvailableChatFilterFields:
             return_value=silo_info,
         )
 
-        assert AgentService().get_available_chat_filter_fields(db, tool_ids=[], own_silo_id=100) == []
+        assert AgentService().get_available_chat_filter_fields(db, tool_ids=[], own_silo_ids=[100]) == []
 
     def test_returns_empty_list_with_no_candidates(self, mocker):
         db = MagicMock()
         service = AgentService()
 
-        result = service.get_available_chat_filter_fields(db, tool_ids=[], own_silo_id=None)
+        result = service.get_available_chat_filter_fields(db, tool_ids=[], own_silo_ids=None)
 
         assert result == []
 
@@ -456,11 +457,12 @@ class TestGetChatFilterValues:
     def _make_orchestrator_with_subagents(self, exposed_chat_filters, sub_silo_ids):
         agent = MagicMock()
         agent.exposed_chat_filters = exposed_chat_filters
-        agent.silo_id = None
+        agent.silo_ids = []
+        agent.rag_fixed_filters = None
         associations = []
         for silo_id in sub_silo_ids:
             assoc = MagicMock()
-            assoc.tool = MagicMock(silo_id=silo_id)
+            assoc.tool = MagicMock(silo_ids=[silo_id], rag_fixed_filters=None)
             associations.append(assoc)
         agent.tool_associations = associations
         return agent
@@ -516,7 +518,7 @@ class TestGetChatFilterValues:
             side_effect=fake_silo_info,
         )
 
-        def fake_get_values(silo_id, field, db_arg):
+        def fake_get_values(silo_id, field, db_arg, filter_metadata=None):
             if silo_id == 101:
                 raise RuntimeError("vector store unreachable")
             return ["X200"]
@@ -565,11 +567,12 @@ class TestGetChatFilterFieldValues:
     def _make_orchestrator_with_subagents(self, exposed_chat_filters, sub_silo_ids):
         agent = MagicMock()
         agent.exposed_chat_filters = exposed_chat_filters
-        agent.silo_id = None
+        agent.silo_ids = []
+        agent.rag_fixed_filters = None
         associations = []
         for silo_id in sub_silo_ids:
             assoc = MagicMock()
-            assoc.tool = MagicMock(silo_id=silo_id)
+            assoc.tool = MagicMock(silo_ids=[silo_id], rag_fixed_filters=None)
             associations.append(assoc)
         agent.tool_associations = associations
         return agent
@@ -643,7 +646,7 @@ class TestGetChatFilterFieldValues:
             return_value={"metadata_definition": {"fields": [{"name": "machine_model", "type": "str"}]}},
         )
 
-        def fake_get_values(silo_id, field, db_arg):
+        def fake_get_values(silo_id, field, db_arg, filter_metadata=None):
             if silo_id == 101:
                 raise RuntimeError("vector store unreachable")
             return ["X200"]
@@ -672,7 +675,7 @@ class TestGetChatFilterFieldValues:
         )
         search = mocker.patch(
             'services.agent_service.MetadataValuesCacheService.search_values',
-            side_effect=lambda silo_id, field, query, limit, db_arg: (
+            side_effect=lambda silo_id, field, query, limit, db_arg, filter_metadata=None: (
                 ["Horno 3", "Horno 1"] if silo_id == 101 else ["Horno 2", "Horno 1"]
             ),
         )
@@ -726,7 +729,7 @@ class TestGetChatFilterFieldValues:
         agent = self._make_orchestrator_with_subagents(
             exposed_chat_filters=["machine_model"], sub_silo_ids=[101]
         )
-        agent.silo_id = 999
+        agent.silo_ids = [999]
 
         def fake_silo_info(_db, silo_id):
             if silo_id in (101, 999):
@@ -769,7 +772,6 @@ class TestCreateOrUpdateAgent:
             'prompt_template': None,
             'status': None,
             'service_id': None,
-            'silo_id': None,
             'has_memory': False,
             'output_parser_id': None,
             'temperature': 0.7,
@@ -805,7 +807,6 @@ class TestCreateOrUpdateAgent:
             'prompt_template': None,
             'status': None,
             'service_id': None,
-            'silo_id': None,
             'has_memory': False,
             'output_parser_id': None,
             'temperature': 0.7,
@@ -841,7 +842,6 @@ class TestCreateOrUpdateAgent:
             'prompt_template': None,
             'status': None,
             'service_id': None,
-            'silo_id': None,
             'has_memory': False,
             'output_parser_id': None,
             'temperature': 0.7,
@@ -877,7 +877,6 @@ class TestCreateOrUpdateAgent:
             'prompt_template': None,
             'status': None,
             'service_id': None,
-            'silo_id': None,
             'has_memory': False,
             'output_parser_id': None,
             'temperature': 0.7,
@@ -920,7 +919,6 @@ class TestCreateOrUpdateAgent:
             'prompt_template': None,
             'status': None,
             'service_id': None,
-            'silo_id': None,
             'has_memory': False,
             'output_parser_id': None,
             'temperature': 0.7,
@@ -954,7 +952,6 @@ class TestSandboxServiceIdValidation:
             'prompt_template': None,
             'status': None,
             'service_id': None,
-            'silo_id': None,
             'has_memory': False,
             'output_parser_id': None,
             'temperature': 0.7,
@@ -1063,7 +1060,6 @@ class TestReferencedResourceIdValidation:
             'prompt_template': None,
             'status': None,
             'service_id': None,
-            'silo_id': None,
             'output_parser_id': None,
             'has_memory': False,
             'temperature': 0.7,
@@ -1132,7 +1128,7 @@ class TestReferencedResourceIdValidation:
         """silo_id has no system-wide exception: it must strictly match app_id."""
         db = MagicMock()
         service = AgentService()
-        agent_data = self._base_agent_data(silo_id=7)
+        agent_data = self._base_agent_data(silo_ids=[7])
 
         other_app_silo = MagicMock()
         other_app_silo.app_id = 2
@@ -1149,7 +1145,7 @@ class TestReferencedResourceIdValidation:
     def test_accepts_silo_id_from_the_same_app(self, mocker):
         db = MagicMock()
         service = AgentService()
-        agent_data = self._base_agent_data(silo_id=7)
+        agent_data = self._base_agent_data(silo_ids=[7])
 
         same_app_silo = MagicMock()
         same_app_silo.app_id = 1
@@ -1169,7 +1165,7 @@ class TestReferencedResourceIdValidation:
     def test_rejects_the_hidden_temp_silo_of_a_conversation_like_a_missing_silo(self, mocker):
         db = MagicMock()
         service = AgentService()
-        agent_data = self._base_agent_data(silo_id=7)
+        agent_data = self._base_agent_data(silo_ids=[7])
 
         temp_silo = MagicMock()
         temp_silo.app_id = 1  # same app: only the temp marker makes it unselectable
@@ -1177,7 +1173,7 @@ class TestReferencedResourceIdValidation:
         mocker.patch('services.agent_service.AgentRepository.get_agent_by_id_and_type', return_value=None)
         mocker.patch('repositories.silo_repository.SiloRepository.get_visible_by_id', return_value=None)  # temp: hidden
 
-        with pytest.raises(ValueError, match="silo_id does not exist or does not belong to this app"):
+        with pytest.raises(ValueError, match="silo_ids: silo 7 does not exist or does not belong to this app"):
             service.create_or_update_agent(db, agent_data, agent_type='agent')
 
     def test_rejects_output_parser_id_from_a_different_app(self, mocker):
@@ -1412,7 +1408,6 @@ class TestEdgeCases:
             'prompt_template': None,
             'status': None,
             'service_id': None,
-            'silo_id': None,
             'has_memory': False,
             'output_parser_id': None,
             'temperature': 0,  # Valid edge case

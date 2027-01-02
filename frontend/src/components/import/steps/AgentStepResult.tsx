@@ -2,6 +2,7 @@ import Alert from '../../ui/Alert';
 import ButtonApp from '../../ui/ButtonApp';
 import type { ImportResponse } from '../../../types/import';
 import { LoadingState } from '../../ui/LoadingState';
+import { focusOnMount } from '../../../utils/focusOnMount';
 import { useTranslation } from 'react-i18next';
 import CardApp from '../../ui/CardApp';
 
@@ -36,7 +37,12 @@ function AgentStepResult({
   if (importError) {
     return (
       <div className="space-y-4">
-        <Alert type="error" message={importError} />
+        <Alert
+          type="error"
+          title={t('importModal.errors.importFailed')}
+          message={importError}
+          titleRef={focusOnMount}
+        />
         <div className="flex justify-center space-x-3">
           <ButtonApp
             label={t('importModal.agentResult.tryAgain')}
@@ -66,6 +72,7 @@ function AgentStepResult({
           type="success"
           title={t('importModal.result.success')}
           message={result.message}
+          titleRef={focusOnMount}
         />
 
         {result.summary && (
@@ -158,6 +165,7 @@ function AgentStepResult({
         type="error"
         title={t('importModal.errors.importFailed')}
         message={result.message}
+        titleRef={focusOnMount}
       />
       <div className="flex justify-center space-x-3">
         <ButtonApp

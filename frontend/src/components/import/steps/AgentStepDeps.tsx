@@ -1,4 +1,4 @@
-import { Bot, Database, Plug, Webhook } from 'lucide-react';
+import { Bot, Database, Network, Plug, Webhook } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Trans, useTranslation } from 'react-i18next';
 import Alert from '../../ui/Alert';
@@ -10,6 +10,7 @@ import { selectableServiceOptions, serviceOptionLabel } from '../../../utils/ser
 import CardApp from '../../ui/CardApp';
 import { Badge } from '../../ui/Badge';
 import { FormField } from '../../ui/FormField';
+import AgentStepSilos, { type AgentStepSilosProps } from './AgentStepSilos';
 
 interface Props {
   preview: AgentImportPreview;
@@ -18,12 +19,13 @@ interface Props {
   selectedAIServiceId: number | null;
   onSelectedAIServiceIdChange: (id: number | null) => void;
   availableAIServices: readonly ServiceOptionLike[];
-  importBundledSilo: boolean;
-  onImportBundledSiloChange: (val: boolean) => void;
+  siloChoices: Omit<AgentStepSilosProps, 'silos'>;
   importBundledOutputParser: boolean;
   onImportBundledOutputParserChange: (val: boolean) => void;
   importBundledMCPConfigs: boolean;
   onImportBundledMCPConfigsChange: (val: boolean) => void;
+  importBundledA2AConnections: boolean;
+  onImportBundledA2AConnectionsChange: (val: boolean) => void;
   importBundledAgentTools: boolean;
   onImportBundledAgentToolsChange: (val: boolean) => void;
 }
@@ -62,12 +64,13 @@ function AgentStepDeps({
   selectedAIServiceId,
   onSelectedAIServiceIdChange,
   availableAIServices,
-  importBundledSilo,
-  onImportBundledSiloChange,
+  siloChoices,
   importBundledOutputParser,
   onImportBundledOutputParserChange,
   importBundledMCPConfigs,
   onImportBundledMCPConfigsChange,
+  importBundledA2AConnections,
+  onImportBundledA2AConnectionsChange,
   importBundledAgentTools,
   onImportBundledAgentToolsChange,
 }: Readonly<Props>) {
@@ -191,40 +194,14 @@ function AgentStepDeps({
         )}
       </DepCard>
 
-      {preview.silo && (
+      {preview.silos.length > 0 && (
         <DepCard
           icon={Database}
           title={t('importModal.agentDependencies.siloTitle')}
           badge={t('importModal.agentDependencies.optional')}
           badgeVariant="default"
         >
-          <FormField
-            type="checkbox"
-            id="import-bundled-silo"
-            checked={importBundledSilo}
-            onChange={(e) =>
-              onImportBundledSiloChange(e.target.checked)
-            }
-            className="flex items-center gap-2"
-            labelClassName="text-sm text-fg dark:text-fg-dark"
-            label={t('importModal.agentDependencies.importComponent', {
-              name: preview.silo.component_name,
-            })}
-          />
-          {preview.silo_embedding_service && importBundledSilo && (
-            <p className="text-xs text-fg-secondary dark:text-fg-secondary-dark ml-6">
-              {t('importModal.agentDependencies.includesEmbeddingService', {
-                name: preview.silo_embedding_service.component_name,
-              })}
-            </p>
-          )}
-          {preview.silo_output_parser && importBundledSilo && (
-            <p className="text-xs text-fg-secondary dark:text-fg-secondary-dark ml-6">
-              {t('importModal.agentDependencies.includesOutputParser', {
-                name: preview.silo_output_parser.component_name,
-              })}
-            </p>
-          )}
+          <AgentStepSilos silos={preview.silos} {...siloChoices} />
         </DepCard>
       )}
 
@@ -279,6 +256,38 @@ function AgentStepDeps({
             {preview.mcp_configs.map((m) => (
               <li key={m.component_name}>
                 {m.component_name}
+              </li>
+            ))}
+          </ul>
+        </DepCard>
+      )}
+
+      {preview.a2a_connections.length > 0 && (
+        <DepCard
+          icon={Network}
+          title={t('importModal.agentUpload.components.a2aConnections', {
+            count: preview.a2a_connections.length,
+          })}
+          badge={t('importModal.agentDependencies.optional')}
+          badgeVariant="default"
+        >
+          <FormField
+            type="checkbox"
+            id="import-bundled-a2a-connections"
+            checked={importBundledA2AConnections}
+            onChange={(e) =>
+              onImportBundledA2AConnectionsChange(
+                e.target.checked
+              )
+            }
+            className="flex items-center gap-2"
+            labelClassName="text-sm text-fg dark:text-fg-dark"
+            label={t('importModal.agentDependencies.importAllA2AConnections')}
+          />
+          <ul className="ml-6 text-xs text-fg-secondary dark:text-fg-secondary-dark space-y-0.5">
+            {preview.a2a_connections.map((c) => (
+              <li key={c.component_name}>
+                {c.component_name}
               </li>
             ))}
           </ul>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { apiService } from '../services/api';
 import { useUser } from '../contexts/UserContext';
 import { Download, Bot, Settings, Upload, LogOut, Trash2 } from 'lucide-react';
@@ -7,6 +7,8 @@ import AppForm from '../components/forms/AppForm';
 import ActionDropdown, { type ActionItem } from '../components/ui/ActionDropdown';
 import Alert from '../components/ui/Alert';
 import AppImportStepper from '../components/import/AppImportStepper';
+import ExportWarningsAlert from '../components/ExportWarningsAlert';
+import { readExportWarnings } from '../utils/exportWarnings';
 import Title from '../components/ui/Title';
 import ButtonCard from '../components/ui/ButtonCard';
 import { Badge } from '../components/ui/Badge';
@@ -16,6 +18,7 @@ import { useConfirm } from '../contexts/ConfirmContext';
 import { useTranslation } from 'react-i18next';
 import AppAvatar from '../components/ui/AppAvatar';
 import { useAuthenticatedImage } from '../hooks/useAuthenticatedImage';
+import { formatDate as formatYmd } from '../utils/dateFormat';
 
 interface App {
   app_id: number;
@@ -33,6 +36,9 @@ interface App {
   silo_count: number;
   collaborator_count: number;
   image_updated_at?: string | null;
+  is_admin_blocked?: boolean;
+  block_reason?: string | null;
+  blocked_at?: string | null;
 }
 
 /** The card's tile: the App image when it has one (cached per version), else its initials. */
@@ -57,9 +63,13 @@ function AppsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [exportWarnings, setExportWarnings] = useState<string[]>([]);
+  /** Where the focus goes when the export warnings are dismissed: the button, or the header without one. */
+  const newAppButtonRef = useRef<HTMLButtonElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const confirm = useConfirm();
 
   useEffect(() => {
@@ -92,6 +102,7 @@ function AppsPage() {
   async function handleExportApp(app: App) {
     try {
       setError(null);
+      setExportWarnings([]);
       const blob = await apiService.exportFullApp(app.app_id);
       const url = globalThis.URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -104,6 +115,7 @@ function AppsPage() {
       link.remove();
       globalThis.URL.revokeObjectURL(url);
       setSuccess(t('appsPage.appExportedSuccessfully', { name: app.name }));
+      setExportWarnings(await readExportWarnings(blob));
     } catch (err) {
       setError(err instanceof Error ? err.message : t('appsPage.appExportFailed', { name: app.name }));
     }
@@ -134,6 +146,7 @@ function AppsPage() {
       message: t('appsPage.confirmDeleteMessage', { name: app.name }),
       confirmLabel: t('appsPage.actions.deleteApp'),
       variant: 'danger',
+      requiredText: app.name,
     });
     if (!confirmed) return;
 
@@ -158,11 +171,13 @@ function AppsPage() {
   }
 
   // Function to handle import completion
-  function handleImportComplete() {
-    setShowImportModal(false);
-    setSuccess(t('appsPage.appImportedSuccessfully'));
+  function handleImportComplete({ hasErrors, keepOpen }: { hasErrors: boolean; keepOpen: boolean }) {
+    if (!keepOpen) setShowImportModal(false);
+    if (!hasErrors) {
+      setSuccess(t('appsPage.appImportedSuccessfully'));
+      setTimeout(() => setSuccess(null), 5000);
+    }
     void refreshApps();
-    setTimeout(() => setSuccess(null), 5000);
   }
 
   // Show loading spinner while fetching data
@@ -177,9 +192,16 @@ function AppsPage() {
     <div className="space-y-6">
       {success && <Alert type="success" message={success} onDismiss={() => setSuccess(null)} />}
       {error && <Alert type="error" message={error} onDismiss={() => setError(null)} />}
+      <ExportWarningsAlert
+        warnings={exportWarnings}
+        onDismiss={() => {
+          setExportWarnings([]);
+          (newAppButtonRef.current ?? headerRef.current)?.focus();
+        }}
+      />
 
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div ref={headerRef} tabIndex={-1} className="flex items-center justify-between">
         <Title
           titulo={t('appsPage.title')}
           subtitulo={t('appsPage.subtitle')}
@@ -196,6 +218,7 @@ function AppsPage() {
               onClick={() => setShowImportModal(true)}
             />
             <ButtonApp
+              ref={newAppButtonRef}
               label={`+ ${t('appsPage.newApp')}`}
               variant="primary"
               size="spacious"
@@ -210,6 +233,7 @@ function AppsPage() {
         {apps.map((app) => {
           const ownerBonus = app.role === 'owner' ? 1 : 0;
           const totalCollaborators = app.collaborator_count + ownerBonus;
+          const blocked = app.is_admin_blocked === true;
           const actions: ActionItem[] = [
             {
               label: t('appsPage.actions.manageAgents'),
@@ -247,8 +271,10 @@ function AppsPage() {
           return (
             <ButtonCard
               key={app.app_id}
-              ariaLabel={t('appsPage.openApp', { name: app.name })}
+              ariaLabel={blocked ? t('appsPage.blockedApp', { name: app.name }) : t('appsPage.openApp', { name: app.name })}
               onClick={() => { globalThis.location.href = `/apps/${app.app_id}`; }}
+              disabled={blocked}
+              className={blocked ? 'opacity-60 grayscale' : undefined}
               interactiveChildren
             >
               <div className="mb-3 flex items-start justify-between gap-3">
@@ -257,19 +283,21 @@ function AppsPage() {
                   <div className="flex min-w-0 flex-col items-start">
                     <span className="min-w-0 font-display text-[18px] leading-[1.3] tracking-[-0.02em] text-ink [overflow-wrap:anywhere] dark:text-ink-dark">{app.name}</span>
                     <p className="mt-0.5 whitespace-pre-line text-[12px] leading-[1.45] text-fg-tertiary dark:text-fg-tertiary-dark">
-                      {app.created_at ? new Date(app.created_at).toLocaleDateString(i18n.resolvedLanguage) : '-'}
+                      {app.created_at ? formatYmd(app.created_at) : '-'}
                     </p>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   
-                  <ActionDropdown
-                    actions={actions}
-                    size="sm"
-                    triggerText={t('appsPage.actions.menu')}
-                    triggerAriaLabel={t('appsPage.actions.menuForApp', { name: app.name })}
-                    className="pointer-events-auto relative z-10"
-                  />
+                  {!blocked && (
+                    <ActionDropdown
+                      actions={actions}
+                      size="sm"
+                      triggerText={t('appsPage.actions.menu')}
+                      triggerAriaLabel={t('appsPage.actions.menuForApp', { name: app.name })}
+                      className="pointer-events-auto relative z-10"
+                    />
+                  )}
                 </div>
               </div>
               
@@ -279,12 +307,19 @@ function AppsPage() {
                     ? t(getAppRoleTranslationKey(app.role)!)
                     : app.role}
                 </span>
+                {blocked && <Badge label={t('appsPage.blocked')} variant="error" />}
                 <Badge
                   key="langsmith-configuration"
                   label={app.langsmith_configured ? t('appsPage.configured') : t('appsPage.notConfigured')}
                   variant={app.langsmith_configured ? 'success' : 'warning'}
                 />
               </div>
+              {blocked && (app.block_reason || app.blocked_at) && (
+                <div className="mb-3 space-y-0.5 text-[12px] leading-[1.45] text-bronze-strong dark:text-bronze-strong-dark">
+                  {app.blocked_at && <p>{t('appsPage.blockedSince', { date: formatYmd(app.blocked_at) })}</p>}
+                  {app.block_reason && <p className="[overflow-wrap:anywhere]">{t('appsPage.blockedReason', { reason: app.block_reason })}</p>}
+                </div>
+              )}
               <dl className="pointer-events-none relative z-0 mt-auto grid grid-cols-5 gap-x-2 gap-y-2.5 border-t border-line pt-3 dark:border-line-dark">
                 {[
                   { label: t('appsPage.stats.agents'), value: app.agent_count },

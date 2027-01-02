@@ -26,9 +26,10 @@ from schemas.import_schemas import (
     AppImportPreviewSchema,
 )
 from .auth_utils import get_current_user_oauth
-from routers.controls.role_authorization import require_min_role, AppRole
+from routers.controls.role_authorization import require_min_role, AppRole, has_min_role
 from utils.secret_utils import mask_api_key, is_masked_key, normalize_credential_map
 
+from .a2a_connections import a2a_connections_router
 from .agents import agents_router
 from .app_images import app_images_router
 from .silos import silos_router
@@ -200,7 +201,8 @@ async def import_full_app(
             message=(
                 f"App '{summary.app_name}' imported successfully with {summary.total_components} components"
                 if len(summary.total_errors) == 0
-                else f"Import completed with {len(summary.total_errors)} errors"
+                else f"App '{summary.app_name}' was imported with {len(summary.total_errors)} errors. "
+                "Everything that could be imported was kept."
             ),
             summary=summary,
         )
@@ -495,6 +497,7 @@ apps_router.include_router(api_keys_router, prefix="/{app_id}/api-keys", tags=["
 apps_router.include_router(domains_router, prefix="/{app_id}/domains", tags=["Domains"])
 apps_router.include_router(embedding_services_router, prefix="/{app_id}/embedding-services", tags=["Embedding Services"])
 apps_router.include_router(sandbox_services_router, prefix="/{app_id}/sandbox-services", tags=["Sandbox Services"])
+apps_router.include_router(a2a_connections_router, prefix="/{app_id}/a2a-connections", tags=["A2A Connections"])
 apps_router.include_router(mcp_configs_router, prefix="/{app_id}/mcp-configs", tags=["MCP Configs"])
 apps_router.include_router(ocr_router, prefix="/{app_id}/ocr", tags=["OCR"])
 apps_router.include_router(output_parsers_router, prefix="/{app_id}/output-parsers", tags=["Output Parsers"])
@@ -590,12 +593,15 @@ async def list_apps(
 ):
     user_id = int(auth_context.identity.id)
     app_service, collaboration_service = get_services(db)
-    apps = app_service.get_apps(user_id)
+    apps = app_service.get_apps(user_id, include_blocked=True)
     image_versions = StoredImageService.app_images(db).get_versions(app.app_id for app in apps)
     app_list = []
     for app in apps:
         role = collaboration_service.get_user_app_role(user_id, app.app_id) or "owner"
-        counts = calculate_app_entity_counts(app.app_id, db, collaboration_service)
+        counts = (
+            _get_empty_counts() if app.is_admin_blocked
+            else calculate_app_entity_counts(app.app_id, db, collaboration_service)
+        )
         owner_name = None
         owner_email = None
         if app.owner:
@@ -613,6 +619,9 @@ async def list_apps(
             agent_rate_limit=app.agent_rate_limit or DEFAULT_AGENT_RATE_LIMIT,
             max_file_size_mb=app.max_file_size_mb or DEFAULT_MAX_FILE_SIZE_MB,
             agent_cors_origins=app.agent_cors_origins,
+            is_admin_blocked=bool(app.is_admin_blocked),
+            block_reason=app.block_reason if app.is_admin_blocked else None,
+            blocked_at=app.blocked_at if app.is_admin_blocked else None,
             image_updated_at=image_versions.get(app.app_id),
             **counts
         )
@@ -920,7 +929,7 @@ async def test_langsmith_connection(
 @apps_router.delete("/{app_id}",
                    summary="Delete app",
                    tags=["Apps"])
-async def delete_app(
+def delete_app(
     app_id: int,
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
     db: Annotated[Session, Depends(get_db)],
@@ -1011,7 +1020,7 @@ async def validate_langsmith_key(
                  summary="Leave app collaboration",
                  tags=["Apps"],
                  response_model=MessageResponseSchema)
-async def leave_app(
+def leave_app(
     app_id: int,
     auth_context: Annotated[AuthContext, Depends(get_current_user_oauth)],
     db: Annotated[Session, Depends(get_db)],
@@ -1069,7 +1078,12 @@ async def export_full_app(
 
     try:
         service = FullAppExportService(db)
-        export_data = service.export_full_app(app_id=app_id, user_id=user_id)
+        export_data = service.export_full_app(
+            app_id=app_id,
+            user_id=user_id,
+            # Connections with credentials are exported by administrators only (VIEWERs get the no-auth ones).
+            include_authenticated_a2a=has_min_role(role, AppRole.ADMINISTRATOR),
+        )
 
         logger.info(f"User {user_id} exported app {app_id}")
         return export_data

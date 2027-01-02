@@ -214,3 +214,38 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Scheduled task report "Save as PDF" (components/scheduled-tasks/printRun.ts):
+   only the cloned report is printed, in light colours whatever the theme. */
+.run-print-only { display: none; }
+
+@media screen {
+  #run-print-root { display: none; }
+}
+
+@media print {
+  html.run-printing body > :not(#run-print-root) { display: none !important; }
+  html.run-printing,
+  html.run-printing body {
+    height: auto;
+    overflow: visible;
+    background: theme('colors.surface.DEFAULT');
+  }
+  #run-print-root { color: theme('colors.fg.DEFAULT'); }
+  #run-print-root .run-print-only { display: block; }
+  /* Dark-mode utility classes stay on the copy; force paper colours. */
+  #run-print-root * {
+    color: inherit !important;
+    background: transparent !important;
+    border-color: theme('colors.line.DEFAULT') !important;
+    box-shadow: none !important;
+  }
+  #run-print-root pre { white-space: pre-wrap; }
+  #run-print-root img { max-width: 100%; break-inside: avoid; }
+  #run-print-root h1,
+  #run-print-root h2,
+  #run-print-root h3,
+  #run-print-root h4 { break-after: avoid; }
+  #run-print-root table,
+  #run-print-root tr { break-inside: avoid; }
+}

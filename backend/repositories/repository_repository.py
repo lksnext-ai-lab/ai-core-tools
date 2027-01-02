@@ -1,10 +1,33 @@
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_
+from sqlalchemy import exists, func, or_, select, update
+from models.domain import Domain
+from models.media import Media
 from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
+from models.resource import RESOURCE_STATUS_ERROR, Resource
+from models.sharepoint_source import SharePointSource
+from models.silo import SiloType
 from typing import List, Optional
+
+# Namespace (first int4 key) of the per-repository advisory lock: 'REPO'.
+_REPOSITORY_LOCK_NAMESPACE = 0x5245504F
 
 
 class RepositoryRepository:
+
+    @staticmethod
+    def get_silo_id(db: Session, repository_id: int) -> int | None:
+        """The id of the repository's silo, or None if there is no such repository."""
+        return db.scalar(select(Repository.silo_id).where(Repository.repository_id == repository_id))
+
+    @staticmethod
+    def lock_repository(db: Session, repository_id: int, *, timeout_seconds: int) -> None:
+        """Serialise file and folder operations of one repository with a transaction-scoped advisory lock.
+
+        Released automatically at commit/rollback. ``timeout_seconds`` bounds the wait through a transaction
+        local ``lock_timeout``; on expiry a ``DBAPIError`` (SQLSTATE 55P03) is raised.
+        """
+        db.execute(select(func.set_config('lock_timeout', f'{int(timeout_seconds)}s', True)))
+        db.execute(select(func.pg_advisory_xact_lock(_REPOSITORY_LOCK_NAMESPACE, repository_id)))
 
     @staticmethod
     def visible_clause():
@@ -84,21 +107,25 @@ class RepositoryRepository:
         return repository
     
     @staticmethod
-    def delete(db: Session, repository: Repository) -> None:
+    def delete(db: Session, repository: Repository, with_silo: bool = False) -> None:
         """
         Delete a repository
         
         Args:
             db: Database session
             repository: Repository instance to delete
+            with_silo: Delete its silo in the same transaction
         """
+        silo = repository.silo if with_silo else None
         db.delete(repository)
+        if silo:
+            db.delete(silo)
         db.commit()
     
     @staticmethod
     def delete_resources_by_repository_id(db: Session, repository_id: int) -> None:
         """
-        Delete all resources for a repository using ResourceRepository
+        Delete all resources for a repository using ResourceRepository. Flushes; the caller commits.
         
         Args:
             db: Database session
@@ -108,23 +135,29 @@ class RepositoryRepository:
         resources = ResourceRepository.get_by_repository_id(db, repository_id)
         for resource in resources:
             ResourceRepository.delete(db, resource)
-        ResourceRepository.commit(db)
+        db.flush()
     
     @staticmethod
-    def get_resources_by_repository_id(db: Session, repository_id: int):
-        """
-        Get all resources for a repository using ResourceRepository
-        
-        Args:
-            db: Database session
-            repository_id: Repository ID
-            
-        Returns:
-            List of Resource instances for the repository
-        """
-        from repositories.resource_repository import ResourceRepository
-        return ResourceRepository.get_by_repository_id(db, repository_id)
-    
+    def shares_silo(db: Session, repository: Repository) -> bool:
+        """Whether the repository's silo is not only its own: an import can reuse any silo with the same name."""
+        silo_id = repository.silo_id
+        if repository.silo.silo_type not in (None, '', SiloType.REPO.value):
+            return True  # repositories create theirs as REPO
+        return db.scalar(select(or_(
+            exists().where(Repository.silo_id == silo_id, Repository.repository_id != repository.repository_id),
+            exists().where(Domain.silo_id == silo_id),
+            exists().where(SharePointSource.silo_id == silo_id),
+        )))
+
+    @staticmethod
+    def mark_content_as_removed(db: Session, repository_id: int, reason: str) -> None:
+        """Show the documents and media of a repository as not searchable. Commits."""
+        db.execute(update(Resource).where(Resource.repository_id == repository_id).values(
+            status=RESOURCE_STATUS_ERROR, error_message=reason))
+        db.execute(update(Media).where(Media.repository_id == repository_id, Media.status == 'ready').values(
+            status='error', error_message=reason))
+        db.commit()
+
     @staticmethod
     def delete_output_parser_by_id(db: Session, parser_id: int) -> bool:
         """

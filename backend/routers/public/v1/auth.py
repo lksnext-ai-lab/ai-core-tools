@@ -2,10 +2,10 @@ from fastapi import HTTPException, Depends, status, Request
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
-from typing import Optional, Callable
+from typing import Annotated, Optional, Callable
 from pydantic import BaseModel
 
-from db.database import SessionLocal
+from db.database import SessionLocal, get_db
 from services.public_auth_service import PublicAuthService, create_api_key_user_context
 from services.agent_service import AgentService
 from services.repository_service import RepositoryService
@@ -174,6 +174,34 @@ def validate_repository_ownership(db: Session, repo_id: int, app_id: int):
     if not repo or repo.app_id != app_id or repo.type == PLAYGROUND_MEDIA_REPO_TYPE:
         raise HTTPException(status_code=404, detail="Repository not found")
     return repo
+
+
+def require_repository_access(
+    app_id: int,
+    repo_id: int,
+    api_key: Annotated[str, Depends(get_api_key_auth)],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    """Route dependency: a valid API key of the app, and a repository of the app.
+
+    For routes with a slot, which must know who is asking before they make the request wait.
+    """
+    validate_api_key_for_app(app_id, api_key, db)
+    validate_repository_ownership(db, repo_id, app_id)
+
+
+def require_silo_access(
+    app_id: int,
+    silo_id: int,
+    api_key: Annotated[str, Depends(get_api_key_auth)],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    """Route dependency: a valid API key of the app, and a silo of the app.
+
+    For routes with a slot, which must know who is asking before they make the request wait.
+    """
+    validate_api_key_for_app(app_id, api_key, db)
+    validate_silo_ownership(db, silo_id, app_id)
 
 
 def validate_resource_ownership(db: Session, resource_id: int, repo_id: int):

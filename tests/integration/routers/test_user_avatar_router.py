@@ -97,3 +97,55 @@ def test_picture_is_deleted_with_the_user(client, auth_headers, db, fake_user):
     db.flush()
     db.expire_all()
     assert db.get(UserAvatar, user_id) is None
+
+
+# --- Admin view of another user's picture: GET /internal/admin/users/{id}/avatar ---
+
+
+def _headers_for(user) -> dict:
+    token, _ = mint_access_token(user.user_id, user.email, user.name)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def other_user(db):
+    configure_factories(db)
+    user = UserFactory()
+    db.flush()
+    return user
+
+
+def test_admin_sees_another_users_picture_and_its_version(client, auth_headers, db, fake_user, other_user, monkeypatch):
+    monkeypatch.setenv("AICT_OMNIADMINS", fake_user.email)
+    updated_at = _upload(client, _headers_for(other_user), _png()).json()["image_updated_at"]
+
+    detail = client.get(f"/internal/admin/users/{other_user.user_id}", headers=auth_headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["identity"]["avatar_updated_at"] == updated_at
+
+    picture = client.get(f"/internal/admin/users/{other_user.user_id}/avatar", headers=auth_headers)
+    assert picture.status_code == 200
+    assert picture.headers["content-type"] == "image/webp"
+    assert picture.headers["cache-control"] == "private, no-cache"
+    versioned = client.get(
+        f"/internal/admin/users/{other_user.user_id}/avatar", params={"v": updated_at}, headers=auth_headers
+    )
+    assert versioned.headers["cache-control"] == "private, max-age=31536000, immutable"
+
+
+def test_admin_gets_404_and_null_version_when_user_has_no_picture(client, auth_headers, fake_user, other_user, monkeypatch):
+    monkeypatch.setenv("AICT_OMNIADMINS", fake_user.email)
+    detail = client.get(f"/internal/admin/users/{other_user.user_id}", headers=auth_headers)
+    assert detail.json()["identity"]["avatar_updated_at"] is None
+    assert client.get(f"/internal/admin/users/{other_user.user_id}/avatar", headers=auth_headers).status_code == 404
+
+
+def test_non_admin_cannot_see_another_users_picture(client, auth_headers, other_user, monkeypatch):
+    monkeypatch.setenv("AICT_OMNIADMINS", "someone-else@example.com")
+    _upload(client, _headers_for(other_user), _png())
+    response = client.get(f"/internal/admin/users/{other_user.user_id}/avatar", headers=auth_headers)
+    assert response.status_code == 403
+
+
+def test_admin_avatar_endpoint_requires_authentication(client, other_user):
+    assert client.get(f"/internal/admin/users/{other_user.user_id}/avatar").status_code in (401, 403)

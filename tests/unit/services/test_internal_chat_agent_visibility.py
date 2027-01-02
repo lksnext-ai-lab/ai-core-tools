@@ -4,6 +4,7 @@ No database: queries are built on an unbound Session and compiled (the terminal 
 service-level guards use mocks.
 """
 
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -23,15 +24,22 @@ def _compile(stmt) -> str:
 
 @pytest.fixture
 def captured_sql():
-    """Run repository code on an unbound Session, recording the SQL of every executed Query."""
+    """Run repository code on an unbound Session, recording the SQL of every executed Query.
+
+    The patch is process-wide, so queries of other threads are ignored: the sandbox reaper
+    started by earlier tests may run its own query at any moment.
+    """
     sqls: list[str] = []
+    test_thread = threading.get_ident()
 
     def _record(self, *a, **kw):
-        sqls.append(_compile(self.statement))
+        if threading.get_ident() == test_thread:
+            sqls.append(_compile(self.statement))
         return []
 
     def _record_first(self, *a, **kw):
-        sqls.append(_compile(self.statement))
+        if threading.get_ident() == test_thread:
+            sqls.append(_compile(self.statement))
         return None
 
     with patch.object(Query, "all", _record), patch.object(Query, "first", _record_first):
@@ -281,8 +289,8 @@ class TestRawLookupAllowList:
     """New `AgentRepository.get_by_id(` call sites must be a conscious decision (raw lookup includes internal)."""
 
     ALLOWED = {
-        "repositories/agent_execution_repository.py": 1,  # request-count bump must work for the internal agent
-        "services/agent_service.py": 4,  # update_agent_tools/mcps/skills (each guarded) + delete_agent (cascade)
+        # update_agent_tools/mcps/skills/a2a_connections (each guarded) + delete_agent (cascade)
+        "services/agent_service.py": 5,
         "repositories/agent_repository.py": 1,  # delete_by_id (cascade deletion)
     }
 

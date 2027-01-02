@@ -1,7 +1,7 @@
 import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from typing import Literal, Optional, List, Dict, Any
+from typing import ClassVar, Literal, Optional, List, Dict, Any
 from datetime import datetime
 from models.agent import DEFAULT_AGENT_TEMPERATURE, DEFAULT_MEMORY_SUMMARIZE_THRESHOLD
 from schemas.service_lifecycle_schemas import ServiceLifecycleWarningSchema
@@ -19,6 +19,13 @@ _A2A_EXAMPLE_MAX_LEN = 500
 # (post-dedupe) stays 20; this is only a cheap upfront guard.
 _A2A_RAW_LIST_MAX_LEN = 100
 _VALID_A2A_CARD_VISIBILITY = {"public", "api_key"}
+
+# The public API validates the body before the API key, so its lists need a limit. Also caps import files
+# (export_schemas), where each silo entry costs queries and may create a silo.
+_MAX_AGENT_SILOS = 100
+
+_SILO_ID_REJECTED = "silo_id is no longer accepted: use silo_ids (a list of silo ids)"
+_OCR_SILO_ID_REJECTED = "OCR agents have no silos: remove silo_id"
 
 # Unicode categories rejected by clean_a2a_text: Cc (control) and Cf (format,
 # e.g. zero-width/bidi-override characters). NUL (U+0000) is category Cc and is
@@ -155,6 +162,56 @@ class A2AAgentFieldsMixin(BaseModel):
         return result
 
 
+def _reject_repeated_ids(ids: List[int], field: str) -> None:
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"{field} has repeated silo ids")
+
+
+class SiloIdsMixin(BaseModel):
+    """``silo_ids`` of the agent create/update requests of both APIs.
+
+    Omitted leaves the silos unchanged (see ``model_fields_set``), ``[]`` detaches all, ``null`` is rejected. The
+    former ``silo_id`` is rejected whatever its value, so it is never silently ignored.
+    """
+    ocr_only: ClassVar[bool] = False
+
+    silo_ids: List[int] = Field(
+        default_factory=list, max_length=_MAX_AGENT_SILOS, description="Attached silos, in order"
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_silo_id(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "silo_id" in data:
+            is_ocr = cls.ocr_only or data.get("type") == "ocr_agent"
+            raise ValueError(_OCR_SILO_ID_REJECTED if is_ocr else _SILO_ID_REJECTED)
+        return data
+
+    @field_validator("silo_ids")
+    @classmethod
+    def validate_silo_ids(cls, v: List[int]) -> List[int]:
+        _reject_repeated_ids(v, "silo_ids")
+        return v
+
+
+class AgentSiloSettingSchema(BaseModel):
+    """Settings of one attached silo (internal API only)."""
+    silo_id: int
+    can_get_files: bool
+
+
+class AttachedSiloSchema(BaseModel):
+    """One silo attached to an agent, as returned by the internal agent detail."""
+    model_config = ConfigDict(from_attributes=True)
+
+    silo_id: int
+    name: Optional[str] = None
+    vector_db_type: Optional[str] = None
+    has_repository: bool
+    can_get_files: bool
+    metadata_definition: Optional[Dict[str, Any]] = None  # {"fields": [...]}
+
+
 class RagConfigFieldsMixin(BaseModel):
     """Shared per-agent RAG retrieval-config fields + validators (step_008).
 
@@ -282,6 +339,7 @@ class AgentListItemSchema(BaseModel):
     request_count: int
     service_id: Optional[int] = None
     ai_service: Optional[Dict[str, Any]] = None  # AI service details
+    silo_ids: List[int] = []  # attached silos, in order
     marketplace_visibility: Optional[str] = None
     is_frozen: bool = False
     a2a_enabled: bool = False
@@ -308,11 +366,13 @@ class AgentDetailSchema(BaseModel):
     memory_summarize_threshold: int = DEFAULT_MEMORY_SUMMARIZE_THRESHOLD
     service_id: Optional[int] = None
     sandbox_service_id: Optional[int] = None
-    silo_id: Optional[int] = None
+    silo_ids: List[int] = []
+    attached_silos: List[AttachedSiloSchema] = []  # same order as silo_ids
     output_parser_id: Optional[int] = None
     temperature: float = DEFAULT_AGENT_TEMPERATURE
     tool_ids: List[int] = []
     mcp_config_ids: List[int] = []
+    a2a_connection_ids: List[int] = []
     skill_ids: List[int] = []
     middleware_ids: List[int] = []
     created_at: Optional[datetime] = None
@@ -330,8 +390,6 @@ class AgentDetailSchema(BaseModel):
     media_chunk_min_duration: int = 30
     media_chunk_max_duration: int = 120
     media_chunk_overlap: int = 5
-    # Silo information for playground
-    silo: Optional[Dict[str, Any]] = None
     # Output parser information for playground
     output_parser: Optional[Dict[str, Any]] = None
     # Form data for editing
@@ -367,7 +425,7 @@ class AgentDetailSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class CreateUpdateAgentSchema(RagConfigFieldsMixin, ExposedChatFiltersMixin, A2AAgentFieldsMixin):
+class CreateUpdateAgentSchema(SiloIdsMixin, RagConfigFieldsMixin, ExposedChatFiltersMixin, A2AAgentFieldsMixin):
     """Schema for creating or updating an agent"""
     name: str
     description: Optional[str] = ""
@@ -384,11 +442,14 @@ class CreateUpdateAgentSchema(RagConfigFieldsMixin, ExposedChatFiltersMixin, A2A
     memory_summarize_threshold: Optional[int] = DEFAULT_MEMORY_SUMMARIZE_THRESHOLD
     service_id: Optional[int] = None
     sandbox_service_id: Optional[int] = None
-    silo_id: Optional[int] = None
+    # Only the listed silos change; omitted = unchanged.
+    silo_settings: List[AgentSiloSettingSchema] = Field(default_factory=list, max_length=_MAX_AGENT_SILOS)
     output_parser_id: Optional[int] = None
     temperature: Optional[float] = DEFAULT_AGENT_TEMPERATURE
     tool_ids: Optional[List[int]] = []
     mcp_config_ids: Optional[List[int]] = []
+    # None = leave the agent's A2A connection links untouched; a list replaces them.
+    a2a_connection_ids: Optional[List[int]] = Field(default=None, max_length=100)
     skill_ids: Optional[List[int]] = []
     # None = leave the agent's middlewares untouched; a list replaces them (order = chain order).
     middleware_ids: Optional[List[int]] = None
@@ -407,6 +468,12 @@ class CreateUpdateAgentSchema(RagConfigFieldsMixin, ExposedChatFiltersMixin, A2A
     media_chunk_min_duration: Optional[int] = Field(default=30, ge=1, le=3600)
     media_chunk_max_duration: Optional[int] = Field(default=120, ge=1, le=3600)
     media_chunk_overlap: Optional[int] = Field(default=5, ge=0, le=600)
+
+    @field_validator("silo_settings")
+    @classmethod
+    def validate_silo_settings(cls, v: List[AgentSiloSettingSchema]) -> List[AgentSiloSettingSchema]:
+        _reject_repeated_ids([setting.silo_id for setting in v], "silo_settings")
+        return v
 
     @model_validator(mode="after")
     def _validate_media_config(self) -> "CreateUpdateAgentSchema":
@@ -449,6 +516,7 @@ class PublicAgentSchema(BaseModel):
     has_memory: Optional[bool] = None
     create_date: Optional[datetime] = None
     request_count: int
+    silo_ids: List[int] = []
 
 
 class PublicAgentDetailSchema(BaseModel):
@@ -470,7 +538,7 @@ class PublicAgentDetailSchema(BaseModel):
     create_date: Optional[datetime] = None
     request_count: int
     service_id: Optional[int] = None
-    silo_id: Optional[int] = None
+    silo_ids: List[int] = []
     output_parser_id: Optional[int] = None
     temperature: Optional[float] = DEFAULT_AGENT_TEMPERATURE
     # OCR-specific fields
@@ -485,7 +553,7 @@ class PublicAgentDetailSchema(BaseModel):
     rag_fixed_filters: Optional[List[dict]] = None
 
 
-class CreateAgentRequestSchema(RagConfigFieldsMixin):
+class CreateAgentRequestSchema(SiloIdsMixin, RagConfigFieldsMixin):
     """Schema for creating a new agent via public API"""
     name: str
     description: Optional[str] = ""
@@ -498,16 +566,18 @@ class CreateAgentRequestSchema(RagConfigFieldsMixin):
     system_prompt: Optional[str] = ""
     prompt_template: Optional[str] = ""
     service_id: Optional[int] = None
-    silo_id: Optional[int] = None
     output_parser_id: Optional[int] = None
     temperature: Optional[float] = DEFAULT_AGENT_TEMPERATURE
     tool_ids: Optional[List[int]] = []
     mcp_config_ids: Optional[List[int]] = []
+    a2a_connection_ids: Optional[List[int]] = Field(default=None, max_length=100)
     skill_ids: Optional[List[int]] = []
 
 
-class CreateOCRAgentRequestSchema(BaseModel):
+class CreateOCRAgentRequestSchema(SiloIdsMixin):
     """Schema for creating a new OCR agent via public API"""
+    ocr_only: ClassVar[bool] = True
+
     name: str
     description: Optional[str] = ""
     is_tool: bool = False
@@ -523,10 +593,11 @@ class CreateOCRAgentRequestSchema(BaseModel):
     temperature: Optional[float] = DEFAULT_AGENT_TEMPERATURE
     tool_ids: Optional[List[int]] = []
     mcp_config_ids: Optional[List[int]] = []
+    a2a_connection_ids: Optional[List[int]] = Field(default=None, max_length=100)
     skill_ids: Optional[List[int]] = []
 
 
-class UpdateAgentRequestSchema(RagConfigFieldsMixin):
+class UpdateAgentRequestSchema(SiloIdsMixin, RagConfigFieldsMixin):
     """Schema for updating an existing agent via public API"""
     name: Optional[str] = None
     description: Optional[str] = None
@@ -538,16 +609,18 @@ class UpdateAgentRequestSchema(RagConfigFieldsMixin):
     system_prompt: Optional[str] = None
     prompt_template: Optional[str] = None
     service_id: Optional[int] = None
-    silo_id: Optional[int] = None
     output_parser_id: Optional[int] = None
     temperature: Optional[float] = None
     tool_ids: Optional[List[int]] = None
     mcp_config_ids: Optional[List[int]] = None
+    a2a_connection_ids: Optional[List[int]] = Field(default=None, max_length=100)
     skill_ids: Optional[List[int]] = None
 
 
-class UpdateOCRAgentRequestSchema(BaseModel):
+class UpdateOCRAgentRequestSchema(SiloIdsMixin):
     """Schema for updating an existing OCR agent via public API"""
+    ocr_only: ClassVar[bool] = True
+
     name: Optional[str] = None
     description: Optional[str] = None
     is_tool: Optional[bool] = None
@@ -563,6 +636,7 @@ class UpdateOCRAgentRequestSchema(BaseModel):
     temperature: Optional[float] = None
     tool_ids: Optional[List[int]] = None
     mcp_config_ids: Optional[List[int]] = None
+    a2a_connection_ids: Optional[List[int]] = Field(default=None, max_length=100)
     skill_ids: Optional[List[int]] = None
 
 

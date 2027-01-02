@@ -15,6 +15,7 @@ import BackgroundImage from '../components/ui/BackgroundImage';
 import { Badge, StatusBadge, type BadgeVariant } from '../components/ui/Badge';
 import UserAvatar from '../components/ui/UserAvatar';
 import ImageUploadControl from '../components/ui/ImageUploadControl';
+import { formatDate as formatYmd } from '../utils/dateFormat';
 
 interface App {
   app_id: number;
@@ -57,7 +58,7 @@ function EmptyList({ icon, message }: EmptyListProps) {
 }
 
 const ProfilePage: React.FC = () => {
-  const { t, i18n } = useTranslation('common');
+  const { t } = useTranslation('common');
   const confirm = useConfirm();
   const { user, loading: userLoading, avatarUrl, setUser } = useUser();
   const [collaborations, setCollaborations] = useState<App[]>([]);
@@ -305,7 +306,7 @@ const ProfilePage: React.FC = () => {
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs text-fg-tertiary dark:text-fg-tertiary-dark">
-                      {new Date(invitation.invited_at).toLocaleDateString(i18n.resolvedLanguage)}
+                      {formatYmd(invitation.invited_at)}
                     </span>
                     <div className="flex gap-2">
                       <ButtonApp

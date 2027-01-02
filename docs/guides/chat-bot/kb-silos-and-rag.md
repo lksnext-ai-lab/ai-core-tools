@@ -23,7 +23,7 @@ A **Repository** is a collection of uploaded files inside a Silo.
 **To add a Repository:**
 1. Open a Silo and click **New Repository**.
 2. Give it a name.
-3. Upload files — supported formats: PDF, Word, TXT, Markdown, images (with OCR), and audio (transcribed).
+3. Upload documents (PDF, Word, TXT, Markdown). Video and audio are added as media, and YouTube links work too.
 
 Uploaded files are automatically processed and indexed into the Silo's vector store. Large documents are chunked automatically.
 
@@ -31,10 +31,17 @@ Uploaded files are automatically processed and indexed into the Silo's vector st
 
 | Type | Processing |
 |------|-----------|
-| PDF | Text extraction (or OCR if scanned) |
-| DOCX, TXT, MD | Direct text extraction |
-| Images (PNG, JPG) | OCR via vision model |
-| Audio (MP3, WAV) | Transcription via Whisper |
+| PDF, DOCX, TXT, MD | Text extraction |
+| Video and audio (MP4, MP3, WAV and others) | Transcription |
+
+**Files and folders**
+
+- Uploading a file with a name that is already there does **not** replace it. You get a copy, for example `report-2.pdf`, and a notice with the new name.
+- You can rename, move and delete folders. Their files go with them.
+- You cannot move a video or audio file, or rename or move its folder, while it is being processed. Wait, or delete it.
+- Deleting removes the content from the search too. If it fails, what could not be deleted stays in the list. Try again later.
+- A failed folder deletion may have deleted part of the folder.
+- If you see that the repository is busy, or that there are too many uploads or deletions, wait a moment and try again.
 
 ## Domains — Web Crawling
 
@@ -48,13 +55,9 @@ A **Domain** is a web source whose pages are crawled and indexed into a Silo.
 
 Pages discovered during the crawl are vectorized and stored in the Silo. You can re-crawl a Domain to pick up updated content.
 
-## Linking a Silo to an Agent
+## Linking Silos to an Agent
 
-1. Open the agent configuration.
-2. Set the **Silo** field to the Silo you want the agent to search.
-3. Save.
-
-The agent will now automatically search the Silo for relevant content when answering questions.
+Open the agent's **Knowledge** tab, add one or more Silos and save. The agent will search them when answering questions. See [Agents](kb-agents.md#linking-a-knowledge-base-rag) for the settings.
 
 ## RAG in Practice
 
@@ -70,5 +73,5 @@ The agent can tell the user which document a piece of information came from if t
 
 - **Keep documents clean**: Remove headers/footers, page numbers, and boilerplate before uploading for better retrieval quality.
 - **Chunk size matters**: Very long documents may need to be split manually if retrieval quality is poor.
-- **Re-index after updates**: If you update a document, delete the old version and re-upload to refresh the index.
+- **Re-index after updates**: If you update a document, delete the old version and then upload the new one. Uploading alone keeps both.
 - **Test retrieval**: Use the agent's Playground to ask questions and check whether it retrieves the right content.

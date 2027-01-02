@@ -1,5 +1,6 @@
 import i18n from '../../i18n';
 import type { TimeseriesResponse } from '../../types/metrics';
+import { formatDateTime as formatYmdHm, formatTime as formatHm } from '../../utils/dateFormat';
 
 const locale = () => i18n.resolvedLanguage ?? i18n.language;
 
@@ -27,16 +28,14 @@ export function formatMs(ms: number | null | undefined): string {
 export function formatBucket(ts: string, bucket: TimeseriesResponse['bucket'], withDate = false): string {
   const d = new Date(`${ts}Z`);
   if (bucket === '1d') return d.toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
-  const time = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+  const time = formatHm(d);
   if (bucket === '1h' && !withDate) return time;
   return `${d.toLocaleDateString(locale(), { month: 'short', day: 'numeric' })} ${time}`;
 }
 
 export function formatDateTime(ts: string | null): string {
   if (!ts) return '—';
-  return new Date(`${ts}Z`).toLocaleString(locale(), {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
+  return formatYmdHm(`${ts}Z`);
 }
 
 /** Relative change vs the previous window; null when there is no baseline. */

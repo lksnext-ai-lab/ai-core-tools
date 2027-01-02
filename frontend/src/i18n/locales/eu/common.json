@@ -1,7 +1,11 @@
 {
+  "stepper": {
+    "completed": "{{number}}. urratsa, {{label}}: osatuta"
+  },
   "save": "Gorde",
   "confirm": "Berretsi",
   "cancel": "Utzi",
+  "confirmTypeExactly": "Idatzi zehazki: {{phrase}}",
   "delete": "Ezabatu",
   "edit": "Editatu",
   "close": "Itxi",
@@ -100,6 +104,7 @@
       "embeddingServices": "Embedding zerbitzuak",
       "sandboxServices": "Sandbox zerbitzuak",
       "mcpConfigs": "MCP konfigurazioak",
+      "remoteAgentsA2a": "Urruneko agenteak (A2A)",
       "apiKeys": "API gakoak",
       "dataStructures": "Datu-egiturak",
       "collaboration": "Lankidetza",
@@ -292,6 +297,8 @@
       "leaveApp": "Utzi aplikazioa",
       "deleteApp": "Ezabatu aplikazioa"
     },
+    "blocked": "Blokeatuta",
+    "blockedApp": "{{name}} (blokeatuta)",
     "configured": "Konfiguratuta",
     "notConfigured": "Konfiguratu gabe",
     "roles": {
@@ -306,7 +313,9 @@
       "domains": "Domeinuak",
       "silos": "Silo-ak",
       "collaborators": "Lankideak"
-    }
+    },
+    "blockedReason": "Arrazoia: {{reason}}",
+    "blockedSince": "Blokeatze-data: {{date}}"
   },
   "appForm": {
     "name": "Aplikazioaren izena",
@@ -387,6 +396,22 @@
     "openAiApiImpactExisting": "Ez du eragiten zure barne-APIetan edo agenteen funtzionalitatean",
     "appConfigurationTitle": "Aplikazioaren konfigurazioa",
     "appConfigurationMessage": "Ezarpen hauek zure aplikazioaren portaera orokorra eragiten dute. Aplikazioaren izena nabigazioan eta API erantzunetan erabiltzen da. Ezarpen hauen aldaketak berehala aplikatzen dira.",
+    "ownershipTitle": "Jabetza transferitu",
+    "ownershipDescription": "Eskaini aplikazio hau beste erabiltzaile bati. Transferentzia ez da eraginkorra izango onartu arte.",
+    "ownershipSearchLabel": "Hartzailea",
+    "ownershipSearchPlaceholder": "Bilatu izenez edo emailez",
+    "ownershipError": "Ezin izan da jabetza-ekintza osatu.",
+    "ownershipOfferConfirmTitle": "Jabetza eskaini",
+    "ownershipOfferConfirmMessage": "{{app}}-ren jabetza {{name}}(r)i eskaini? Onartu behar du transferentziak eraginkortasuna izan dezan.",
+    "ownershipOfferConfirm": "Eskaintza bidali",
+    "ownershipOfferSent": "Jabetza-eskaintza bidali zaio {{name}}(r)i.",
+    "ownershipCancelConfirmTitle": "Jabetza-eskaintza bertan behera utzi",
+    "ownershipCancelConfirmMessage": "{{app}}-ren zain dagoen jabetza-eskaintza bertan behera utzi?",
+    "ownershipCancelConfirm": "Eskaintza bertan behera utzi",
+    "ownershipCancelled": "Jabetza-eskaintza bertan behera utzi da.",
+    "ownershipSelected": "Hautatuta: {{name}} ({{email}})",
+    "ownershipOffer": "Jabetza eskaini",
+    "ownershipCancelOffer": "Zain dagoen eskaintza bertan behera utzi",
     "aboutSandboxServicesTitle": "Sandbox zerbitzuei buruz",
     "aboutSandboxServicesMessageBeforeSettings": "Sandbox zerbitzu batek agenteek Python kodea exekutatzen duten ingurune isolatua kontrolatzen du, Kode-interpretatzailearen gaitasuna gaituta dagoenean. Konfiguratu OpenSandbox (auto-ostatatua, edukiontzien bidez isolatua), Daytona edo E2B (hodeiko sandbox kudeatuak) zerbitzuak hemen:",
     "selectService": "Aukeratu zerbitzu bat",
@@ -632,6 +657,7 @@
     "entity": "Middleware-a"
   },
   "middlewareForm": {
+    "a2aSource": "Urruneko agentea (A2A)",
     "validation": {
       "summaryTitle_one": "Egiaztatu {{count}} eremu",
       "summaryTitle_other": "Egiaztatu {{count}} eremu",
@@ -714,6 +740,8 @@
       "timeoutHelp": "Inork garaiz erantzuten ez dituen eskaerak baztertu egiten dira: tresna ez da exekutatzen eta agenteak hura gabe erantzuten du.",
       "agentsAsTools": "Tresna gisa erabilitako agenteak",
       "noAgents": "Aplikazio honetako agenterik ez dago tresna gisa markatuta.",
+      "a2aTools": "Urruneko agenteak (A2A)",
+      "noA2a": "Ez dago urruneko agenterik (A2A) konektatuta aplikazio honetan.",
       "mcpTools": "MCP zerbitzarien tresnak",
       "noMcpServers": "Ez dago MCP zerbitzaririk konfiguratuta aplikazio honetan.",
       "loadingTools": "Kargatzen…",
@@ -1708,6 +1736,9 @@
       "uploading": "Igotzen...",
       "upload": "Igo"
     },
+    "renamed": {
+      "savedAs": "\"{{original}}\" fitxategia \"{{stored}}\" izenarekin gorde da."
+    },
     "errors": {
       "loadRepository": "Ezin izan da biltegia kargatu",
       "uploadFailed": "Igotzeak huts egin du:\n{{messages}}",
@@ -1749,6 +1780,8 @@
     "loadingWorkspace": "Lan-eremua kargatzen...",
     "appNotFound": "Ez da aplikazioa aurkitu",
     "requestedAppNotFound": "Eskatutako aplikazioa ezin izan da aurkitu.",
+    "appBlockedTitle": "Administratzaileak aplikazioa blokeatu du",
+    "appBlockedMessage": "Administratzaile batek aplikazio hau blokeatu du. Jarri harremanetan administratzailearekin informazio gehiago lortzeko.",
     "backToApps": "Itzuli aplikazioetara",
     "subtitle": "Kudeatu zure AA osagaiak eta datu-baliabideak",
     "workspace": "Lan-eremua",
@@ -1836,7 +1869,9 @@
       "calls_other": "{{usage}}/{{limit}} dei",
       "resetsIn": "Berrezartzen da {{time}} barru",
       "overLimit": "Muga gainditu da!"
-    }
+    },
+    "appBlockedReason": "Arrazoia: {{reason}}",
+    "appBlockedSince": "Blokeatze-data: {{date}}."
   },
   "compactServiceEditor": {
     "panelLabel": "Zerbitzua",
@@ -2232,8 +2267,12 @@
         "outputParser": "Irteera-parserra",
         "mcpConfigs_one": "MCP konfigurazioa ({{count}})",
         "mcpConfigs_other": "MCP konfigurazioak ({{count}})",
+        "a2aConnections_one": "Urruneko agentea ({{count}})",
+        "a2aConnections_other": "Urruneko agenteak ({{count}})",
         "agentTools_one": "Agente-tresna ({{count}})",
-        "agentTools_other": "Agente-tresnak ({{count}})"
+        "agentTools_other": "Agente-tresnak ({{count}})",
+        "silos_one": "Silo ({{count}})",
+        "silos_other": "Silo-ak ({{count}})"
       }
     },
     "agentSteps": {
@@ -2259,6 +2298,8 @@
         "outputParsers_other": "Irteera-parserrak",
         "mcpConfigs_one": "MCP konfigurazioa",
         "mcpConfigs_other": "MCP konfigurazioak",
+        "a2aConnections_one": "Urruneko agentea",
+        "a2aConnections_other": "Urruneko agenteak",
         "silos_one": "Silo-a",
         "silos_other": "Silo-ak",
         "repositories_one": "Biltegia",
@@ -2328,10 +2369,13 @@
       "counts": {
         "mcpConfigs_one": "{{count}} konfigurazio",
         "mcpConfigs_other": "{{count}} konfigurazio",
+        "a2aConnections_one": "{{count}} urruneko agente",
+        "a2aConnections_other": "{{count}} urruneko agente",
         "agentTools_one": "{{count}} tresna",
         "agentTools_other": "{{count}} tresna"
       },
-      "apiKeysWarning": "Inportatutako zerbitzuen API gakoak inportatu ondoren konfiguratu beharko dira."
+      "apiKeysWarning": "Inportatutako zerbitzuen API gakoak inportatu ondoren konfiguratu beharko dira.",
+      "skippedSilos": "Silo hauek ez dira erantsiko: {{names}}."
     },
     "agentResult": {
       "importing": "Agentea inportatzen...",
@@ -2350,7 +2394,8 @@
       "warnings_other": "Abisuak ({{count}})",
       "errors_one": "Errorea ({{count}})",
       "errors_other": "Erroreak ({{count}})",
-      "openAppDashboard": "Ireki aplikazioaren panela"
+      "openAppDashboard": "Ireki aplikazioaren panela",
+      "partialTitle": "Erroreekin inportatuta"
     },
     "agentDependencies": {
       "description": "Konfiguratu agente honen mendekotasunak nola ebazten diren.",
@@ -2361,12 +2406,22 @@
       "selectAIService": "-- Hautatu AA zerbitzua --",
       "apiKeyWarning": "API gakoa inportatu ondoren konfiguratu behar da.",
       "missingAIService": "\"{{name}}\" agenteak AA zerbitzu bat behar du, baina ez dago bat ere barnean. Hautatu lehendik dagoen bat.",
-      "siloTitle": "Silo-a (ezagutza-basea)",
+      "siloTitle": "Silo-ak (ezagutza-basea)",
       "importComponent": "Inportatu: {{name}}",
       "includesEmbeddingService": "Embedding zerbitzua barne: {{name}}",
       "includesOutputParser": "Irteera-parserra barne: {{name}}",
       "importAllMCPConfigs": "Inportatu MCP konfigurazio guztiak",
-      "importAllAgentTools": "Inportatu agente-tresna guztiak"
+      "importAllA2AConnections": "Inportatu urruneko agente guztiak (A2A)",
+      "importAllAgentTools": "Inportatu agente-tresna guztiak",
+      "importBundledSilos": "Inportatu fitxategian dauden silo-ak",
+      "siloState": {
+        "bundled": "Fitxategian dago",
+        "found": "Aplikazio honetan aurkituta",
+        "missing": "Falta da"
+      },
+      "replaceSilo": "{{name}} silo-aren ordez erabili beharreko silo-a",
+      "withoutSilo": "Inportatu hura gabe",
+      "silosLoadFailed": "Ezin izan dira aplikazio honetako silo-ak kargatu."
     },
     "appConfig": {
       "conflictWarning": "\"{{name}}\" izeneko aplikazio bat badago jada. Aukeratu gatazka nola kudeatu.",
@@ -2594,12 +2649,34 @@
       "name": "Izena",
       "description": "Deskribapena",
       "fields": "Eremuak",
+      "usage": "Erabilera",
       "created": "Sortze-data",
       "actions": "Ekintzak"
     },
     "fieldCount_one": "{{count}} eremu",
     "fieldCount_other": "{{count}} eremu",
+    "usage": {
+      "notUsed": "Erabiltzen ez da",
+      "agentsLabel": "Agenteak",
+      "usedInLabel": "Hauetan erabilia",
+      "usesLabel": "Erabiltzen ditu",
+      "moreCount": "+{{count}} gehiago",
+      "viewDetails": "Erabilera ikusi",
+      "panelBadge": "Erabilera",
+      "panelSubtitle": "{{name}} egiturarekin lotutako agenteak eta datu-egiturak.",
+      "usedByAgents_one": "{{count}} agente",
+      "usedByAgents_other": "{{count}} agente",
+      "usedByStructures_one": "{{count}} egituratan erabilia",
+      "usedByStructures_other": "{{count}} egituratan erabilia",
+      "usesStructures_one": "{{count}} egitura erabiltzen du",
+      "usesStructures_other": "{{count}} egitura erabiltzen ditu"
+    },
+    "tree": {
+      "sharedBadge": "Partekatua · ×{{count}}",
+      "sharedTooltip": "Egitura bera {{count}} tokitan berrerabiltzen da. Editatzeak edo ezabatzeak guztietan du eragina."
+    },
     "actions": {
+      "usedBy": "Nork erabilia",
       "edit": "Editatu",
       "delete": "Ezabatu",
       "menuForStructure": "{{name}} egituraren ekintzak"
@@ -2771,6 +2848,295 @@
     "activeHelp": "Gako inaktiboak ezin dira APIra sartzeko erabili",
     "securityTitle": "API gakoaren segurtasuna",
     "securityMessage": "Zure API gakoa automatikoki sortuko da eta behin bakarrik erakutsiko da. Ziurtatu kopiatu eta modu seguruan gordetzen duzula elkarrizketa-koadro hau itxi aurretik."
+  },
+  "a2aConnectionsPage": {
+    "title": "Urruneko agenteak (A2A)",
+    "subtitle": "Konektatu agenteak urruneko A2A agenteekin, tresna gisa dei ditzaten",
+    "loading": "Urruneko agenteak kargatzen...",
+    "loadFailed": "Ezin izan dira urruneko agenteak kargatu",
+    "retry": "Saiatu berriro",
+    "appIdNotFound": "Ez da aplikazioaren IDa aurkitu",
+    "entity": "urruneko agentearen konexioa",
+    "confirmDeleteNamed": "Ziur zaude \"{{name}}\" ezabatu nahi duzula? Ekintza hau ezin da desegin.",
+    "usageUnknown": "Ezin izan da egiaztatu zein agentek erabiltzen duten konexio hau.",
+    "usedByAgents_one": "Agente {{count}}k erabiltzen du konexio hau eta urruneko agentearen sarbidea galduko du:",
+    "usedByAgents_other": "{{count}} agentek erabiltzen dute konexio hau eta urruneko agentearen sarbidea galduko dute:",
+    "notUsed": "Ez dago konexio hau erabiltzen duen agenterik.",
+    "usageFailed": "Ezin izan dira konexio hau erabiltzen duten agenteak kargatu",
+    "deleting": "Urruneko agentearen konexioa ezabatzen...",
+    "deleted": "Urruneko agentearen konexioa ezabatu da",
+    "deleteFailed": "Ezin izan da urruneko agentearen konexioa ezabatu",
+    "import": "Inportatu",
+    "imported": "Urruneko agentearen konexioa inportatu da",
+    "importFailed": "Ezin izan da urruneko agentearen konexioa inportatu",
+    "addConnection": "Gehitu urruneko agentea",
+    "addFirstConnection": "Gehitu lehen urruneko agentea",
+    "export": "Esportatu",
+    "exporting": "Esportatzen...",
+    "exportAdminOnlyLabel": "Esportatu (administratzaileak soilik)",
+    "exportAdminOnly": "Administratzaileek soilik esporta dezakete kredentzialak erabiltzen dituen konexio bat.",
+    "exportFailed": "Ezin izan da urruneko agentearen konexioa esportatu",
+    "exportSuccess": "Konexioa kredentzialik gabe esportatu da. Sartu berriro inportatu ondoren.",
+    "test": "Probatu konexioa",
+    "testing": "Probatzen...",
+    "testOk": "Urruneko agenteak behar bezala erantzun du",
+    "testFailed": "Konexio-probak huts egin du",
+    "refresh": "Eguneratu txartela",
+    "refreshing": "Eguneratzen...",
+    "refreshed": "Agentearen txartela eguneratu da",
+    "refreshChanged": "Agentearen txartela eguneratu da. Urruneko agentea aldatu da: berrikusi konexioa.",
+    "refreshFailed": "Ezin izan da agentearen txartela eguneratu",
+    "edit": "Editatu",
+    "delete": "Ezabatu",
+    "close": "Itxi",
+    "noRemoteName": "Oraindik egiaztatu gabe",
+    "opensInNewTab": "fitxa berrian irekitzen da",
+    "usable": "Erabilgarria",
+    "unusable": "Ez dago erabilgarri",
+    "usedByCount_one": "Agente {{count}}",
+    "usedByCount_other": "{{count}} agente",
+    "filesEnabled": "Fitxategiak jasotzen ditu",
+    "filesDisabled": "Fitxategirik ez",
+    "componentLabel": "Urruneko agentearen konexioa",
+    "editTitle": "Editatu urruneko agentea",
+    "createTitle": "Gehitu urruneko agentea",
+    "created": "Urruneko agentearen konexioa sortu da",
+    "updated": "Urruneko agentearen konexioa eguneratu da",
+    "security": {
+      "title": "Segurtasun-oharra",
+      "message": "Urruneko agenteen konexioak kredentzialik gabe esportatzen dira. Sartu kredentzialak berriro konexio bat inportatu ondoren."
+    },
+    "disabled": {
+      "title": "Urruneko agenteak desgaituta daude",
+      "message": "A2A bezeroa itzalita dago zerbitzari honetan, beraz konexioak ezin dira probatu, eguneratu edo agenteetatik erabili. Jarri harremanetan zure administratzailearekin."
+    },
+    "about": {
+      "title": "Urruneko agenteei buruz (A2A)",
+      "description": "Konexio batek A2A protokoloa darabilen urruneko agente baten txartelari egiten dio erreferentzia. Konexioari lotutako agenteek zereginak delega diezazkiokete urruneko agenteari tresna gisa. Urruneko agenteak itzultzen duena fidagarria ez den testutzat hartzen da."
+    },
+    "columns": {
+      "name": "Izena",
+      "remoteAgent": "Urruneko agentea",
+      "verification": "Egiaztapena",
+      "availability": "Erabilgarritasuna",
+      "usedBy": "Erabilera",
+      "files": "Fitxategiak",
+      "actions": "Ekintzak"
+    },
+    "actions": {
+      "menuForConnection": "Ekintzak: {{name}}"
+    },
+    "empty": {
+      "title": "Ez dago urruneko agenterik",
+      "subtitle": "Gehitu konexio bat zure agenteek beste nonbait ostatatutako agenteak A2A protokoloaren bidez dei ditzaten."
+    },
+    "status": {
+      "ok": "Egiaztatuta",
+      "error": "Egiaztapenak huts egin du",
+      "unverified": "Egiaztatu gabe"
+    },
+    "hints": {
+      "A2A_NOT_VERIFIED": "Agentearen txartela ez da inoiz egiaztatu. Erabili Eguneratu txartela egiaztatzeko.",
+      "A2A_RPC_ORIGIN_NOT_CONFIRMED": "Urruneko agenteak orain beste helbide bat erabiltzen du, baieztatu gabea. Editatu konexioa berrikusi eta baieztatzeko."
+    },
+    "unusableReasons": {
+      "NOT_VERIFIED": "Oraindik egiaztatu gabe: erabili Eguneratu txartela.",
+      "MISSING_CREDENTIALS": "Kredentzialak falta dira: editatu konexioa.",
+      "NO_SNAPSHOT": "Ez dago txartelik gordeta: erabili Eguneratu txartela.",
+      "NO_COMPATIBLE_BINDING": "Urruneko agenteak ez du onartutako protokolo-loturarik eskaintzen.",
+      "UNKNOWN": "Konexioa ezin da erabili."
+    },
+    "errors": {
+      "rateLimited": "Eskaera gehiegi. Itxaron une bat eta saiatu berriro.",
+      "rateLimitedRetry_one": "Eskaera gehiegi. Saiatu berriro {{count}} segundo barru.",
+      "rateLimitedRetry_other": "Eskaera gehiegi. Saiatu berriro {{count}} segundo barru.",
+      "connectionChanged": "Beste norbaitek konexioa aldatu du. Zerrenda berrezarri da."
+    }
+  },
+  "a2aConnectionForm": {
+    "loading": "Urruneko agentea kargatzen...",
+    "loadFailed": "Ezin izan da urruneko agentearen konexioa kargatu",
+    "saveFailed": "Ezin izan da urruneko agentearen konexioa gorde",
+    "discover": "Aurkitu",
+    "discovering": "Aurkitzen...",
+    "discovered": "Agentearen txartela aurkitu da",
+    "discoverFailed": "Ezin izan da agentearen txartela aurkitu",
+    "stalePreview": "Aurrebista hau kargatu ondoren txartelaren URLa edo autentifikazioa aldatu dira. Aurkitu berriro eguneratzeko.",
+    "unverified": {
+      "title": "Konexio hau ez da inoiz egiaztatu",
+      "message": "Inportatu egin zen edo ez da inoiz agentearen benetako txartelarekin alderatu. Erabili Aurkitu benetako txartelarekin egiaztatzeko; kredentzialak gordetzean txartela berriro aurkitzen da eta helbidea berretsi eta sekretuak berriro sartzeko eska diezazuke."
+    },
+    "fields": {
+      "name": "Izena",
+      "nameHelp": "Agenteek konexio hau a2a_ eta izen honekin (normalizatuta) osatutako tresna gisa deitzen dute.",
+      "nameHelpEdit": "Tresnaren egungo izena: {{tool}}. Izen honetatik eratortzen da.",
+      "renameWarning": "Izena aldatzean {{tool}} tresna-izena aldatzen da. Izen zaharra aipatzen duten onarpen-arauek ez dute gehiago balioko.",
+      "cardUrl": "Agentearen txartelaren URLa",
+      "cardUrlHelp": "Agentearen txartelaren URLa edo urruneko agentearen oinarri-URLa (txartelaren ohiko bidea gehitzen da). Ez sartu kredentzialik ez kontsulta-kateak.",
+      "descriptionOverride": "Tresnaren deskribapena (aukerakoa)",
+      "descriptionOverrideHelp": "Agentearen txartelatik sortutako deskribapena ordezkatzen du. Agente hau noiz deitu erabakitzen duen ereduarentzat idatzi."
+    },
+    "validation": {
+      "nameRequired": "Sartu izen bat",
+      "cardUrlRequired": "Sartu agentearen txartelaren URLa",
+      "cardUrlInvalid": "Sartu http(s) URL baliozko bat",
+      "apiKeyNameRequired": "Sartu goiburuaren edo kontsulta-parametroaren izena",
+      "usernameRequired": "Sartu erabiltzaile-izena",
+      "secretRequired": "Sartu sekretua berriro",
+      "discoverRequired": "Aurkitu agentearen txartela gorde aurretik",
+      "confirmRequired": "Berretsi urruneko agentearen helbidea jarraitzeko"
+    },
+    "confirm": {
+      "title": "Urruneko agentea beste helbide batetik zerbitzatzen da",
+      "message": "Txartelak eskatzen dio Mattini eskaerak (eta kredentzialak, baleude) {{origin}} helbidera bidaltzeko, eta hori ez da txartelaren URLaren jatorria. Jarraitu helbide horretan konfiantza baduzu bakarrik.",
+      "checkbox": "{{origin}} helbidean konfiantza dut eta eskaerak hara bidali nahi ditut",
+      "discoverFirst": "Urruneko agentearen helbidea berretsi behar da. Erabili Aurkitu ikusteko eta gero berretsi."
+    },
+    "auth": {
+      "legend": "Autentifikazioa",
+      "scheme": "Eskema",
+      "schemes": {
+        "none": "Bat ere ez",
+        "api_key": "API gakoa",
+        "bearer": "Bearer tokena",
+        "basic": "Basic (erabiltzaile-izena eta pasahitza)"
+      },
+      "location": "Bidali gakoa hemen",
+      "locations": {
+        "header": "HTTP goiburua",
+        "query": "Kontsulta-parametroa"
+      },
+      "apiKeyName": "Goiburuaren edo parametroaren izena",
+      "apiKeyValue": "API gakoa",
+      "token": "Bearer tokena",
+      "username": "Erabiltzaile-izena",
+      "password": "Pasahitza",
+      "applyToCardFetch": "Bidali kredentzialak txartela eskuratzean",
+      "applyToCardFetchHelp": "Agentearen txartela bera babestuta dagoenean bakarrik behar da. Kredentzialak txartelaren jatorrira bakarrik bidaltzen dira.",
+      "discoverNote": "Aurkitu ekintzak ez ditu gordetako sekretuak erabiltzen. Idatzi berriro txartelak autentifikazioa behar badu.",
+      "secretKept": "Gordetako sekretua mantentzen da, berri bat idatzi ezean.",
+      "secretCleared": "Sekretua kendu egingo da gordetzean.",
+      "secretReentry": "Derrigorrezkoa: idatzi sekretua berriro.",
+      "clearSecret": "Garbitu",
+      "clearSecretFor": "Garbitu gordetako eremua: {{field}}",
+      "reentryTitle": "Sartu sekretuak berriro",
+      "reentryMessage": "Gordetako sekretu bat ez da inoiz beste helburu batera eramaten. Ondorengo aldaketak direla eta, idatzi sekretuak berriro gorde aurretik:",
+      "reentryReasons": {
+        "cardOrigin": "Txartelaren URLak beste jatorri batera darama.",
+        "rpcOrigin": "Urruneko agentearen berretsitako helbidea aldatu da.",
+        "scheme": "Autentifikazio-eskema aldatu da.",
+        "cardFetch": "Txartela eskuratzean kredentzialak bidaltzeko aukera aldatu da.",
+        "apiKeyTarget": "API gakoaren goiburuaren edo parametroaren izena edo kokalekua aldatu da.",
+        "basicUsername": "Erabiltzaile-izena aldatu da."
+      }
+    },
+    "files": {
+      "label": "Baimendu elkarrizketako fitxategiak agente honi bidaltzea",
+      "help": "Lehenespenez desaktibatuta. Administratzaileek bakarrik aktiba dezakete, eta konexioa inportatzean berrezartzen da.",
+      "privacyTitle": "Fitxategiak Mattinetik ateratzen dira",
+      "privacyNote": "Ereduak bidaltzea erabakitzen duen elkarrizketako fitxategiak urruneko agentera igotzen dira, hirugarren batek kudeatzen duena. Ziurtatu partekatzeko baimena duzula.",
+      "acceptedTypes": "Urruneko agenteak fitxategi-mota hauek onartzen ditu: {{types}}.",
+      "noAcceptedTypes": "Urruneko agenteak ez du onartutako fitxategi-motarik adierazten: ezin zaio fitxategirik bidali."
+    },
+    "actions": {
+      "title": "Egiaztatu konexioa",
+      "testFailed": "Ezin izan da konexioa probatu",
+      "refreshFailed": "Ezin izan da agentearen txartela eguneratu"
+    },
+    "refresh": {
+      "title": "Agentearen txartela eguneratu da",
+      "noChanges": "Agentearen txartela ez da aldatu.",
+      "rpcUrlChanged": "Urruneko agentearen helbidea aldatu da.",
+      "rpcOriginNowDiffers": "Urruneko agentea orain beste jatorri batetik zerbitzatzen da, eta oraindik ez dago berretsita.",
+      "removedSkills_one": "Hautatutako {{count}} trebetasunik ez da existitzen: {{skills}}.",
+      "removedSkills_other": "Hautatutako {{count}} trebetasunik ez dira existitzen: {{skills}}.",
+      "securityChanged": "Segurtasun-eskakizunak aldatu dira.",
+      "inputModesChanged": "Onartutako sarrera-motak aldatu dira."
+    },
+    "errors": {
+      "rateLimitedRetry_one": "Eskaera gehiegi. Saiatu berriro {{count}} segundo barru.",
+      "rateLimitedRetry_other": "Eskaera gehiegi. Saiatu berriro {{count}} segundo barru.",
+      "validation": "Eskaera ez da baliozkoa. Egiaztatu eremuak eta saiatu berriro.",
+      "notFound": "Ez da konexioa edo baliabidea aurkitu.",
+      "conflict": "Eskaerak gatazka du uneko egoerarekin. Birkargatu eta saiatu berriro."
+    },
+    "warnings": {
+      "AUTH_MISMATCH": "Konfiguratutako autentifikazioa ez dator bat txartelak eskatzen duenarekin.",
+      "AUTH_UNSUPPORTED_SCHEME": "Txartelak Mattinek onartzen ez duen autentifikazio-eskema bat eskatzen du.",
+      "EXTENDED_CARD_UNAVAILABLE": "Ezin izan da agentearen txartel hedatua kargatu; txartel publikoa erabiltzen da.",
+      "EXTENDED_CARD_SKIPPED_CROSS_ORIGIN": "Agentearen txartel hedatua saltatu da beste jatorri batetik zerbitzatzen delako.",
+      "CARD_REDIRECTED_CROSS_ORIGIN": "Txartelaren URLak beste jatorri batera birbideratu du.",
+      "INVALID_INPUT_MODES": "Txartelak MIME mota baliodunak ez diren sarrera-motak adierazten ditu. Baliteke agente honek fitxategirik ez onartzea.",
+      "UNKNOWN": "Txartelak ohar bat sortu du."
+    },
+    "preview": {
+      "title": "Agentearen txartela",
+      "storedSnapshot": "Gordetako argazkia",
+      "name": "Izena",
+      "description": "Deskribapena",
+      "provider": "Hornitzailea",
+      "version": "Bertsioa",
+      "documentation": "Dokumentazioa",
+      "openDocumentation": "Ireki dokumentazioa",
+      "rpcUrl": "RPC helbidea",
+      "noBinding": "Onartutako protokolo-loturarik ez",
+      "capabilities": "Gaitasunak",
+      "streaming": "Streaming",
+      "pushNotifications": "Push jakinarazpenak",
+      "extendedCard": "Txartel hedatua",
+      "inputModes": "Sarrera-motak",
+      "outputModes": "Irteera-motak",
+      "acceptedFiles": "Onartutako fitxategi-motak",
+      "anyType": "Edozein mota",
+      "noModes": "Bat ere ez adierazita",
+      "noAcceptedTypes": "Onartutako motarik ez",
+      "security": "Segurtasuna",
+      "noSecurity": "Ez da segurtasun-eskemarik adierazi",
+      "skills": "Trebetasunak",
+      "skillsHelp": "Aukerakoa. Hautatu ereduari deskribatuko zaizkion trebetasunak; bat ere hautatzen ez baduzu, guztiak erabiltzen dira. Urruneko agenteak ez du aukera hau betearazten.",
+      "noSkills": "Agenteak ez du trebetasunik adierazten.",
+      "skillId": "ID",
+      "tags": "Etiketak",
+      "originDiffersTitle": "Helbide desberdina",
+      "originDiffers": "Urruneko agenteak {{origin}} helbidean jasotzen ditu eskaerak, eta hori ez da txartelaren URLaren jatorria. Gorde aurretik berretsi behar duzu.",
+      "capabilityOn": "{{capability}}: onartzen da",
+      "capabilityOff": "{{capability}}: ez da onartzen"
+    },
+    "errorTitles": {
+      "save": "Ezin izan da konexioa gorde",
+      "discover": "Ezin izan da agentearen txartela aurkitu"
+    },
+    "skillsDropped_one": "Hautatutako {{count}} trebetasuna ez dago txartel berrian eta hautaketa kendu da.",
+    "skillsDropped_other": "Hautatutako {{count}} trebetasuna ez daude txartel berrian eta hautaketa kendu da."
+  },
+  "a2aErrors": {
+    "A2A_CLIENT_DISABLED": "Urruneko agenteak (A2A) desaktibatuta daude zerbitzari honetan.",
+    "A2A_CREDENTIALS_REQUIRED": "Konexioaren helburua aldatu da: sartu kredentzialak berriro gorde aurretik.",
+    "A2A_BLOCKED_DESTINATION": "Helbide hau ez dago baimenduta. Galdetu zure administratzaileari barne-ostalariak baimendu behar diren.",
+    "A2A_INVALID_URL": "URLa ez da baliozkoa.",
+    "A2A_INVALID_CARD": "Urruneko agentearen txartela ez da baliozkoa.",
+    "A2A_CARD_TOO_LARGE": "Urruneko agentearen txartela handiegia da.",
+    "A2A_NO_COMPATIBLE_BINDING": "Urruneko agenteak ez du onartutako protokolo-loturarik eskaintzen (JSON-RPC beharrezkoa da).",
+    "A2A_UNSUPPORTED_PROTOCOL_VERSION": "Urruneko agenteak onartzen ez den protokolo-bertsio bat erabiltzen du.",
+    "A2A_UNREACHABLE": "Ezin izan da urruneko agentearekin konektatu.",
+    "A2A_AUTH_FAILED": "Urruneko agenteak kredentzialak baztertu ditu.",
+    "A2A_PROTOCOL_ERROR": "Urruneko agenteak espero ez zen moduan erantzun du.",
+    "A2A_TIMEOUT": "Urruneko agenteak denbora gehiegi hartu du erantzuteko.",
+    "A2A_RESPONSE_TOO_LARGE": "Urruneko agenteak datu gehiegirekin erantzun du.",
+    "A2A_CONTEXT_REJECTED": "Urruneko agenteak elkarrizketaren testuingurua baztertu du.",
+    "A2A_HOP_LIMIT": "Urruneko agente gehiegi daude katean lotuta.",
+    "A2A_FILE_NOT_FOUND": "Bidali beharreko fitxategi bat ez da aurkitu.",
+    "A2A_FILE_REJECTED": "Fitxategi bat baztertu da eta ezin da bidali.",
+    "A2A_FILES_TOO_LARGE": "Bidali beharreko fitxategiak handiegiak dira.",
+    "A2A_FILE_TYPE_NOT_ACCEPTED": "Urruneko agenteak ez du fitxategi-mota hau onartzen.",
+    "A2A_NAME_CONFLICT": "Izen hori duen konexio edo tresna bat badago jada. Aukeratu beste izen bat.",
+    "A2A_CONNECTION_NOT_FOUND": "Konexioa ez da existitzen jada.",
+    "A2A_RPC_ORIGIN_NOT_CONFIRMED": "Urruneko agentea beste helbide batetik zerbitzatzen da. Berretsi eta saiatu berriro.",
+    "A2A_CONNECTION_CHANGED": "Beste norbaitek konexioa aldatu du. Azken bertsioa birkargatu da: berrikusi eta saiatu berriro.",
+    "A2A_NOT_VERIFIED": "Konexioa ez da inoiz agentearen benetako txartelarekin egiaztatu. Erabili Aurkitu egiaztatzeko eta saiatu berriro.",
+    "A2A_REMOTE_FAILED": "Urruneko agenteak akats bat jakinarazi du.",
+    "A2A_LINK_CONFLICT": "Agente-multzo bat ezin izan da lotu: aukeratu beste konbinazio bat eta saiatu berriro.",
+    "A2A_RATE_LIMITED": "Eskaera gehiegi. Itxaron une bat eta saiatu berriro."
   },
   "mcpConfigsPage": {
     "title": "MCP konfigurazioak",
@@ -3162,24 +3528,20 @@
       "queued": "Ilaran"
     },
     "results": {
+      "openResults": "Ireki emaitzak",
+      "newerRun": "Berriagoa",
+      "olderRun": "Zaharragoa",
+      "historyLabel": "Exekuzioen historia",
+      "copyOutput": "Kopiatu",
+      "copied": "Txostena arbelean kopiatu da",
+      "copyFailed": "Ezin izan da txostena kopiatu",
+      "savePdf": "Gorde PDF gisa",
       "conversation": "Elkarrizketa",
       "runs": "Exekuzioak",
       "retention_one": "Azken {{count}} exekuzioa gordetzen da",
       "retention_other": "Azken {{count}} exekuzioak gordetzen dira",
       "loading": "Exekuzioak kargatzen…",
       "empty": "Oraindik ez dago exekuziorik.",
-      "outputLoading": "Emaitza kargatzen…",
-      "outputEmpty": "Oraindik ez dago erantzunik.",
-      "outputLoadFailed": "Ezin izan da emaitza kargatu.",
-      "taskFallback": "Programatutako zeregina",
-      "conversationSubtitle": "Elkarrizketa jarraituaren erantzunak",
-      "runSubtitle": "Exekuzioaren emaitza",
-      "backToTask": "Itzuli zereginera",
-      "responses_one": "{{count}} erantzun",
-      "responses_other": "{{count}} erantzun",
-      "lastResponse": "· azkena {{date}}",
-      "failedCount_one": "{{count}} huts egin du",
-      "failedCount_other": "{{count}} huts egin dute",
       "imageMarker": "[irudia]",
       "fileCount_one": "{{count}} fitxategi",
       "fileCount_other": "{{count}} fitxategi",
@@ -3188,7 +3550,6 @@
       "noOutput": "Agenteak ez du testurik itzuli.",
       "notFinished": "Exekuzioa ez da amaitu oraindik.",
       "generatedFiles": "Sortutako fitxategiak",
-      "noGeneratedFiles": "Exekuzio honek ez du fitxategirik sortu.",
       "outputDeliveries": {
         "title": "Irteera-jakinarazpenak",
         "confirmUnknownRetry": "Baliteke Teamsek txartel hau jaso izana. Berriro bidaltzeak bikoiztu bat argitaratu lezake. Jarraitu nahi duzu?",
@@ -3615,6 +3976,7 @@
       "paused": "Geldituta"
     },
     "actions": {
+      "viewResults": "Ikusi emaitzak",
       "trigger": "Ekintzak",
       "forTask": "{{name}} zereginaren ekintzak",
       "edit": "Editatu zeregina",
@@ -3859,6 +4221,7 @@
     "totalUsers": "Erabiltzaileak ({{count}} guztira)",
     "user": "Erabiltzailea",
     "noName": "Izenik ez",
+    "viewDetails": "Ikusi xehetasunak",
     "omniadmin": "Omniadmin",
     "role": "Rola",
     "roleAdmin": "Admin",
@@ -3923,6 +4286,38 @@
     "roleUpdated": "Rola eguneratu da",
     "updateRoleFailed": "Ezin izan da rola eguneratu",
     "passwordResetLinkTitle": "Pasahitza berrezartzeko esteka"
+  },
+  "adminAppManagement": {
+    "block": "Blokeatu aplikazioa",
+    "unblock": "Desblokeatu aplikazioa",
+    "delete": "Ezabatu aplikazioa",
+    "blocked": "Administratzaileak blokeatuta",
+    "blockedDescription": "Kide guztien sarbidea blokeatuta dago. Blokeatu aurretik aktibo zeuden API gakoak desaktibatu dira, eta aplikazioa desblokeatzean berraktibatuko dira.",
+    "keysPaused": "Ezin da erabili aplikazioa blokeatuta dagoen bitartean",
+    "blockConfirmTitle": "Aplikazioa blokeatu?",
+    "blockConfirmMessage": "{{app}} blokeatu? Kide guztien sarbidea kenduko da eta haren API gako aktiboak desaktibatuko dira. Desblokeatzean, blokeoak desaktibatutako gakoak berrezarriko dira.",
+    "adminPromotionWarning": "Aldaketa hau {{until}}-ra arte itzul daiteke. Une horretatik aurrera betikoa bihurtzen da eta ezin da pantaila honetatik murriztu.",
+    "adminPromotionNotice": "Administratzaile aldaketa berria: {{until}}-ra arte itzul daiteke. Une horretatik aurrera betikoa bihurtzen da.",
+    "deleteConfirmTitle": "Aplikazioa betiko ezabatu?",
+    "deleteConfirmMessage": "{{app}} eta hari lotutako baliabide, datu, API gako eta kide guztiak ezabatu? Ekintza hau ezin da desegin.",
+    "blocking": "Aplikazioa blokeatzen...",
+    "unblocking": "Aplikazioa desblokeatzen...",
+    "deleting": "Aplikazioa ezabatzen...",
+    "blockedSuccess": "Aplikazioa blokeatu da. Kideek sarbidea galdu dute eta API gako aktiboak desaktibatu dira.",
+    "unblockedSuccess": "Aplikazioa desblokeatu da. Blokeoak desaktibatutako API gakoak berrezarri dira.",
+    "deletedSuccess": "Aplikazioa eta hari lotutako datuak ezabatu dira.",
+    "transferApp": "Eskualdatu aplikazioa",
+    "transferModalTitle": "Eskualdatu aplikazioa",
+    "transferModalDescription": "Aukeratu {{app}} aplikazioaren jabe berria izango den erabiltzailea.",
+    "transferRecipientLabel": "Jabe berria",
+    "transferConfirmTitle": "Aplikazioa eskualdatu?",
+    "transferConfirmMessage": "{{app}} {{user}} erabiltzaileari eskualdatu? Ez zara haren jabea izango.",
+    "transferring": "Aplikazioa eskualdatzen...",
+    "transferSuccess": "Aplikazioaren jabetza eskualdatu da.",
+    "blockReasonLabel": "Blokeatzeko arrazoia",
+    "blockReasonHelp": "Aplikazioaren jabeak eta kideek arrazoi hau eta blokeoaren data ikusiko dituzte.",
+    "blockedReason": "Arrazoia: {{reason}}",
+    "blockedSince": "Blokeatze-data: {{date}}"
   },
   "deleteUserDialog": {
     "title": "Ezabatu erabiltzailea: {{name}}",
@@ -4128,7 +4523,8 @@
       "advanced": "Aurreratua",
       "marketplace": "Marketplace",
       "metrics": "Metrikak",
-      "saveBeforeA2a": "Gorde agentea lehenik A2A ezarpenak konfiguratzeko"
+      "saveBeforeA2a": "Gorde agentea lehenik A2A ezarpenak konfiguratzeko",
+      "knowledge": "Ezagutza"
     },
     "fields": {
       "name": "Izena",
@@ -4151,18 +4547,17 @@
       "title": "Konfigurazioa",
       "aiService": "AA zerbitzua",
       "selectAiService": "Hautatu AA zerbitzua",
-      "knowledgeBase": "Ezagutza-basea (silo-a)",
-      "selectKnowledgeBase": "Hautatu ezagutza-basea",
       "temperature": "Tenperatura",
       "temperatureHelp": "Ausazkotasuna kontrolatzen du: 0 = deterministikoa, 2 = oso sortzailea"
     },
     "ragConfig": {
+      "filterRemoved": "{{row}}. iragazkia kenduta.",
       "title": "Berreskurapena (RAG)",
-      "subtitle": "Agente honek bere ezagutza-basean nola bilatzen duen",
+      "subtitle": "Agente honek bere silo-etan nola bilatzen duen. Ezarpen hauek guztiei aplikatzen zaizkie.",
       "documentsToRetrieve": "Berreskuratu beharreko dokumentuak (k)",
       "documentsToRetrieveHelp": "Bilaketa bakoitzeko eskuratzen den zati kopurua (1–100).",
       "maxRetrievalCalls": "Berreskuratze-dei maximoak txanda bakoitzeko",
-      "maxRetrievalCallsHelp": "Agenteak txanda batean zenbat aldiz bilatu dezakeen mugatzen du (1–20). Hutsik = mugarik gabe.",
+      "maxRetrievalCallsHelp": "Agenteak txanda batean zenbat aldiz bilatu dezakeen mugatzen du, silo guztien artean (1–20). Hutsik = mugarik gabe.",
       "unlimited": "Mugarik gabe",
       "searchStrategy": "Bilaketa-estrategia",
       "searchTypes": {
@@ -4192,7 +4587,8 @@
         "lessThan": "txikiagoa",
         "lessThanOrEqual": "txikiagoa edo berdina",
         "in": "hauetako bat (komaz bereizita)"
-      }
+      },
+      "fieldNotDeclared": "\"{{field}}\" eremua ez dago deklaratuta hemen: {{silos}}. Handik ez da dokumenturik itzultzen."
     },
     "middlewares": {
       "title": "Middleware-ak",
@@ -4209,6 +4605,7 @@
       "moveDown": "Mugitu {{name}} behera"
     },
     "validation": {
+      "filterIncomplete": "Idatzi balio bat edo ezabatu iragazkia.",
       "nameRequired": "Agentearen izena derrigorrezkoa da.",
       "aiServiceRequired": "Hautatu AA zerbitzu bat agentearentzat.",
       "summaryTitle_one": "Egiaztatu {{count}} eremu",
@@ -4239,7 +4636,8 @@
       "description": "Konfiguratu agente honen txat-unean erabiliko diren iragazkiak",
       "loading": "Erabilgarri dauden eremuak kargatzen…",
       "loadFailed": "Ezin izan dira erabilgarri dauden iragazki-eremuak kargatu.",
-      "empty": "Oraindik ez dago metadatu-eremurik erabilgarri hautatutako tresnetatik edo silo-tik."
+      "empty": "Oraindik ez dago metadatu-eremurik erabilgarri hautatutako tresnetatik edo silo-etatik.",
+      "unavailable": "Uneko silo edo tresna batek ere ez du eremu hau. Kendu marka gordetzeko."
     },
     "capabilities": {
       "title": "Gaitasunak",
@@ -4325,6 +4723,20 @@
       "noMcpServers": "Ez dago MCP zerbitzaririk erabilgarri",
       "noMcpServersDescription": "Oraindik ez duzu MCP zerbitzaririk konfiguratu. Sortu MCP konfigurazioak ezarpenetan kanpoko tresnetarako sarbidea gaitzeko.",
       "configureMcpServers": "Konfiguratu MCP zerbitzariak",
+      "a2aTitle": "Urruneko agenteak (A2A)",
+      "a2aProtocol": "A2A protokoloa",
+      "a2aSelected_one": "Urruneko agente {{count}} hautatuta",
+      "a2aSelected_other": "{{count}} urruneko agente hautatuta",
+      "a2aInfoTitle": "Zer dira urruneko agenteak?",
+      "a2aInfoMessage": "Urruneko agenteak beste toki batean ostatatutako agenteak dira, A2A protokoloa erabiltzen dutenak. Hautatu agente honek tresna gisa dei ditzakeen konexioak.\nUrruneko agente bati bidalitako mezuak edo fitxategiak Mattin-etik ateratzen dira.",
+      "noA2a": "Ez dago urruneko agenterik eskuragarri",
+      "noA2aDescription": "Oraindik ez duzu urruneko agenteen konexiorik konfiguratu. Sortu bat ezarpenetan, agente honek dei dezan.",
+      "configureA2a": "Konfiguratu urruneko agenteak",
+      "manageA2a": "Kudeatu urruneko agenteak",
+      "a2aLoadFailed": "Ezin izan dira urruneko agenteen konexioak kargatu.",
+      "a2aCanReceiveFiles": "Fitxategiak jaso ditzake",
+      "a2aNoFiles": "Ez ditu fitxategiak jasotzen",
+      "a2aToggle": "Txandakatu {{name}}",
       "skills": "Gaitasunak",
       "skillsDescription": "Esleitu eskatuz aktiba ditzakeen portaera espezializatuak agenteari",
       "systemSkill": "Sistemako gaitasuna.",
@@ -4381,6 +4793,24 @@
       "savingProfile": "Marketplace-ko profila gordetzen...",
       "profileSaved": "Marketplace-ko profila gorde da",
       "profileSaveFailed": "Ezin izan da marketplace-ko profila gorde"
+    },
+    "knowledge": {
+      "fieldsLoadFailed": "Ezin izan dira hauen metadatu-eremuak irakurri: {{silos}}.",
+      "unsavedFilters": "Iragazki finkoetan egindako aldaketak ez dira gordeko silo bat eransten ez baduzu.",
+      "title": "Silo-ak",
+      "help": "Agenteak silo hauetan bilatzen du. Erabili geziak haien ordena aldatzeko.",
+      "addLabel": "Gehitu silo bat",
+      "selectSilo": "Hautatu silo bat",
+      "add": "Gehitu",
+      "empty": "Ez dago silo-rik erantsita.",
+      "remove": "Kendu {{name}}",
+      "getFiles": "Eskuratu fitxategiak biltegitik",
+      "added": "{{name}} gehituta. Posizioa: {{position}}/{{total}}.",
+      "removed": "{{name}} kenduta.",
+      "moved": "{{name}} lekuz aldatuta. Posizioa: {{position}}/{{total}}.",
+      "fixedFiltersWarning": "Iragazki finkoek bilatzen dena mugatzen dute, ez zein fitxategi eskura daitezkeen. \"Eskuratu fitxategiak\" aktibo dago hemen: {{silos}}.",
+      "storedFilters": "Gordetako iragazki finkoak: {{count}}. Mantendu egiten dira, eta eransten dituzun silo-ei aplikatzen zaizkie.",
+      "showInTab": "Ikusi Ezagutza fitxan"
     }
   },
   "promptModal": {
@@ -5261,5 +5691,224 @@
       "stepLimitReached": "Laguntzaileak urratsak agortu ditu amaitu aurretik. Zure elkarrizketa eta orain arte sortutako fitxategiak gorde dira: idatzi \"jarraitu\" jarrai dezan.",
       "tooManyFiles": "Fitxategi gehiegi mezu bakarrean. Bidali fitxategi gutxiago aldi bakoitzean."
     }
+  },
+  "userDetailPage": {
+    "tabs": {
+      "details": "Xehetasunak"
+    },
+    "defaultDisplayName": "Erabiltzailea",
+    "unavailable": "Ez dago erabilgarri",
+    "appFallback": "{{id}} app",
+    "appOptionFallback": "{{id}} app",
+    "appWithId": "{{name}} (ID {{id}})",
+    "backToUsers": "Itzuli erabiltzaileetara",
+    "loading": "Erabiltzailearen xehetasunak kargatzen…",
+    "notFoundTitle": "Ez da erabiltzailea aurkitu",
+    "notFoundMessage": "Baliteke erabiltzaile hau ezabatu izana edo helbidea baliogabea izatea.",
+    "loadErrorTitle": "Ezin izan dira erabiltzailearen xehetasunak kargatu",
+    "loadErrorFallback": "Ezin izan da erabiltzaile hau kargatu.",
+    "loadAppsFailed": "Ezin izan dira appak kargatu.",
+    "tryAgain": "Saiatu berriro",
+    "availability": {
+      "available": "Erabilgarri",
+      "pausedByPlan": "Pausatuta planaren mugagatik",
+      "pausedByAppPlan": "Pausatuta apparen planaren mugagatik"
+    },
+    "metricsModal": {
+      "title": "Metrikak · {{app}}",
+      "dashboardTitle": "{{id}} apparen metrikak",
+      "description": "App honen erabilera-, errendimendu- eta fidagarritasun-metrikak, irakurtzeko soilik."
+    },
+    "header": {
+      "platformUser": "Plataformako erabiltzailea",
+      "userId": "Erabiltzaile IDa: {{id}}",
+      "accountActive": "Kontua aktibo",
+      "accountInactive": "Kontua inaktibo"
+    },
+    "summary": {
+      "ownedApps": "Bere appak",
+      "ownedAppsDetail": "Erabiltzaile honen jabetzako appak",
+      "memberships": "Appetako kidetzak",
+      "membershipsDetail": "Gonbidapenak eta kidetzak",
+      "apiKeys": "API gakoak",
+      "apiKeysDetail": "Erabiltzaile honen gakoak",
+      "llmCalls": "Sistemako LLM deiak",
+      "since": "{{date}} geroztik"
+    },
+    "identity": {
+      "title": "Identitatea eta kontua",
+      "description": "Kontuaren identitatea eta saio-hasierari buruzko informazioa. Falta diren balioak erabilgarri ez bezala erakusten dira, ez dira asmatzen.",
+      "userId": "Erabiltzaile IDa",
+      "name": "Izena",
+      "email": "Posta elektronikoa",
+      "created": "Sortze-data",
+      "authMethod": "Autentifikazio-metodoa",
+      "emailVerification": "Posta elektronikoaren egiaztapena",
+      "verified": "Egiaztatuta",
+      "notVerified": "Egiaztatu gabe"
+    },
+    "pausedAlert": {
+      "title": "Sarbideren bat pausatuta dago planaren mugengatik",
+      "message": "Jabetzako app bat pausa daiteke jabearen planak dituen baino app gutxiago onartzen dituenean. Lankidetza bat pausa daiteke bere appak planaren lankide-muga gainditzen duenean. Berrikusi dagokion planaren mugak; baliabideak kentzeak edo plana aldatzeak sarbidea berrezar dezake."
+    },
+    "ownedApps": {
+      "title": "Bere appak ({{count}})",
+      "description": "Erabiltzaile honen jabetzako appak. Pausatutako app bat erabilgarri ez egotea gerta daiteke, jabearen planaren muga gainditu delako.",
+      "empty": "Erabiltzaile hau ez da inongo apparen jabea.",
+      "appId": "Apparen IDa",
+      "availability": "Apparen erabilgarritasuna",
+      "frozenNotice": "App hau pausatuta dago, jabearen planak dituen baino app gutxiago onartzen dituelako.",
+      "viewMetrics": "Ikusi {{app}} apparen metrikak"
+    },
+    "memberships": {
+      "title": "Appetako kidetzak ({{count}})",
+      "description": "Hemengo rolak adierazitako appari soilik aplikatzen zaizkio; ez dute plataformarako sarbidea aldatzen.",
+      "viewerAlertTitle": "Plataformako Ikuslea rola",
+      "viewerAlertMessage": "Erabiltzaile honek plataformako Ikuslea rola du, beraz, appetan Ikuslea sarbidea soilik eman dakioke. Aldatu lehenik bere plataformako rola Editorea edo Admin izatera, appetan Editorea edo Administratzailea sarbidea esleitzeko.",
+      "appField": "Appa",
+      "roleField": "Rola",
+      "selectApp": "Hautatu app bat",
+      "grantAccess": "Eman sarbidea",
+      "noApps": "Ez dago apprik erabilgarri.",
+      "allAppsAssigned": "Erabiltzaile hau dagoeneko app guztien jabea da edo guztietarako sarbidea du.",
+      "empty": "Erabiltzaile honek ez du lankidetzarik inongo appetan.",
+      "appId": "Apparen IDa",
+      "collaborationRole": "Lankidetza-rola",
+      "status": "Egoera",
+      "memberAccess": "Kidearen sarbidea",
+      "invited": "Gonbidatua",
+      "accepted": "Onartua",
+      "frozenNotice": "Kide honen sarbidea pausatuta dago, appak bere planaren lankide-muga gainditu duelako.",
+      "setRole": "Ezarri rola",
+      "roleFor": "{{app}} apparen rola",
+      "legacyRole": "{{role}} (zaharra)",
+      "removeAccess": "Kendu sarbidea"
+    },
+    "apiKeys": {
+      "title": "API gakoak ({{count}})",
+      "description": "Gakoak metadatu gisa soilik erakusten dira. Balio sekretua ez da inoiz itzultzen edo hemen erakusten.",
+      "empty": "Erabiltzaile honek ez du API gakorik.",
+      "columns": {
+        "name": "Izena",
+        "keyId": "Gakoaren IDa",
+        "app": "Appa",
+        "status": "Egoera",
+        "created": "Sortze-data",
+        "lastUsed": "Azken erabilera",
+        "actions": "Ekintzak"
+      },
+      "neverUsed": "Inoiz erabili gabea",
+      "deactivate": "Desaktibatu",
+      "reactivate": "Berraktibatu",
+      "deactivateAria": "Desaktibatu {{name}} API gakoa",
+      "reactivateAria": "Berraktibatu {{name}} API gakoa"
+    },
+    "account": {
+      "title": "Editatu kontua",
+      "description": "Ekintza administratiboak hemen egiten dira, aldaketak egin aurretik kontua eta bere harremanak berrikusi ahal izateko.",
+      "platformRole": {
+        "title": "Plataformako rola",
+        "current": "Uneko rola:",
+        "help": "Ikuslea: irakurtzeko sarbidea soilik. Editorea: baliabideak sortu eta editatu ditzake. Admin: plataformako erabiltzaileak eta ezarpenak kudea ditzake. Ezarpen hauek ez dituzte appetako rolak aldatzen.",
+        "setRole": "Ezarri {{role}}",
+        "updating": "Eguneratzen…"
+      },
+      "signIn": {
+        "title": "Saio-hasierarako sarbidea",
+        "description": "Desaktibatzeak kontuari saioa hastea eragozten dio. Berraktibatu sarbidea berrezartzeko."
+      },
+      "password": {
+        "title": "Pasahitzarekin laguntza",
+        "description": "Sortu behin erabiltzeko esteka bat tokiko kontu honek pasahitz berri bat ezar dezan. Esteka behin bakarrik erakusten da.",
+        "generate": "Sortu berrezartzeko esteka",
+        "generating": "Esteka sortzen…"
+      },
+      "quota": {
+        "title": "Marketplace kuota",
+        "description": "Erabiltzailearen marketplace deien kuota soilik berrezartzen du. Ez du goian erakutsitako sistemako LLM deien kopurua aldatzen.",
+        "reset": "Berrezarri marketplace kuota",
+        "resetting": "Kuota berrezartzen…"
+      },
+      "delete": {
+        "title": "Ezabatu kontua",
+        "description": "Ezabatu kontu hau betiko. Erabiltzailea appen jabea bada, appak transferitzeko edo haiek ere ezabatzea berresteko eskatuko zaizu.",
+        "button": "Ezabatu erabiltzailea",
+        "deleting": "Ezabatzen…",
+        "ownsApps_one": "Erabiltzaile hau {{count}} apparen jabea da une honetan.",
+        "ownsApps_other": "Erabiltzaile hau {{count}} apparen jabea da une honetan."
+      }
+    },
+    "actions": {
+      "updatingRole": "Rola eguneratzen",
+      "grantingAccess": "Apprako sarbidea ematen",
+      "updatingAppRole": "Apparen rola eguneratzen",
+      "removingAccess": "Apprako sarbidea kentzen",
+      "reactivatingKey": "API gakoa berraktibatzen",
+      "deactivatingKey": "API gakoa desaktibatzen",
+      "generatingResetLink": "Berrezartzeko esteka sortzen",
+      "inProgress": "{{action}} martxan",
+      "failed": "Ezin izan da osatu: {{action}}.",
+      "failedTitle": "Ekintzak huts egin du",
+      "completedTitle": "Ekintza osatu da",
+      "refreshFailed": "Ekintza osatu da, baina ezin izan dira erabiltzailearen azken xehetasunak kargatu: {{error}}"
+    },
+    "success": {
+      "roleUpdated": "Plataformako rola eguneratu da.",
+      "accessGranted": "Apprako sarbidea eman da.",
+      "appRoleUpdated": "Apparen rola eguneratu da.",
+      "accessRemoved": "Apprako sarbidea kendu da.",
+      "keyReactivated": "API gakoa berraktibatu da.",
+      "keyDeactivated": "API gakoa desaktibatu da.",
+      "quotaReset": "Marketplace kuota berrezarri da.",
+      "resetLinkGenerated": "Pasahitza berrezartzeko esteka sortu da."
+    },
+    "confirm": {
+      "grantAdminTitle": "Administratzaile sarbidea eman?",
+      "makeAppAdminTitle": "Apparen administratzaile egin?",
+      "removeAccessTitle": "Kendu apprako sarbidea?",
+      "removeAccessMessage": "Kendu {{name}}(r)i {{app}} apprako sarbidea?",
+      "deactivateKeyTitle": "Desaktibatu API gakoa?",
+      "deactivateKeyMessage": "Desaktibatu \"{{name}}\"? Erabiltzen duten aplikazioak ezin izango dira autentifikatu.",
+      "deactivateKey": "Desaktibatu gakoa"
+    },
+    "history": {
+      "title": "Historia",
+      "description": "Erabiltzaile honek egindako ekintza administratiboak, berari buruzkoak edo bere aplikazioei buruzkoak, berrienetik hasita.",
+      "empty": "Oraindik ez dago ekintza administratiborik erregistratuta.",
+      "loading": "Historia kargatzen...",
+      "error": "Ezin izan da historia kargatu.",
+      "loadMore": "Erakutsi gehiago",
+      "deletedUser": "[ezabatua]",
+      "deletedApp": "[ezabatua]",
+      "noRole": "rolik gabe",
+      "reason": "Arrazoia: {{reason}}",
+      "actions": {
+        "app_block": "{{actor}} erabiltzaileak {{app}} aplikazioa blokeatu zuen",
+        "app_unblock": "{{actor}} erabiltzaileak {{app}} aplikazioa desblokeatu zuen",
+        "app_delete": "{{actor}} erabiltzaileak {{related}} erabiltzailearen {{app}} aplikazioa ezabatu zuen",
+        "app_transfer": "{{actor}} erabiltzaileak {{app}} aplikazioa {{related}} erabiltzailearengandik {{target}} erabiltzaileari eskualdatu zion",
+        "app_ownership_offer": "{{actor}} erabiltzaileak {{app}} aplikazioaren jabetza eskaini zion {{target}} erabiltzaileari",
+        "app_ownership_offer_cancel": "{{actor}} erabiltzaileak {{target}} erabiltzaileari egindako {{app}} aplikazioaren jabetza-eskaintza bertan behera utzi zuen",
+        "app_ownership_accept": "{{target}} erabiltzaileak {{related}} erabiltzailearen {{app}} aplikazioaren jabetza onartu zuen",
+        "app_ownership_decline": "{{target}} erabiltzaileak {{related}} erabiltzailearen {{app}} aplikazioaren jabetza-eskaintza baztertu zuen",
+        "app_access_grant": "{{actor}} erabiltzaileak {{app}} aplikaziorako sarbidea eman zion {{target}} erabiltzaileari, rol honekin: {{to}}",
+        "app_access_change": "{{actor}} erabiltzaileak {{target}} erabiltzailearen rola aldatu zuen {{app}} aplikazioan: {{from}} → {{to}}",
+        "app_access_remove": "{{actor}} erabiltzaileak {{target}} erabiltzailearen sarbidea kendu zuen {{app}} aplikaziotik",
+        "api_key_enable": "{{actor}} erabiltzaileak {{target}} erabiltzailearen {{key}} API gakoa aktibatu zuen {{app}} aplikazioan",
+        "api_key_disable": "{{actor}} erabiltzaileak {{target}} erabiltzailearen {{key}} API gakoa desaktibatu zuen {{app}} aplikazioan",
+        "user_activate": "{{actor}} erabiltzaileak {{target}} erabiltzailearen kontua aktibatu zuen",
+        "user_deactivate": "{{actor}} erabiltzaileak {{target}} erabiltzailearen kontua desaktibatu zuen",
+        "user_delete": "{{actor}} erabiltzaileak {{target}} erabiltzailea ezabatu zuen",
+        "user_platform_role": "{{actor}} erabiltzaileak {{target}} erabiltzailearen plataformako rola aldatu zuen: {{from}} → {{to}}",
+        "user_marketplace_quota_reset": "{{actor}} erabiltzaileak {{target}} erabiltzailearen marketplace kuota berrezarri zuen (hilabete honetan {{calls}} dei)",
+        "user_create_local": "{{actor}} erabiltzaileak {{target}} kontua sortu zuen",
+        "user_set_password": "{{actor}} erabiltzaileak pasahitz berria ezarri zion {{target}} erabiltzaileari",
+        "user_reset_link": "{{actor}} erabiltzaileak pasahitza berrezartzeko esteka bat sortu zuen {{target}} erabiltzailearentzat",
+        "user_revoke_sessions": "{{actor}} erabiltzaileak {{target}} erabiltzailearen saio guztiak itxi zituen"
+      }
+    }
+  },
+  "exportWarnings": {
+    "title": "Abisuekin esportatuta"
   }
 }

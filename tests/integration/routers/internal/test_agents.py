@@ -31,7 +31,7 @@ def agent_payload(
     is_tool: bool = False,
     has_memory: bool = False,
     service_id: int = None,
-    silo_id: int = None,
+    silo_ids: list = None,
     output_parser_id: int = None,
     temperature: float = 0.7,
     tool_ids: list = None,
@@ -52,7 +52,7 @@ def agent_payload(
         "is_tool": is_tool,
         "has_memory": has_memory,
         "service_id": service_id,
-        "silo_id": silo_id,
+        "silo_ids": silo_ids or [],
         "output_parser_id": output_parser_id,
         "temperature": temperature,
         "tool_ids": tool_ids or [],
@@ -192,7 +192,8 @@ class TestGetAgentDetails:
         assert "is_tool" in data
         assert "has_memory" in data
         assert "service_id" in data
-        assert "silo_id" in data
+        assert "silo_ids" in data
+        assert "silo_id" not in data
         assert "output_parser_id" in data
         assert "temperature" in data
 
