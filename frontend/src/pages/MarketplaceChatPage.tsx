@@ -24,6 +24,8 @@ import { SidePanel } from '../components/ui/SidePanel';
 import { StreamingChatError, useStreamingChat, type StreamFnOptions } from '../hooks/useStreamingChat';
 import { useApprovalExpiryWatch } from '../hooks/useApprovalExpiryWatch';
 import HitlApprovalCard from '../components/playground/HitlApprovalCard';
+import { useLateFiles } from '../hooks/useLateFiles';
+import { useApprovalReady } from '../hooks/useApprovalReady';
 import type { HitlDecision } from '../types/streaming';
 import { formatDuration } from '../utils/duration';
 import { errorMessage } from '../constants/messages';
@@ -101,6 +103,12 @@ function formatHistoryTime(iso: string, isToday: boolean): string {
  */
 export default function MarketplaceChatPage() {
   const { conversationId } = useParams<{ conversationId: string }>();
+  // One instance per conversation: nothing of a turn still running can reach another one.
+  return <MarketplaceConversationChat key={conversationId} />;
+}
+
+function MarketplaceConversationChat() {
+  const { conversationId } = useParams<{ conversationId: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation('common');
   const userContext = useOptionalUser();
@@ -170,6 +178,14 @@ export default function MarketplaceChatPage() {
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [expiredApprovalId, setExpiredApprovalId] = useState<string | null>(null);
   const [historyReloadKey, setHistoryReloadKey] = useState(0);
+  const [announcement, setAnnouncement] = useState('');
+  const approvalTitleRef = useApprovalReady(isStreaming, pendingApproval, setAnnouncement);
+  const { refreshLater, refreshAfterFailure } = useLateFiles<RawAttachedFile>({
+    files: persistentFiles,
+    listFiles: (id) => apiService.listMarketplaceFiles(id),
+    setFiles: (files) => setPersistentFiles([...files]),
+    setStatus: setAnnouncement,
+  });
   // While a person can still answer, a new message would discard the paused turn.
   const approvalBlocksInput =
     pendingApproval !== null && pendingApproval.status === 'pending' && pendingApproval.approval_id !== expiredApprovalId;
@@ -444,6 +460,7 @@ export default function MarketplaceChatPage() {
     const approval = pendingApproval;
     if (!approval) return;
     resetScrollLock();
+    setAnnouncement('');
     try {
       setHoldStreamingContent(true);
       const result = await sendMessage('', {
@@ -451,13 +468,20 @@ export default function MarketplaceChatPage() {
         resume: { approvalId: approval.approval_id, decisions },
       });
       commitAgentResponse(result.response, result.elapsedMs, result.pendingApproval !== null);
+      void refreshFileList();
+      if (result.filesPending) refreshLater(numericId);
     } catch (err) {
       setHoldStreamingContent(false);
-      // The decision was not applied: keep the request on screen so it can be answered again.
-      setPendingApproval(approval);
+      refreshAfterFailure(numericId, err);
+      // The decision was not applied: keep the request on screen so it can be answered again. Unless the run
+      // went on and asked for another approval: that one stays.
+      setPendingApproval((current) => current ?? approval);
       pushError(errorMessage(err, t('marketplaceChat.approvalCouldNotBeSent')));
     }
-  }, [pendingApproval, resetScrollLock, sendMessage, numericId, commitAgentResponse, setPendingApproval, pushError, t]);
+  }, [
+    pendingApproval, resetScrollLock, sendMessage, numericId, commitAgentResponse, refreshFileList, refreshLater,
+    refreshAfterFailure, setPendingApproval, pushError, t,
+  ]);
 
   const handleApprovalCancel = useCallback(async () => {
     const approval = pendingApproval;
@@ -468,12 +492,18 @@ export default function MarketplaceChatPage() {
       settleAwaitingTools('cancelled');
       setPendingApproval(result.pending_approval);
       commitAgentResponse(result.response, 0, result.pending_approval !== null);
+      await refreshFileList();
+      // It paused again: files made before the pause may still be on their way.
+      if (result.pending_approval) refreshLater(numericId);
     } catch (err) {
       pushError(errorMessage(err, t('marketplaceChat.requestCouldNotBeCancelled')));
     } finally {
       setApprovalBusy(false);
     }
-  }, [pendingApproval, settleAwaitingTools, setPendingApproval, commitAgentResponse, pushError, t]);
+  }, [
+    pendingApproval, settleAwaitingTools, setPendingApproval, numericId, commitAgentResponse, refreshFileList,
+    refreshLater, pushError, t,
+  ]);
 
   const handleApprovalExpire = useCallback(() => {
     if (!pendingApproval) return;
@@ -490,6 +520,7 @@ export default function MarketplaceChatPage() {
     // The server resolves an expired approval within this turn; reloading the history
     // mid-turn would drop the message being sent.
     setExpiredApprovalId(null);
+    setAnnouncement('');
 
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
@@ -517,9 +548,11 @@ export default function MarketplaceChatPage() {
       commitAgentResponse(result.response, result.elapsedMs, result.pendingApproval !== null);
 
       void refreshFileList();
+      if (result.filesPending) refreshLater(numericId);
       void fetchQuotaInfo();
     } catch (err) {
       setHoldStreamingContent(false);
+      refreshAfterFailure(numericId, err);
       const isQuotaError = err instanceof ApiError && err.status === 429;
       const content = isQuotaError
         ? t('marketplaceChat.quotaExceededError')
@@ -547,6 +580,8 @@ export default function MarketplaceChatPage() {
     resetScrollLock,
     scrollToBottom,
     refreshFileList,
+    refreshLater,
+    refreshAfterFailure,
     fetchQuotaInfo,
     exposedFilterValues,
     commitAgentResponse,
@@ -708,6 +743,7 @@ export default function MarketplaceChatPage() {
 
   return (
     <div className="relative flex items-stretch h-full min-h-0">
+      <p role="status" className="sr-only">{announcement}</p>
       <SidePanel
         open={historyOpen}
         onClose={closeHistory}
@@ -990,10 +1026,13 @@ export default function MarketplaceChatPage() {
             </div>
           )}
 
-          {pendingApproval && !isStreaming && (
+          {pendingApproval && (
+            // Shown as soon as it arrives; it can be answered once the stream ends.
             <HitlApprovalCard
               approval={pendingApproval}
               disabled={approvalBusy}
+              preparing={isStreaming}
+              titleRef={approvalTitleRef}
               onDecide={(decisions) => void handleApprovalDecision(decisions)}
               onCancel={() => void handleApprovalCancel()}
               onExpire={handleApprovalExpire}

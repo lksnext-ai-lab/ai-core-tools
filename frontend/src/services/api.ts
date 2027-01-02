@@ -176,13 +176,15 @@ export interface AgentAttachedSilo {
   vector_db_type?: string | null;
   has_repository: boolean;
   can_get_files: boolean;
+  can_save_files: boolean;
   metadata_definition?: { fields: Array<{ name: string; type: string; description?: string }> } | null;
 }
 
-/** Per-silo setting sent when saving an agent. Only silos with a repository accept one. */
+/** Per-silo setting sent when saving an agent. Only silos with a repository accept one; a setting left out is kept. */
 export interface AgentSiloSetting {
   silo_id: number;
-  can_get_files: boolean;
+  can_get_files?: boolean;
+  can_save_files?: boolean;
 }
 
 export interface Agent {

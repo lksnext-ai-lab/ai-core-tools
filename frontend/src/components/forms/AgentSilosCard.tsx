@@ -10,6 +10,7 @@ export interface AgentSiloItem {
   readonly name: string;
   readonly hasRepository: boolean;
   readonly canGetFiles: boolean;
+  readonly canSaveFiles: boolean;
 }
 
 export interface AgentSilosCardProps {
@@ -21,12 +22,14 @@ export interface AgentSilosCardProps {
   readonly onRemove: (siloId: number) => void;
   readonly onMove: (siloId: number, offset: -1 | 1) => void;
   readonly onCanGetFilesChange: (siloId: number, value: boolean) => void;
+  readonly onCanSaveFilesChange: (siloId: number, value: boolean) => void;
   /** Server message of a save rejected because of the silos. */
   readonly error?: string;
 }
 
 export const AGENT_SILOS_ERROR_ID = 'agent-silos-error';
 const ADD_SELECT_ID = 'agent-silo-add';
+const SAVE_WARNING_ID = 'agent-silos-save-files-warning';
 
 type SiloAction = 'up' | 'down' | 'remove';
 
@@ -38,6 +41,7 @@ function AgentSilosCard({
   onRemove,
   onMove,
   onCanGetFilesChange,
+  onCanSaveFilesChange,
   error,
 }: AgentSilosCardProps) {
   const { t } = useTranslation('common');
@@ -46,6 +50,7 @@ function AgentSilosCard({
   /** Control to focus once the list has re-rendered: `add` or `<siloId>:<action>`. */
   const [pendingFocus, setPendingFocus] = useState<string | null>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const hasRepositorySilo = silos.some((silo) => silo.hasRepository);
 
   useEffect(() => {
     if (!pendingFocus) return;
@@ -131,12 +136,19 @@ function AgentSilosCard({
 
       <p role="status" aria-live="polite" className="sr-only">{announcement}</p>
 
+      {/* Once for the card, before the switches it describes. Not a help text: a warning needs more contrast. */}
+      {hasRepositorySilo && (
+        <p id={SAVE_WARNING_ID} className="mt-4 text-xs text-bronze dark:text-bronze-dark">
+          {t('agentFormPage.knowledge.saveFilesWarning')}
+        </p>
+      )}
+
       {silos.length === 0 ? (
         <p className="mt-4 text-sm text-fg-secondary dark:text-fg-secondary-dark">
           {t('agentFormPage.knowledge.empty')}
         </p>
       ) : (
-        <ol id="agent-silos-list" className="mt-4 space-y-2">
+        <ol id="agent-silos-list" className={`${hasRepositorySilo ? 'mt-2' : 'mt-4'} space-y-2`}>
           {silos.map((silo, index) => {
             const nameId = `agent-silo-${silo.siloId}-name`;
             return (
@@ -186,7 +198,7 @@ function AgentSilosCard({
                   </div>
 
                   {silo.hasRepository && (
-                    <div className="mt-2">
+                    <div className="mt-2 space-y-2">
                       <FormCheckbox
                         variant="toggle"
                         id={`agent-silo-${silo.siloId}-get-files`}
@@ -194,6 +206,15 @@ function AgentSilosCard({
                         checked={silo.canGetFiles}
                         ariaLabelledBy={nameId}
                         onChange={(e) => onCanGetFilesChange(silo.siloId, e.target.checked)}
+                      />
+                      <FormCheckbox
+                        variant="toggle"
+                        id={`agent-silo-${silo.siloId}-save-files`}
+                        label={t('agentFormPage.knowledge.saveFiles')}
+                        checked={silo.canSaveFiles}
+                        ariaLabelledBy={nameId}
+                        ariaDescribedBy={SAVE_WARNING_ID}
+                        onChange={(e) => onCanSaveFilesChange(silo.siloId, e.target.checked)}
                       />
                     </div>
                   )}

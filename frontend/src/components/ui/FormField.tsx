@@ -486,7 +486,7 @@ export function FormCheckbox({
           >
             <span
               aria-hidden="true"
-              className={`relative block h-5 w-9 rounded-full transition-colors ${
+              className={`relative block h-5 w-9 shrink-0 rounded-full transition-colors ${
             checked
                   ? 'bg-fg dark:bg-fg-dark'
                   : 'bg-line-strong dark:bg-line-strong-dark'

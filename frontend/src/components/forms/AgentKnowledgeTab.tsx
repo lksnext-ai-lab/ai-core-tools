@@ -21,6 +21,11 @@ export interface AgentKnowledgeValue extends RagConfigValue {
   silo_ids: number[];
   /** "Get files from the repository" per silo id; a silo without an entry has it on. */
   silo_get_files: Record<number, boolean>;
+  /** "Save files to the repository" per silo id; a silo without an entry has it off. */
+  silo_save_files: Record<number, boolean>;
+  /** Silos whose "get files" and "save files" switches were used since the form was loaded. */
+  silo_get_touched: number[];
+  silo_save_touched: number[];
   /** Silos attached in the form since it was loaded, also one removed and added again. */
   silo_added_ids: number[];
   exposed_chat_filters: string[];
@@ -63,7 +68,9 @@ function AgentKnowledgeTab({
   );
   const { bySilo, loading, failed, retry } = useSiloMetadataFields(appId, value.silo_ids, savedFields);
   const names = siloDisplayNames(attachedSilos, siloOptions);
-  const silos = describeSilos(value.silo_ids, value.silo_get_files, attachedSilos, siloOptions);
+  const silos = describeSilos(
+    value.silo_ids, value.silo_get_files, value.silo_save_files, attachedSilos, siloOptions,
+  );
   const hasSilos = silos.length > 0;
   const silosWithFiles = silos.filter((silo) => silo.hasRepository && silo.canGetFiles);
   const filtersLimitSearchOnly = silosWithFiles.length > 0 && completeFilters(value.rag_fixed_filters).length > 0;
@@ -119,9 +126,12 @@ function AgentKnowledgeTab({
           // Attached again means a new attachment: its settings go back to their defaults.
           const getFiles = { ...value.silo_get_files };
           delete getFiles[siloId];
+          const saveFiles = { ...value.silo_save_files };
+          delete saveFiles[siloId];
           onChange({
             silo_ids: [...value.silo_ids, siloId],
             silo_get_files: getFiles,
+            silo_save_files: saveFiles,
             silo_added_ids: [...value.silo_added_ids, siloId],
           });
         }}
@@ -133,7 +143,16 @@ function AgentKnowledgeTab({
           onChange({ silo_ids: ids });
         }}
         onCanGetFilesChange={(siloId, canGetFiles) =>
-          onChange({ silo_get_files: { ...value.silo_get_files, [siloId]: canGetFiles } })
+          onChange({
+            silo_get_files: { ...value.silo_get_files, [siloId]: canGetFiles },
+            silo_get_touched: [...value.silo_get_touched, siloId],
+          })
+        }
+        onCanSaveFilesChange={(siloId, canSaveFiles) =>
+          onChange({
+            silo_save_files: { ...value.silo_save_files, [siloId]: canSaveFiles },
+            silo_save_touched: [...value.silo_save_touched, siloId],
+          })
         }
       />
 

@@ -127,6 +127,9 @@ interface AgentFormData {
   sandbox_service_id?: number;
   silo_ids: number[];
   silo_get_files: Record<number, boolean>;
+  silo_save_files: Record<number, boolean>;
+  silo_get_touched: number[];
+  silo_save_touched: number[];
   silo_added_ids: number[];
   output_parser_id?: number;
   temperature: number;
@@ -346,6 +349,8 @@ function AgentFormPage() {
   const [submitAttempted, setSubmitAttempted] = useState(false);
   /** Selectors of the element to focus once its tab has rendered (fields of other tabs aren't in the DOM). */
   const [pendingFocus, setPendingFocus] = useState<readonly string[] | null>(null);
+  /** The result of a save of the loaded agent is unknown: the server may have applied it. */
+  const [saveFailed, setSaveFailed] = useState(false);
   const [knowledgeErrors, setKnowledgeErrors] = useState<KnowledgeErrors>({});
   /** Fixed filters as loaded: sent back untouched unless the user edits them. */
   const [storedFilters, setStoredFilters] = useState<RagFixedFilter[]>([]);
@@ -381,6 +386,9 @@ function AgentFormPage() {
     temperature: DEFAULT_AGENT_TEMPERATURE,
     silo_ids: [],
     silo_get_files: {},
+    silo_save_files: {},
+    silo_get_touched: [],
+    silo_save_touched: [],
     silo_added_ids: [],
     tool_ids: [],
     mcp_config_ids: [],
@@ -473,6 +481,7 @@ function AgentFormPage() {
       setError(null);
       setKnowledgeErrors({});
       setSubmitAttempted(false);
+      setSaveFailed(false);
       const response = await apiService.getAgent(Number.parseInt(appId), Number.parseInt(agentId));
       if (isStale()) return;
       setAgent(response);
@@ -501,6 +510,11 @@ function AgentFormPage() {
         silo_get_files: Object.fromEntries(
           (response.attached_silos ?? []).map((silo) => [silo.silo_id, silo.can_get_files]),
         ),
+        silo_save_files: Object.fromEntries(
+          (response.attached_silos ?? []).map((silo) => [silo.silo_id, silo.can_save_files]),
+        ),
+        silo_get_touched: [],
+        silo_save_touched: [],
         silo_added_ids: [],
         output_parser_id: response.output_parser_id || undefined,
         temperature: response.temperature ?? DEFAULT_AGENT_TEMPERATURE,
@@ -641,7 +655,7 @@ function AgentFormPage() {
     // An error stays until what it is about changes; another set of silos can change all of them.
     const silosChanged = 'silo_ids' in patch;
     setKnowledgeErrors((prev) => ({
-      silos: silosChanged || 'silo_get_files' in patch ? undefined : prev.silos,
+      silos: silosChanged || 'silo_get_files' in patch || 'silo_save_files' in patch ? undefined : prev.silos,
       filters: silosChanged || 'rag_fixed_filters' in patch ? undefined : prev.filters,
       chatFilters: silosChanged || 'exposed_chat_filters' in patch ? undefined : prev.chatFilters,
     }));
@@ -803,13 +817,17 @@ function AgentFormPage() {
       ? { rag_search_type: 'similarity', exposed_chat_filters: [] }
       : knowledgePayload(!isExistingAgent, {
           silos: describeSilos(
-            formData.silo_ids, formData.silo_get_files, agent?.attached_silos ?? [], agent?.silos ?? [],
+            formData.silo_ids, formData.silo_get_files, formData.silo_save_files,
+            agent?.attached_silos ?? [], agent?.silos ?? [],
           ),
           addedSiloIds: formData.silo_added_ids,
           filters: formData.rag_fixed_filters,
           loadedSiloIds: agent?.silo_ids ?? [],
           loadedSilos: agent?.attached_silos ?? [],
           storedFilters,
+          unconfirmed: saveFailed
+            ? { getFiles: formData.silo_get_touched, saveFiles: formData.silo_save_touched }
+            : undefined,
         });
 
     const a2aFields = isExistingAgent
@@ -902,6 +920,8 @@ function AgentFormPage() {
     try {
       await submitPromise;
     } catch (err) {
+      // A refused save changed nothing. Without that answer, the server may have applied it.
+      if (!(err instanceof ApiError) || err.status >= 500) setSaveFailed(true);
       const a2aErrors = extractA2AFieldErrors(err);
       if (a2aErrors) {
         setActiveTab('a2a');

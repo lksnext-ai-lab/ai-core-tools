@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import MiddlewareForm from '../../src/components/forms/MiddlewareForm';
 import AgentFormPage from '../../src/pages/AgentFormPage';
@@ -223,5 +223,41 @@ describe('human-in-the-loop tool options', () => {
     renderHitl();
     expect((await screen.findAllByText('Sub')).length).toBeGreaterThan(0);
     expect(await screen.findByText(tr('middlewareForm.approval.noA2a'))).toBeInTheDocument();
+  });
+
+  it('offers the tool that saves files to a repository and saves its approval rule', async () => {
+    apiMock.getA2AConnections.mockResolvedValue([] as never);
+    const onSubmit = vi.fn(async () => {});
+    apiMock.getAgents.mockResolvedValue([] as never);
+    apiMock.getMCPConfigs.mockResolvedValue([]);
+    const { user } = renderWithProviders(
+      <MiddlewareForm appId={7} middleware={middleware as never} onSubmit={onSubmit} onCancel={() => {}} />,
+    );
+    const option = () =>
+      screen.getByRole('checkbox', {
+        name: `${tr('agentFormPage.knowledge.saveFiles')} save_file_to_repository`,
+      });
+
+    await user.click(option());
+
+    // Listed once: the selected tool is not repeated among those typed by name.
+    expect(option()).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: 'save_file_to_repository' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: tr('formActions.update') }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          interrupt_on: { save_file_to_repository: { allowed_decisions: ['approve', 'reject'] } },
+        }),
+      }),
+    );
+  });
+
+  it('shows the tool identifier in the secondary text colour', async () => {
+    apiMock.getA2AConnections.mockResolvedValue([] as never);
+    renderHitl();
+
+    expect(await screen.findByText('save_file_to_repository')).toHaveClass('text-fg-secondary');
   });
 });

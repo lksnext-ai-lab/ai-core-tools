@@ -444,6 +444,7 @@ class RepositoryService:
                 "folder_id": resource.folder_id,
                 "status": resource.status,
                 "error_message": resource.error_message,
+                "indexing_pending": resource.indexing_pending,
             })
         
         # One warning-days read and one lookup context for the whole detail

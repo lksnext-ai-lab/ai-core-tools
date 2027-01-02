@@ -29,6 +29,7 @@ from db.database import SessionLocal
 from fastapi import HTTPException
 from models.folder import Folder
 from models.resource import (
+    INDEXING_UNFINISHED_MSG,
     RESOURCE_STATUS_ERROR,
     RESOURCE_STATUS_INDEXED,
     RESOURCE_STATUS_NOT_INDEXED,
@@ -61,8 +62,7 @@ AGENT_OUTPUT_DIR = "agent-output"
 INDEXING_WAIT_SECONDS = 60
 # Saves of one App waiting for an upload slot, so that they do not fill the queue every App shares.
 MAX_WAITING_SAVES_PER_APP = 4
-# On the row from its creation until indexing writes how it went: visible if the process dies before.
-INDEXING_UNFINISHED_MSG = "Indexing has not finished. If this does not change in a few minutes, re-index the file."
+# On the row when the indexing share of the App is full.
 INDEXING_SKIPPED_MSG = "Not indexed: too many files were being indexed. Re-index it."
 
 _OUTPUT_PREFIX = "output/"

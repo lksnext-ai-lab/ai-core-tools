@@ -738,6 +738,7 @@
       "otherTool": "Other tool (by exact name)",
       "otherToolPlaceholder": "e.g. send_email",
       "addTool": "Add",
+      "platformTools": "Platform tools",
       "reviewerActions": "What the reviewer can do",
       "toolColumn": "Tool",
       "decisions": {
@@ -1642,6 +1643,13 @@
       "transcription": "Transcription",
       "videoAi": "Video AI",
       "serviceNumber": "Service #{{id}}"
+    },
+    "indexing": {
+      "notIndexed": "Not indexed",
+      "notIndexedHelp": "This file type is stored but not searchable.",
+      "failed": "Indexing failed",
+      "pending": "Indexing pending",
+      "pendingHelp": "Indexing has not finished. Reload the page to see the result. If this does not change in a few minutes, re-index the file."
     },
     "reindex": {
       "success": "\"{{name}}\" reindexed successfully.",
@@ -4781,6 +4789,8 @@
       "empty": "No silos attached.",
       "remove": "Remove {{name}}",
       "getFiles": "Get files from the repository",
+      "saveFiles": "Save files to the repository",
+      "saveFilesWarning": "Save files to the repository: anyone who can use the agent can then add files there, including marketplace users, API clients and external channels.",
       "added": "{{name}} added. Position {{position}} of {{total}}.",
       "removed": "{{name}} removed.",
       "moved": "{{name}} moved to position {{position}} of {{total}}.",
@@ -5506,6 +5516,10 @@
     "removeValue": "Remove {{value}} from {{field}} filter"
   },
   "hitlApproval": {
+    "preparing": "Preparing files. You can answer in a moment.",
+    "ready": "You can answer the approval request now.",
+    "newFiles_one": "{{count}} new file available",
+    "newFiles_other": "{{count}} new files available",
     "required": "Approval required",
     "expired": "Expired",
     "expiresIn": "Expires in {{time}}",

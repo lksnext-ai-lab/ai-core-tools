@@ -4,15 +4,24 @@ import { describe, expect, it } from 'vitest';
 
 import AgentFormPage from '../../src/pages/AgentFormPage';
 import { ApiError } from '../../src/services/api';
+import i18n from '../../src/i18n';
 import { apiMock } from './apiMock';
 import { deferred, renderWithProviders, tr } from './testUtils';
 
-const silo = (id: number, name: string, hasRepository: boolean, fields: string[], canGetFiles = true) => ({
+const silo = (
+  id: number,
+  name: string,
+  hasRepository: boolean,
+  fields: string[],
+  canGetFiles = true,
+  canSaveFiles = false,
+) => ({
   silo_id: id,
   name,
   vector_db_type: 'PGVECTOR',
   has_repository: hasRepository,
   can_get_files: canGetFiles,
+  can_save_files: canSaveFiles,
   metadata_definition: { fields: fields.map((field) => ({ name: field, type: 'str', description: '' })) },
 });
 
@@ -186,7 +195,7 @@ describe('agent form: knowledge tab', () => {
 
     // The list ends as it was loaded, so it is not sent.
     expect(knowledgeOf(await save(user))).toStrictEqual({
-      silo_settings: [{ silo_id: 1, can_get_files: true }],
+      silo_settings: [{ silo_id: 1, can_get_files: true, can_save_files: false }],
     });
   });
 
@@ -199,7 +208,7 @@ describe('agent form: knowledge tab', () => {
     await user.click(getFiles('Handbook'));
 
     expect(knowledgeOf(await save(user))).toStrictEqual({
-      silo_settings: [{ silo_id: 1, can_get_files: false }],
+      silo_settings: [{ silo_id: 1, can_get_files: false, can_save_files: false }],
     });
   });
 
@@ -226,7 +235,8 @@ describe('agent form: knowledge tab', () => {
 
   it.each([
     ['nothing attached', [], { silo_ids: [], silo_settings: [], rag_fixed_filters: [] }],
-    ['a silo', [3], { silo_ids: [3], silo_settings: [{ silo_id: 3, can_get_files: true }], rag_fixed_filters: [] }],
+    ['a silo', [3], { silo_ids: [3], silo_settings: [{ silo_id: 3, can_get_files: true, can_save_files: false }],
+      rag_fixed_filters: [] }],
   ])('sends every knowledge field of a new agent with %s', async (_case, added, expected) => {
     const { user } = setup({ agent_id: 0, name: '', silo_ids: [], attached_silos: [], rag_fixed_filters: null }, 0);
     apiMock.createAgent.mockResolvedValue({} as never);
@@ -271,7 +281,10 @@ describe('agent form: knowledge tab', () => {
 
     expect(knowledgeOf(await save(user))).toStrictEqual({
       silo_ids: [1, 2, 3],
-      silo_settings: [{ silo_id: 1, can_get_files: false }, { silo_id: 3, can_get_files: true }],
+      silo_settings: [
+        { silo_id: 1, can_get_files: false },
+        { silo_id: 3, can_get_files: true, can_save_files: false },
+      ],
     });
   });
 
@@ -702,7 +715,9 @@ describe('agent form: names, announcements and focus', () => {
     await user.click(screen.getByRole('button', { name: tr('agentFormPage.knowledge.add') }));
 
     expect(getFiles('Handbook')).toBeChecked();
-    expect((await save(user)).silo_settings).toEqual([{ silo_id: 1, can_get_files: true }]);
+    expect((await save(user)).silo_settings).toEqual([
+      { silo_id: 1, can_get_files: true, can_save_files: false },
+    ]);
   });
 
   it('tells apart silos that share a name, and only those', async () => {
@@ -821,5 +836,197 @@ describe('agent form: where the knowledge settings are', () => {
     expect(screen.getByText(tr('agentFormPage.advanced.availableTools'))).toBeInTheDocument();
     expect(screen.queryByText(tr('agentFormPage.chatFilters.title'))).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: 'lang' })).not.toBeInTheDocument();
+  });
+});
+
+const saveFiles = (name: string) =>
+  screen.getByRole('checkbox', { name: `${tr('agentFormPage.knowledge.saveFiles')} ${name}` });
+/** Handbook comes with "save files" on. */
+const SAVING_HANDBOOK = silo(1, 'Handbook', true, ['lang'], true, true);
+
+describe('agent form: saving files to a repository', () => {
+  it('has the switch off by default, only for silos with a repository', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+
+    expect(saveFiles('Handbook')).not.toBeChecked();
+    expect(within(screen.getByRole('group', { name: 'Web pages' })).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getAllByText(tr('agentFormPage.knowledge.saveFilesWarning'))).toHaveLength(1);
+  });
+
+  it('shows one warning above the list and links every switch to it', async () => {
+    const { user } = setup({ silo_ids: [1, 3], attached_silos: [HANDBOOK, silo(3, 'Archive', true, [])] });
+    await openKnowledge(user);
+    const text = tr('agentFormPage.knowledge.saveFilesWarning');
+
+    expect(screen.getAllByText(text)).toHaveLength(1);
+    const list = screen.getByRole('group', { name: 'Handbook' }).closest('ol') as HTMLElement;
+    expect(screen.getByText(text).compareDocumentPosition(list)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const name of ['Handbook', 'Archive']) {
+      expect(saveFiles(name)).toHaveAccessibleDescription(text);
+    }
+  });
+
+  it('keeps the switch track from shrinking next to a long label', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+
+    expect(saveFiles('Handbook').parentElement?.querySelector('label [aria-hidden="true"]')).toHaveClass('shrink-0');
+  });
+
+  it('shows no warning when no attached silo has a repository', async () => {
+    const { user } = setup({ silo_ids: [2], attached_silos: [WEB] });
+    await openKnowledge(user);
+
+    expect(screen.queryByText(tr('agentFormPage.knowledge.saveFilesWarning'))).not.toBeInTheDocument();
+  });
+
+  it.each(['en', 'es', 'eu'])('describes the switch with the warning before it is turned on (%s)', async (language) => {
+    await i18n.changeLanguage(language);
+    const { user } = setup();
+    await openKnowledge(user);
+
+    expect(saveFiles('Handbook')).not.toBeChecked();
+    expect(saveFiles('Handbook')).toHaveAccessibleDescription(tr('agentFormPage.knowledge.saveFilesWarning'));
+    expect(screen.getByText(tr('agentFormPage.knowledge.saveFilesWarning'))).toBeVisible();
+  });
+
+  it('sends only the setting that was turned on, with the keyboard', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+
+    saveFiles('Handbook').focus();
+    await user.keyboard(' ');
+
+    expect(knowledgeOf(await save(user))).toStrictEqual({
+      silo_settings: [{ silo_id: 1, can_save_files: true }],
+    });
+  });
+
+  it('sends it off when it is turned off', async () => {
+    const { user } = setup({ attached_silos: [SAVING_HANDBOOK, WEB] });
+    await openKnowledge(user);
+    expect(saveFiles('Handbook')).toBeChecked();
+
+    await user.click(saveFiles('Handbook'));
+
+    expect(knowledgeOf(await save(user))).toStrictEqual({
+      silo_settings: [{ silo_id: 1, can_save_files: false }],
+    });
+  });
+
+  it('does not send a loaded setting when something else is saved', async () => {
+    const { user } = setup({ attached_silos: [SAVING_HANDBOOK, WEB] });
+    await openKnowledge(user);
+
+    await user.click(getFiles('Handbook'));
+    await user.click(moveDown('Handbook'));
+
+    expect(knowledgeOf(await save(user))).toStrictEqual({
+      silo_ids: [2, 1],
+      silo_settings: [{ silo_id: 1, can_get_files: false }],
+    });
+  });
+
+  it('sends it off for a silo removed and added again, never the remembered value', async () => {
+    const { user } = setup({ silo_ids: [2, 1], attached_silos: [WEB, SAVING_HANDBOOK] });
+    await openKnowledge(user);
+
+    await user.click(removeButton('Handbook'));
+    await addSilo(user, 1);
+    expect(saveFiles('Handbook')).not.toBeChecked();
+
+    expect(knowledgeOf(await save(user))).toStrictEqual({
+      silo_settings: [{ silo_id: 1, can_get_files: true, can_save_files: false }],
+    });
+  });
+
+  it('forgets a switch turned on before the silo was removed and added again', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+
+    await user.click(saveFiles('Handbook'));
+    await user.click(removeButton('Handbook'));
+    await addSilo(user, 1);
+
+    expect(saveFiles('Handbook')).not.toBeChecked();
+    expect((await save(user)).silo_settings).toEqual([{ silo_id: 1, can_get_files: true, can_save_files: false }]);
+  });
+});
+
+describe('agent form: switches after a failed save', () => {
+  /** Saves with the response lost, then again; returns what the second one sent. */
+  async function failThenSave(user: User, change: () => Promise<void>) {
+    apiMock.updateAgent.mockRejectedValueOnce(new Error('network'));
+    await user.click(saveButton());
+    await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    await change();
+    await user.click(saveButton());
+    await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalledTimes(2));
+    return knowledgeOf(apiMock.updateAgent.mock.calls[1][2] as unknown as Record<string, unknown>);
+  }
+
+  it('sends a switch put back off, although it matches what was loaded', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+    await user.click(saveFiles('Handbook'));
+
+    const sent = await failThenSave(user, () => user.click(saveFiles('Handbook')));
+
+    // Only the switch that was used: the other one was never the user's choice.
+    expect(sent).toStrictEqual({ silo_settings: [{ silo_id: 1, can_save_files: false }] });
+  });
+
+  it('never sends a loaded "on" that the user did not choose', async () => {
+    const { user } = setup({ attached_silos: [SAVING_HANDBOOK, WEB] });
+    await openKnowledge(user);
+    await user.click(getFiles('Handbook'));
+
+    const sent = await failThenSave(user, async () => {});
+
+    expect(sent).toStrictEqual({ silo_settings: [{ silo_id: 1, can_get_files: false }] });
+  });
+
+  it('sends the list again for a silo added before the failed save and removed after it', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+    await addSilo(user, 3);
+    await user.click(saveFiles('Archive'));
+
+    const sent = await failThenSave(user, () => user.click(removeButton('Archive')));
+
+    expect(sent).toMatchObject({ silo_ids: [1, 2] });
+  });
+
+  it('sends nothing again after a save the server refused', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+    await addSilo(user, 3);
+    apiMock.updateAgent.mockRejectedValueOnce(new ApiError('silo_ids: not allowed', 400));
+    await user.click(saveButton());
+    await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+
+    await openKnowledge(user);
+    await user.click(removeButton('Archive'));
+    await user.click(saveButton());
+
+    await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalledTimes(2));
+    expect(apiMock.updateAgent.mock.calls[1][2]).not.toHaveProperty('silo_ids');
+  });
+
+  it('sends a fixed filter that was changed and put back', async () => {
+    const { user } = setup();
+    await openKnowledge(user);
+    const type = async (value: string) => {
+      await user.clear(filterValue(1));
+      await user.type(filterValue(1), value);
+    };
+    await type('eu');
+
+    const sent = await failThenSave(user, () => type('es'));
+
+    expect(sent).toMatchObject({ silo_ids: [1, 2], rag_fixed_filters: STORED_FILTERS });
   });
 });

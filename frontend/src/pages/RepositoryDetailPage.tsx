@@ -5,7 +5,7 @@ import { Clapperboard, Mic, FolderOpen, Folder, Home, ChevronRight, Video, FileT
 import { ApiError, apiService } from '../services/api';
 import Modal from '../components/ui/Modal';
 import FolderTree from '../components/FolderTree';
-import { StatusBadge, type StatusType } from '../components/ui/Badge';
+import { Badge, StatusBadge, type StatusType } from '../components/ui/Badge';
 import Alert from '../components/ui/Alert';
 import { useAppRole } from '../hooks/useAppRole';
 import { AppRole } from '../types/roles';
@@ -30,6 +30,8 @@ interface Resource {
   folder_path?: string;
   status?: string | null;
   error_message?: string | null;
+  /** True while a file saved by an agent waits to be indexed (its status is `error` until then). */
+  indexing_pending?: boolean;
 }
 
 interface RepositoryDetail {
@@ -143,6 +145,34 @@ function getAllFolderPaths(
     }
   }
   return result;
+}
+
+/** What indexing did with a document. Nothing for indexed ones and for old ones without status. */
+function ResourceIndexingStatus({ resource }: Readonly<{ resource: Resource }>) {
+  const { t } = useTranslation('common');
+  const pending = resource.indexing_pending === true;
+  if (!pending && resource.status !== 'error' && resource.status !== 'not_indexed') return null;
+
+  let badge = <StatusBadge status="error" customLabel={t('repositoryDetailPage.indexing.failed')} />;
+  let detail = resource.error_message;
+  if (pending) {
+    badge = <StatusBadge status="pending" customLabel={t('repositoryDetailPage.indexing.pending')} />;
+    detail = t('repositoryDetailPage.indexing.pendingHelp');
+  } else if (resource.status === 'not_indexed') {
+    badge = <Badge label={t('repositoryDetailPage.indexing.notIndexed')} />;
+    detail = t('repositoryDetailPage.indexing.notIndexedHelp');
+  }
+
+  return (
+    <div className="mt-1 flex flex-col items-start gap-1">
+      {badge}
+      {detail && (
+        <p className="max-w-md text-xs text-fg-secondary [overflow-wrap:anywhere] dark:text-fg-secondary-dark">
+          {detail}
+        </p>
+      )}
+    </div>
+  );
 }
 
 const RepositoryDetailPage: React.FC = () => {
@@ -943,7 +973,10 @@ const RepositoryDetailPage: React.FC = () => {
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-3">
                           <BackgroundImage icon={FileText} size={32} iconSize={16} variant="marron" />
-                          <span className="font-medium">{resource.name}</span>
+                          <div className="min-w-56">
+                            <span className="font-medium">{resource.name}</span>
+                            <ResourceIndexingStatus resource={resource} />
+                          </div>
                         </div>
                       </td>
                       <td className="px-5 py-3 whitespace-nowrap text-fg-tertiary dark:text-fg-tertiary-dark">
@@ -970,7 +1003,7 @@ const RepositoryDetailPage: React.FC = () => {
                             <ArrowDownToLine className="w-4 h-4" aria-hidden="true" />
                             <span className="sr-only">{t('repositoryDetailPage.actions.downloadFile', { name: resource.name })}</span>
                           </button>
-                          {canEdit && (
+                          {canEdit && resource.status !== 'not_indexed' && (
                             <button
                               onClick={() => handleReindexResource(resource)}
                               disabled={reindexingId !== null}

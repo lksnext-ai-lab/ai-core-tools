@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import AgentImportStepper from '../../src/components/import/AgentImportStepper';
 import AppImportStepper from '../../src/components/import/AppImportStepper';
 import ExportWarningsAlert from '../../src/components/ExportWarningsAlert';
+import AgentStepResult from '../../src/components/import/steps/AgentStepResult';
 import AppStepResult from '../../src/components/import/steps/AppStepResult';
 import AppsPage from '../../src/pages/AppsPage';
 import { useSiloSearch } from '../../src/hooks/useSiloSearch';
@@ -264,6 +265,28 @@ describe('agent import wizard: choices and focus', () => {
     });
     expect(completed).not.toHaveAttribute('aria-current');
     expect(screen.getByRole('button', { name: '2' })).toHaveAttribute('aria-current', 'step');
+  });
+
+  it('shows the warning about "save files" in the result', () => {
+    const warning = "'Save files' was turned off for silo 'Legal' of agent 'Helper'.";
+    const result = {
+      success: true,
+      message: 'Imported',
+      summary: { component_type: 'agent', component_id: 4, component_name: 'Helper', mode: 'fail', created: true,
+        warnings: [warning], next_steps: [] },
+    };
+    renderWithProviders(
+      <AgentStepResult
+        result={result as never}
+        isImporting={false}
+        importError={null}
+        onClose={() => {}}
+        onViewAgent={() => {}}
+        onRetry={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(warning)).toBeVisible();
   });
 
   it('moves the focus to the title of the result', async () => {

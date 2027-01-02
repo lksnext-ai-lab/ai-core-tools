@@ -13,7 +13,7 @@ import pytest
 from db.database import SessionLocal
 from fastapi import HTTPException
 from models.repository import Repository
-from models.resource import RESOURCE_STATUS_NOT_INDEXED, Resource
+from models.resource import INDEXING_UNFINISHED_MSG, RESOURCE_STATUS_NOT_INDEXED, Resource
 from models.silo import Silo, SiloType
 from repositories.repository_repository import RepositoryRepository
 from services import folder_service, resource_service, silo_service
@@ -417,6 +417,23 @@ def test_both_apis_return_the_state_without_an_error(client, db_repos, api):
     for body in (listed.json(), detail.json()):
         resource = next(r for r in body["resources"] if r["resource_id"] == resource_id)
         assert (resource["status"], resource["error_message"]) == (RESOURCE_STATUS_NOT_INDEXED, None)
+
+
+@pytest.mark.parametrize("status, message, pending", [
+    ("error", INDEXING_UNFINISHED_MSG, True),
+    ("error", "the provider refused it", False),
+    ("indexed", None, False),
+    (None, None, False),
+])
+def test_the_page_can_tell_pending_from_failed(client, db_repos, api, status, message, pending):
+    resource_id = unindexed_row(db_repos, "a.txt")
+    resource = db_repos.db.get(Resource, resource_id)
+    resource.status, resource.error_message = status, message
+    db_repos.db.flush()
+
+    body = client.get(urls(db_repos)[0], headers=api["internal"]).json()
+
+    assert next(r for r in body["resources"] if r["resource_id"] == resource_id)["indexing_pending"] is pending
 
 
 @pytest.mark.parametrize("api_name", ["internal", "public"])

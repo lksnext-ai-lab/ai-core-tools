@@ -738,6 +738,7 @@
       "otherTool": "Otra herramienta (nombre exacto)",
       "otherToolPlaceholder": "p. ej., send_email",
       "addTool": "Añadir",
+      "platformTools": "Herramientas de la plataforma",
       "reviewerActions": "Acciones disponibles para quien revisa",
       "toolColumn": "Herramienta",
       "decisions": {
@@ -1642,6 +1643,13 @@
       "transcription": "Transcripción",
       "videoAi": "IA de vídeo",
       "serviceNumber": "Servicio n.º {{id}}"
+    },
+    "indexing": {
+      "notIndexed": "No indexado",
+      "notIndexedHelp": "Este tipo de archivo se guarda, pero no se puede buscar en él.",
+      "failed": "Error de indexación",
+      "pending": "Indexación pendiente",
+      "pendingHelp": "La indexación no ha terminado. Recarga la página para ver el resultado. Si no cambia en unos minutos, vuelve a indexar el archivo."
     },
     "reindex": {
       "success": "Se ha vuelto a indexar \"{{name}}\" correctamente.",
@@ -4781,6 +4789,8 @@
       "empty": "No hay silos asociados.",
       "remove": "Quitar {{name}}",
       "getFiles": "Obtener archivos del repositorio",
+      "saveFiles": "Guardar archivos en el repositorio",
+      "saveFilesWarning": "Guardar archivos en el repositorio: cualquiera que pueda usar el agente podrá añadir archivos en él, incluidos los usuarios del marketplace, los clientes de la API y los canales externos.",
       "added": "{{name}} añadido. Posición {{position}} de {{total}}.",
       "removed": "{{name}} quitado.",
       "moved": "{{name}} movido a la posición {{position}} de {{total}}.",
@@ -5506,6 +5516,10 @@
     "removeValue": "Quitar {{value}} del filtro {{field}}"
   },
   "hitlApproval": {
+    "preparing": "Preparando los archivos. Podrás responder en un momento.",
+    "ready": "Ya puedes responder a la solicitud de aprobación.",
+    "newFiles_one": "{{count}} archivo nuevo disponible",
+    "newFiles_other": "{{count}} archivos nuevos disponibles",
     "required": "Se requiere aprobación",
     "expired": "Caducada",
     "expiresIn": "Caduca en {{time}}",
