@@ -1,0 +1,16 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase", "userMessage": "status of order 7", "hasToolResult": false},
+      "response": {"toolCalls": [{"name": "order_status", "arguments": {"order": "7"}}]}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "status of order 7", "toolResultContains": "SHIPPED"},
+      "response": {"content": "Order 7 has been shipped."}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "status of order 7", "hasToolResult": true},
+      "response": {"content": "I could not find order 7."}
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "fixtures": [
+    {
+      "match": { "model": "lab-approval", "toolName": "refund", "userMessage": "refund", "hasToolResult": false },
+      "response": { "toolCalls": [{ "name": "refund", "arguments": { "order": "42" } }] }
+    },
+    {
+      "match": { "model": "lab-approval", "toolResultContains": "REFUND-OK" },
+      "response": { "content": "The refund for order 42 is done." }
+    },
+    {
+      "match": { "model": "lab-approval", "hasToolResult": true },
+      "response": { "content": "The refund was not made." }
+    },
+    {
+      "match": { "model": "lab-approval" },
+      "response": { "content": "This is the approval lab. Ask me for a refund." }
+    }
+  ]
+}

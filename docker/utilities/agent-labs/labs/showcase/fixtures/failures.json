@@ -1,0 +1,17 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase", "userMessage": "Simulate an error 429"},
+      "response": {"error": {"message": "Simulated rate limit", "type": "rate_limit_error"}, "status": 429}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "Simulate an error 500"},
+      "response": {"error": {"message": "Simulated outage", "type": "server_error"}, "status": 500}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "Simulate a cut"},
+      "response": {"content": "This answer is cut before it reaches its end because the provider closes the connection."},
+      "truncateAfterChunks": 2
+    }
+  ]
+}

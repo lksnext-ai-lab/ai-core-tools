@@ -1,0 +1,24 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase", "userMessage": "warranty", "toolResultContains": "three-year"},
+      "response": {"content": "The warranty lasts three years."}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "warranty", "hasToolResult": true},
+      "response": {"content": "The documentation does not say."}
+    },
+    {
+      "match": {"model": "lab-embeddings", "inputText": "warranty"},
+      "response": {"embedding": [1.0, 0.1, 0.1]}
+    },
+    {
+      "match": {"model": "lab-embeddings", "inputText": "return"},
+      "response": {"embedding": [0.1, 1.0, 0.1]}
+    },
+    {
+      "match": {"model": "lab-embeddings", "inputText": "opening hours"},
+      "response": {"embedding": [0.1, 0.1, 1.0]}
+    }
+  ]
+}

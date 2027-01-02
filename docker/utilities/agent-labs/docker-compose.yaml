@@ -1,0 +1,27 @@
+# One aimock (https://github.com/CopilotKit/aimock) per lab, a scripted LLM + fake external services. Started by lab.sh,
+# as project "mattin-lab-<lab>". Mattin reaches it at http://lab-<lab>:4010. See README.md.
+services:
+  lab:
+    image: ghcr.io/copilotkit/aimock:1.62.0
+    entrypoint: ["node", "/server.mjs"]
+    command: []
+    init: true
+    environment:
+      LAB: ${LAB:?use lab.sh}
+    volumes:
+      - ./server.mjs:/server.mjs:ro
+      - ./labs/${LAB}:/lab:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4010/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      mattin:
+        aliases: ["lab-${LAB}"]
+
+networks:
+  mattin:
+    external: true
+    name: ${MATTIN_NETWORK:-docker_mattin-network}

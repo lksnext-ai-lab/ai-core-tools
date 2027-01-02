@@ -1,0 +1,12 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase", "userMessage": "cancel order 7", "hasToolResult": false},
+      "response": {"toolCalls": [{"name": "cancel_order", "arguments": {"order": "7"}}]}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "cancel order 7", "hasToolResult": true},
+      "response": {"content": "I tried a tool that does not exist, so order 7 is not cancelled."}
+    }
+  ]
+}

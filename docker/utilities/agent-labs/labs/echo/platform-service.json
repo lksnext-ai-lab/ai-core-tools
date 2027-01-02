@@ -1,0 +1,6 @@
+{
+  "name": "Lab Echo (local dev)",
+  "provider": "OpenAI",
+  "model_name": "lab-echo",
+  "endpoint": "http://lab-echo:4010/v1"
+}

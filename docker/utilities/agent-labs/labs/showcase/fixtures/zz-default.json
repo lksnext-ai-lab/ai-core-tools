@@ -1,0 +1,8 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase"},
+      "response": {"content": "This is the showcase lab. The README lists the messages that it understands."}
+    }
+  ]
+}

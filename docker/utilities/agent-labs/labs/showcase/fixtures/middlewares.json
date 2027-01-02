@@ -1,0 +1,12 @@
+{
+  "fixtures": [
+    {
+      "match": {"model": "lab-showcase", "userMessage": "Give me a contact"},
+      "response": {"content": "Write to support@shop.example."}
+    },
+    {
+      "match": {"model": "lab-showcase", "userMessage": "Start a loop"},
+      "response": {"toolCalls": [{"name": "order_status", "arguments": {"order": "7"}}]}
+    }
+  ]
+}
