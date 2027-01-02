@@ -44,7 +44,7 @@ DATABASE_HOST=postgres  # Service name in docker-compose
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `AICT_LOGIN` | No | `OIDC` | Authentication mode: `OIDC` (Microsoft Entra) or `LOCAL` (admin-provisioned email+password). FAKE mode is retired. |
+| `AICT_LOGIN` | No | `OIDC` (`LOCAL` in `docker/docker-compose.yaml`) | Authentication mode: `OIDC` (Entra ID or another identity provider) or `LOCAL` (admin-provisioned email+password). FAKE mode is retired. |
 | `SECRET_KEY` | **Yes** | — | Application secret key. Must be at least 32 characters and not a known placeholder. App fails fast at startup if the check fails. Used to sign JWTs and set-password tokens — rotating this value invalidates all active sessions. |
 | `AICT_OMNIADMINS` | No | — | Comma-separated email addresses of superusers |
 | `JWT_ALGORITHM` | No | `HS256` | **Legacy — read but unused at runtime.** LOCAL mode hardcodes HS256. |
@@ -148,32 +148,60 @@ QDRANT_URL=http://localhost:6333
 # QDRANT_API_KEY=...  # For Qdrant Cloud
 ```
 
-### Entra ID (OIDC)
+### OIDC Login (backend)
+
+Read and checked only when `AICT_LOGIN=OIDC`. In `LOCAL` mode they are ignored. An empty or blank value counts as not set. Configure one provider: generic (`OIDC_ISSUER`) or Entra (`ENTRA_TENANT_ID`). With both, startup fails. Setup guides: [Authentication Guide](../guides/authentication.md#oidc-mode).
+
+**Generic provider** (Keycloak or another OIDC provider):
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `OAUTH_PROVIDER` | No | `ENTRAID` | Provider: `ENTRAID` or `GOOGLE` |
-| `ENTRA_TENANT_ID` | OIDC | — | Azure tenant ID |
-| `ENTRA_CLIENT_ID` | OIDC | — | Azure application (client) ID |
-| `ENTRA_CLIENT_SECRET` | OIDC | — | Azure client secret |
-| `ENTRA_REDIRECT_URI` | No | `/auth/callback` | OAuth redirect URI |
+| `OIDC_ISSUER` | Yes | — | Exact issuer, as the discovery document reports it, including any trailing slash. Setting it selects the generic provider. No query, fragment, spaces or credentials. |
+| `OIDC_CLIENT_ID` | Yes | — | The browser's client ID. It must be in the ID token's `aud`. |
+| `OIDC_LEEWAY_SECONDS` | No | `60` | Clock tolerance, a whole number from 0 to 300 |
+| `OIDC_REQUIRE_VERIFIED_EMAIL` | No | `true` | `true` or `false`. `false` accepts unverified emails: safe only if users cannot change their own email in the IdP. |
 
-**Example**:
+**Microsoft Entra ID**:
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `ENTRA_TENANT_ID` | Yes | — | Tenant GUID (Directory ID). A domain name, `common` or `organizations` fails startup. |
+| `ENTRA_CLIENT_ID` | Yes | — | Application (client) ID |
+| `ENTRA_LEEWAY` | No | `300` | Clock tolerance, a whole number from 0 to 300 |
+| `ENTRA_CLIENT_SECRET` | No | — | Not used for login. `docker/docker-compose.yaml` still passes it. |
+
+**Both providers**:
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OIDC_DISCOVERY_URL` | No | `<issuer>/.well-known/openid-configuration` | For when the backend reaches the IdP at another address. It does not change the accepted issuers. With Entra, startup logs a warning. |
+| `OIDC_ALLOW_INSECURE_HTTP` | No | `false` | `true` allows HTTP for the issuer, discovery and key URLs. Development only. Loopback hosts (`localhost`, `127.0.0.0/8`, `::1`) never need it. |
+| `OIDC_AUTHORITY` | No | `OIDC_ISSUER` | Only reported by `/api/internal/client-config` (with `OIDC_CLIENT_ID`). It does not affect token validation or the web application. |
+
+**Ignored**. Token checks cannot be turned off. Remove these; with the Entra settings, startup logs a warning in these cases:
+
+| Variable | Warns when |
+|----------|------------|
+| `ENTRA_VALIDATE_ISSUER` | set to anything but `true` |
+| `ENTRA_VALIDATE_AUDIENCE` | set to anything but `true` |
+| `ENTRA_TOKEN_TYPE` | `ACCESS_TOKEN` |
+| `ENTRA_API_VERSION` | set |
+
+With Entra, `OIDC_LEEWAY_SECONDS` and `OIDC_REQUIRE_VERIFIED_EMAIL` have no effect and also log a warning.
+
+**Removed**: `OAUTH_PROVIDER`, `OIDC_ENABLED`, `ENTRA_REDIRECT_URI` and the Google OAuth login settings (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_DISCOVERY_URL`, `GOOGLE_REDIRECT_URI`) are not read. `GOOGLE_*` settings of AI services are not affected.
+
+**Examples**:
 ```bash
+# Microsoft Entra ID
 AICT_LOGIN=OIDC
-OAUTH_PROVIDER=ENTRAID
-ENTRA_TENANT_ID=your-tenant-id
+ENTRA_TENANT_ID=00000000-0000-0000-0000-000000000000
 ENTRA_CLIENT_ID=your-client-id
-ENTRA_CLIENT_SECRET=your-client-secret
-ENTRA_REDIRECT_URI=http://localhost:8000/auth/callback
-```
 
-**Google OAuth** (alternative):
-```bash
-OAUTH_PROVIDER=GOOGLE
-GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
-GOOGLE_CLIENT_SECRET=your-client-secret
-GOOGLE_REDIRECT_URI=http://localhost:8000/auth/callback
+# Or a generic provider
+AICT_LOGIN=OIDC
+OIDC_ISSUER=https://idp.example.com/realms/mattin
+OIDC_CLIENT_ID=mattin-web
 ```
 
 ### LangSmith
@@ -450,22 +478,46 @@ VITE_API_BASE_URL=https://api.your-domain.com
 
 ### OIDC Configuration
 
+In Docker these are **runtime** settings: the frontend container writes them to `config.js` when it starts, so no rebuild is needed. Outside Docker, set them in `frontend/.env`. A blank value counts as not set.
+
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `VITE_OIDC_ENABLED` | No | `false` | Enable OIDC authentication |
-| `VITE_OIDC_AUTHORITY` | OIDC | — | OIDC authority URL |
-| `VITE_OIDC_CLIENT_ID` | OIDC | — | OIDC client ID |
-| `VITE_OIDC_REDIRECT_URI` | No | `/auth/success` | OIDC redirect URI |
-| `VITE_OIDC_SCOPE` | No | `openid profile email` | OIDC scopes |
-| `VITE_OIDC_AUDIENCE` | No | — | OIDC audience (optional) |
+| `VITE_OIDC_ENABLED` | OIDC | `false` | `true` when the backend uses `AICT_LOGIN=OIDC` |
+| `VITE_OIDC_PROVIDER` | No | `entra` | `entra` or `generic`, any letter case. Any other value means `entra`, with a console error. |
+| `VITE_OIDC_PROVIDER_NAME` | No | — | Button text "Sign in with {name}". Without it: Microsoft (`entra`) or "single sign-on" (`generic`). |
+| `VITE_OIDC_AUTHORITY` | OIDC | — | The IdP's issuer URL |
+| `VITE_OIDC_CLIENT_ID` | OIDC | — | The browser's client ID |
+| `VITE_OIDC_SCOPE` | No | `openid profile email` | Scopes. `entra` also adds `offline_access`. `generic` sends the value as written. |
+| `VITE_OIDC_AUDIENCE` | No | — | `entra` only: requests `<audience>/.default` with `openid profile email offline_access`, and `VITE_OIDC_SCOPE` is not used. Ignored by `generic`. |
+| `VITE_OIDC_REDIRECT_URI` | No | — | **No effect.** The redirect address is always `<origin>/auth/success`. |
 
-**Example (Azure Entra ID)**:
+Register `<origin>/auth/success`, `<origin>/silent-renew.html` and, for logout, `<origin>` in the IdP.
+
+**Docker defaults from `OIDC_*`**. These apply unless the `VITE_*` variable is set:
+
+| Variable | Value in `docker/docker-compose.yaml` |
+|----------|---------------------------------------|
+| `VITE_OIDC_PROVIDER` | `generic` if `OIDC_ISSUER` is set |
+| `VITE_OIDC_AUTHORITY` | `OIDC_ISSUER` |
+| `VITE_OIDC_CLIENT_ID` | `OIDC_CLIENT_ID` |
+
+Entra deployments must set `VITE_OIDC_AUTHORITY` and `VITE_OIDC_CLIENT_ID`. `VITE_OIDC_ENABLED` is never derived.
+
+**Example (Microsoft Entra ID)**:
 ```bash
 VITE_OIDC_ENABLED=true
+VITE_OIDC_PROVIDER=entra
 VITE_OIDC_AUTHORITY=https://login.microsoftonline.com/{tenant-id}/v2.0
-VITE_OIDC_CLIENT_ID=your-azure-client-id
-VITE_OIDC_REDIRECT_URI=http://localhost:5173/auth/success
-VITE_OIDC_SCOPE=openid profile email
+VITE_OIDC_CLIENT_ID=your-client-id
+```
+
+**Example (generic provider, outside Docker)**:
+```bash
+VITE_OIDC_ENABLED=true
+VITE_OIDC_PROVIDER=generic
+VITE_OIDC_PROVIDER_NAME=Keycloak
+VITE_OIDC_AUTHORITY=https://idp.example.com/realms/mattin
+VITE_OIDC_CLIENT_ID=mattin-web
 ```
 
 **LOCAL mode** (OIDC disabled):
@@ -576,12 +628,9 @@ AICT_LOGIN=OIDC
 SECRET_KEY=PRODUCTION_SECRET_KEY_256_BIT_RANDOM
 AICT_OMNIADMINS=admin@company.com
 
-# Entra ID
-OAUTH_PROVIDER=ENTRAID
-ENTRA_TENANT_ID=production-tenant-id
+# Entra ID (or OIDC_ISSUER and OIDC_CLIENT_ID for a generic provider)
+ENTRA_TENANT_ID=production-tenant-guid
 ENTRA_CLIENT_ID=production-client-id
-ENTRA_CLIENT_SECRET=production-client-secret
-ENTRA_REDIRECT_URI=https://api.your-domain.com/auth/callback
 
 # LLM API Keys
 OPENAI_API_KEY=sk-proj-PRODUCTION_KEY

@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { resolveCurrentUser } from '../resolveCurrentUser';
-import type { CurrentUserResult } from '../../services/auth';
+import { resolveCurrentUser } from '../../src/auth/resolveCurrentUser';
+import type { CurrentUserResult } from '../../src/services/auth';
 
 const OK: CurrentUserResult = { status: 'ok', user: { user_id: 7, email: 'ana@example.com', platform_role: 'editor' } };
 const UNAUTHORIZED: CurrentUserResult = { status: 'unauthorized' };
 const UNAVAILABLE: CurrentUserResult = { status: 'unavailable' };
+const EMAIL_NOT_VERIFIED: CurrentUserResult = { status: 'email_not_verified' };
 
 function sequence(...results: CurrentUserResult[]) {
   const fetchCurrentUser = vi.fn<() => Promise<CurrentUserResult>>();
@@ -51,5 +52,14 @@ describe('resolveCurrentUser', () => {
 
     await expect(resolveCurrentUser({ fetchCurrentUser, renewSession })).resolves.toEqual(UNAVAILABLE);
     expect(renewSession).not.toHaveBeenCalled();
+  });
+
+  it('does not renew for an unverified email', async () => {
+    const fetchCurrentUser = sequence(EMAIL_NOT_VERIFIED);
+    const renewSession = vi.fn().mockResolvedValue(true);
+
+    await expect(resolveCurrentUser({ fetchCurrentUser, renewSession })).resolves.toEqual(EMAIL_NOT_VERIFIED);
+    expect(renewSession).not.toHaveBeenCalled();
+    expect(fetchCurrentUser).toHaveBeenCalledTimes(1);
   });
 });

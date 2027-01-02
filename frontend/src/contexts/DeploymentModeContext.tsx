@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { configService } from '../core/ConfigService';
+import { getRuntimeConfig } from '../core/runtimeConfig';
 import { setApiAuthMode } from '../services/api';
 
 export interface TierLimits {
@@ -23,11 +24,7 @@ export type AuthMode = 'oidc' | 'local';
 // Fallback when /internal/config is unreachable or lacks auth_mode — prevents
 // an OIDC deployment from silently degrading to LOCAL on a transient failure.
 function resolveEnvAuthMode(): AuthMode {
-  const runtimeConfig = (globalThis as unknown as Record<string, Record<string, string>>).__RUNTIME_CONFIG__;
-  const oidcEnabled = runtimeConfig?.VITE_OIDC_ENABLED === undefined
-    ? import.meta.env.VITE_OIDC_ENABLED === 'true'
-    : runtimeConfig.VITE_OIDC_ENABLED === 'true';
-  return oidcEnabled ? 'oidc' : 'local';
+  return getRuntimeConfig('VITE_OIDC_ENABLED') === 'true' ? 'oidc' : 'local';
 }
 
 interface DeploymentModeContextType {

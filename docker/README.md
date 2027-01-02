@@ -456,7 +456,8 @@ uvicorn: una entrada mal formada hace que el contenedor salga con código != 0
 en vez de que uvicorn reinicie workers en bucle (`UVICORN_WORKERS` > 1). Con
 `restart: unless-stopped` Docker lo reiniciará con backoff; el motivo aparece
 en `docker compose logs backend`. En K8s el pod entrara en
-CrashLoopBackOff con el motivo en los logs.
+CrashLoopBackOff con el motivo en los logs. El mismo preflight comprueba los
+ajustes del login OIDC (`OIDC_*` y `ENTRA_*`) cuando `AICT_LOGIN=OIDC`.
 
 ## Utilities aisladas
 

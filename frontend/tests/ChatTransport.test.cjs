@@ -208,7 +208,8 @@ function loadApi(fetchImpl) {
     'src/services/api.ts',
     {
       '../core/ConfigService': { configService: { getApiBaseUrl: () => 'http://api' } },
-      './auth': { authService: { getOIDCToken: () => null } },
+      '../core/runtimeConfig': compile('src/core/runtimeConfig.ts', {}),
+      './auth': { authService: { getOIDCToken: () => null }, EMAIL_NOT_VERIFIED_CODE: 'EMAIL_NOT_VERIFIED' },
       './cookies': { getCsrfToken: () => 'csrf' },
     },
     { fetch: fetchImpl, FormData, TextDecoder, console, URLSearchParams, encodeURIComponent },

@@ -187,6 +187,36 @@ Search results show the old folder name until the folder is renamed again in the
 - **Imports of agents carry on after a silo fails**: silos that cannot be found or created are reported and the others are attached. An override import keeps the agent's fixed filters and attaches no silo if they cannot be applied to all the silos of the file. A full App import with errors keeps the App and what was imported.
 - **`langchain-postgres` is pinned to `0.0.17`**.
 
+### Breaking Changes
+
+- **OIDC token checks can no longer be turned off.** Normal Entra deployments need no action.
+
+  | Setting or token | New behaviour |
+  |---|---|
+  | `ENTRA_VALIDATE_ISSUER=false` | Ignored. Tokens from other tenants stop working |
+  | `ENTRA_VALIDATE_AUDIENCE=false` | Ignored. These deployments start working |
+  | `ENTRA_TOKEN_TYPE=ACCESS_TOKEN` | Ignored. Only ID tokens authenticate |
+  | `ENTRA_API_VERSION` | Ignored |
+  | `ENTRA_TENANT_ID` that is not a GUID | Startup fails |
+  | Token without `sub` or `iat`, with another client's `azp`, or shaped like an access token | Refused |
+  | `ENTRA_CLIENT_SECRET` | No longer needed for login |
+
+- **Values that now stop startup** (`AICT_LOGIN=OIDC`): `ENTRA_LEEWAY` outside 0 to 300; both `OIDC_ISSUER` and `ENTRA_TENANT_ID` set; a missing tenant, issuer or client ID; a boolean other than `true`/`false`; an `http` issuer or discovery URL on a non-loopback host without `OIDC_ALLOW_INSECURE_HTTP=true`; an `OIDC_ISSUER` with credentials, query, fragment or spaces.
+- **Rollback**: restore the previous `.env`, `IMAGE_TAG` and `docker-compose.yaml` together, and keep `ENTRA_CLIENT_SECRET` defined. See `docs/guides/deployment.md`.
+
+### Added
+
+- **Login with any OpenID Connect provider** (for example Keycloak): `OIDC_ISSUER` and `OIDC_CLIENT_ID` instead of `ENTRA_*`, and `VITE_OIDC_PROVIDER` / `VITE_OIDC_PROVIDER_NAME` in the browser. Generic providers must send `email_verified: true` (otherwise 403 `EMAIL_NOT_VERIFIED`; `OIDC_REQUIRE_VERIFIED_EMAIL=false` turns this off). Users are matched by exact email, so to remove somebody for good, do it in the identity provider. Verified in a browser with Keycloak and an Entra emulator, not yet with a real Entra tenant. See `docs/guides/authentication.md`.
+
+### Changed
+
+- **Token validation** uses Authlib and `joserfc`. Signing keys are loaded asynchronously and refreshed hourly; if they are not available the API answers `503` with `Retry-After` instead of `401`.
+
+### Removed
+
+- The `lks-idprovider-entraid` dependency.
+- The settings `OAUTH_PROVIDER`, `OIDC_ENABLED`, `ENTRA_REDIRECT_URI` and the Google OAuth login settings (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_DISCOVERY_URL`, `GOOGLE_REDIRECT_URI`). `GOOGLE_*` settings of AI services are not affected.
+
 ### Security
 
 - **Repository folder and file names can no longer leave their repository**: unsafe folder and file names could make an operation act on files outside the repository. Such names are now rejected: HTTP 400 for folders; for uploads the file is listed in `failed_files` and the request still returns success, so API clients that send a path as the file name must check that list. Upgrading is recommended. Names already stored are never followed outside the repository: a badly named folder can be renamed or deleted, but files uploaded into it earlier stay on disk.
@@ -203,6 +233,8 @@ Search results show the old folder name until the folder is renamed again in the
 - **Folder rename and move keep files reachable**: documents, videos and audio follow the folder. A folder rename updates the search metadata before it answers, so a large folder takes longer.
 - **Deleted content is no longer searchable**: deleting a folder now also removes its videos and audio from search and disk. Deleting a repository removes its content from search first, and keeps the repository if that fails. Content is also removed from silos that have lost their embedding service, and deleting a repository that shares its silo with another one keeps the other's content. A document or media item deleted while it is being processed leaves nothing behind.
 - **Abandoned temporary upload files** (`.upload-*.tmp`) older than a day are removed from repository storage by the file clean-up worker.
+- **Frontend runtime configuration** (`config.js`) is no longer cached by the browser.
+- **The session renewal page** (`silent-renew.html`) no longer loads its library from an external CDN.
 
 ## [0.6.1] - 2026-11-30
 

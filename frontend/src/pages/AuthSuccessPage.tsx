@@ -21,6 +21,8 @@ function AuthSuccessPage() {
       navigate(returnTo ?? '/', { replace: true });
     } else if (sessionError === 'unavailable') {
       setError(t('authSuccessPage.serverUnavailable'));
+    } else if (sessionError === 'email_not_verified') {
+      setError(t('authSuccessPage.emailNotVerified'));
     } else {
       setError(t('authSuccessPage.authenticationFailed'));
     }

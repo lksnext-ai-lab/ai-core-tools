@@ -31,7 +31,7 @@ Three distinct router groups handle different authentication and use cases:
 
 ### Internal API Routers (`/internal/*`)
 
-**Authentication**: Session-based (OIDC or LOCAL mode — cookie + CSRF)
+**Authentication**: OIDC mode: ID token as bearer. LOCAL mode: session cookie + CSRF
 **Purpose**: Frontend-to-backend communication for the web application
 
 | Router | Endpoint | Purpose |
@@ -341,7 +341,8 @@ Supporting utilities for cross-cutting concerns:
 | **decorators** | Reusable function decorators |
 | **error_handlers** | Centralized error handling |
 | **logger** | Structured logging with Winston-style API |
-| **provider** | EntraID/OIDC provider initialization |
+| **provider** | Loads the OIDC settings and holds the login provider (singleton) |
+| **oidc/** | ID token validation for Entra ID and generic providers: `settings`, `keys` (discovery and signing keys), `claims`, `provider`, `errors` |
 | **security** | Security utilities (signature verification, hashing) |
 | **deployment_mode** | Deployment mode detection (`is_saas_mode()`, `validate_saas_env()`) |
 | **system_defaults.yaml** | YAML file with editable default settings: marketplace quota, tier resource limits. Read at startup; safe to commit and modify without code changes. |
@@ -351,7 +352,7 @@ Supporting utilities for cross-cutting concerns:
 ### Startup Sequence
 
 1. **Load configuration** from environment variables
-2. **Initialize authentication** (OIDC provider if enabled)
+2. **Initialize authentication**: in OIDC mode the settings are checked first, before any side effect, and wrong ones stop startup. The provider then loads the IdP keys in the background, so an unreachable IdP does not stop or delay startup (see [Authentication Guide](../guides/authentication.md#signing-keys-and-idp-outages))
 3. **Initialize connection pools** (PostgreSQL, LangGraph checkpointer)
 4. **Mount routers** (Internal, Public, MCP)
 5. **Configure CORS** middleware

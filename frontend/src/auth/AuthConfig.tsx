@@ -1,5 +1,6 @@
 import React from 'react';
 import { OIDCProvider } from './OIDCProvider';
+import type { OidcProviderKind } from './oidcSession';
 
 export interface AuthProps {
   enabled?: boolean;
@@ -9,6 +10,10 @@ export interface AuthProps {
     callbackPath?: string;
     scope?: string;
     audience?: string;
+    /** Defaults to `entra`. */
+    provider?: OidcProviderKind;
+    /** Shown on the sign-in button. */
+    providerName?: string;
   };
 }
 
@@ -35,7 +40,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({
       clientId: config.oidc.client_id,
       redirectUri: `${globalThis.location.origin}${config.oidc.callbackPath || '/auth/success'}`,
       scope: config.oidc.scope || 'openid profile email',
-      audience: config.oidc.audience
+      audience: config.oidc.audience,
+      provider: config.oidc.provider,
+      providerName: config.oidc.providerName
     }
   };
 

@@ -1,0 +1,15 @@
+{
+  "users": [
+    {
+      "id": "bbbbbbbb-0000-0000-0000-000000000001",
+      "userPrincipalName": "reader@entra.test",
+      "displayName": "Entra Reader",
+      "mail": "reader@entra.test"
+    },
+    {
+      "id": "bbbbbbbb-0000-0000-0000-000000000002",
+      "userPrincipalName": "no-mail@entra.test",
+      "displayName": "Entra Without Mail"
+    }
+  ]
+}
