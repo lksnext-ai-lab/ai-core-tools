@@ -973,6 +973,7 @@ class TestReactivatePreviousSkills:
             session_key="sk-reactivate",
             provider=provider,
             working_dir=str(tmp_path),
+            tmp_base=str(tmp_path),
             processed_files=processed_files or [],
         )
 

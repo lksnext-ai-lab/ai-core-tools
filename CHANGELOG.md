@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Storage of files attached to a chat**: each upload without a conversation is stored in a folder of its own, and the server only uses stored files that belong to the same session. Update as soon as you can. Stop every process of the old version before you start the new one. No migration and no configuration change; files already attached keep working.
+- **`conversation_id` in the public file API**: for agents without memory it can have up to 128 letters, digits and `_ . : @ -`; anything else answers `404`.
+
 ## [0.6.1] - 2026-11-30
 
 ### Added

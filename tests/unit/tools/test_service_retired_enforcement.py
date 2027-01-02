@@ -373,6 +373,7 @@ async def test_ocr_tool_propagates_retired_vision_through_agent_chain(tmp_path):
 
     with patch.object(agentTools, "get_llm", return_value=_ToolCallingModel()), \
          patch.object(agentTools.MCPClientManager, "get_client", new=AsyncMock(return_value=None)), \
+         patch.object(agentTools, "get_app_config", return_value={"TMP_BASE_FOLDER": str(tmp_path)}), \
          patch("db.database.SessionLocal", MagicMock()), \
          patch.object(aes.AgentExecutionService, "execute_agent_ocr", new=AsyncMock(side_effect=retired)):
         ocr_tool = await agentTools.IACTOCRTool.create(

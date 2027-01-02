@@ -151,8 +151,8 @@ async def test_get_session_file_finds_a_file_registered_by_another_instance(tmp_
     instance must be able to find a file a *different* instance registered
     earlier in the same turn, scoped strictly to its session."""
     fms_writer = _fms(tmp_path)
-    out_dir = tmp_path / "tmp" / "outputs"
-    out_dir.mkdir()
+    out_dir = tmp_path / "tmp" / "conversations" / "7" / "output"
+    out_dir.mkdir(parents=True)
     (out_dir / "report.csv").write_bytes(b"a,b\n1,2\n")
     user_context = {"user_id": "u1", "app_id": "app1"}
 
@@ -171,8 +171,8 @@ async def test_get_session_file_finds_a_file_registered_by_another_instance(tmp_
 @pytest.mark.asyncio
 async def test_get_session_file_is_scoped_to_the_exact_session(tmp_path):
     fms_writer = _fms(tmp_path)
-    out_dir = tmp_path / "tmp" / "outputs"
-    out_dir.mkdir()
+    out_dir = tmp_path / "tmp" / "conversations" / "7" / "output"
+    out_dir.mkdir(parents=True)
     (out_dir / "report.csv").write_bytes(b"a,b\n1,2\n")
     user_context = {"user_id": "u1", "app_id": "app1"}
 
@@ -221,7 +221,7 @@ async def test_get_session_file_rejects_a_symlink_escaping_tmp_base(tmp_path):
     outside_target = tmp_path / "outside-secret.txt"
     outside_target.write_text("top secret")
 
-    out_dir = tmp_path / "tmp" / "outputs"
+    out_dir = tmp_path / "tmp" / "conversations" / "7" / "output"
     out_dir.mkdir(parents=True)
     link_path = out_dir / "escape_link"
     link_path.symlink_to(outside_target)
