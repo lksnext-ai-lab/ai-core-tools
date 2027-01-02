@@ -302,6 +302,7 @@ class AgentStreamingService:
         # its own caller closes the generator afterwards.
         terminal_event_yielded = False
         resume_settled = resume is None
+        answered = None if resume is None else (resume.approval.agent_id, resume.approval.conversation_id)
 
         # Who is calling, for the log line of a blocked (retired-service) call. Plain
         # ContextVar set, never reset across a yield.
@@ -645,12 +646,14 @@ class AgentStreamingService:
                     # Read what the events need, then release the connection for the delivery.
                     interrupt, approval_id = approvals.sse_payload(approval), approval.id
                     _end_transaction(effective_db)
-                    # Started after the approval is recorded, so it cannot lose the pause, and before the first
-                    # event, so a client leaving there does not lose the files. API clients get the interrupt
-                    # without waiting for them; the web UI shows its card when the stream ends.
+                    # Started after the approval is recorded, so it cannot lose the pause, and before anything
+                    # that a leaving client can interrupt, so the files are not lost. API clients get the
+                    # interrupt without waiting for them; the web UI enables its card when the stream ends.
                     delivering = self.execution_service._start_pause_delivery(ctx)
                     # The turn's outcome is settled: a client leaving from here on is not a failed run.
                     terminal_event_yielded = True
+                    # Before the first event: a client leaving there ends the request, which removes the uploads.
+                    await self.execution_service._keep_uploads_for_approval(ctx, effective_db)
                     yield AgentStreamEvent(SSE_HITL_INTERRUPT, interrupt)
                     delivery = await self.execution_service._await_pause_delivery(delivering)
                     files_data = list(delivery.files_data)
@@ -940,6 +943,9 @@ class AgentStreamingService:
                     ),
                     ai_service_override=turn_config.metrics_service() if turn_config is not None else None,
                 )
+            # Last: it awaits, and a cancelled request must not skip the clean-up above.
+            if answered is not None and effective_db is not None:
+                await approvals.drop_held_uploads(effective_db, *answered)
 
     async def stream_agent_chat(
         self,

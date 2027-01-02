@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import ast
 import contextvars
 import functools
+import itertools
 import json
 import posixpath
 import shutil
@@ -14,6 +15,7 @@ from datetime import datetime
 from time import monotonic
 from typing import TYPE_CHECKING, List, Dict, Any, Optional, Callable
 from concurrent.futures import ThreadPoolExecutor
+import anyio
 from fastapi import UploadFile, HTTPException
 from sqlalchemy.orm import Session
 
@@ -63,6 +65,7 @@ from tools.sandbox.chat_guard import redacted_logs
 from models.hitl_approval import ApprovalChannel, ApprovalStatus, HITLApproval
 from services import hitl_approval_service as approvals
 from repositories.hitl_approval_repository import HITLApprovalRepository
+from repositories.repository_repository import RepositoryRepository
 
 if TYPE_CHECKING:
     from services.internal_chat.resolved_config import ResolvedChatConfig
@@ -300,7 +303,7 @@ class _LazySandboxHandle:
         way to tell whether one existed: the result is ``GONE``, so that files of earlier turns can still be saved.
         A sandbox that expired during this turn is ``FAILED``.
         """
-        from services.sandbox_output_pull import FetchBudget, FetchResult, FetchStatus, fetch_output_file
+        from services.sandbox_output_pull import FetchBudget, FetchResult, FetchStatus, Retry, fetch_output_file
         from services.sandbox_session_service import sandbox_session_service as _sss
 
         if not self._provider.requires_file_sync:
@@ -309,7 +312,9 @@ class _LazySandboxHandle:
         earlier_turn = handle is None
         if earlier_turn:
             if self._expired_this_turn:
-                return FetchResult(FetchStatus.FAILED, reason="the sandbox expired during this turn")
+                return FetchResult(
+                    FetchStatus.FAILED, reason="the sandbox expired during this turn", retry=Retry.NEXT_TURN
+                )
             # Only a conversation's sandbox is looked into: other keys can be shared by several callers, so what
             # they hold is nobody's earlier turn in particular.
             if not self.session_key.startswith("conv_"):
@@ -335,6 +340,34 @@ class _LazySandboxHandle:
             budget=self._fetch_budget, lease=lease, chat=self._chat, log_key=str(self.session_key),
             earlier_turn=earlier_turn, replaced=self._expired_this_turn,
         )
+
+    def remote_output_names(self) -> set:
+        """Names the remote sandbox has under ``output/``; empty for a shared disk or no sandbox yet.
+
+        Never creates a sandbox: this turn's, or the live one of the conversation. Blocking.
+        """
+        from services.sandbox_output_pull import _MAX_LIST_RESULTS
+        from services.sandbox_session_service import sandbox_session_service as _sss
+
+        if not self._provider.requires_file_sync:
+            return set()
+        handle = self.get_if_created()
+        if handle is None and self.session_key.startswith("conv_"):
+            handle = _sss.get_live(
+                self.session_key, self._provider,
+                sandbox_service_id=self.sandbox_service_id, owner=self._owner,
+            )
+        if handle is None:
+            return set()
+        with _sss.use(self.session_key, conversation=None, db=None, expected_seconds=30,
+                      sandbox_service_id=self.sandbox_service_id) as leased:
+            if leased is False:
+                return set()
+            with redacted_logs(self._chat):
+                listed = list(itertools.islice(self._provider.list_files(handle), _MAX_LIST_RESULTS))
+            return {
+                os.path.basename(_remote_workspace_relative(path)) for path in listed if _is_remote_output_file(path)
+            }
 
     def detach_from_request(self) -> None:
         """Forget the request's ORM objects, for work that may outlive the request (persistence uses the key)."""
@@ -1389,6 +1422,20 @@ class AgentExecutionService:
         channel: ApprovalChannel,
     ) -> Dict[str, Any]:
         """Run the rest of a turn for a claimed approval and record its outcome."""
+        agent_id, conversation_id = resume.approval.agent_id, resume.approval.conversation_id
+        try:
+            result = await self._run_approved_turn(db, resume, user_context, channel)
+        finally:
+            await approvals.drop_held_uploads(db, agent_id, conversation_id)
+        return result
+
+    async def _run_approved_turn(
+        self,
+        db: Session,
+        resume: "approvals.ResumeRequest",
+        user_context: Dict[str, Any],
+        channel: ApprovalChannel,
+    ) -> Dict[str, Any]:
         approval_id = resume.approval.id
         try:
             result = await self.execute_agent_chat_with_file_refs(
@@ -1489,8 +1536,11 @@ class AgentExecutionService:
                 "effective_conv_id": ctx.effective_conv_id,
             }
             _end_transaction(db)
-            # After the approval is recorded, so a slow, failing or interrupted delivery cannot lose the pause.
-            delivery = await self._deliver_pause_outputs(ctx)
+            # After the approval is recorded, so a slow, failing or interrupted delivery cannot lose the pause,
+            # and before the uploads are copied, so a request cancelled during the copy does not lose it either.
+            delivering = self._start_pause_delivery(ctx)
+            await self._keep_uploads_for_approval(ctx, db)
+            delivery = await self._await_pause_delivery(delivering)
             response["metadata"].update(delivery.response_extras())
             response["files_data"] = list(delivery.files_data)
             return response
@@ -1517,6 +1567,39 @@ class AgentExecutionService:
             "The tool was not executed.",
             approval_id=approval.id,
         )
+
+    async def _keep_uploads_for_approval(self, ctx: AgentExecutionContext, db: Session) -> None:
+        """Keep this turn's uploads for the resumed turn, if the agent could save them then. Never raises.
+
+        The upload of a first message without ``conversation_id`` is removed when its request ends. The copy runs
+        off the event loop; a cancelled request, however many times it is cancelled, waits for it, so that the
+        sources are not removed under it.
+        """
+        try:
+            uploads = [f for f in ctx.processed_files if f.get("uploaded_this_turn")]
+            if not uploads:
+                return
+            can_save = bool(RepositoryRepository.get_save_targets(db, ctx.agent_id))
+            _end_transaction(db)  # no connection is held during the copy, or the delivery that follows
+            if not can_save:
+                return
+            copying = asyncio.ensure_future(asyncio.to_thread(
+                FileManagementService().hold_uploads,
+                ctx.agent_id, ctx.user_context, ctx.effective_conv_id, uploads,
+            ))
+            cancelled = None
+            # The scope holds back anyio's repeated cancellation (a client gone); the loop holds back ``cancel()``.
+            with anyio.CancelScope(shield=True):
+                while not copying.done():
+                    try:
+                        await asyncio.wait([copying])  # never cancels the copy
+                    except asyncio.CancelledError as exc:
+                        cancelled = exc
+            if cancelled is not None:
+                raise cancelled
+            copying.result()
+        except Exception as exc:  # noqa: BLE001 - the pause must still be answered
+            logger.warning("Could not keep the uploads of a paused turn (%s)", type(exc).__name__)
 
     async def _reject_in_place(self, paused: RunPausedForApproval, approval: HITLApproval, db: Session) -> None:
         """Reject a pause nobody can answer so the conversation is not left paused."""

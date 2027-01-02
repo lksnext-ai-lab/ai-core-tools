@@ -25,6 +25,7 @@ from sqlalchemy import text
 from db.database import SessionLocal, engine
 from models.hitl_approval import ApprovalChannel, ApprovalStatus
 from repositories.hitl_approval_repository import HITLApprovalRepository
+from services.hitl_approval_service import drop_held_uploads
 from tools.stream_guard import AGENT_RUN_TIMEOUT_SECONDS
 from utils.config import Config
 from utils.logger import get_logger
@@ -66,6 +67,7 @@ async def _recover_stuck(db) -> None:
             approval.decided_at = datetime.now(timezone.utc)
         approval.last_error = "Recovered after the process resolving it stopped"
         db.commit()
+        await drop_held_uploads(db, approval.agent_id, approval.conversation_id)  # kept while it is pending again
         logger.warning("HITL approval %s recovered from a stuck transition -> %s", approval_id, approval.status)
 
 

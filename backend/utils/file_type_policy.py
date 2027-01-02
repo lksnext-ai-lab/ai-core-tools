@@ -44,16 +44,16 @@ DANGEROUS_EXTENSIONS: frozenset[str] = frozenset(
     {
         # Active web content
         ".html", ".htm", ".xhtml", ".xhtm", ".xht", ".shtml", ".svg", ".svgz", ".js", ".mjs", ".cjs", ".xml",
-        ".xsl", ".mht", ".mhtml", ".hta",
+        ".xsl", ".xslt", ".mht", ".mhtml", ".hta",
         # Windows and shell scripts, shortcuts and settings
         ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".sh", ".lnk", ".url", ".reg",
         ".scf", ".desktop", ".wsc", ".sct", ".ps1xml", ".settingcontent-ms",
         # Executables, installers and packages
         ".exe", ".dll", ".com", ".scr", ".pif", ".cpl", ".msc", ".msi", ".msp", ".msix", ".msixbundle", ".appx",
         ".appxbundle", ".jar", ".jnlp", ".apk", ".dmg", ".pkg", ".deb", ".rpm", ".so", ".elf", ".appimage", ".chm",
-        ".application", ".gadget", ".inf",
+        ".application", ".gadget", ".inf", ".msu", ".cab", ".run", ".command",
         # Disk images
-        ".iso", ".img", ".vhd", ".vhdx",
+        ".iso", ".img", ".vhd", ".vhdx", ".vmdk", ".vdi", ".wim",
         # Office files that run macros, and Excel add-ins
         ".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".xlsb", ".xll", ".pptm", ".potm", ".ppsm", ".ppam", ".sldm",
         ".xla", ".ppa", ".mde", ".accde",

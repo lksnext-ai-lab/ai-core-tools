@@ -406,6 +406,7 @@ async def _run_hitl(chain, *, approvals_overrides=None, **kwargs):
 
     execution_service = MagicMock()
     execution_service._prepare_turn = AsyncMock(return_value=_hitl_ctx())
+    execution_service._keep_uploads_for_approval = AsyncMock()
     execution_service._finalize_turn = AsyncMock(return_value={
         "parsed_response": "ok", "effective_conv_id": 7, "files_data": []})
     execution_service._reject_in_place = AsyncMock()
@@ -456,6 +457,9 @@ async def test_pause_records_approval_and_emits_interrupt():
     assert any('"hitl_interrupt"' in e and '"approval_id": "appr-1"' in e and '"call_1"' in e for e in events)
     assert any('"requires_approval"' in e and '"hitl_paused": true' in e for e in events)
     execution_service._finalize_turn.assert_not_awaited()
+    # The delivery is started first: copying the uploads is something a leaving client can interrupt.
+    calls = [name for name, _, _ in execution_service.mock_calls]
+    assert calls.index("_start_pause_delivery") < calls.index("_keep_uploads_for_approval")
 
 
 @pytest.mark.asyncio

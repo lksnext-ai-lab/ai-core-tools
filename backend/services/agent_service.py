@@ -17,6 +17,7 @@ from tools.vector_stores.metadata_filters import (
 )
 from utils import a2a_config
 from utils.logger import get_logger
+from utils.platform_tool_names import is_platform_tool_name, platform_name_message
 from types import SimpleNamespace
 import json
 
@@ -618,6 +619,10 @@ class AgentService:
             # Concurrent saves of one agent run one after the other, each on the latest silos and filters.
             AgentRepository.lock_for_update(db, agent)
         previous_name = agent.name if agent else None
+        # Only for a new name: an agent that already has such a name stays editable.
+        new_name = agent_data.get('name')
+        if new_name != previous_name and is_platform_tool_name(new_name):
+            raise AgentConfigError(platform_name_message(new_name))
 
         if not agent:
             # Enforce per-app agent limit before creation (SaaS mode only)

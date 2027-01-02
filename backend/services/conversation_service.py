@@ -498,11 +498,25 @@ class ConversationService:
         await ConversationService.delete_conversation_history(conversation)
 
         # Delete the conversation record
+        agent_id = conversation.agent_id
         db.delete(conversation)
         db.commit()
-        
+
+        # Its approvals went with the row: nothing will release the uploads kept for one.
+        await ConversationService._release_held_uploads(agent_id, conversation_id)
+
         logger.info(f"Deleted conversation {conversation_id}")
         return True
+
+    @staticmethod
+    async def _release_held_uploads(agent_id: int, conversation_id: int) -> None:
+        """Best effort, off the event loop: the temporary-file sweep removes what is left."""
+        try:
+            from services.file_management_service import FileManagementService
+
+            await run_in_threadpool(FileManagementService().release_held_uploads, agent_id, conversation_id)
+        except Exception as exc:  # noqa: BLE001 - the conversation is already deleted
+            logger.warning("Could not remove the held uploads of a deleted conversation (%s)", type(exc).__name__)
     
     @staticmethod
     async def get_conversation_history(

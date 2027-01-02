@@ -13,6 +13,7 @@ that records who may answer it, until when, and what was decided:
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import uuid
@@ -22,7 +23,8 @@ from typing import Any, Dict, List, Optional
 
 import jsonschema
 from langchain_core.messages import AIMessage
-from sqlalchemy.orm import Session
+from sqlalchemy import event
+from sqlalchemy.orm import Session, SessionTransaction
 
 from models.hitl_approval import (
     INTERACTIVE_CHANNELS,
@@ -535,13 +537,58 @@ def release(db: Session, approval_id: str, error: str) -> None:
     db.commit()
 
 
+async def drop_held_uploads(db: Session, agent_id: int, conversation_id: int) -> None:
+    """Remove the uploads kept for an approval, unless the conversation still waits for one. Never raises.
+
+    See ``FileManagementService.hold_uploads``. Per conversation and not per approval: a resumed run can pause
+    again and still need them. The files are read and removed in a worker thread, also if the caller is cancelled.
+    """
+    try:
+        if HITLApprovalRepository.get_open_for_conversation(db, conversation_id) is not None:
+            return
+    except Exception as exc:  # noqa: BLE001 - the temporary-file sweep removes what is left
+        logger.warning("Could not look up the approvals of a conversation (%s)", type(exc).__name__)
+        return
+    releasing = asyncio.get_running_loop().run_in_executor(None, _release_held_uploads, agent_id, conversation_id)
+    await asyncio.shield(releasing)
+
+
+def _release_held_uploads(agent_id: int, conversation_id: int) -> None:
+    """Never raises: what is left is removed by the persistent sweep after ``TMP_PERSISTENT_TTL_DAYS``."""
+    try:
+        from services.file_management_service import FileManagementService
+
+        FileManagementService().release_held_uploads(agent_id, conversation_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not remove the uploads kept for an approval (%s)", type(exc).__name__)
+
+
+# Session.info key: conversations whose held uploads go once the caller's transaction is committed.
+_RELEASE_ON_COMMIT = "hitl_release_held_uploads"
+
+
+@event.listens_for(Session, "after_commit")
+def _release_after_commit(session: Session) -> None:
+    if session.in_nested_transaction():  # a savepoint was released: nothing is committed yet
+        return
+    for agent_id, conversation_id in session.info.pop(_RELEASE_ON_COMMIT, ()):
+        _release_held_uploads(agent_id, conversation_id)
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _forget_when_the_transaction_ends(session: Session, transaction: SessionTransaction) -> None:
+    if transaction.parent is None:  # rolled back or closed without a commit: the uploads stay
+        session.info.pop(_RELEASE_ON_COMMIT, None)
+
+
 def cancel_pending_for_agents(db: Session, agent_ids: List[int], reason: str) -> int:
     """Close the agents' pending approvals after their approval rules changed.
 
     A resume re-runs the middleware with the *current* rules: if a tool no longer needs
     approval the decision would be ignored and the tool would run even when rejected. So
     those approvals can no longer be answered. Their paused turn is dropped by the chat's
-    incomplete-checkpoint recovery on the next message. The caller commits.
+    incomplete-checkpoint recovery on the next message. The caller commits; the uploads kept for
+    those approvals are removed after that commit. An approval being resolved is left to its run.
     """
     if agent_ids:
         internal_ids = AgentRepository.get_internal_chat_ids(db, agent_ids)
@@ -551,13 +598,21 @@ def cancel_pending_for_agents(db: Session, agent_ids: List[int], reason: str) ->
                 "cancel_pending_for_agents ignored internal chat agent id(s) %s (%s)", sorted(internal_ids), reason
             )
             agent_ids = [agent_id for agent_id in agent_ids if agent_id not in internal_ids]
-    approval_ids = HITLApprovalRepository.list_open_ids_for_agents(db, agent_ids)
-    for approval_id in approval_ids:
+    cancelled = 0
+    for approval_id in HITLApprovalRepository.list_open_ids_for_agents(db, agent_ids):
+        # Compare-and-set: someone may have started answering it since it was listed.
+        if not HITLApprovalRepository.claim(db, approval_id, ApprovalStatus.PENDING, ApprovalStatus.CANCELLED):
+            continue
         approval = HITLApprovalRepository.get(db, approval_id)
+        db.refresh(approval)
         _set_final(approval, ApprovalStatus.CANCELLED, reason=reason)
-    if approval_ids:
-        logger.info("Cancelled %d pending HITL approval(s) for agents %s (%s)", len(approval_ids), agent_ids, reason)
-    return len(approval_ids)
+        db.flush()  # so that the conversation no longer counts as waiting
+        if HITLApprovalRepository.get_open_for_conversation(db, approval.conversation_id) is None:
+            db.info.setdefault(_RELEASE_ON_COMMIT, set()).add((approval.agent_id, approval.conversation_id))
+        cancelled += 1
+    if cancelled:
+        logger.info("Cancelled %d pending HITL approval(s) for agents %s (%s)", cancelled, agent_ids, reason)
+    return cancelled
 
 
 def is_interactive(channel: ApprovalChannel) -> bool:

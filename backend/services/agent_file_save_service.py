@@ -15,9 +15,12 @@ import json
 import mimetypes
 import os
 import stat
+import threading
+import time
 import unicodedata
+from collections import deque
 from collections.abc import Collection, Iterator, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -58,7 +61,7 @@ from utils.path_safety import UnsafePathError, repository_entry_path, validate_p
 logger = get_logger(__name__)
 
 AGENT_OUTPUT_DIR = "agent-output"
-# How long a save waits for its file to be indexed; indexing goes on by itself after that.
+# How long the saves of one turn wait, together, for their files to be indexed; indexing goes on by itself after.
 INDEXING_WAIT_SECONDS = 60
 # Saves of one App waiting for an upload slot, so that they do not fill the queue every App shares.
 MAX_WAITING_SAVES_PER_APP = 4
@@ -66,6 +69,7 @@ MAX_WAITING_SAVES_PER_APP = 4
 INDEXING_SKIPPED_MSG = "Not indexed: too many files were being indexed. Re-index it."
 
 _OUTPUT_PREFIX = "output/"
+_NO_QUOTES = str.maketrans("", "", "'\"\u2018\u2019\u201c\u201d")
 _MAX_FOLDER_NAME_BYTES = 100
 _MAX_EXTENSION_CHARS = 45  # Resource.type
 _STAGED_PREFIX = ".upload-"  # repository_files' temporary files, which the clean-up worker removes
@@ -105,6 +109,7 @@ class SaveOutcome(StrEnum):
     NOT_SEARCHABLE_TYPE = "stored_not_searchable"
     NOT_SEARCHABLE_YET = "stored_not_searchable_yet"
     INDEXING_FAILED = "stored_with_indexing_error"
+    NOT_INDEXED_BUSY = "stored_not_indexed_busy"
 
 
 class SaveErrorCode(StrEnum):
@@ -214,11 +219,86 @@ class _Truncated(Exception):
     """The opened file became shorter than it was."""
 
 
-async def save_file(request: SaveRequest) -> SaveResult:
+class TurnIndexing:
+    """The indexing of the files one turn saves: one job, one share of ``bulkheads.INDEXING``, one wait budget.
+
+    The job runs in the indexing threads, one file per pool task, in the order they were added, and ends when there
+    are none left, whatever happens to the turn. ``remaining`` is what the turn may still wait for it.
+    """
+
+    def __init__(self, app_id: int) -> None:
+        self.app_id = app_id
+        self.remaining = float(INDEXING_WAIT_SECONDS)
+        self._lock = threading.Lock()
+        self._queue: deque[tuple[int, Future]] = deque()
+        self._running = False  # a job is submitted or running, and holds the share
+        self._waiting_for_thread = False  # submitted while every thread had a job
+
+    def add(self, resource_id: int) -> Optional[tuple[Future, bool]]:
+        """Queue one file. None if there is no share for the App, or no job can be started.
+
+        Returns the future of "this job indexed it" and whether the job waits for a thread to start.
+        """
+        with self._lock:
+            done: Future = Future()
+            if self._running:
+                self._queue.append((resource_id, done))
+                return done, self._waiting_for_thread
+            share = bulkheads.INDEXING
+            taken = share.try_take(self.app_id)
+            if not taken:
+                return None
+            self._running, self._share = True, share
+            self._waiting_for_thread = taken > _INDEXING_THREADS
+            self._queue.append((resource_id, done))
+            if not self._submit():
+                self._queue.pop()
+                self._finish()
+                return None
+            return done, self._waiting_for_thread
+
+    def _submit(self) -> bool:
+        """Hand the next file to the indexing threads. False if they no longer take work (shutting down)."""
+        try:
+            _INDEXING_POOL.submit(contextvars.copy_context().run, self._index_next)
+        except RuntimeError as exc:
+            logger.warning("Could not start indexing saved files (%s)", type(exc).__name__)
+            return False
+        return True
+
+    def _finish(self) -> None:
+        """End the job and give its share back. The caller holds the lock."""
+        self._running = False
+        self._share.give_back(self.app_id)
+
+    def _index_next(self) -> None:
+        """Index one file and queue the job again behind the others, so that no turn keeps a thread."""
+        with self._lock:
+            self._waiting_for_thread = False
+            resource_id, done = self._queue.popleft()
+        ran = False
+        try:
+            ran = _index_unfinished(resource_id)
+        finally:
+            done.set_result(ran)
+            with self._lock:
+                if not self._queue:
+                    self._finish()
+                else:
+                    self._waiting_for_thread = self._share.in_use > _INDEXING_THREADS
+                    if not self._submit():
+                        # The files left stay as stored: they can be re-indexed.
+                        while self._queue:
+                            self._queue.popleft()[1].set_result(False)
+                        self._finish()
+
+
+async def save_file(request: SaveRequest, indexing: Optional[TurnIndexing] = None) -> SaveResult:
     """Save one file. Await it on the event loop: the blocking work runs in worker threads.
 
     It takes one of the slots of repository uploads (per process and per App), waiting on the event loop like an
-    upload does, and keeps it while the file is stored and for up to ``INDEXING_WAIT_SECONDS`` of indexing. After
+    upload does, and keeps it while the file is stored and while it waits for the indexing, at most what is left
+    of ``indexing.remaining`` (the saves of one turn share ``indexing``; alone, ``INDEXING_WAIT_SECONDS``). After
     that, or at once if the indexing has to wait for a thread, the slot is free, the result is
     ``NOT_SEARCHABLE_YET`` and indexing goes on by itself. A cancellation stops the wait for a slot; once it has
     one, the save finishes and frees it by itself.
@@ -227,6 +307,7 @@ async def save_file(request: SaveRequest) -> SaveResult:
         SaveError: Nothing was saved, unless the code is ``FAILED`` and the message says otherwise.
     """
     holding_slot = asyncio.Event()
+    turn = indexing or TurnIndexing(request.app_id)
 
     async def in_slot() -> SaveResult:
         with SessionLocal() as db:  # the bulkhead commits it before waiting; it opens no connection
@@ -235,7 +316,7 @@ async def save_file(request: SaveRequest) -> SaveResult:
                 result = await asyncio.to_thread(_save, request)
                 if result.replayed or result.outcome != SaveOutcome.NOT_SEARCHABLE_YET:
                     return result
-                return replace(result, outcome=await _index_within_wait(request.app_id, result.resource_id))
+                return replace(result, outcome=await _index_within_wait(turn, result.resource_id))
 
     task = asyncio.create_task(in_slot())
     try:
@@ -264,27 +345,34 @@ async def name_to_fetch(request: SaveRequest) -> Optional[str]:
     return await asyncio.to_thread(_name_to_fetch, request)
 
 
+def list_save_targets(agent_id: int, app_id: int) -> list[tuple[int, str]]:
+    """``(repository_id, label)`` of every repository the agent may save to now; ``[]`` for none. Blocking."""
+    with SessionLocal() as db:
+        targets = RepositoryRepository.get_save_targets(db, agent_id)
+        return [(t.repository_id, _label(t)) for t in targets if t.app_id == app_id]
+
+
 def _forget(task: asyncio.Task) -> None:
     _finishing.discard(task)
     if not task.cancelled() and task.exception() is not None:
         logger.warning("A save whose turn was cancelled failed (%s)", type(task.exception()).__name__)
 
 
-async def _index_within_wait(app_id: int, resource_id: int) -> SaveOutcome:
-    """Index the saved file in the indexing threads, waiting at most ``INDEXING_WAIT_SECONDS`` for it."""
-    share = bulkheads.INDEXING
-    taken = share.try_take(app_id)
-    if not taken:
-        logger.warning("Saved resource %s is not indexed: app %s has too many indexing jobs", resource_id, app_id)
+async def _index_within_wait(turn: TurnIndexing, resource_id: int) -> SaveOutcome:
+    """Add the saved file to the turn's indexing job and wait for it, within what is left of the turn's budget."""
+    added = turn.add(resource_id)
+    if added is None:
+        logger.warning("Saved resource %s is not indexed: no indexing job for app %s", resource_id, turn.app_id)
         await asyncio.to_thread(_mark_skipped, resource_id)
-        return SaveOutcome.INDEXING_FAILED
-    context = contextvars.copy_context()
-    job = _INDEXING_POOL.submit(context.run, _index_unfinished, resource_id)
-    job.add_done_callback(lambda _job: share.give_back(app_id))
-    if taken > _INDEXING_THREADS:  # every thread has a job: this one waits its turn without holding the upload slot
+        return SaveOutcome.NOT_INDEXED_BUSY
+    job, waiting_for_thread = added
+    # Every thread has a job, or the turn has waited enough: the upload slot is not held for this.
+    if waiting_for_thread or turn.remaining <= 0:
         return SaveOutcome.NOT_SEARCHABLE_YET
+    started = time.monotonic()
     # ``wait`` leaves the job running when the time is up, where ``wait_for`` would cancel it.
-    done, _ = await asyncio.wait([asyncio.wrap_future(job)], timeout=INDEXING_WAIT_SECONDS)
+    done, _ = await asyncio.wait([asyncio.wrap_future(job)], timeout=turn.remaining)
+    turn.remaining -= time.monotonic() - started
     ran_here = bool(done) and job.result()
     outcome = await asyncio.to_thread(_outcome_of, resource_id)
     if ran_here and outcome == SaveOutcome.NOT_SEARCHABLE_YET:  # it ran and could not store how it went
@@ -382,7 +470,9 @@ def _targets(db: Session, request: SaveRequest) -> list[Row]:
 
 
 def _label(target: Row) -> str:
-    return sanitize_metadata_value(target.repository_name or "", max_len=100) or f"repository {target.repository_id}"
+    """The repository's name as the model is told it: one line, without quotes that could end it early."""
+    name = sanitize_metadata_value((target.repository_name or "").translate(_NO_QUOTES), max_len=100)
+    return name or f"repository {target.repository_id}"
 
 
 def _choose(targets: list[Row], choice: Optional[str | int]) -> Row:
@@ -599,7 +689,9 @@ def _registered_candidates(
             if wanted not in (file_id, filename, disk_name):
                 continue
             parts = _parts_under(fms.tmp_base_folder, os.path.join(fms.tmp_base_folder, file_path))
-            if parts is None or parts[:-1] not in allowed:
+            # An upload kept for an approval: only in the folder of its own id.
+            held = [["persistent", key, "held", file_id]] if session_conversation is not None else []
+            if parts is None or parts[:-1] not in allowed + held:
                 # The session's own earlier outputs are not uploads: skipped without a warning.
                 if parts is None or parts[:2] not in own_dirs:
                     _warn_unsafe(request, "a file record points outside its session")
@@ -804,6 +896,8 @@ def _outcome_for(resource: Resource) -> SaveOutcome:
         return SaveOutcome.NOT_SEARCHABLE_TYPE
     if resource.error_message == INDEXING_UNFINISHED_MSG:
         return SaveOutcome.NOT_SEARCHABLE_YET
+    if resource.error_message == INDEXING_SKIPPED_MSG:
+        return SaveOutcome.NOT_INDEXED_BUSY
     return SaveOutcome.INDEXING_FAILED
 
 

@@ -134,6 +134,7 @@ _THINKING_MESSAGES: dict[str, str] = {
     "image_generation":         "Generating image...",
     "fetch_file_in_base64":     "Processing file...",
     "download_url_to_workspace":"Downloading file...",
+    "save_file_to_repository":  "Saving the file to the repository...",
     "skill_loader":             "Loading skill...",
     "load_skill":               "Loading skill...",
 }

@@ -859,7 +859,7 @@ def test_a_replay_of_a_file_moved_out_of_the_folder_saves_it_again(world):
     assert save(world, "a.csv", tool_call_id="call-1").resource_id != first.resource_id
 
 
-def test_the_marker_is_removed_with_the_conversation_and_kept_out_of_the_workspace(world):
+def test_the_marker_is_removed_with_the_session_files_and_kept_out_of_the_workspace(world):
     generated(world, "a.csv")
     save(world, "a.csv", tool_call_id="call-1")
 
@@ -1156,12 +1156,12 @@ def test_an_app_cannot_take_every_indexing_thread(world, blocked, monkeypatch):
     first, second, third = (save(world, "a.txt", tool_call_id=f"call-{n}") for n in range(3))
 
     assert [first.outcome, second.outcome, third.outcome] == [
-        SaveOutcome.NOT_SEARCHABLE_YET, SaveOutcome.NOT_SEARCHABLE_YET, SaveOutcome.INDEXING_FAILED
+        SaveOutcome.NOT_SEARCHABLE_YET, SaveOutcome.NOT_SEARCHABLE_YET, SaveOutcome.NOT_INDEXED_BUSY
     ]
     assert (row_of(third).status, row_of(third).error) == ("error", service.INDEXING_SKIPPED_MSG)
     assert share.in_use == 2
     replay = save(world, "a.txt", tool_call_id="call-2")
-    assert (replay.replayed, replay.outcome) == (True, SaveOutcome.INDEXING_FAILED)
+    assert (replay.replayed, replay.outcome) == (True, SaveOutcome.NOT_INDEXED_BUSY)
 
 
 def test_with_no_free_indexing_thread_the_save_answers_at_once(world, mocker, blocked, monkeypatch):

@@ -51,6 +51,7 @@ from repositories.ai_service_repository import AIServiceRepository
 from repositories.silo_repository import SiloRepository
 from repositories.output_parser_repository import OutputParserRepository
 from repositories.mcp_config_repository import MCPConfigRepository
+from utils.platform_tool_names import is_platform_tool_name, platform_name_message
 from utils.schema_utils import sanitize_identifier
 from utils.service_lifecycle import SERVICE_KIND_AI, RetiredServiceAssignmentError, ensure_assignable
 import logging
@@ -84,6 +85,10 @@ def _a2a_import_fields(agent_schema: ExportAgentSchema) -> Dict[str, object]:
         "a2a_skill_tags": list(agent_schema.a2a_skill_tags or []),
         "a2a_examples": list(agent_schema.a2a_examples or []),
     }
+
+
+def _reserved_name_warning(name: str, new_name: str, verb: str) -> str:
+    return f"Agent '{name}' {verb} imported as '{new_name}': the name is a platform tool's"
 
 
 class AgentImportService:
@@ -141,6 +146,8 @@ class AgentImportService:
         self.mcp_import = MCPConfigImportService(session)
         self.a2a_import = A2AConnectionImportService(session)
         self.middleware_import = MiddlewareImportService(session)
+        # (app_id, name in the file) -> agent id, of agents renamed because their name is a platform tool's.
+        self._renamed_reserved: Dict[tuple, int] = {}
 
     def get_by_name_and_app(
         self, name: str, app_id: int
@@ -159,6 +166,19 @@ class AgentImportService:
             .filter(Agent.name == name, Agent.app_id == app_id, Agent.visible_clause())
             .first()
         )
+
+    def _free_agent_name(self, reserved: str, app_id: int) -> str:
+        name, counter = f"{reserved} (agent)", 1
+        while self.get_by_name_and_app(name, app_id):
+            counter += 1
+            name = f"{reserved} (agent {counter})"
+        return name
+
+    def _reserved_name_warnings(self, name: str, app_id: int, existing_agent: Optional[Agent]) -> List[str]:
+        """What a preview says of the rename an import does. An agent of that name is overridden or renamed anyway."""
+        if existing_agent is not None or not is_platform_tool_name(name):
+            return []
+        return [_reserved_name_warning(name, self._free_agent_name(name, app_id), "will be")]
 
     def validate_import(
         self, export_data: AgentExportFileSchema, app_id: int
@@ -183,6 +203,7 @@ class AgentImportService:
         warnings = []
         missing_dependencies = []
         requires_ai_service_selection = False
+        warnings.extend(self._reserved_name_warnings(export_data.agent.name, app_id, existing_agent))
 
         # Check AI service dependency (MANDATORY)
         if export_data.agent.service_name:
@@ -271,6 +292,7 @@ class AgentImportService:
         existing_agent = self.get_by_name_and_app(
             export_data.agent.name, app_id
         )
+        global_warnings.extend(self._reserved_name_warnings(export_data.agent.name, app_id, existing_agent))
         agent_preview = ComponentPreviewItem(
             component_type=ComponentType.AGENT,
             component_name=export_data.agent.name,
@@ -564,6 +586,15 @@ class AgentImportService:
         elif new_name:
             # No conflict but user provided a custom name
             agent_name = new_name
+
+        # A new agent may not take a platform tool's name; an override keeps the name of its agent.
+        reserved_name = None
+        keeps_name = existing_agent is not None and conflict_mode == ConflictMode.OVERRIDE
+        if not keeps_name and is_platform_tool_name(agent_name):
+            if agent_name == new_name:
+                raise ValueError(platform_name_message(agent_name))
+            reserved_name, agent_name = agent_name, self._free_agent_name(agent_name, app_id)
+            warnings.append(_reserved_name_warning(reserved_name, agent_name, "was"))
 
         # Step 1: Import or resolve AI service (MANDATORY)
         service_id = None
@@ -1045,6 +1076,16 @@ class AgentImportService:
             self._attach_middlewares(new_agent, middleware_ids, warnings)
         self.session.commit()
 
+        if reserved_name:
+            self._renamed_reserved[(app_id, reserved_name)] = new_agent.agent_id
+            if middleware_id_map is not None:  # a full App import: its rules came first, with the file's names
+                from services.middleware_service import MiddlewareService
+
+                MiddlewareService.rename_tool_in_approval_rules(
+                    self.session, app_id, sanitize_identifier(reserved_name), sanitize_identifier(agent_name),
+                    only_ids=set(middleware_id_map.values()),  # the imported rules: not those of other agents
+                )
+
         return ImportSummarySchema(
             component_type=ComponentType.AGENT,
             component_id=new_agent.agent_id,
@@ -1133,6 +1174,8 @@ class AgentImportService:
             # Check if tool was imported
             if tool_ref.tool_agent_name in imported_tool_ids:
                 tool_id = imported_tool_ids[tool_ref.tool_agent_name]
+            elif (app_id, tool_ref.tool_agent_name) in self._renamed_reserved:
+                tool_id = self._renamed_reserved[(app_id, tool_ref.tool_agent_name)]
             else:
                 # Try to find by name
                 tool_agent = (

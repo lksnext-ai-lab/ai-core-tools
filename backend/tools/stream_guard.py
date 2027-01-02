@@ -4,14 +4,18 @@ The agent generator runs in a single producer task (LangGraph keeps context vari
 across steps, so its steps must not be spread over different tasks) and feeds a queue.
 The consumer forwards events, sends an SSE comment while the agent is silent so proxies
 do not drop the connection, and cancels the producer when the turn exceeds its time
-budget. Cancelling the consumer (client gone) cancels the producer too.
+budget. Cancelling the consumer (client gone) cancels the producer too, once, and waits a bounded time for it.
 """
 import asyncio
-from contextlib import suppress
 from typing import AsyncIterator, Callable
+
+import anyio
 
 from tools.streaming_utils import format_sse_event
 from utils.config import Config
+from utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 SSE_HEARTBEAT = ": ping\n\n"
 HEARTBEAT_SECONDS = 15.0
@@ -20,6 +24,10 @@ AGENT_RUN_TIMEOUT_SECONDS: int = Config.get_int_env_var("AICT_AGENT_RUN_TIMEOUT_
 RUN_TIMEOUT_MESSAGE = "The agent took too long to answer and was stopped. Please try again."
 
 _END = object()
+# How long a cancelled producer gets to clean up before the request stops waiting for it.
+STOP_WAIT_SECONDS = 30.0
+# Producers that outlived that wait: referenced until they end.
+_abandoned: set = set()
 
 
 async def _pump(source: AsyncIterator[str], queue: asyncio.Queue) -> None:
@@ -34,10 +42,21 @@ async def _pump(source: AsyncIterator[str], queue: asyncio.Queue) -> None:
 
 
 async def _stop(producer: asyncio.Task) -> None:
-    if not producer.done():
+    """Cancel the producer and let it clean up.
+
+    A client that leaves cancels this task through an anyio scope, again and again. Unshielded, each of those
+    cancellations would reach the producer and interrupt its clean-up.
+    """
+    if producer.done():
+        return
+    producer.cancel()
+    with anyio.CancelScope(shield=True):
+        done, _ = await asyncio.wait({producer}, timeout=STOP_WAIT_SECONDS)
+    if not done:
         producer.cancel()
-        with suppress(asyncio.CancelledError):
-            await producer
+        _abandoned.add(producer)
+        producer.add_done_callback(_abandoned.discard)
+        logger.warning("An agent stream did not stop %s s after being cancelled", STOP_WAIT_SECONDS)
 
 
 async def guarded_stream(

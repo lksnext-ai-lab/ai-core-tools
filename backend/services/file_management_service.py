@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import uuid
 import logging
@@ -30,6 +31,10 @@ logger = get_logger(__name__)
 #   the background cleanup worker after TMP_PERSISTENT_TTL_DAYS of inactivity.
 STORAGE_STRATEGY_EPHEMERAL = "ephemeral"
 STORAGE_STRATEGY_PERSISTENT = "persistent"
+# In the metadata of an upload that is kept only while its conversation waits for an approval.
+_HELD_FOR_APPROVAL = "held_for_approval"
+# Folder of a session that holds the originals of those uploads, one sub-folder per file id.
+_HELD_DIR = "held"
 
 
 def extract_text_from_path(path: str, filename: str) -> Optional[str]:
@@ -529,7 +534,9 @@ class FileManagementService:
     def session_metadata_dir(
         self, agent_id: int, user_context: Optional[Dict], conversation_id: Optional[str]
     ) -> Optional[str]:
-        """Directory for extra per-session records, removed with the conversation; it may not exist yet.
+        """Directory for extra per-session records; it may not exist yet.
+
+        Removed with the session's files (``delete_conversation_storage``), or else by the persistent sweep.
 
         None when the session only has ephemeral uploads: creating its persistent directory would hide them
         from ``list_attached_files``.
@@ -1019,6 +1026,106 @@ class FileManagementService:
                 # The background sweep will catch this on the next pass.
                 pass
 
+    def hold_uploads(
+        self, agent_id: int, user_context: Optional[Dict], conversation_id: int, uploads: List[Dict[str, Any]]
+    ) -> None:
+        """Keep a turn's ephemeral uploads as files of the conversation, for the turn an approval resumes.
+
+        The request removes its ephemeral uploads when it ends, also when the run paused for approval. Each one
+        of ``uploads`` (dicts with ``file_id``) is copied to ``held/<file_id>/`` of the conversation's session,
+        with its record flagged, until :meth:`release_held_uploads`. The clean-up worker's persistent sweep
+        removes what is left behind. Files that are not ephemeral uploads of this caller are left alone.
+        Blocking and never raises; the caller must not remove the sources while it runs.
+        """
+        source_key = self._get_session_key(agent_id, user_context, None)
+        target_key = self._get_session_key(agent_id, user_context, str(conversation_id))
+        for upload in uploads:
+            file_id = str(upload.get("file_id") or "")
+            try:
+                self._hold_upload(source_key, target_key, str(conversation_id), file_id)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                logger.warning("Could not keep an upload for its approval (%s)", type(exc).__name__)
+
+    def _hold_upload(self, source_key: str, target_key: str, conversation_id: str, file_id: str) -> None:
+        source_dir = resolve_within(self._ephemeral_dir, source_key)
+        metadata_path = resolve_within(source_dir, f"{file_id}.json")
+        content_path = resolve_within(source_dir, f"{file_id}.content")
+        if not os.path.isfile(metadata_path) or not os.path.isfile(content_path):
+            return
+        with open(metadata_path, encoding="utf-8") as fh:
+            metadata = json.load(fh)
+        original = resolve_within(self._tmp_base_folder, metadata["file_path"])
+        if os.path.dirname(original) != source_dir or not os.path.isfile(original):
+            return
+
+        target_dir = resolve_within(self._persistent_dir, target_key)
+        held_dir = self._held_upload_dir(target_dir, file_id)
+        if held_dir is None:
+            return
+        kept = os.path.join(held_dir, os.path.basename(original))
+        try:
+            os.makedirs(held_dir, exist_ok=True)
+            shutil.copyfile(original, kept)
+            shutil.copyfile(content_path, os.path.join(target_dir, f"{file_id}.content"))
+            metadata.update({
+                "file_path": os.path.relpath(kept, os.path.realpath(self._tmp_base_folder)).replace(os.sep, "/"),
+                "conversation_id": conversation_id,
+                _HELD_FOR_APPROVAL: True,
+            })
+            with open(os.path.join(target_dir, f"{file_id}.json"), "w", encoding="utf-8") as fh:
+                json.dump(metadata, fh)
+        except BaseException:  # half a held upload must not stay
+            self._remove_held_upload(target_dir, file_id)
+            raise
+
+    @staticmethod
+    def _held_upload_dir(session_dir: str, file_id: str) -> Optional[str]:
+        """``<session_dir>/held/<file_id>``, the only place of a held original; None for an unusable id."""
+        held_root = os.path.join(session_dir, _HELD_DIR)
+        try:
+            held_dir = resolve_within(held_root, file_id)
+        except UnsafePathError:
+            return None
+        return held_dir if os.path.dirname(held_dir) == held_root else None
+
+    def _remove_held_upload(self, session_dir: str, file_id: str) -> None:
+        """Remove the record and the folder of one held upload. Never raises."""
+        held_dir = self._held_upload_dir(session_dir, file_id)
+        if held_dir is None:
+            return
+        shutil.rmtree(held_dir, ignore_errors=True)
+        for suffix in (".json", ".content"):
+            try:
+                os.remove(os.path.join(session_dir, f"{file_id}{suffix}"))
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                logger.warning("Could not remove a held upload (%s)", type(exc).__name__)
+        try:
+            os.rmdir(os.path.dirname(held_dir))
+        except OSError:  # it holds other uploads, or is gone
+            pass
+
+    def release_held_uploads(self, agent_id: int, conversation_id: int) -> None:
+        """Remove the uploads :meth:`hold_uploads` kept in this conversation, whoever uploaded them. Blocking."""
+        pattern = re.compile(rf"agent_{int(agent_id)}_user_.+_app_.+_conv_{int(conversation_id)}")
+        for session_key in os.listdir(self._persistent_dir):
+            if pattern.fullmatch(session_key):
+                self._release_held_in(session_key)
+
+    def _release_held_in(self, session_key: str) -> None:
+        session_dir = resolve_within(self._persistent_dir, session_key)
+        for name in os.listdir(session_dir):
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(session_dir, name), encoding="utf-8") as fh:
+                    metadata = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if isinstance(metadata, dict) and metadata.get(_HELD_FOR_APPROVAL) is True:
+                self._remove_held_upload(session_dir, name[:-len(".json")])
+
     def _load_session_files(self, session_key: str):
         """Load existing files from disk for a specific session.
 
@@ -1068,6 +1175,10 @@ class FileManagementService:
                         try:
                             with open(metadata_file, 'r') as f:
                                 metadata = json.load(f)
+
+                            # Kept only for a paused turn: not a file of the conversation to list or resend.
+                            if metadata.get(_HELD_FOR_APPROVAL):
+                                continue
 
                             with open(content_file, 'r', encoding='utf-8') as f:
                                 content = f.read()

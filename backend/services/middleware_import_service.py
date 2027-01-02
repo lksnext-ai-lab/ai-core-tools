@@ -16,6 +16,7 @@ from schemas.middleware_schemas import CreateUpdateMiddlewareSchema, parse_middl
 from services.middleware_export_service import AGENT_LLM, AI_SERVICE_CONFIG_PATHS, set_config_ref
 from services.middleware_service import MiddlewareService
 from utils.logger import get_logger
+from utils.platform_tool_names import is_platform_tool_name
 
 logger = get_logger(__name__)
 
@@ -101,11 +102,17 @@ class MiddlewareImportService:
         config: dict,
         tool_renames: Optional[Dict[str, str]],
     ) -> dict:
-        """Apply tool renames to approval rules and return the normalised, validated config."""
+        """Apply tool renames to approval rules and return the normalised, validated config.
+
+        A rule under a platform tool's name is copied to the new name, not moved: it may be the platform tool's.
+        """
         if middleware_type == MiddlewareType.HUMAN_IN_THE_LOOP and tool_renames:
-            config["interrupt_on"] = {
-                tool_renames.get(tool, tool): rule for tool, rule in (config.get("interrupt_on") or {}).items()
-            }
+            renamed = {}
+            for tool, rule in (config.get("interrupt_on") or {}).items():
+                renamed[tool_renames.get(tool, tool)] = rule
+                if is_platform_tool_name(tool):
+                    renamed[tool] = rule
+            config["interrupt_on"] = renamed
         try:
             return parse_middleware_config(middleware_type, config).model_dump()
         except ValidationError as exc:

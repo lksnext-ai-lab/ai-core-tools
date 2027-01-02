@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Collection, List, Optional
 
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
@@ -17,6 +17,7 @@ from schemas.middleware_schemas import (
 )
 from utils.logger import get_logger
 from utils.service_lifecycle import SERVICE_KIND_AI, RetiredServiceAssignmentError, ensure_assignable
+from utils.platform_tool_names import is_platform_tool_name
 
 logger = get_logger(__name__)
 
@@ -166,20 +167,32 @@ class MiddlewareService:
         return [m.name for m in MiddlewareService.using_ai_service(db, app_id, service_id)]
 
     @staticmethod
-    def rename_tool_in_approval_rules(db: Session, app_id: Optional[int], old_name: str, new_name: str) -> None:
+    def rename_tool_in_approval_rules(
+        db: Session, app_id: Optional[int], old_name: str, new_name: str,
+        only_ids: Optional[Collection[int]] = None,
+    ) -> None:
         """Move human-approval rules to a tool's new name (an agent used as a tool was renamed).
 
         Without it the rule would keep the old name and the renamed tool would run unapproved.
+        A rule under a platform tool's name is copied, not moved: it may be the platform tool's rule.
         Pending approvals of the affected agents are cancelled, as with any rule change.
+        ``only_ids`` limits the change to those middlewares of the app.
         """
         if not app_id or old_name == new_name:
             return
         changed = []
         for middleware in MiddlewareRepository.get_by_app_id_and_types(db, app_id, (MiddlewareType.HUMAN_IN_THE_LOOP,)):
+            if only_ids is not None and middleware.middleware_id not in only_ids:
+                continue
             interrupt_on = dict((middleware.config or {}).get("interrupt_on") or {})
             if old_name not in interrupt_on:
                 continue
-            rule = interrupt_on.pop(old_name)
+            if is_platform_tool_name(old_name):
+                if new_name in interrupt_on:
+                    continue
+                rule = interrupt_on[old_name]
+            else:
+                rule = interrupt_on.pop(old_name)
             interrupt_on.setdefault(new_name, rule)
             middleware.config = {**middleware.config, "interrupt_on": interrupt_on}
             changed.append(middleware)

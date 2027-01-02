@@ -216,6 +216,7 @@ class TestHitlResumeAgentUnavailable:
         resume = MagicMock()
         resume.approval.id = "appr-1"
         with patch.object(mod, "approvals") as approvals:
+            approvals.drop_held_uploads = AsyncMock()
             approvals.ApprovalStaleError.code = "stale"
             approvals.ApprovalNotSupportedError.code = "unsupported"
             with pytest.raises(HTTPException):
@@ -331,6 +332,7 @@ class TestStreamingResumeAgentUnavailable:
         with patch("services.agent_streaming_service.approvals") as stream_appr, patch(
             "services.agent_execution_service.approvals"
         ) as exec_appr:
+            stream_appr.drop_held_uploads = AsyncMock()
             events = asyncio.run(_go())
         return events, stream_appr, exec_appr
 

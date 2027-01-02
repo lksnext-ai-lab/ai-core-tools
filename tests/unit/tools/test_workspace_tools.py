@@ -108,3 +108,42 @@ def test_download_exceeding_max_size_is_rejected(tmp_path):
         result = tool.invoke({"url": "https://example.com/huge.bin", "filename": "huge.bin"})
 
     assert result == "[Error] File exceeds maximum allowed download size"
+
+
+def _download(tool, data: bytes) -> str:
+    response = MagicMock()
+    response.is_redirect = False
+    response.headers = {"Content-Length": str(len(data))}
+    response.iter_content.return_value = [data]
+    response.__enter__.return_value = response
+    with patch("tools.ai.workspaceTools.validate_url", return_value=None), \
+            patch("tools.ai.workspaceTools.requests.get", return_value=response):
+        return tool.invoke({"url": "https://example.com/r", "filename": "report.csv"})
+
+
+def test_a_download_never_overwrites_a_file_of_the_same_name(tmp_path):
+    tool = create_download_url_tool(str(tmp_path))
+
+    first, second = _download(tool, b"one"), _download(tool, b"two")
+
+    assert "report.csv" in first and "report-2.csv" in second
+    assert (tmp_path / "output" / "report.csv").read_bytes() == b"one"
+    assert (tmp_path / "output" / "report-2.csv").read_bytes() == b"two"
+
+
+def test_a_download_avoids_the_names_the_sandbox_has(tmp_path):
+    tool = create_download_url_tool(str(tmp_path), lambda: {"report.csv", "report-2.csv"})
+
+    result = _download(tool, b"new")
+
+    assert "report-3.csv" in result
+    assert [path.name for path in (tmp_path / "output").iterdir()] == ["report-3.csv"]
+
+
+def test_a_sandbox_that_cannot_be_listed_does_not_stop_a_download(tmp_path):
+    def broken():
+        raise RuntimeError("sandbox down")
+
+    result = _download(create_download_url_tool(str(tmp_path), broken), b"x")
+
+    assert "report.csv" in result and (tmp_path / "output" / "report.csv").read_bytes() == b"x"

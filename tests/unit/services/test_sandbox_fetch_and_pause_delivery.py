@@ -24,6 +24,7 @@ from services.agent_execution_service import (
 from services.file_management_service import FileManagementService
 from services.sandbox_output_pull import FetchBudget, FetchStatus, PullLimits
 from services.sandbox_session_service import sandbox_session_service
+from tools.sandbox import chat_guard
 from tools.sandbox.provider import SandboxExpiredError, SandboxHandle, SandboxProvider
 from utils.config import get_app_config
 
@@ -550,6 +551,65 @@ async def test_failures_are_typed_and_carry_no_provider_text(tmp_path, failure):
 
     assert result.status is FetchStatus.FAILED and "SECRET" not in result.reason and result.reason
     assert os.listdir(staging(tmp_path)) == []
+
+
+def _unbounded(provider):
+    provider.read_file_limited = MagicMock(side_effect=NotImplementedError())
+
+
+def _unreadable(provider):
+    provider.read_file_limited = MagicMock(side_effect=RuntimeError("boom"))
+
+
+def _unlistable(provider):
+    provider.list_files = lambda handle: []
+    provider.run_code = MagicMock(side_effect=RuntimeError("boom"))
+
+
+@pytest.mark.parametrize("files, sizes, limits, break_it, retry", [
+    ({"output/a": b"y" * 50}, None, PullLimits(20, 10, 100, 5), None, pull.Retry.NEVER),
+    ({"output/a": b"y" * 50}, {}, PullLimits(20, 10, 100, 5), None, pull.Retry.NEVER),
+    ({"output/a": b"y" * 50}, None, PullLimits(20, 0, 10, 5), None, pull.Retry.NEVER),
+    ({"output/x/a": b"1", "output/y/a": b"2"}, None, PullLimits(20, 99, 99, 5), None, pull.Retry.NEVER),
+    ({"output/a": b"a"}, {"output/a": -1}, PullLimits(20, 99, 99, 5), None, pull.Retry.NEVER),
+    ({"output/a": b"a"}, None, PullLimits(20, 99, 99, 5), _unbounded, pull.Retry.NEVER),
+    ({"output/a": b"a"}, None, PullLimits(20, 99, 99, 5), _unreadable, pull.Retry.NOW),
+    ({"output/a": b"a"}, None, PullLimits(20, 99, 99, 5), _unlistable, pull.Retry.NOW),
+], ids=["too-big", "too-big-no-stat", "over-the-turn-total-alone", "several-names", "not-regular", "unbounded",
+        "read-error", "unchecked"])
+async def test_a_file_not_given_says_when_asking_again_can_work(tmp_path, files, sizes, limits, break_it, retry):
+    provider = Remote(files, sizes=sizes)
+    if break_it:
+        break_it(provider)
+
+    result = await run_fetch(provider, staging(tmp_path), limits)
+
+    assert result.path is None and result.retry is retry, result.reason
+
+
+@pytest.mark.parametrize("limits", [PullLimits(1, 100, 100, 5), PullLimits(20, 100, 15, 5)], ids=["count", "bytes"])
+async def test_a_limit_of_the_turn_is_for_the_next_message(tmp_path, limits):
+    provider, budget = Remote({"output/a": b"a" * 10, "output/b": b"b" * 10}), FetchBudget()
+
+    await run_fetch(provider, staging(tmp_path), limits, budget=budget)
+    second = await run_fetch(provider, staging(tmp_path), limits, name="b", budget=budget)
+
+    assert second.status is FetchStatus.OVER_LIMIT and second.retry is pull.Retry.NEXT_TURN
+
+
+async def test_the_sandboxs_output_names_are_listed_redacted_and_capped(monkeypatch):
+    provider = Remote({"output/a": b"1", "output/b": b"2", "output/c": b"3"})
+    handle = make_ctx(provider).sandbox_handle
+    redacted = []
+    listing = provider.list_files
+    monkeypatch.setattr(
+        provider, "list_files", lambda h: redacted.append(chat_guard._REDACTED.get()) or listing(h)
+    )
+    monkeypatch.setattr(handle, "_chat", True)
+    monkeypatch.setattr(pull, "_MAX_LIST_RESULTS", 2)
+
+    assert handle.remote_output_names() == {"a", "b"}
+    assert redacted == [True]
 
 
 # --------------------------------------------------------------------------- delivery at an approval pause

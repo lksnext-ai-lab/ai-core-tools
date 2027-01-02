@@ -27,7 +27,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any, Callable, Optional
 
 import config as settings
@@ -337,6 +337,14 @@ class FetchStatus(str, Enum):
     FAILED = "failed"
 
 
+class Retry(StrEnum):
+    """When asking again for a file that was not given (``OVER_LIMIT``, ``FAILED``) can work."""
+
+    NOW = "now"  # a temporary problem
+    NEXT_TURN = "next_turn"  # a limit of this turn, or this turn's sandbox is gone
+    NEVER = "never"  # the file, or the provider, does not allow it
+
+
 @dataclass(frozen=True)
 class FetchResult:
     """``path`` and ``size`` only when fetched; ``reason`` is a fixed text, safe to show to the model."""
@@ -345,6 +353,7 @@ class FetchResult:
     path: Optional[str] = None
     size: int = 0
     reason: str = ""
+    retry: Retry = Retry.NOW
 
 
 @dataclass
@@ -360,8 +369,22 @@ class FetchBudget:
 _OUTPUT_PREFIX = "output/"
 
 
-def _failed(reason: str) -> FetchResult:
-    return FetchResult(FetchStatus.FAILED, reason=reason)
+def _failed(reason: str, retry: Retry = Retry.NOW) -> FetchResult:
+    return FetchResult(FetchStatus.FAILED, reason=reason, retry=retry)
+
+
+def _turn_limit(reason: str) -> FetchResult:
+    return FetchResult(FetchStatus.OVER_LIMIT, reason=reason, retry=Retry.NEXT_TURN)
+
+
+def _over_size(size: int, limits: PullLimits) -> FetchResult:
+    """``size`` is over what can be read now: over a limit for good, or only over what is left for this turn."""
+    absolute = [limit for limit in (limits.max_file_bytes, limits.max_total_bytes) if limit]
+    if absolute and size > min(absolute):
+        return FetchResult(
+            FetchStatus.OVER_LIMIT, reason="the file is over the size limit for sandbox files", retry=Retry.NEVER
+        )
+    return _turn_limit("the size limit for sandbox files fetched in one turn is used up")
 
 
 def _blocking_fetch(
@@ -382,12 +405,11 @@ def _blocking_fetch(
     replaced: bool,
 ) -> FetchResult:
     deadline = time.monotonic() + limits.time_budget_s if limits.time_budget_s else None
-    over_size = FetchResult(FetchStatus.OVER_LIMIT, reason="the file is over the size limit for sandbox files")
     with redacted_logs(chat), pull_guard(cancel, deadline):
         try:
             with lease() as leased:
                 if leased is False:  # destroyed or evicted since it was looked up
-                    return _failed("the sandbox is no longer available")
+                    return _failed("the sandbox is no longer available", Retry.NEXT_TURN)
                 matches = []
                 for remote_path in itertools.islice(provider.list_files(handle), _MAX_LIST_RESULTS):
                     if is_output_file(remote_path):
@@ -399,12 +421,12 @@ def _blocking_fetch(
                     if not provider.output_file_absent(handle, name):
                         return _failed("the sandbox files could not be checked")
                     if replaced:  # the sandbox that had this turn's files expired
-                        return _failed("the sandbox expired during this turn")
+                        return _failed("the sandbox expired during this turn", Retry.NEXT_TURN)
                     return FetchResult(FetchStatus.NOT_FOUND)
                 rel = _OUTPUT_PREFIX + name  # the top-level file wins over same-named ones in subfolders
                 if rel not in matches:
                     if len(matches) > 1:
-                        return _failed("several files in output/ have this name")
+                        return _failed("several files in output/ have this name", Retry.NEVER)
                     rel = matches[0]
 
                 size = None
@@ -414,29 +436,29 @@ def _blocking_fetch(
                 except Exception as exc:  # noqa: BLE001
                     _log(chat, "sandbox fetch: size lookup failed (%s) key=%s", exc, log_key)
                 if size == -1:  # a symlink or anything else that is not a regular file
-                    return _failed("it is not a regular file")
+                    return _failed("it is not a regular file", Retry.NEVER)
 
                 caps = [limits.max_file_bytes] if limits.max_file_bytes else []
                 if limits.max_total_bytes:
                     remaining = limits.max_total_bytes - budget.bytes
                     if remaining <= 0:
-                        return over_size
+                        return _turn_limit("the size limit for sandbox files fetched in one turn is used up")
                     caps.append(remaining)
                 cap = min(caps) if caps else None
                 # ``size`` comes from inside the sandbox (forgeable): the read itself is always bounded.
                 if size is not None and cap is not None and size > cap:
-                    return over_size
+                    return _over_size(size, limits)
                 try:
                     data = (provider.read_file(handle, rel) if cap is None
                             else provider.read_file_limited(handle, rel, cap))
                 except NotImplementedError:
-                    return _failed("this sandbox provider cannot bound a file read")
+                    return _failed("this sandbox provider cannot bound a file read", Retry.NEVER)
                 if not isinstance(data, (bytes, bytearray)):
                     return _failed("the sandbox returned no file content")
                 if cap is not None and len(data) > cap:
-                    return over_size
+                    return _over_size(len(data), limits)
                 if not _write_into(dest_dir, name, data, cancel):
-                    return _failed("fetching the file took too long")
+                    return _failed("fetching the file took too long", Retry.NEXT_TURN)
                 budget.bytes += len(data)
                 return FetchResult(FetchStatus.FETCHED, path=os.path.join(os.path.realpath(dest_dir), name),
                                    size=len(data))
@@ -444,7 +466,7 @@ def _blocking_fetch(
             _log(chat, "sandbox fetch: sandbox expired (%s) key=%s", exc, log_key)
             if earlier_turn:
                 return FetchResult(FetchStatus.GONE)
-            return _failed("the sandbox expired during this turn")
+            return _failed("the sandbox expired during this turn", Retry.NEXT_TURN)
         except Exception as exc:  # noqa: BLE001
             _log(chat, "sandbox fetch failed (%s) key=%s", exc, log_key)
             return _failed("the file could not be read from the sandbox")
@@ -484,20 +506,20 @@ async def fetch_output_file(
     """
     name = plain_output_name(name)
     if name is None:
-        return _failed("not a plain file name")
+        return _failed("not a plain file name", Retry.NEVER)
     limits = limits or PullLimits.from_settings()
 
     async with budget.lock:  # parallel tool calls of one turn: one counter, one slot at a time
         if budget.timed_out:
-            return _failed("an earlier fetch of this turn took too long")
+            return _failed("an earlier fetch of this turn took too long", Retry.NEXT_TURN)
         if limits.max_files and budget.attempts >= limits.max_files:
-            return FetchResult(FetchStatus.OVER_LIMIT, reason="too many sandbox files fetched in this turn")
+            return _turn_limit("too many sandbox files fetched in this turn")
         cancel = threading.Event()
         pool, slots = _executor()
         started = time.monotonic()
         if not await _wait_for_slot(lambda: _take_spare_slot(slots), _slot_wait_s(limits)):
             logger.warning("sandbox fetch skipped: pull slots busy key=%s", log_key)
-            return _failed("the sandbox is busy delivering files, try again")
+            return _failed("the sandbox is busy delivering files")
         budget.attempts += 1
         limits = _remaining_budget(limits, started)
 
@@ -515,7 +537,7 @@ async def fetch_output_file(
             cancel.set()
             budget.timed_out = True
             logger.warning("sandbox fetch exceeded %ss key=%s", limits.time_budget_s, log_key)
-            return _failed("fetching the file took too long")
+            return _failed("fetching the file took too long", Retry.NEXT_TURN)
         except asyncio.CancelledError:
             cancel.set()  # the worker must not write into a directory the caller is about to remove
             raise
