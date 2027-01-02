@@ -245,6 +245,9 @@ class ExportAgentSchema(A2AAgentFieldsMixin):
     # "Get files" setting of each silo of silo_names, by position. When missing, a newly attached silo gets it on
     # and an override keeps the current value.
     silo_can_get_files: List[bool] = Field(default_factory=list, max_length=_MAX_AGENT_SILOS)
+    # "Save files" setting of each silo of silo_names, by position. An import always leaves it off and only reports
+    # the silos that had it on.
+    silo_can_save_files: List[bool] = Field(default_factory=list, max_length=_MAX_AGENT_SILOS)
     # The agent had fixed filters, which are never exported: lets the import warn about it.
     has_fixed_filters: bool = False
     output_parser_name: Optional[str] = None  # Reference by name

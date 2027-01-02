@@ -13,7 +13,9 @@ from fastapi import HTTPException
 from services.silo_service import SiloService, remove_with_retries
 from models.silo import SiloType
 from models.media import Media
+from models.resource import RESOURCE_STATUS_NOT_INDEXED
 from services.output_parser_service import OutputParserService
+from repositories.agent_repository import AgentRepository
 from repositories.repository_repository import RepositoryRepository
 from repositories.resource_repository import ResourceRepository
 from repositories.embedding_service_repository import EmbeddingServiceRepository
@@ -233,8 +235,11 @@ class RepositoryService:
                 current = RepositoryRepository.get_by_id(db, repository_id)
                 if not current:
                     return
+                turned_off = []
                 if shares_silo:  # with what was added since the first removal
                     content = RepositoryService._content_ids(db, repository_id)
+                    # The silo stays: its next repository must not inherit write access.
+                    turned_off = AgentRepository.turn_off_saving(db, {current.silo_id})
                 RepositoryRepository.delete_resources_by_repository_id(db, repository_id)
                 # The silo goes in the same transaction: a conversation's silo is only hidden while its repository
                 # exists. This commits, which releases the lock.
@@ -243,6 +248,12 @@ class RepositoryService:
             if silo and not store_failed:
                 RepositoryService._show_content_as_removed(db, repository_id)
             raise
+
+        if turned_off:
+            logger.info(
+                f"Turned off 'save files' on {len(turned_off)} agent attachment(s) of silo {silo_id}: "
+                f"repository {repository_id} was deleted"
+            )
 
         try:
             # Only when it belongs to the repository's app: never delete another tenant's parser.
@@ -272,9 +283,13 @@ class RepositoryService:
 
     @staticmethod
     def _content_ids(db: Session, repository_id: int) -> tuple[list[int], list[int]]:
-        """The ids of the documents and of the media of a repository."""
+        """The ids of the documents and media of a repository that may have chunks."""
         return (
-            [resource.resource_id for resource in ResourceRepository.get_by_repository_id(db, repository_id)],
+            [
+                resource.resource_id
+                for resource in ResourceRepository.get_by_repository_id(db, repository_id)
+                if resource.status != RESOURCE_STATUS_NOT_INDEXED
+            ],
             list(db.scalars(select(Media.media_id).where(Media.repository_id == repository_id))),
         )
 
@@ -429,6 +444,7 @@ class RepositoryService:
                 "folder_id": resource.folder_id,
                 "status": resource.status,
                 "error_message": resource.error_message,
+                "indexing_pending": resource.indexing_pending,
             })
         
         # One warning-days read and one lookup context for the whole detail

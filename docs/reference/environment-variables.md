@@ -222,7 +222,7 @@ Sizing: the Chat's middleware chain costs about 3 graph steps per tool-using mod
 | `FRONTEND_URL` | No | `http://localhost:5173` | Frontend URL (for CORS, redirects) |
 | `AICT_MODE` | No | `SELF-HOSTED` | Deployment mode |
 | `REPO_BASE_FOLDER` | No | `./data/repositories` | File repository storage path |
-| `REPOSITORY_UPLOAD_MAX_CONCURRENCY` | No | `4` | Document uploads saved and indexed at the same time per backend process. Each takes about three database connections while indexing, so keep it well below `DB_POOL_SIZE + DB_MAX_OVERFLOW` |
+| `REPOSITORY_UPLOAD_MAX_CONCURRENCY` | No | `4` | Document uploads saved and indexed at the same time per backend process. Each takes about three database connections while indexing, so keep it well below `DB_POOL_SIZE + DB_MAX_OVERFLOW`. Files [saved by agents](../ai/agent-system.md#saving-files-to-a-repository-save_file_to_repository) use these slots too, and are indexed by this many extra background threads: the estimated worst case with the defaults is 28 connections per process (not measured) |
 | `REPOSITORY_UPLOAD_MAX_CONCURRENCY_PER_APP` | No | `2` | How many of those upload slots one app may take |
 | `REPOSITORY_UPLOAD_MAX_WAITING` | No | `32` | Further uploads that may wait for a slot (`0` = none); beyond it they are refused at once with HTTP 503 and `Retry-After` |
 | `REPOSITORY_UPLOAD_WAIT_SECONDS` | No | `30` | How long a waiting upload or delete waits for its turn before it is refused with HTTP 503 and `Retry-After` |
@@ -332,6 +332,8 @@ The caps apply **per turn** (`0` = no cap, except where noted); only the pull co
 | `SANDBOX_PULL_MAX_TOTAL_BYTES` | No | `104857600` (100 MB) | Total bytes per turn (`0` = no cap) |
 | `SANDBOX_PULL_TIME_BUDGET_S` | No | `20` | Time budget of one turn's pull, seconds (`0` = no budget) |
 | `SANDBOX_PULL_MAX_CONCURRENT` | No | `2` | Pulls running at once per process (a value below 1 is treated as 1) |
+
+The same values limit what [`save_file_to_repository`](../ai/agent-system.md#saving-files-to-a-repository-save_file_to_repository) reads from a remote sandbox, counted apart from the end-of-turn delivery. They are not a limit on how many files an agent can save.
 
 All these values are clamped to `>= 0`. `SANDBOX_MAX_CONCURRENT_SESSIONS` is **not** an environment variable: the process-wide cap of 50 live sandboxes is a code default (`backend/services/sandbox_session_service.py`) that `backend/config.py` does not read.
 

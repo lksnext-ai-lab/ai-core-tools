@@ -54,6 +54,7 @@ from filelock import FileLock, Timeout
 
 from utils.logger import get_logger
 from utils.clock import utcnow_naive
+from utils.repository_files import STAGING_DIRECTORY_NAME
 
 logger = get_logger(__name__)
 
@@ -87,7 +88,11 @@ def _protected_output_paths(tmp_base: str) -> set[str]:
         return set()
     protected: set[str] = set()
     for tree in ("persistent", "ephemeral"):
-        for directory, _, filenames in os.walk(os.path.join(tmp_base, tree)):
+        root = os.path.join(tmp_base, tree)
+        for directory, subdirectories, filenames in os.walk(root):
+            if directory != root:
+                # Records are directly in a session's folder. Below it, files have names chosen by users.
+                subdirectories.clear()
             for filename in filenames:
                 if not filename.endswith(".json") or filename[:-5] not in file_ids:
                     continue
@@ -197,6 +202,72 @@ def _remove_stale_staged_uploads(repositories_root: str) -> int:
     return _remove_files(victims, "staged-uploads")
 
 
+# What each kind of utils.repository_files.staging_directory can hold; one with anything else is left alone.
+_STAGED_MEDIA_CONTENT = {"download": re.compile(r"\d+\..+"), "audio": re.compile(r".+_audio\.wav")}
+
+
+def _abandoned_files(directory: str, content: re.Pattern, cutoff: float) -> List[str] | None:
+    """The files of a staging directory nothing wrote to since ``cutoff``; None if it must be kept."""
+    try:
+        newest = os.lstat(directory).st_mtime
+        files = []
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if not entry.is_file(follow_symlinks=False) or not content.fullmatch(entry.name):
+                    return None
+                newest = max(newest, entry.stat(follow_symlinks=False).st_mtime)
+                files.append(entry.path)
+    except OSError:
+        return None
+    return files if newest < cutoff else None
+
+
+def _remove_stale_media_directories(repositories_root: str) -> int:
+    """Remove the staging directories of media tasks that were killed.
+
+    No symlink is followed. A directory named as some folder of a repository is kept, and nothing is removed
+    when the folders cannot be read.
+    """
+    from db.database import SessionLocal
+    from repositories.folder_repository import FolderRepository
+
+    if not os.path.isdir(repositories_root):
+        return 0
+    cutoff = time.time() - STAGED_UPLOAD_MAX_AGE_SECONDS
+    abandoned: dict[str, List[str]] = {}
+    for dirpath, dirnames, _filenames in os.walk(repositories_root):  # does not descend into symlinks
+        for name in dirnames:
+            staged = STAGING_DIRECTORY_NAME.fullmatch(name)
+            path = os.path.join(dirpath, name)
+            if staged is None or os.path.islink(path):
+                continue
+            files = _abandoned_files(path, _STAGED_MEDIA_CONTENT[staged["kind"]], cutoff)
+            if files is not None:
+                abandoned[path] = files
+    if not abandoned:
+        return 0
+
+    try:
+        with SessionLocal() as db:
+            folders = FolderRepository.get_existing_names(db, [os.path.basename(path) for path in abandoned])
+    except Exception as exc:  # noqa: BLE001
+        logger.error("file_cleanup_worker[staged-media]: folders unreadable, nothing removed (%s)", type(exc).__name__)
+        return 0
+
+    removed = 0
+    for path, files in abandoned.items():
+        if os.path.basename(path) in folders:
+            continue
+        _remove_files(files, "staged-media")
+        try:
+            os.rmdir(path)
+        except OSError as exc:
+            logger.warning("file_cleanup_worker[staged-media]: could not remove %s: %s", path, exc)
+            continue
+        removed += 1
+    return removed
+
+
 ORPHAN_TEMP_REPO_BATCH = 20
 ORPHAN_TEMP_REPO_GRACE_MINUTES = 15
 
@@ -253,6 +324,9 @@ def _run_one_sweep_sync() -> None:
         removed = _remove_stale_staged_uploads(os.path.abspath(repositories_root))
         if removed:
             logger.info("file_cleanup_worker: removed %d abandoned upload file(s)", removed)
+        removed = _remove_stale_media_directories(os.path.abspath(repositories_root))
+        if removed:
+            logger.info("file_cleanup_worker: removed %d abandoned media directorie(s)", removed)
 
     tmp_base = cfg['TMP_BASE_FOLDER']
     ephemeral_root = os.path.join(tmp_base, "ephemeral")

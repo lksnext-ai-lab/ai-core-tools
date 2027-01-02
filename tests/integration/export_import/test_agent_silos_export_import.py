@@ -1,4 +1,4 @@
-"""Export and import of agents with several silos (FR-12, FR-24, AC-22, AC-49).
+"""Export and import of agents with several silos (FR-12, FR-14, FR-24, AC-22, AC-25, AC-49).
 
 ``data/*_single_silo.json`` were written by the exporter that only knew one silo per agent.
 """
@@ -20,6 +20,7 @@ from schemas.export_schemas import AgentExportFileSchema, AppExportFileSchema
 from schemas.import_schemas import ConflictMode
 from services.agent_export_service import AgentExportService
 from services.agent_import_service import AgentImportService
+from services.agent_silo_transfer import silo_entries
 from services.full_app_export_service import FullAppExportService
 from services.full_app_import_service import FullAppImportService
 from services.output_parser_import_service import OutputParserImportService
@@ -918,3 +919,163 @@ def test_the_api_rejects_too_many_silos_in_a_file(world, api):
     response = api.send("import", export, conflict_mode="rename", selected_ai_service_id=world.ai.service_id)
 
     assert response.status_code == 400 and "at most 100" in response.text
+
+
+# ==================== "SAVE FILES" (FR-14, AC-25) ====================
+
+
+def _save_on(db, agent, *silos):
+    wanted = {silo.silo_id for silo in silos}
+    for association in agent.silo_associations:
+        association.can_save_files = association.silo_id in wanted
+    db.commit()
+    return agent
+
+
+def _saving(db, agent_id):
+    """{silo_id: can_save_files}."""
+    db.expire_all()
+    return {a.silo_id: a.can_save_files for a in db.get(Agent, agent_id).silo_associations}
+
+
+def _save_warnings(warnings):
+    return [w for w in warnings if "'Save files'" in w]
+
+
+def _file_had_it_on(silo, agent):
+    return (
+        f"'Save files' is off for silo '{silo}' of agent '{agent}': the file had it on, and an import always turns it "
+        f"off. Turn it on in the agent form if the agent needs it."
+    )
+
+
+def _turned_off(silo, agent):
+    return f"'Save files' was turned off for silo '{silo}' of agent '{agent}': an import always turns it off."
+
+
+def test_the_export_carries_saving_next_to_each_silo(world):
+    db = world.db
+    agent = _save_on(db, _agent(db, world.app, world.ai, "two", [world.b, world.a]), world.a)
+
+    for options in ({}, {"include_silo": False}):
+        export = _export(db, agent, **options)
+        assert export.agent.silo_names == ["B", "A"] and export.agent.silo_can_save_files == [False, True]
+
+
+@pytest.mark.parametrize("include_silo", [True, False])
+def test_an_import_leaves_saving_off_and_names_the_silos_that_had_it_on(world, include_silo):
+    db = world.db
+    agent = _agent(db, world.app, world.ai, "saver", [world.a, world.b])
+    export = _export(db, _save_on(db, agent, world.b), include_silo=include_silo)
+
+    summary = _import_here(world, export)
+
+    assert list(_saving(db, summary.component_id).values()) == [False, False]
+    assert _save_warnings(summary.warnings) == [_file_had_it_on("B", "saver (1)")]
+    assert _saving(db, agent.agent_id) == {world.a.silo_id: False, world.b.silo_id: True}  # the source keeps it
+
+
+def test_an_override_turns_saving_off_on_a_silo_that_stays_attached(world):
+    """One warning for each silo the file had on, and one for each silo where the agent loses it."""
+    db = world.db
+    source = _agent(db, world.app, world.ai, "source", [world.a, world.b, world.plain])
+    export = _export(db, _save_on(db, source, world.a, world.plain), include_silo=False)
+    existing = _agent(db, world.app, world.ai, "target", [world.a, world.b])
+    _save_on(db, existing, world.a, world.b)
+
+    summary = _override(world, export, existing)
+
+    silo_ids = [world.a.silo_id, world.b.silo_id, world.plain.silo_id]
+    assert _saving(db, existing.agent_id) == dict.fromkeys(silo_ids, False)
+    assert _save_warnings(summary.warnings) == [
+        _file_had_it_on("A", "target"), _file_had_it_on("plain", "target"),
+        _turned_off("A", "target"), _turned_off("B", "target"),
+    ]
+
+
+def test_an_override_with_a_selection_names_the_silo_that_lost_saving(world):
+    """The file had it on under another name than the silo chosen for it, which had it on too."""
+    db = world.db
+    export = _names_export(world, world.b)
+    export.agent.silo_can_save_files = [True]
+    existing = _save_on(db, _agent(db, world.app, world.ai, "target", [world.a]), world.a)
+
+    summary = _override(world, export, existing, silo_selection={0: world.a.silo_id})
+
+    assert _saving(db, existing.agent_id) == {world.a.silo_id: False}
+    assert _save_warnings(summary.warnings) == [_file_had_it_on("B", "target"), _turned_off("A", "target")]
+
+
+def test_an_override_with_a_file_of_before_turns_saving_off(world):
+    db = world.db
+    export = _names_export(world, world.a)
+    export = AgentExportFileSchema.model_validate(
+        export.model_dump(mode="json", exclude={"agent": {"silo_can_save_files", "silo_can_get_files"}})
+    )
+    existing = _save_on(db, _agent(db, world.app, world.ai, "target", [world.a]), world.a)
+
+    summary = _override(world, export, existing)
+
+    assert _saving(db, existing.agent_id) == {world.a.silo_id: False}
+    assert _save_warnings(summary.warnings) == [_turned_off("A", "target")]
+
+
+def test_a_silo_that_had_saving_on_is_reported_even_if_it_is_not_attached(world):
+    export = _names_export(world, world.a)
+    export.agent.silo_names = ["gone"]
+    export.agent.silo_can_save_files = [True]
+
+    summary = _import_here(world, export)
+
+    assert _saving(world.db, summary.component_id) == {}
+    assert _save_warnings(summary.warnings) == [_file_had_it_on("gone", summary.component_name)]
+
+
+def test_a_selected_silo_does_not_get_saving_from_the_file(world):
+    export = _names_export(world, world.a, world.b)
+    export.agent.silo_can_save_files = [True, True]
+
+    summary = _import_here(world, export, silo_selection={0: world.plain.silo_id, 1: world.plain.silo_id})
+
+    assert _saving(world.db, summary.component_id) == {world.plain.silo_id: False}
+    assert len(_save_warnings(summary.warnings)) == 2
+
+
+def test_a_tool_agent_of_the_file_is_imported_with_saving_off(world):
+    db = world.db
+    tool = _save_on(db, _agent(db, world.app, world.ai, "helper", [world.a], is_tool=True), world.a)
+    main = _agent(db, world.app, world.ai, "main", [world.b])
+    db.add(AgentTool(agent_id=main.agent_id, tool_id=tool.agent_id))
+    db.commit()
+
+    summary = _import_here(world, _export(db, main))
+
+    copy = db.scalars(
+        select(Agent).join(AgentTool, AgentTool.tool_id == Agent.agent_id)
+        .where(AgentTool.agent_id == summary.component_id)
+    ).one()
+    assert copy.agent_id != tool.agent_id and list(_saving(db, copy.agent_id).values()) == [False]
+    assert _save_warnings(summary.warnings) == [_file_had_it_on("A", copy.name)]
+
+
+def test_files_of_before_say_nothing_about_saving(world):
+    schema = _fixture("agent_export_single_silo.json", AgentExportFileSchema)
+
+    assert schema.agent.silo_can_save_files == []
+    assert [entry.can_save_files for entry in silo_entries(schema)] == [False]
+
+
+def test_a_full_app_import_leaves_saving_off_and_says_so(factories, source_app, fake_user):
+    db = factories
+    source = db.scalars(select(Agent).where(Agent.app_id == source_app.app_id)).one()
+    source.silo_associations[1].can_save_files = True
+    db.commit()
+    name = source.silo_associations[1].silo.name
+
+    summary = FullAppImportService(db).import_full_app(
+        _full_export(db, source_app.app_id), fake_user.user_id, new_name="copy of the app"
+    )
+
+    imported = _imported_agent(db, summary.app_id)
+    assert list(_saving(db, imported.agent_id).values()) == [False, False]
+    assert _save_warnings(summary.total_warnings) == [_file_had_it_on(name, imported.name)]

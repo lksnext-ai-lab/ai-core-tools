@@ -7,7 +7,12 @@ from contextlib import ExitStack, contextmanager
 import uuid
 from models.media import Media
 from models.silo import Silo
-from models.resource import Resource, RESOURCE_STATUS_ERROR, RESOURCE_STATUS_INDEXED
+from models.resource import (
+    Resource,
+    RESOURCE_STATUS_ERROR,
+    RESOURCE_STATUS_INDEXED,
+    RESOURCE_STATUS_NOT_INDEXED,
+)
 from models.embedding_service import EmbeddingService
 from models.output_parser import OutputParser
 from db.database import SessionLocal
@@ -69,6 +74,10 @@ MAX_METADATA_VALUES_LIMIT = 5000
 
 # Per-chunk marker stamping each indexing run; lets reindex delete only stale chunks.
 INDEX_BATCH_FIELD = 'index_batch'
+
+NOT_INDEXED_REINDEX_MSG = (
+    "This file is stored without indexing because of its type, so it cannot be indexed or searched"
+)
 
 class ResourceIndexingError(Exception):
     """Indexing a resource failed. The message is user-facing (stored on the resource)."""
@@ -1106,6 +1115,8 @@ class SiloService:
             if not resource_with_relations:
                 logger.error(f"Resource {resource.resource_id} not found for metadata update")
                 return
+            if resource_with_relations.status == RESOURCE_STATUS_NOT_INDEXED:
+                return  # it has no chunks
 
             silo = resource_with_relations.repository.silo
             collection_name = COLLECTION_PREFIX + str(silo.silo_id)
@@ -1253,7 +1264,9 @@ class SiloService:
         Every chunk is stamped with ``index_batch`` (generated if not supplied) so a
         later reindex can delete only the stale chunks. Returns the batch used.
 
-        The outcome is stored on the resource (status / error_message) on every path.
+        The outcome is stored on the resource (status / error_message) on every path, except for a file stored
+        without indexing (``not_indexed``): it is skipped, its state does not change and no chunks exist for the
+        returned batch.
 
         Raises:
             ResourceNotIndexableError: nothing to index (no text, no embedding service).
@@ -1280,6 +1293,9 @@ class SiloService:
             resource_with_relations = session.query(Resource).filter(Resource.resource_id == resource_id).first()
             if not resource_with_relations:
                 logger.error(f"Resource {resource_id} not found for indexing")
+                return index_batch
+            if resource_with_relations.status == RESOURCE_STATUS_NOT_INDEXED:
+                logger.debug(f"Resource {resource_id} is stored without indexing: nothing to index")
                 return index_batch
 
             # Set from the loaded resource (no lazy loading of the caller's instance).
@@ -1492,7 +1508,7 @@ class SiloService:
         never zero chunks). Two runs at once would each delete the other's chunks, so only one is allowed.
 
         Raises:
-            ConflictError: The document is already being reindexed.
+            ConflictError: The document is already being reindexed, or it is stored without indexing.
             ValueError: If the silo has no embedding service configured.
             Exception: If the vector-store delete/index fails.
         """
@@ -1515,6 +1531,10 @@ class SiloService:
                     resource_id,
                 )
                 return
+
+            # Before anything else: its state and the store stay as they are.
+            if resource_with_relations.status == RESOURCE_STATUS_NOT_INDEXED:
+                raise ConflictError(NOT_INDEXED_REINDEX_MSG)
 
             silo = resource_with_relations.repository.silo
             silo_id = resource_with_relations.repository.silo_id
@@ -1771,9 +1791,9 @@ class SiloService:
         Raises:
             Exception: The vector store failed.
         """
-        store = _get_vector_store(vector_db_type=vector_db_type)
         for key, ids in (("resource_id", resource_ids), ("media_id", media_ids)):
-            if ids:
+            if ids:  # with none, the store is not needed
+                store = _get_vector_store(vector_db_type=vector_db_type)
                 store.delete_documents(COLLECTION_PREFIX + str(silo_id), ids={key: {"$in": ids}})
         _forget_metadata_values(silo_id)
 

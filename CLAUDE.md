@@ -124,7 +124,7 @@ docker compose down -v           # Parar y borrar volúmenes
 
 | Entity | Purpose |
 |--------|---------|
-| **Agent** | Core AI agent. Configured with system prompt, LLM (AIService), optional RAG (any number of Silos, ordered, table `agent_silos` / `AgentSilo`; one search tool per silo, shared retrieval budget; `can_get_files` per silo gates `get_repository_file`; API field `silo_ids`, `silo_id` is rejected), memory settings, output parser, skills, and MCP tool configs. Agents with `is_tool=True` can be used as tools by other agents. |
+| **Agent** | Core AI agent. Configured with system prompt, LLM (AIService), optional RAG (any number of Silos, ordered, table `agent_silos` / `AgentSilo`; one search tool per silo, shared retrieval budget; `can_get_files` per silo gates `get_repository_file`, `can_save_files` (default off, internal API only) gates `save_file_to_repository`; API field `silo_ids`, `silo_id` is rejected), memory settings, output parser, skills, and MCP tool configs. Agents with `is_tool=True` can be used as tools by other agents. |
 | **OCRAgent** | Agent subclass (STI via `type` column). Dual-LLM: vision model for scanned pages + text model for structuring output. |
 | **AIService** | LLM provider config (OpenAI, Anthropic, MistralAI, Azure, Google, Custom). |
 | **EmbeddingService** | Embedding model config for vector stores. Providers: OpenAI, MistralAI, Ollama, Custom/HuggingFace, Azure OpenAI, Google AI Studio, Google Cloud Vertex AI. |
@@ -149,7 +149,7 @@ App ──has──► Agent, Silo, Repository, Domain, AIService, EmbeddingServ
              OutputParser, Skill, MCPServer, MCPConfig, APIKey (all 1:N)
 
 Agent ──uses──► AIService (N:1)
-Agent ◄──► Silo (M:N via agent_silos: position, can_get_files)
+Agent ◄──► Silo (M:N via agent_silos: position, can_get_files, can_save_files)
 Agent ──uses──► OutputParser (N:1, optional)
 Agent ◄──► Skill, MCPConfig, Agent (M:N — agent-as-tool composition)
 
@@ -369,6 +369,7 @@ Local dev: port 5173 (Vite). Docker: port 3000.
 ## Notable Behaviors
 
 - **Per-silo vector DB type**: Each silo independently uses PGVector or Qdrant
+- **Saving files to a repository** (`save_file_to_repository`, migration `agsilo003`): write access for anyone who can use the agent; writes only to `agent-output/<agent id>-<name>/`, never replaces; not in App Chat, OCR or sub-agents. Types not in the upload list are stored `not_indexed`; `utils/file_type_policy.py` is the one deny list (also for A2A received files); repository downloads are always attachments. Agent names cannot be platform tool names (`utils/platform_tool_names.py`). Docs: `docs/ai/agent-system.md`
 - **Dynamic Pydantic models**: OutputParser JSON schemas become Pydantic models at runtime
 - **Multimodal chat**: Agents accept images (base64 or signed static URLs)
 - **Secure static files**: `/static/{path}` requires cryptographic signature

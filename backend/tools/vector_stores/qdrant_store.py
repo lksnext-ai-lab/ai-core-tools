@@ -566,10 +566,16 @@ class QdrantStore(VectorStoreInterface):
         qdrant_filter = self._build_complete_filter(filter_metadata)
 
         updated = 0
-        for batch in self._iter_filtered_points(collection_name, qdrant_filter):
-            updated += self._apply_metadata_updates(
-                collection_name, batch, metadata_updates, replace
-            )
+        try:
+            for batch in self._iter_filtered_points(collection_name, qdrant_filter):
+                updated += self._apply_metadata_updates(
+                    collection_name, batch, metadata_updates, replace
+                )
+        except Exception:
+            # A collection that does not exist holds nothing. An unreachable server raises here too.
+            if self.collection_exists(collection_name):
+                raise
+            return 0
         return updated
 
     def _iter_filtered_points(self, collection_name: str, qdrant_filter, batch_size: int = 200):

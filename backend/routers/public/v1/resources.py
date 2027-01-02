@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
-from fastapi.responses import FileResponse
 from typing import List, Optional, Annotated
 from sqlalchemy.orm import Session
 
+from routers.controls.file_download import attachment_response
 from routers.controls.upload_bulkhead import DELETE_SLOT, UPLOAD_SLOT
 from services.resource_service import ResourceService
 
@@ -167,7 +167,7 @@ async def download_resource(
             user_id=user_context["user_id"],
             db=db,
         )
-        return FileResponse(path=file_path, filename=filename)
+        return attachment_response(file_path, filename)
     except HTTPException:
         raise
     except Exception as e:

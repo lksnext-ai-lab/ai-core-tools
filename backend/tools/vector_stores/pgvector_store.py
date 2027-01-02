@@ -616,6 +616,8 @@ class PGVectorStore(VectorStoreInterface):
                 result = connection.execute(sql, params)
                 return int(result.rowcount or 0)
         except Exception as exc:
+            if isinstance(exc, DBAPIError) and sqlstate(exc) == UNDEFINED_TABLE:
+                return 0  # nothing was ever indexed in this database
             logger.error("PGVector update_documents_metadata error: %s", exc)
             raise
 

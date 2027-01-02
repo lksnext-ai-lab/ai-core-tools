@@ -850,6 +850,8 @@ class FolderService:
             return
         silo_id = RepositoryRepository.get_silo_id(db, folder.repository_id)
         resource_ids, media_ids = FolderService._content_ids(folder_id, db)
+        # Read while the rows are there: these have no search content.
+        unindexed = ResourceRepository.get_not_indexed_ids(db, resource_ids)
         deleted_ids = []
         try:
             for resource_id in resource_ids:
@@ -863,9 +865,10 @@ class FolderService:
                 deleted_ids.append(resource_id)
         finally:
             # One removal for all the documents whose rows are gone, also when a later one failed.
-            if deleted_ids:
+            indexed_ids = [resource_id for resource_id in deleted_ids if resource_id not in unindexed]
+            if indexed_ids:
                 db.rollback()  # everything is committed: hold no connection during the vector call
-                ResourceService.remove_late_chunks(deleted_ids, silo_id)
+                ResourceService.remove_late_chunks(indexed_ids, silo_id)
         for media_id in media_ids:
             mark.renew()
             media = MediaRepository.get_by_id(media_id, db)

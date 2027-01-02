@@ -3,6 +3,7 @@ import { Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import RepositoryDetailPage from '../../src/pages/RepositoryDetailPage';
+import i18n from '../../src/i18n';
 import { apiMock } from './apiMock';
 import { deferred, renderWithProviders, tr, trPattern } from './testUtils';
 
@@ -480,5 +481,53 @@ describe('Repository page: refused document upload', () => {
     apiMock.uploadResources.mockRejectedValue(serverError(503, ''));
     await view.user.upload(fileInput(view), pdf('report.pdf'));
     expect(await screen.findByRole('alert')).toHaveTextContent(tr('repositoryDetailPage.errors.uploadFiles'));
+  });
+});
+
+describe('RepositoryDetailPage indexing states', () => {
+  const documents = repository({
+    resources: [
+      { ...resource(1, 'sheet'), status: 'not_indexed', error_message: null },
+      { ...resource(2, 'broken'), status: 'error', error_message: 'The embedding service rejected its API key' },
+      { ...resource(3, 'fresh'), status: 'error', error_message: 'server text', indexing_pending: true },
+      { ...resource(4, 'fine'), status: 'indexed', error_message: null },
+      { ...resource(5, 'old'), status: null, error_message: null },
+    ],
+  });
+
+  const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
+  const reindexButton = (name: string) =>
+    screen.queryByRole('button', { name: tr('repositoryDetailPage.reindex.ariaLabel', { name }) });
+  const states = ['notIndexed', 'failed', 'pending'].map((key) => `repositoryDetailPage.indexing.${key}`);
+
+  it.each(['en', 'es', 'eu'])('tells the states apart in text (%s)', async (language) => {
+    await i18n.changeLanguage(language);
+    await setup(documents);
+
+    expect(new Set(states.map((key) => tr(key))).size).toBe(3);
+    expect(within(row('sheet')).getByText(tr(states[0]))).toBeInTheDocument();
+    expect(within(row('sheet')).getByText(tr('repositoryDetailPage.indexing.notIndexedHelp'))).toBeInTheDocument();
+    expect(within(row('broken')).getByText(tr(states[1]))).toBeInTheDocument();
+    expect(within(row('broken')).getByText('The embedding service rejected its API key')).toBeInTheDocument();
+    expect(within(row('fresh')).getByText(tr(states[2]))).toBeInTheDocument();
+    expect(within(row('fresh')).getByText(tr('repositoryDetailPage.indexing.pendingHelp'))).toBeInTheDocument();
+    expect(within(row('fresh')).queryByText(tr(states[1]))).not.toBeInTheDocument();
+    for (const name of ['fine', 'old']) {
+      for (const key of states) expect(within(row(name)).queryByText(tr(key))).not.toBeInTheDocument();
+    }
+  });
+
+  it('does not offer to re-index a file that is not indexed by design', async () => {
+    await setup(documents);
+
+    expect(reindexButton('sheet')).not.toBeInTheDocument();
+    for (const name of ['broken', 'fresh', 'fine', 'old']) expect(reindexButton(name)).toBeInTheDocument();
+  });
+
+  it('keeps the name cell wide enough for the state, and says to reload while it is pending', async () => {
+    await setup(documents);
+
+    expect(screen.getByText('fresh').parentElement).toHaveClass('min-w-56');
+    expect(within(row('fresh')).getByText(/Reload the page/)).toBeInTheDocument();
   });
 });

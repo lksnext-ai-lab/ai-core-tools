@@ -1,7 +1,7 @@
-from sqlalchemy import Connection, func, or_, select
+from sqlalchemy import Connection, func, or_, select, update
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
-from models.resource import Resource
+from models.resource import RESOURCE_STATUS_NOT_INDEXED, Resource
 from models.repository import Repository
 from typing import List, Optional
 
@@ -26,6 +26,15 @@ class ResourceRepository:
         """Raise a ``DBAPIError`` if the connection, and so any lock it held, is gone."""
         connection.execute(select(1))
     
+    @staticmethod
+    def replace_error_message(db: Session, resource_id: int, expected: str, message: str) -> None:
+        """Replace a document's error message, only if it still is ``expected``. The caller commits."""
+        db.execute(
+            update(Resource)
+            .where(Resource.resource_id == resource_id, Resource.error_message == expected)
+            .values(error_message=message)
+        )
+
     @staticmethod
     def get_by_repository_id(db: Session, repository_id: int) -> List[Resource]:
         """
@@ -71,6 +80,14 @@ class ResourceRepository:
         """Ids of the resources in any of the folders."""
         statement = select(Resource.resource_id).where(Resource.folder_id.in_(folder_ids))
         return list(db.scalars(statement.order_by(Resource.resource_id)))
+
+    @staticmethod
+    def get_not_indexed_ids(db: Session, resource_ids: List[int]) -> set[int]:
+        """The ids, among these, of the resources stored without indexing."""
+        statement = select(Resource.resource_id).where(
+            Resource.resource_id.in_(resource_ids), Resource.status == RESOURCE_STATUS_NOT_INDEXED
+        )
+        return set(db.scalars(statement))
 
     @staticmethod
     def get_by_file_name(db: Session, repository_id: int, file_name: str) -> List[Resource]:

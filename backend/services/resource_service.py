@@ -1,4 +1,4 @@
-from models.resource import Resource, RESOURCE_STATUS_INDEXED
+from models.resource import Resource, RESOURCE_STATUS_INDEXED, RESOURCE_STATUS_NOT_INDEXED
 from repositories.repository_repository import RepositoryRepository
 from repositories.resource_repository import ResourceRepository
 from services.folder_service import UNSAFE_FOLDER_MSG, FolderService
@@ -12,7 +12,7 @@ from services.repository_storage import (
     repository_lock,
     stored_path,
 )
-from typing import Callable, List, Tuple, Optional
+from typing import BinaryIO, Callable, List, Tuple, Optional
 import os
 import shutil
 from services.silo_service import SiloService, remove_with_retries
@@ -206,7 +206,8 @@ class ResourceService:
 
         Search content goes first, then the row, then the file: a failure never leaves searchable content
         without a row, and can be repeated. Only the file in the resource's own folder is removed, and only if
-        no other row points at it.
+        no other row points at it. A file stored without indexing has no search content: the vector store is not
+        called for it, so one that is down does not block the deletion.
         
         Args:
             resource_id: The ID of the resource to delete
@@ -230,13 +231,19 @@ class ResourceService:
             repository_id = resource.repository_id
             # A busy repository is refused here, while the resource is still searchable.
             check_repository_is_free(db, repository_id)
+            # Its commit expired the row: read it again, another request may have deleted it meanwhile.
+            resource = ResourceRepository.get_by_id(db, resource_id)
+            if not resource:
+                return True
             silo_id = RepositoryRepository.get_silo_id(db, repository_id)
+            indexable = resource.status != RESOURCE_STATUS_NOT_INDEXED
             # Release the session: the vector call takes connections of its own.
             ResourceRepository.commit(db)
 
             # Vectors first, then the row
-            SiloService.delete_resource(resource_id, silo_id)
-            logger.info(f"Resource {resource_id} deleted from silo")
+            if indexable:
+                SiloService.delete_resource(resource_id, silo_id)
+                logger.info(f"Resource {resource_id} deleted from silo")
 
             with repository_lock(db, repository_id):
                 # Read again: a move may have changed its folder or name while we waited.
@@ -255,7 +262,7 @@ class ResourceService:
                 db, repository_id, repository_path,
                 lambda: [stored_path(db, repository_path, folder_id, uri)],
             )
-            if sweep_late_chunks:
+            if sweep_late_chunks and indexable:
                 ResourceService.remove_late_chunks(resource_id, silo_id)
             return True
 
@@ -429,36 +436,55 @@ class ResourceService:
         except UnsafePathError as exc:
             return {'filename': file.filename, 'error': f"Invalid file name: {exc}"}
 
-        file_path = None
         try:
             # FastAPI's UploadFile wraps the stream in .file
             stream = getattr(file, 'file', file)
             if hasattr(stream, 'seek'):
                 stream.seek(0)
-            stored_name = place_new_file(
+            resource = ResourceService.place_resource(
+                db,
                 target_path,
                 save_filename,
                 lambda output: shutil.copyfileobj(stream, output, _COPY_CHUNK_BYTES),
+                lambda stored_name: Resource(
+                    name=(custom_name or os.path.splitext(stored_name)[0])[:_MAX_NAME_CHARS],
+                    uri=stored_name,
+                    repository_id=repository_id,
+                    folder_id=folder_id,
+                    type=file_extension  # Set the file type based on extension
+                ),
                 is_taken=(used_names or set()).__contains__,
             )
-            file_path = os.path.join(target_path, stored_name)
-
-            resource = Resource(
-                name=(custom_name or os.path.splitext(stored_name)[0])[:_MAX_NAME_CHARS],
-                uri=stored_name,
-                repository_id=repository_id,
-                folder_id=folder_id,
-                type=file_extension  # Set the file type based on extension
-            )
-            ResourceRepository.create(db, resource)
             resource.original_filename = file.filename  # not a column: only for the upload's answer
             return resource
 
         except Exception as e:
             logger.error(f"Error processing file {file.filename}: {str(e)}")
-            if file_path:
-                remove_if_present(file_path)  # ours alone: it was created above and has no row
             return {'filename': file.filename, 'error': str(e)}
+
+    @staticmethod
+    def place_resource(
+        db: Session,
+        directory: str,
+        desired_name: str,
+        write: Callable[[BinaryIO], None],
+        new_row: Callable[[str], Resource],
+        *,
+        is_taken: Callable[[str], bool],
+    ) -> Resource:
+        """Place a new file in ``directory`` and add its row (flushed, not committed).
+
+        ``new_row`` makes the row for the file's final name. If the row cannot be added, the file is removed.
+        See ``utils.repository_files.place_new_file`` for the other arguments.
+        """
+        stored_name = place_new_file(directory, desired_name, write, is_taken=is_taken)
+        try:
+            resource = new_row(stored_name)
+            ResourceRepository.create(db, resource)
+        except Exception:
+            remove_if_present(os.path.join(directory, stored_name))  # ours alone: just created, without a row
+            raise
+        return resource
 
     @staticmethod
     def _index_resources(resource_ids: List[int]):
@@ -475,7 +501,9 @@ class ResourceService:
 
     @staticmethod
     def indexing_failures(resources: List[Resource]) -> List[dict]:
-        """One ``{resource_id, filename, error}`` per resource that did not end up indexed.
+        """One ``{resource_id, filename, error}`` per resource that should have been indexed and was not.
+
+        Files stored without indexing by design are not failures.
 
         index_resource stores the outcome in its own session: refresh ``resources`` first.
         """
@@ -486,7 +514,7 @@ class ResourceService:
                 'error': r.error_message or 'Indexing failed',
             }
             for r in resources
-            if r.status != RESOURCE_STATUS_INDEXED
+            if r.status not in (RESOURCE_STATUS_INDEXED, RESOURCE_STATUS_NOT_INDEXED)
         ]
 
     # ==================== ROUTER SERVICE METHODS ====================
@@ -544,7 +572,7 @@ class ResourceService:
         indexing_failures = ResourceService.indexing_failures(created_resources)
         logger.info(
             f"Upload completed - {len(created_resources)} resources created, {len(failed_files)} failed, "
-            f"{len(indexing_failures)} not indexed"
+            f"{len(indexing_failures)} with indexing errors"
         )
 
         message = f"Successfully uploaded {len(created_resources)} files to repository {repository_id}"

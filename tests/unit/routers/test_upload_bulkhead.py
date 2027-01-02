@@ -8,12 +8,13 @@ from db.database import get_db
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from routers.controls import upload_bulkhead
-from routers.controls.upload_bulkhead import Bulkhead
+from services import bulkheads
+from services.bulkheads import Bulkhead
 
 
 @pytest.fixture(autouse=True)
 def short_wait(monkeypatch):
-    monkeypatch.setattr(upload_bulkhead, "WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(bulkheads, "WAIT_SECONDS", 0.3)
 
 
 async def refused(bulkhead, app_id):
@@ -36,7 +37,7 @@ async def test_an_app_at_its_share_does_not_block_the_others():
 
 @pytest.mark.parametrize("name", ["UPLOADS", "DELETIONS"])
 async def test_one_app_cannot_take_every_slot(name):
-    bulkhead = getattr(upload_bulkhead, name)
+    bulkhead = getattr(bulkheads, name)
     async with bulkhead.slot(1, MagicMock()), bulkhead.slot(1, MagicMock()):
         await refused(bulkhead, 1)
         async with bulkhead.slot(2, MagicMock()):
@@ -81,7 +82,7 @@ async def test_a_cancelled_waiter_leaves_the_queue():
 @pytest.mark.parametrize("fails", [False, True], ids=["success", "error"])
 def test_the_slot_is_free_again_before_the_response_is_sent(monkeypatch, fails):
     bulkhead = Bulkhead("test", 1)
-    monkeypatch.setattr(upload_bulkhead, "UPLOADS", bulkhead)
+    monkeypatch.setattr(bulkheads, "UPLOADS", bulkhead)
     app = FastAPI()
     app.dependency_overrides[get_db] = lambda: MagicMock()
     held = {}

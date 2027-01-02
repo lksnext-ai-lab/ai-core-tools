@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import { Clock } from 'lucide-react';
 import { useCountdown } from '../../hooks/useCountdown';
 import Alert from '../ui/Alert';
@@ -12,6 +12,10 @@ import { useTranslation } from 'react-i18next';
 export interface HitlApprovalCardProps {
   readonly approval: HitlPendingApproval;
   readonly disabled?: boolean;
+  /** The stream of the paused run has not ended: it cannot be answered yet. */
+  readonly preparing?: boolean;
+  /** Ref of the title, made focusable. */
+  readonly titleRef?: Ref<HTMLHeadingElement>;
   readonly onDecide: (decisions: HitlDecision[]) => void;
   /** Reject the whole request; offered only when some tool does not allow Reject. */
   readonly onCancel: () => void;
@@ -26,7 +30,15 @@ export interface HitlApprovalCardProps {
  * middleware resumes the complete batch; a single tool is decided with one click. Unanswered
  * requests expire and are rejected by the server.
  */
-function HitlApprovalCard({ approval, disabled = false, onDecide, onCancel, onExpire }: HitlApprovalCardProps) {
+function HitlApprovalCard({
+  approval,
+  disabled = false,
+  preparing = false,
+  titleRef,
+  onDecide,
+  onCancel,
+  onExpire,
+}: HitlApprovalCardProps) {
   const { t } = useTranslation('common');
   const { actions } = approval;
   const remainingMs = useCountdown(approval.expires_at);
@@ -64,7 +76,11 @@ function HitlApprovalCard({ approval, disabled = false, onDecide, onCancel, onEx
     }
   }, [expired, onExpire]);
 
-  const locked = disabled || expired;
+  const locked = disabled || preparing || expired;
+  const statusId = `hitl-status-${approval.approval_id}`;
+  const waiting = preparing && !expired;
+  /** Why the buttons cannot be used yet. */
+  const describedBy = waiting ? statusId : undefined;
   const single = actions.length === 1;
   const canApprove = (a: HitlPendingApproval['actions'][number]) =>
     a.allowed_decisions.includes('approve') || a.allowed_decisions.includes('edit');
@@ -88,11 +104,9 @@ function HitlApprovalCard({ approval, disabled = false, onDecide, onCancel, onEx
     setErrors(actions.map(() => null));
   };
 
-  const statusText = expired
-    ? t('hitlApproval.statusExpired')
-    : actions.length > 1
-      ? t('hitlApproval.statusMultiple')
-      : t('hitlApproval.statusSingle');
+  let statusText = actions.length > 1 ? t('hitlApproval.statusMultiple') : t('hitlApproval.statusSingle');
+  if (expired) statusText = t('hitlApproval.statusExpired');
+  else if (preparing) statusText = t('hitlApproval.preparing');
 
   return (
     <section className="flex justify-start mb-4" aria-label={t('hitlApproval.required')}>
@@ -101,10 +115,11 @@ function HitlApprovalCard({ approval, disabled = false, onDecide, onCancel, onEx
           type="warning"
           polite
           title={t('hitlApproval.required')}
+          titleRef={titleRef}
           message={(
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p aria-live="polite">{statusText}</p>
+                <p id={statusId}>{statusText}</p>
                 <span
                   className={`flex items-center gap-1 text-xs tabular-nums ${
                     expired ? 'text-error dark:text-error-dark' : ''
@@ -160,6 +175,7 @@ function HitlApprovalCard({ approval, disabled = false, onDecide, onCancel, onEx
                           label={t('hitlApproval.approve')}
                           onClick={() => choose(idx, 'approve')}
                           disabled={locked}
+                          ariaDescribedBy={describedBy}
                           ariaPressed={single ? undefined : choice === 'approve'}
                           variant={choice === 'approve' ? 'primary' : 'secondary'}
                           size="small"
@@ -170,6 +186,7 @@ function HitlApprovalCard({ approval, disabled = false, onDecide, onCancel, onEx
                           label={t('hitlApproval.reject')}
                           onClick={() => choose(idx, 'reject')}
                           disabled={locked}
+                          ariaDescribedBy={describedBy}
                           ariaPressed={single ? undefined : choice === 'reject'}
                           variant={choice === 'reject' ? 'dangerSolid' : 'danger'}
                           size="small"
@@ -187,6 +204,7 @@ function HitlApprovalCard({ approval, disabled = false, onDecide, onCancel, onEx
                       label={t('hitlApproval.submitDecisions')}
                       onClick={() => submit(choices)}
                       disabled={locked || choices.some((c) => c === null)}
+                      ariaDescribedBy={describedBy}
                       variant="primary"
                       size="small"
                     />
@@ -195,6 +213,7 @@ function HitlApprovalCard({ approval, disabled = false, onDecide, onCancel, onEx
                         label={t('hitlApproval.approveAll')}
                         onClick={() => chooseAll('approve')}
                         disabled={locked}
+                        ariaDescribedBy={describedBy}
                         variant="secondary"
                         size="small"
                       />
@@ -204,6 +223,7 @@ function HitlApprovalCard({ approval, disabled = false, onDecide, onCancel, onEx
                         label={t('hitlApproval.rejectAll')}
                         onClick={() => chooseAll('reject')}
                         disabled={locked}
+                        ariaDescribedBy={describedBy}
                         variant="danger"
                         size="small"
                       />
@@ -216,6 +236,7 @@ function HitlApprovalCard({ approval, disabled = false, onDecide, onCancel, onEx
                     label={t('hitlApproval.cancelRequest')}
                     onClick={onCancel}
                     disabled={locked}
+                    ariaDescribedBy={describedBy}
                     variant="muted"
                     size="small"
                   />

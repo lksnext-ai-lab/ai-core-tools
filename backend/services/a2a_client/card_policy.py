@@ -13,7 +13,6 @@ from enum import StrEnum
 from typing import Any, Protocol, TypedDict
 
 from services.a2a_client.codes import A2AErrorCode
-from services.a2a_client.file_type_policy import is_mime_mode, normalize_mime
 from services.a2a_client.types import (
     SUPPORTED_BINDINGS,
     A2AConnectionSpec,
@@ -25,6 +24,7 @@ from services.a2a_client.types import (
     ConnectionAuth,
 )
 from utils.a2a_url_policy import normalize_card_url
+from utils.file_type_policy import is_mime_mode, normalize_mime
 
 WELL_KNOWN_CARD_PATH = "/.well-known/agent-card.json"
 _DEFAULT_PORTS = {"http": 80, "https": 443}

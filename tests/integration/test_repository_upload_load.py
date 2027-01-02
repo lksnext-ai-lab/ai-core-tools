@@ -166,11 +166,11 @@ def vectors_of(repos):
 
 
 def use_slots(monkeypatch, slots, wait_seconds, *, per_app=None, max_waiting=None, kind="UPLOADS"):
-    from routers.controls import upload_bulkhead
+    from services import bulkheads
 
-    bulkhead = upload_bulkhead.Bulkhead(kind, slots, per_app=per_app, max_waiting=max_waiting)
-    monkeypatch.setattr(upload_bulkhead, kind, bulkhead)
-    monkeypatch.setattr(upload_bulkhead, "WAIT_SECONDS", wait_seconds)
+    bulkhead = bulkheads.Bulkhead(kind, slots, per_app=per_app, max_waiting=max_waiting)
+    monkeypatch.setattr(bulkheads, kind, bulkhead)
+    monkeypatch.setattr(bulkheads, "WAIT_SECONDS", wait_seconds)
 
 
 def test_the_request_holds_no_connection_while_indexing(server):

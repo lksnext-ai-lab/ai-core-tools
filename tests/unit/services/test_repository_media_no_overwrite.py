@@ -3,6 +3,7 @@
 On the guarded ``repos`` fixture (see ``tests/_repository_storage.py``).
 """
 
+import os
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -77,11 +78,81 @@ async def test_the_bytes_are_read_before_the_repository_is_locked(repos):
     assert "lock" in events
 
 
-def test_extracted_audio_is_named_after_the_media_file(mocker, repos):
+def _fake_audio(mocker):
+    """An extraction that writes b"wav" wherever it is told to."""
     segment = mocker.patch.object(media_tasks, "AudioSegment")
     audio = segment.from_file.return_value.set_channels.return_value.set_frame_rate.return_value
+
+    def export(path, format):
+        with open(path, "wb") as output:
+            output.write(b"wav")
+
+    audio.export.side_effect = export
+
+
+def test_extracted_audio_is_named_after_the_media_file(mocker, repos):
+    _fake_audio(mocker)
 
     path = media_tasks._extract_audio(str(repos.own / "5-2.mp4"), str(repos.own))
 
     assert path == str(repos.own / "5-2_audio.wav")
-    audio.export.assert_called_once_with(path, format="wav")
+    assert (repos.own / "5-2_audio.wav").read_bytes() == b"wav"
+
+
+def test_extracted_audio_never_replaces_a_file(mocker, repos):
+    _fake_audio(mocker)
+    (repos.own / "5_audio.wav").write_bytes(b"somebody else's")
+
+    path = media_tasks._extract_audio(str(repos.own / "5.mp4"), str(repos.own))
+
+    assert path == str(repos.own / "5_audio-2.wav")
+    assert (repos.own / "5_audio.wav").read_bytes() == b"somebody else's"
+    assert not list(repos.own.glob(".audio-*"))
+
+
+def _fake_youtube(mocker, *, extension="mp4", error=None):
+    """A yt-dlp that writes where its output template says, unless a file is already there (as the real one)."""
+
+    def youtube_dl(options):
+        target = options["outtmpl"].replace("%(ext)s", extension)
+
+        def extract_info(_url, download):
+            if error:
+                with open(f"{target}.part", "wb") as output:
+                    output.write(b"half")
+                raise error
+            if not os.path.exists(target):
+                with open(target, "wb") as output:
+                    output.write(b"downloaded")
+            return {}
+
+        ydl = MagicMock()
+        ydl.__enter__.return_value = ydl
+        ydl.extract_info.side_effect = extract_info
+        ydl.prepare_filename.return_value = target
+        return ydl
+
+    mocker.patch.object(media_tasks.yt_dlp, "YoutubeDL", side_effect=youtube_dl)
+
+
+@pytest.mark.parametrize("existing", ["5.mp4", "5_audio.wav"])
+def test_a_youtube_download_never_adopts_or_replaces_a_file(mocker, repos, existing):
+    _fake_youtube(mocker)
+    (repos.own / existing).write_bytes(b"somebody else's")
+
+    path = media_tasks._download_youtube("https://youtu.be/x", 5, str(repos.own))
+
+    assert path == str(repos.own / "5-2.mp4")
+    assert (repos.own / "5-2.mp4").read_bytes() == b"downloaded"
+    assert (repos.own / existing).read_bytes() == b"somebody else's"
+    assert not list(repos.own.glob(".download-*"))
+
+
+def test_a_failed_youtube_download_leaves_nothing(mocker, repos):
+    _fake_youtube(mocker, error=RuntimeError("HTTP Error 403"))
+    before = snapshot(repos, folders=True)
+
+    with pytest.raises(ValueError, match="blocking downloads"):
+        media_tasks._download_youtube("https://youtu.be/x", 5, str(repos.own))
+
+    assert snapshot(repos, folders=True) == before

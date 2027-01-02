@@ -204,7 +204,7 @@ Content-Type: application/json
   "system_prompt": "You are a helpful assistant.",
   "service_id": 1,
   "silo_ids": [2, 5],
-  "silo_settings": [{ "silo_id": 5, "can_get_files": false }],
+  "silo_settings": [{ "silo_id": 5, "can_get_files": false, "can_save_files": true }],
   "temperature": 0.7
 }
 
@@ -214,8 +214,8 @@ Response (shortened):
   "name": "Customer Support Bot",
   "silo_ids": [2, 5],
   "attached_silos": [
-    { "silo_id": 2, "name": "Manuals", "vector_db_type": "PGVECTOR", "has_repository": true, "can_get_files": true, "metadata_definition": null },
-    { "silo_id": 5, "name": "Contracts", "vector_db_type": "QDRANT", "has_repository": true, "can_get_files": false, "metadata_definition": { "fields": [] } }
+    { "silo_id": 2, "name": "Manuals", "vector_db_type": "PGVECTOR", "has_repository": true, "can_get_files": true, "can_save_files": false, "metadata_definition": null },
+    { "silo_id": 5, "name": "Contracts", "vector_db_type": "QDRANT", "has_repository": true, "can_get_files": false, "can_save_files": true, "metadata_definition": { "fields": [] } }
   ],
   ...
 }
@@ -226,7 +226,8 @@ Response (shortened):
 | Field | Behaviour |
 |-------|-----------|
 | `silo_ids` | Ordered list. Omitted = unchanged, `[]` = detach all, `null` or repeated ids = `422`. `silo_id` is rejected with `422` |
-| `silo_settings` | Optional `[{silo_id, can_get_files}]`, internal API only. Only the listed silos change. Each silo must be attached and belong to a repository. A silo detached and attached again goes back to `can_get_files: true` |
+| `silo_settings` | Optional `[{silo_id, can_get_files, can_save_files}]`, internal API only. Only the listed silos and fields change. Each silo must be attached and belong to a repository (`can_save_files: false` needs no repository). A silo detached and attached again goes back to `can_get_files: true`, `can_save_files: false` |
+| `can_save_files` | Lets the agent [add files to the repository](../ai/agent-system.md#saving-files-to-a-repository-save_file_to_repository). Editor or higher; viewers can read it. It is also turned off when the repository of the silo changes (repository import or deletion) |
 | `rag_fixed_filters` | Omitted = unchanged. Must apply to every attached silo (`400` names the silo and the field). Changing it on an existing agent needs `silo_ids` in the same request (`409`) |
 
 OCR agents have no silos. The detail also returns `silos`, every silo of the App with `has_repository`. See [`silo_ids` migration](../../CHANGELOG.md#agents-can-have-several-silos-silo_id-is-now-silo_ids).
@@ -298,7 +299,7 @@ data: {"type":"done"}
 | GET | `/{silo_id}/metadata/{field}/values` | Distinct values for a metadata field (autocomplete) | viewer |
 | POST | `/{silo_id}/documents/count` | Count documents matching a filter (dry-run) | editor |
 | DELETE | `/{silo_id}/documents` | Bulk delete by document IDs | editor |
-| POST | `/{silo_id}/resources/{resource_id}/reindex` | Reindex a repository resource (`409` if it is already being reindexed) | editor |
+| POST | `/{silo_id}/resources/{resource_id}/reindex` | Reindex a repository resource (`409` if it is already being reindexed or is `not_indexed`) | editor |
 
 **Example: Semantic Search**
 
@@ -434,6 +435,9 @@ Response:
 - Uploads and moves never overwrite. A used name gets a suffix (`-2`, `-3`, ...). The stored name is `created_resources[].uri` on upload (`original_filename` is the name you sent) and `uri` in a document move response.
 - A deletion removes the content from search first. If that fails, the item is kept.
 - Accepted document types: `.pdf`, `.docx`, `.txt`, `.md`. Other files are listed in `failed_files`, as are files deleted while they were being indexed.
+- Document `status` is `indexed`, `error`, `not_indexed` or `null` (old documents). The repository detail also returns `indexing_pending: true` for a file saved by an agent whose indexing has not finished. See [Document status](../ai/rag-vector-stores.md#document-status-and-not-indexed-files).
+- Downloads always answer `Content-Type: application/octet-stream`, `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
+- A chat turn that pauses for approval delivers the files produced so far. Streaming lists them in `done.files`, with `files_pending: true` when they arrive later. The non-streaming JSON bodies have no files field.
 
 | Status | Meaning | What to do |
 |--------|---------|------------|

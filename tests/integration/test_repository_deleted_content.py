@@ -6,6 +6,7 @@ extraction. Every test runs on the guarded storage of ``tests/_repository_storag
 
 import asyncio
 import contextlib
+import os
 import threading
 import time
 import uuid
@@ -29,7 +30,7 @@ from models.resource import Resource
 from models.silo import Silo, SiloType
 from repositories.repository_repository import RepositoryRepository
 from repositories.silo_repository import SiloRepository
-from services import folder_service, repository_storage, silo_service
+from services import file_cleanup_worker, folder_service, repository_storage, silo_service
 from services.app_service import AppService
 from services.folder_service import (
     CONTENT_ADDED_MSG,
@@ -1321,7 +1322,13 @@ def recorded_sessions(mocker, module):
 
 
 def terminate(pid):
-    with SessionLocal() as session:
+    """End the server process ``pid``, asking from a connection that is not the one it serves."""
+    with SessionLocal() as session, SessionLocal() as other:
+        if session.scalar(text("SELECT pg_backend_pid()")) == pid:
+            # The pool handed out that very connection: take another while holding it, then give it back idle.
+            other.connection()
+            session.commit()
+            session = other
         session.execute(text("SELECT pg_terminate_backend(:pid, 5000)"), {"pid": pid})
 
 
@@ -1510,18 +1517,23 @@ def test_a_task_of_a_deleted_item_reports_no_success(live, mocker):
     assert not [call for call in info.call_args_list if str(call.args[0]).startswith("Indexed ")]
 
 
-def test_a_partial_audio_file_of_a_deleted_item_is_removed(live, mocker):
+def test_a_failed_extraction_of_a_deleted_item_removes_only_its_own_files(live, mocker):
     media_id = pending(live)
+    others = []
 
     def delete_then_fail(video_path, output_dir):
         delete_media(live, media_id)
-        (Path(output_dir) / f"{Path(video_path).stem}_audio.wav").write_bytes(b"half")
+        other = Path(output_dir) / f"{Path(video_path).stem}_audio.wav"
+        other.write_bytes(b"of somebody else")  # the extraction itself writes in a private directory
+        others.append(other)
         raise ValueError("the audio could not be read")
 
     mocker.patch.object(media_tasks, "_extract_audio", side_effect=delete_then_fail)
 
     media_tasks.process_media_task_sync(media_id)
 
+    assert others[0].read_bytes() == b"of somebody else"
+    others[0].unlink()
     assert_media_gone(live, media_id)
 
 
@@ -1649,3 +1661,18 @@ def test_a_reindex_that_lost_its_turn_deletes_nothing(live):
         reindex(resource_id)
 
     assert search(live) == [document_text("a.txt")] * 2
+
+
+def test_the_clean_up_keeps_a_folder_of_the_user_named_like_a_staging_directory(live):
+    theirs = directory_of(live, add_folder(live, f".download-{'ab' * 16}"))
+    left_over = live.own / f".download-{'cd' * 16}"
+    left_over.mkdir()
+    two_days_ago = time.time() - 2 * 86400
+    for directory in (theirs, left_over):
+        (directory / "2024.pdf").write_bytes(b"x")
+        os.utime(directory / "2024.pdf", (two_days_ago, two_days_ago))
+        os.utime(directory, (two_days_ago, two_days_ago))
+
+    assert file_cleanup_worker._remove_stale_media_directories(str(live.base)) == 1
+
+    assert (theirs / "2024.pdf").is_file() and not left_over.exists()

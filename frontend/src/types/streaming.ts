@@ -56,6 +56,8 @@ export interface DoneEventData {
     filename: string;
     file_type: string;
   }>;
+  /** A run paused for approval answered before its files were delivered: they appear shortly after. */
+  files_pending?: boolean;
 }
 
 export interface ActiveTool {

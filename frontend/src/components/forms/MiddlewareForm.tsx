@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 import { apiService, type AIService } from '../../services/api';
 import { ServiceOptionStatus, serviceStatusId } from '../ui/ServiceOptionStatus';
 import type { MCPConfig, Middleware, MiddlewarePayload, MiddlewareType } from '../../core/types';
-import { MIDDLEWARE_TYPES, agentToolName } from '../../constants/middlewares';
+import { MIDDLEWARE_TYPES, SAVE_FILE_TOOL_NAME, agentToolName } from '../../constants/middlewares';
 import { selectableServiceOptions, serviceOptionLabel } from '../../utils/serviceLifecycle';
 import FormActions from '../ui/FormActions';
 import { ButtonCard } from '../ui/ButtonCard';
@@ -370,7 +370,11 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
   ) : null);
   const groupDescribedBy = (field: FieldKey) => (fieldErrors[field] ? groupErrorId(field) : undefined);
 
+  const platformTools: ToolOption[] = [
+    { name: SAVE_FILE_TOOL_NAME, label: t('agentFormPage.knowledge.saveFiles'), source: '' },
+  ];
   const knownTools: ToolOption[] = [
+    ...platformTools,
     ...agentTools,
     ...a2aTools.map((tool) => ({ ...tool, source: t('middlewareForm.a2aSource') })),
     ...Object.values(mcpTools).flatMap((v) => (Array.isArray(v) ? v : [])),
@@ -661,6 +665,21 @@ function MiddlewareForm({ middleware, appId, onSubmit, onCancel, onDirtyChange }
               {t('middlewareForm.approval.timeoutHelp')}
             </p>
           </div>
+          <fieldset className="space-y-2">
+            <legend className={labelClass}>{t('middlewareForm.approval.platformTools')}</legend>
+            {platformTools.map((tool) => (
+              <FormField
+                key={tool.name}
+                id={`mw-platform-tool-${tool.name}`}
+                type="checkbox"
+                label={<>{tool.label} <code className="text-xs text-fg-secondary dark:text-fg-secondary-dark">{tool.name}</code></>}
+                checked={!!interruptOn[tool.name]}
+                onChange={() => toggleTool(tool.name)}
+                disabled={isSubmitting}
+                className="flex items-center gap-2"
+              />
+            ))}
+          </fieldset>
           <fieldset className="space-y-2">
             <legend className={labelClass}>{t('middlewareForm.approval.agentsAsTools')}</legend>
             {agentTools.length === 0 && (

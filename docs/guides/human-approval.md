@@ -91,6 +91,14 @@ A call to a remote agent made through an [A2A connection](chat-bot/kb-a2a-connec
 - The `args` the reviewer sees are the message (and file references) that would be sent to the remote agent, i.e. data leaving Mattin. An `edit` decision can rewrite them.
 - A2A tools of sub-agents (agent-as-tool) are withheld for approval like any gated tool. Non-interactive channels reject the pause as described above.
 
+## Saving files to a repository
+
+A rule can gate the platform tool `save_file_to_repository`, so that a person confirms each save (see [the risks](chat-bot/kb-agents.md#saving-files-to-a-repository)). In the agent's approval settings it appears as "Save files to the repository".
+
+- The request shows the tool arguments: the file name and, if given, the repository. **It approves the name, not the content or the destination**, and shows no repository when only one is enabled.
+- Nothing is saved before the approval, or after a rejection or expiry.
+- Channels that cannot ask a person reject the call, so nothing is saved there.
+
 ## Errors
 
 Errors use `{"detail": {"code": "...", "message": "..."}}`.

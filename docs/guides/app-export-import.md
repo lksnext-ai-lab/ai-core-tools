@@ -167,6 +167,7 @@ Agents can be exported and imported one by one (agent list in the web interface,
 |-------|---------|
 | `agent.silo_names` | Names of the silos, in order |
 | `agent.silo_can_get_files` | "Get files from the repository" of each one, in the same order |
+| `agent.silo_can_save_files` | "Save files to the repository" of each one, in the same order. Never applied on import |
 | `agent.silo_name` | First silo only, for older versions |
 | `agent.has_fixed_filters` | The agent had fixed filters |
 | `silos` (agent file) | Bundled silos: `name`, `silo`, `embedding_service`, `output_parser` |
@@ -180,6 +181,8 @@ The export version is still `1.0.0`, and files made before this change import wi
 Each silo of the file is handled on its own: the silo you chose, else the bundled one (created in the app), else the silo with the same name. A silo that cannot be found or created is reported as a warning and the others are still attached. In the import wizard you can choose a silo of the app for each one that is missing.
 
 - **Get files**: taken from the file. If the file does not say, a new attachment has it on and an override keeps the current value.
+- **Save files**: always **off** after an import, also in a full app import and on override. The import warns for each silo where the file had it on or where it turns it off. To allow it again, turn it on in the agent form, after reading [the risks](chat-bot/kb-agents.md#saving-files-to-a-repository).
+- **Repository imports** also turn "save files" off on agents of a silo whose repository changes, and warn about it.
 - **OCR agents** are imported without silos.
 - **Agents used as tools**: the file has only the names of their silos. On import they get the silos of the app with the same names, if there are any. Check them, because their fixed filters are not in the file.
 - **Override** replaces the agent's silos.

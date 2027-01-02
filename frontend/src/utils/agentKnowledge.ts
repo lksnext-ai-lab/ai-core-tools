@@ -99,10 +99,11 @@ export function siloDisplayNames(
   return distinctSiloNames([...attached, ...options].map((silo) => ({ id: silo.silo_id, name: silo.name })));
 }
 
-/** The attached silos in order, as the form shows and saves them. "Get files" is on unless turned off. */
+/** The attached silos in order, as the form shows and saves them. "Get files" is on unless turned off, "save files" off. */
 export function describeSilos(
   siloIds: readonly number[],
   getFiles: Readonly<Record<number, boolean>>,
+  saveFiles: Readonly<Record<number, boolean>>,
   attached: readonly AgentAttachedSilo[],
   options: ReadonlyArray<{ silo_id: number; name: string; has_repository?: boolean }>,
 ): AgentSiloItem[] {
@@ -115,6 +116,7 @@ export function describeSilos(
       name: names.get(siloId) || `#${siloId}`,
       hasRepository: saved?.has_repository ?? option?.has_repository ?? false,
       canGetFiles: getFiles[siloId] ?? true,
+      canSaveFiles: saveFiles[siloId] ?? false,
     };
   });
 }
@@ -137,6 +139,11 @@ export interface KnowledgeEdit {
   readonly loadedSiloIds: readonly number[];
   readonly loadedSilos: readonly AgentAttachedSilo[];
   readonly storedFilters: readonly RagFixedFilter[];
+  /**
+   * Silos whose switches were used in the form, given only after a save failed: its response may have been lost,
+   * so what was loaded no longer says what the server has.
+   */
+  readonly unconfirmed?: { readonly getFiles: readonly number[]; readonly saveFiles: readonly number[] };
 }
 
 /**
@@ -146,21 +153,36 @@ export interface KnowledgeEdit {
 export function knowledgePayload(isNew: boolean, edit: KnowledgeEdit): KnowledgePayload {
   const siloIds = edit.silos.map((silo) => silo.siloId);
   // Without silos the editor is not saved: the stored filters may be what restricts access.
-  const filtersChanged = siloIds.length > 0 && filtersDiffer(edit.filters, edit.storedFilters);
+  // After a failed save, filters put back as they were loaded may not be what the server has.
+  const filtersChanged = siloIds.length > 0 && (
+    filtersDiffer(edit.filters, edit.storedFilters) || (!!edit.unconfirmed && edit.filters !== edit.storedFilters)
+  );
   const filters = filtersChanged ? filtersToSave(edit.filters) : edit.storedFilters.map(toClause);
-  const switchChanged = (silo: AgentSiloItem) =>
-    edit.loadedSilos.find((loaded) => loaded.silo_id === silo.siloId)?.can_get_files !== silo.canGetFiles;
   const listChanged =
     siloIds.length !== edit.loadedSiloIds.length || siloIds.some((id, index) => id !== edit.loadedSiloIds[index]);
-  // The server refuses changed filters that come without the silos.
-  const sendSilos = listChanged || filtersChanged;
-  const settings = edit.silos
-    .filter((silo) => silo.hasRepository && (
-      isNew || edit.addedSiloIds.includes(silo.siloId) || switchChanged(silo)
+  // The server refuses changed filters that come without the silos. A silo added before a failed save may be
+  // attached on the server although the list looks as it was loaded.
+  const sendSilos = listChanged || filtersChanged || (!!edit.unconfirmed && edit.addedSiloIds.length > 0);
+  const settings = edit.silos.filter((silo) => silo.hasRepository).flatMap((silo): AgentSiloSetting[] => {
+    const loaded = edit.loadedSilos.find((saved) => saved.silo_id === silo.siloId);
+    // A silo removed and added again keeps its stored row on the server: send both settings as the form shows them.
+    const attachedInForm = isNew || edit.addedSiloIds.includes(silo.siloId);
+    // After a failed save a switch that was used goes again, and only that one: its value is the user's choice.
+    const usedGet = !!edit.unconfirmed?.getFiles.includes(silo.siloId);
+    const usedSave = !!edit.unconfirmed?.saveFiles.includes(silo.siloId);
+    const sendGet = attachedInForm || loaded?.can_get_files !== silo.canGetFiles || usedGet
       // Sending the list attaches again a silo that someone detached meanwhile, with the setting on.
-      || (sendSilos && !silo.canGetFiles)
-    ))
-    .map((silo): AgentSiloSetting => ({ silo_id: silo.siloId, can_get_files: silo.canGetFiles }));
+      || (sendSilos && !silo.canGetFiles);
+    // Write access: only what was set in this form, never a loaded value that may have been turned off meanwhile.
+    const sendSave = attachedInForm || (loaded?.can_save_files ?? false) !== silo.canSaveFiles
+      || usedSave;
+    if (!sendGet && !sendSave) return [];
+    return [{
+      silo_id: silo.siloId,
+      ...(sendGet && { can_get_files: silo.canGetFiles }),
+      ...(sendSave && { can_save_files: silo.canSaveFiles }),
+    }];
+  });
 
   if (isNew) return { silo_ids: siloIds, silo_settings: settings, rag_fixed_filters: filters };
 

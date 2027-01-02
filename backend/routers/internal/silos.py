@@ -513,7 +513,9 @@ async def count_silo_documents(
     "/{silo_id}/resources/{resource_id}/reindex",
     summary="Reindex a single repository resource into this silo",
     tags=["Silos"],
-    responses={409: {"description": "A service used by this resource was retired, or it is already being reindexed"}},
+    responses={409: {"description": (
+        "A service used by this resource was retired, it is already being reindexed, or it is stored without indexing"
+    )}},
 )
 async def reindex_silo_resource(
     app_id: int,

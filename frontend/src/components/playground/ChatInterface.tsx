@@ -26,6 +26,8 @@ import MediaUploadModal from './MediaUploadModal';
 import VideoPlayer from './VideoPlayer';
 import HitlApprovalCard from './HitlApprovalCard';
 import { useApprovalExpiryWatch } from '../../hooks/useApprovalExpiryWatch';
+import { useLateFiles } from '../../hooks/useLateFiles';
+import { useApprovalReady } from '../../hooks/useApprovalReady';
 import type { HitlDecision } from '../../types/streaming';
 import type { ChatTurnConfig, ChatTurnInfo } from '../../types/appChat';
 import type { VideoTimestamp } from './VideoPlayer';
@@ -203,6 +205,13 @@ function ChatInterface({
   const [expiredApprovalId, setExpiredApprovalId] = useState<string | null>(null);
   const [historyReloadKey, setHistoryReloadKey] = useState(0);
   const [focusAfterErrorTick, setFocusAfterErrorTick] = useState(0);
+  const approvalTitleRef = useApprovalReady(isStreaming, approvals ? pendingApproval : null, setStatusMessage);
+  const { refreshLater, refreshAfterFailure } = useLateFiles<TransportFile>({
+    files: persistentFiles,
+    listFiles: (id) => transport.listFiles(id),
+    setFiles: setPersistentFiles,
+    setStatus: setStatusMessage,
+  });
   // While a person can still answer, a new message would discard the paused turn.
   const approvalBlocksInput =
     approvals && pendingApproval !== null && pendingApproval.status === 'pending' && pendingApproval.approval_id !== expiredApprovalId;
@@ -531,7 +540,8 @@ function ChatInterface({
     // Commit the message and release the streaming hold in the same batch
     setMessages((prev) => [...prev, agentMsg]);
     setHoldStreamingContent(false);
-    setStatusMessage(t('agentPlayground.chat.statusReady', { agent: agentName }));
+    // A paused turn is not finished: the status says when its approval can be answered.
+    if (!awaitingApproval) setStatusMessage(t('agentPlayground.chat.statusReady', { agent: agentName }));
   };
 
   const handleApprovalDecision = async (decisions: HitlDecision[]) => {
@@ -546,17 +556,22 @@ function ChatInterface({
       });
       commitAgentResponse(result.response, result.elapsedMs, result.pendingApproval !== null);
       await refreshFileList(currentConversationId);
+      if (result.filesPending) refreshLater(currentConversationId);
       onMessageSent?.();
+      setFocusAfterErrorTick((tick) => tick + 1);
     } catch (error) {
       setHoldStreamingContent(false);
-      // The decision was not applied: keep the request on screen so it can be answered again.
-      setPendingApproval(approval);
+      refreshAfterFailure(currentConversationId, error);
+      // The decision was not applied: keep the request on screen so it can be answered again. Unless the run
+      // went on and asked for another approval: that one stays.
+      setPendingApproval((current) => current ?? approval);
       setMessages((prev) => [...prev, {
         id: (Date.now() + 1).toString(),
         type: 'error',
         content: error instanceof Error ? error.message : t('agentPlayground.chat.approvalCouldNotBeSent'),
         timestamp: new Date(),
       }]);
+      setFocusAfterErrorTick((tick) => tick + 1);
     }
   };
 
@@ -569,6 +584,9 @@ function ChatInterface({
       settleAwaitingTools('cancelled');
       setPendingApproval(result.pending_approval);
       commitAgentResponse(result.response, 0, result.pending_approval !== null);
+      await refreshFileList(currentConversationId);
+      // It paused again: files made before the pause may still be on their way.
+      if (result.pending_approval) refreshLater(currentConversationId);
     } catch (error) {
       setMessages((prev) => [...prev, {
         id: (Date.now() + 1).toString(),
@@ -578,6 +596,7 @@ function ChatInterface({
       }]);
     } finally {
       setApprovalBusy(false);
+      setFocusAfterErrorTick((tick) => tick + 1);
     }
   };
 
@@ -653,6 +672,7 @@ function ChatInterface({
       }
 
       await refreshFileList(result.conversationId || currentConversationId);
+      if (result.filesPending) refreshLater(result.conversationId || currentConversationId);
       onMessageSent?.();
 
       // Focus goes back to the composer once it is enabled again (see the effect below), if it was lost.
@@ -661,6 +681,8 @@ function ChatInterface({
       if (!isAlive()) return;
       setHoldStreamingContent(false);
       setStatusMessage(t('agentPlayground.chat.statusFailed'));
+      const failedConversationId = error instanceof StreamingChatError ? error.conversationId : null;
+      refreshAfterFailure(currentConversationId ?? failedConversationId, error);
       if (isRejectedBeforeStart(error)) {
         // The turn was rejected before it started: take the message back so it can be resent as it was
         // (attached files stay attached).
@@ -1338,10 +1360,13 @@ function ChatInterface({
                     thinkingMessage={thinkingMessage}
                   />
                 )}
-                {approvals && pendingApproval && !isStreaming && (
+                {approvals && pendingApproval && (
+                  // Shown as soon as it arrives; it can be answered once the stream ends.
                   <HitlApprovalCard
                     approval={pendingApproval}
                     disabled={approvalBusy}
+                    preparing={isStreaming}
+                    titleRef={approvalTitleRef}
                     onDecide={(decisions) => void handleApprovalDecision(decisions)}
                     onCancel={() => void handleApprovalCancel()}
                     onExpire={handleApprovalExpire}

@@ -42,6 +42,17 @@ Uploaded files are automatically processed and indexed into the Silo's vector st
 - Deleting removes the content from the search too. If it fails, what could not be deleted stays in the list. Try again later.
 - A failed folder deletion may have deleted part of the folder.
 - If you see that the repository is busy, or that there are too many uploads or deletions, wait a moment and try again.
+- Downloading a file always saves it to your computer; it is not opened in the browser.
+
+**Files saved by agents**
+
+Agents can add files to a repository if an editor [allows it](kb-agents.md#saving-files-to-a-repository). They appear in the `agent-output` folder. The list shows a status when a document is not searchable:
+
+| Status | Meaning | What to do |
+|--------|---------|------------|
+| **Not indexed** | This file type is stored but cannot be searched | Nothing. It cannot be re-indexed |
+| **Indexing pending** | Indexing has not finished | Reload after a few minutes. If it does not change, for example after a server restart, re-index the file |
+| **Indexing failed** | Indexing gave an error | Read the message, fix the cause and re-index |
 
 ## Domains — Web Crawling
 

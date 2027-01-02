@@ -750,6 +750,7 @@
       "otherTool": "Beste tresna bat (izen zehatzaren arabera)",
       "otherToolPlaceholder": "adib. send_email",
       "addTool": "Gehitu",
+      "platformTools": "Plataformaren tresnak",
       "reviewerActions": "Berrikusleak zer egin dezakeen",
       "toolColumn": "Tresna",
       "decisions": {
@@ -1654,6 +1655,13 @@
       "transcription": "Transkripzioa",
       "videoAi": "Bideo AA",
       "serviceNumber": "#{{id}} zerbitzua"
+    },
+    "indexing": {
+      "notIndexed": "Indexatu gabe",
+      "notIndexedHelp": "Fitxategi mota hau gorde egiten da, baina ezin da bertan bilatu.",
+      "failed": "Indexazio-errorea",
+      "pending": "Indexazioa egiteke",
+      "pendingHelp": "Indexazioa ez da amaitu. Birkargatu orria emaitza ikusteko. Minutu batzuetan aldatzen ez bada, berrindexatu fitxategia."
     },
     "reindex": {
       "success": "\"{{name}}\" ongi berrindexatu da.",
@@ -4805,6 +4813,8 @@
       "empty": "Ez dago silo-rik erantsita.",
       "remove": "Kendu {{name}}",
       "getFiles": "Eskuratu fitxategiak biltegitik",
+      "saveFiles": "Gorde fitxategiak biltegian",
+      "saveFilesWarning": "Gorde fitxategiak biltegian: aukera hau aktibatuta, agentea erabil dezakeen edonork gehi ditzake fitxategiak bertan, marketplace-ko erabiltzaileak, API bezeroak eta kanpoko kanalak barne.",
       "added": "{{name}} gehituta. Posizioa: {{position}}/{{total}}.",
       "removed": "{{name}} kenduta.",
       "moved": "{{name}} lekuz aldatuta. Posizioa: {{position}}/{{total}}.",
@@ -5535,6 +5545,10 @@
     "removeValue": "Kendu {{value}} {{field}} iragazkitik"
   },
   "hitlApproval": {
+    "preparing": "Fitxategiak prestatzen. Une batean erantzun ahal izango duzu.",
+    "ready": "Orain erantzun diezaiokezu onarpen-eskaerari.",
+    "newFiles_one": "{{count}} fitxategi berri eskuragarri",
+    "newFiles_other": "{{count}} fitxategi berri eskuragarri",
     "required": "Onarpena beharrezkoa da",
     "expired": "Iraungita",
     "expiresIn": "{{time}} barru iraungitzen da",

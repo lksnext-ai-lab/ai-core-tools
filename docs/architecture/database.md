@@ -124,8 +124,9 @@ Mattin AI uses **PostgreSQL 16+** with the **pgvector extension** for vector sim
 | `silo_id` | Integer (PK, FK → Silo, CASCADE) | Attached silo (indexed) |
 | `position` | Integer (default 0) | Order chosen by the user |
 | `can_get_files` | Boolean (default `true`) | Whether the agent can fetch files of the silo's repository; search is not affected |
+| `can_save_files` | Boolean (default `false`) | Whether the agent can add files to the silo's repository (write access) |
 
-Deleting a silo or an agent removes its rows; the other attachments stay. Migration `agsilo001` creates the table and copies each agent's former `silo_id`; `agsilo002` drops that column. Read the [upgrade and rollback steps](../../CHANGELOG.md#upgrading-and-rolling-back-the-database) first.
+Deleting a silo or an agent removes its rows; the other attachments stay. Migration `agsilo001` creates the table and copies each agent's former `silo_id`; `agsilo002` drops that column; `agsilo003` adds `can_save_files`, off for every row (its downgrade prints the rows that had it on). Read the [upgrade and rollback steps](../../CHANGELOG.md#upgrading-and-rolling-back-the-database) first.
 
 ### Silo (Vector Store)
 
@@ -523,13 +524,14 @@ Indexes of `"Conversation"` added by `ichat004` (plain `CREATE INDEX IF NOT EXIS
 | `resource_id` | Integer (PK) | Unique resource identifier |
 | `repository_id` | Integer (FK → Repository) | Owning repository |
 | `folder_id` | Integer (FK → Folder) | Parent folder |
-| `name` | String(255) | File name |
-| `filename` | String(255) | Original file name |
-| `storage_path` | String(500) | File storage path |
-| `file_type` | String(45) | MIME type |
-| `file_size` | Integer | File size in bytes |
-| `status` | String(45) | Processing status (pending, processed, error) |
+| `name` | String(255) | File name without extension |
+| `uri` | String(1000) | Stored file name, inside its folder |
+| `type` | String(45) | File extension |
+| `status` | String(45) | `indexed`, `error`, `not_indexed` (never indexed, by design) or NULL (indexed before the status was tracked) |
+| `error_message` | Text | Why indexing failed or has not finished |
 | `create_date` | DateTime | Upload timestamp |
+
+`not_indexed` needs no migration: it is a new value of `status`. An older image does not know it (see the [rollback steps](../../CHANGELOG.md#upgrading-and-rolling-back-the-database)).
 
 **Relationships**:
 - `repository` → Owning repository

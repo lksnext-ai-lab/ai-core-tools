@@ -126,12 +126,13 @@ def test_a_provider_that_cannot_bound_a_read_is_refused_not_read_whole(tmp_path)
     assert outcome.refused and outcome.pulled == 0 and outcome.skipped == 2
 
 
-def test_a_zero_budget_means_no_budget_and_busy_slots_skip_at_once(tmp_path):
+def test_a_zero_budget_means_no_budget_and_busy_slots_are_waited_for_only_briefly(tmp_path, monkeypatch):
     import services.sandbox_output_pull as module
 
     assert PullLimits.from_settings().time_budget_s >= 0
     outcome = run(Fake({"output/a": b"A"}), tmp_path, limits=PullLimits(20, 100, 100, 0))
     assert outcome.pulled == 1
+    monkeypatch.setattr(module, "SLOT_WAIT_S", 0.2)
     pool, slots = module._executor()
     held = [slots.acquire(blocking=False) for _ in range(5)]
     try:

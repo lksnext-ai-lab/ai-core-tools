@@ -19,6 +19,7 @@ from schemas.import_schemas import ConflictMode, ImportResponseSchema
 from schemas.export_schemas import RepositoryExportFileSchema
 from routers.internal.auth_utils import get_current_user_oauth
 from routers.controls import enforce_file_size_limit
+from routers.controls.file_download import attachment_response
 from routers.controls.role_authorization import require_min_role, AppRole
 from routers.controls.upload_bulkhead import DELETE_SLOT, UPLOAD_SLOT
 from utils.error_handlers import ValidationError
@@ -413,13 +414,7 @@ async def download_resource(
         db=db
     )
     
-    # Return file for download
-    from fastapi.responses import FileResponse
-    return FileResponse(
-        path=file_path,
-        filename=filename,
-        media_type='application/octet-stream'
-    )
+    return attachment_response(file_path, filename)
 
 
 # ==================== MEDIA MANAGEMENT ====================

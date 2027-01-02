@@ -245,7 +245,7 @@ class Repository(Base):
 3. **Chunk text** into smaller segments (e.g., 500-character chunks with 50-character overlap)
 4. **Generate embeddings** using the silo's embedding service
 5. **Store vectors** in the silo's vector database (collection = `silo_{silo_id}`)
-6. **Update status** to `processed`
+6. **Update status** to `indexed` (or `error`)
 
 **Chunking strategy**:
 ```python
@@ -258,6 +258,32 @@ splitter = RecursiveCharacterTextSplitter(
 )
 chunks = splitter.split_text(extracted_text)
 ```
+
+### Document Status and Not Indexed Files
+
+| `status` | Meaning |
+|----------|---------|
+| `indexed` | Searchable |
+| `error` | Indexing failed, or has not finished; `error_message` says which |
+| `not_indexed` | Stored but never indexed, because of its type. No `error_message` |
+| empty | Indexed before the status was tracked |
+
+Only files [saved by an agent](agent-system.md#saving-files-to-a-repository-save_file_to_repository) get
+`not_indexed`. Uploads accept `.pdf`, `.docx`, `.txt`, `.md` (plus video and audio media), as before.
+
+A `not_indexed` file:
+
+- is listed, downloaded, moved, deleted and copied by `get_repository_file` like any other file, also in a repository
+  with no indexed document;
+- cannot be re-indexed (`409`) and is not counted in `indexing_failures`;
+- includes video and audio saved by an agent, which are not transcribed.
+
+Agents refuse to save some types at all (executables, installers, macro documents, active web content and others). The
+list is in `backend/utils/file_type_policy.py` and goes by extension, so a renamed file can pass. Repository downloads
+are always attachments, never shown inline.
+
+A file saved by an agent starts as `error` with "Indexing has not finished..." until it is indexed. If it stays like
+that, for example after a restart, re-index it.
 
 ### Files, Folders and Deletion
 

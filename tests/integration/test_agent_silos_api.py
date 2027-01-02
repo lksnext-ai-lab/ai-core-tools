@@ -1,9 +1,12 @@
-"""Saving the silos of an agent through the internal and public APIs (FR-6, FR-9, FR-10, FR-24)."""
+"""Saving the silos of an agent through the internal and public APIs (FR-6, FR-9, FR-10, FR-14, FR-24)."""
+
+import logging
 
 import pytest
 from sqlalchemy import event, func, select
 
 from models.agent import Agent
+from models.app_collaborator import AppCollaborator, CollaborationRole
 from models.ocr_agent import OCRAgent
 from models.output_parser import OutputParser
 from models.repository import PLAYGROUND_MEDIA_REPO_TYPE, Repository
@@ -70,6 +73,12 @@ def _attached(db, agent_id):
     return [(a.silo_id, a.can_get_files) for a in agent.silo_associations]
 
 
+def _saving(db, agent_id):
+    """What is stored: {silo_id: (can_get_files, can_save_files)}."""
+    db.expire_all()
+    return {a.silo_id: (a.can_get_files, a.can_save_files) for a in db.get(Agent, agent_id).silo_associations}
+
+
 def _agent_count(db, app_id):
     db.expire_all()
     return db.scalar(select(func.count()).select_from(Agent).where(Agent.app_id == app_id))
@@ -132,6 +141,8 @@ def test_omitted_keeps_the_silos_and_empty_detaches_them(internal, db, silos):
     {"silo_settings": None},
     {"silo_settings": [{"silo_id": "a", "can_get_files": True}, {"silo_id": "a", "can_get_files": False}]},
     {"silo_settings": [{"silo_id": "a", "can_get_files": None}]},
+    {"silo_settings": [{"silo_id": "a", "can_save_files": None}]},
+    {"silo_settings": [{"silo_id": "a", "can_get_files": True, "can_save_files": None}]},
 ])
 def test_null_and_repeated_ids_are_rejected(internal, db, fake_app, silos, body):
     def resolve(value):
@@ -366,6 +377,171 @@ def test_an_update_locks_the_agent_row(internal, db, silos):
     assert not any("agent_silos" in s for s in statements[:lock] if s.startswith(("INSERT", "UPDATE", "DELETE")))
 
 
+# ==================== "SAVE FILES" (FR-14) ====================
+
+
+def _save_setting(silo_id, value=True):
+    return {"silo_id": silo_id, "can_save_files": value}
+
+
+def test_saving_is_off_until_an_editor_turns_it_on_and_a_viewer_only_reads_it(
+    internal, db, silos, app_viewer_headers
+):
+    a, b = silos["a"], silos["b"]
+    detail = internal.saved(silo_ids=[a, b])
+    agent_id = detail["agent_id"]
+    assert [s["can_save_files"] for s in detail["attached_silos"]] == [False, False]
+    assert _saving(db, agent_id) == {a: (True, False), b: (True, False)}
+
+    detail = internal.saved(agent_id, silo_settings=[_save_setting(b)])
+    assert [s["can_save_files"] for s in detail["attached_silos"]] == [False, True]
+
+    for value in (True, False):
+        response = internal.post(agent_id, headers=app_viewer_headers, silo_settings=[_save_setting(a, value)])
+        assert response.status_code == 403
+    read = internal.get(agent_id, headers=app_viewer_headers).json()["attached_silos"]
+    assert [s["can_save_files"] for s in read] == [False, True]
+    assert _saving(db, agent_id) == {a: (True, False), b: (True, True)}
+
+    assert internal.saved(agent_id, silo_settings=[_save_setting(b, False)])
+    assert _saving(db, agent_id)[b] == (True, False)
+
+
+def test_a_new_agent_can_be_created_with_saving_on(internal, db, silos):
+    detail = internal.saved(silo_ids=[silos["a"]], silo_settings=[_save_setting(silos["a"])])
+
+    assert _saving(db, detail["agent_id"]) == {silos["a"]: (True, True)}
+
+
+def test_each_setting_changes_only_when_it_is_sent(internal, db, silos):
+    a = silos["a"]
+    agent_id = internal.saved(silo_ids=[a])["agent_id"]
+
+    internal.saved(agent_id, silo_settings=[{"silo_id": a, "can_get_files": False}])
+    assert _saving(db, agent_id)[a] == (False, False)
+    internal.saved(agent_id, silo_settings=[_save_setting(a)])
+    assert _saving(db, agent_id)[a] == (False, True)
+    internal.saved(agent_id, silo_settings=[{"silo_id": a, "can_get_files": True}])
+    assert _saving(db, agent_id)[a] == (True, True)
+    internal.saved(agent_id, silo_settings=[{"silo_id": a}])
+    assert _saving(db, agent_id)[a] == (True, True)
+    internal.saved(agent_id, silo_settings=[{"silo_id": a, "can_get_files": False, "can_save_files": False}])
+    assert _saving(db, agent_id)[a] == (False, False)
+
+
+def test_saving_stays_on_until_the_silo_is_detached(internal, db, silos):
+    a, b = silos["a"], silos["b"]
+    agent_id = internal.saved(silo_ids=[a, b], silo_settings=[_save_setting(a)])["agent_id"]
+
+    internal.saved(agent_id, name="renamed")
+    internal.saved(agent_id, silo_ids=[b, a])
+    assert _saving(db, agent_id) == {b: (True, False), a: (True, True)}
+
+    internal.saved(agent_id, silo_ids=[b])
+    internal.saved(agent_id, silo_ids=[b, a])
+    assert _saving(db, agent_id) == {b: (True, False), a: (True, False)}
+
+
+@pytest.mark.parametrize("which, value, reason", [
+    ("b", True, "is not attached to this agent"),
+    ("b", False, "is not attached to this agent"),
+    ("plain", True, "has no repository"),
+])
+def test_saving_cannot_be_set_on_a_silo_that_cannot_have_it(internal, db, fake_app, silos, which, value, reason):
+    agent_id = internal.saved(silo_ids=[silos["a"], silos["plain"]])["agent_id"]
+    before = _agent_count(db, fake_app.app_id)
+    body = {"silo_ids": [silos["a"], silos["plain"]],
+            "silo_settings": [_save_setting(silos["a"]), _save_setting(silos[which], value)]}
+
+    for target in (0, agent_id):
+        response = internal.post(target, **body)
+        assert response.status_code == 400
+        assert response.json()["detail"] == f"silo_settings: silo {silos[which]} {reason}"
+
+    assert _agent_count(db, fake_app.app_id) == before
+    assert _saving(db, agent_id) == {silos["a"]: (True, False), silos["plain"]: (True, False)}
+
+
+def test_saving_can_always_be_turned_off_on_a_silo_without_a_repository(internal, db, silos):
+    plain = silos["plain"]
+    agent_id = internal.saved(silo_ids=[plain], silo_settings=[_save_setting(plain, False)])["agent_id"]
+    # As if its repository had gone while the setting was on.
+    db.get(Agent, agent_id).silo_associations[0].can_save_files = True
+    db.commit()
+
+    for body in ([{"silo_id": plain, "can_get_files": False, "can_save_files": False}], [{"silo_id": plain}]):
+        response = internal.post(agent_id, silo_settings=body)
+        assert response.status_code == 400 and "has no repository" in response.json()["detail"]
+    internal.saved(agent_id, silo_settings=[_save_setting(plain, False)])
+
+    assert _saving(db, agent_id) == {plain: (True, False)}
+
+
+@pytest.mark.parametrize("which", ["foreign", "temp"])
+def test_a_stored_silo_outside_the_app_takes_no_setting(internal, db, silos, which):
+    """Without silo_ids the stored attachments count, and only those of silos the App can see."""
+    a, other = silos["a"], silos[which]
+    agent_id = internal.saved(silo_ids=[a])["agent_id"]
+    db.get(Agent, agent_id).set_silo_ids([a, other])
+    db.commit()
+
+    for setting in (_save_setting(other), _save_setting(other, False), {"silo_id": other, "can_get_files": False}):
+        response = internal.post(agent_id, silo_settings=[setting])
+        assert response.status_code == 400
+        assert response.json()["detail"] == f"silo_settings: silo {other} is not attached to this agent"
+
+    assert _saving(db, agent_id) == {a: (True, False), other: (True, False)}
+
+
+@pytest.fixture
+def save_log(caplog):
+    """The lines about "save files" (the project logger does not propagate to the root one)."""
+    from services import agent_service
+
+    agent_service.logger.addHandler(caplog.handler)
+    caplog.set_level(logging.INFO)
+    yield lambda: [
+        (r.levelno, r.getMessage()) for r in caplog.records if "can_save_files changed" in r.getMessage()
+    ]
+    agent_service.logger.removeHandler(caplog.handler)
+
+
+def test_every_change_of_saving_is_logged_with_ids_only(internal, public, db, fake_app, silos, save_log):
+    a, b = silos["a"], silos["b"]
+    user = db.scalar(select(AppCollaborator.user_id).where(
+        AppCollaborator.app_id == fake_app.app_id, AppCollaborator.role == CollaborationRole.EDITOR
+    ))
+
+    def line(silo_id, value, user_id=user):
+        message = (
+            f"Agent silo can_save_files changed: user_id={user_id} agent_id={agent_id} "
+            f"silo_id={silo_id} can_save_files={value}"
+        )
+        return logging.INFO, message
+
+    agent_id = internal.saved(silo_ids=[a, b], silo_settings=[_save_setting(a)])["agent_id"]
+    assert save_log() == [line(a, True)]
+
+    internal.saved(agent_id, name="renamed", silo_settings=[_save_setting(a), _save_setting(b, False)])
+    assert save_log() == [line(a, True)]  # nothing changed
+
+    internal.saved(agent_id, silo_settings=[_save_setting(a, False), _save_setting(b)])
+    assert save_log()[1:] == sorted([line(a, False), line(b, True)], key=lambda entry: entry[1])
+
+    _ok(public.update(agent_id, silo_ids=[a]))  # detaching takes the access away too
+    assert save_log()[3:] == [line(b, False, user_id=None)]
+
+
+def test_saving_cannot_be_set_on_a_silo_detached_by_the_same_request(internal, db, silos):
+    a, b = silos["a"], silos["b"]
+    agent_id = internal.saved(silo_ids=[a, b])["agent_id"]
+
+    response = internal.post(agent_id, silo_ids=[a], silo_settings=[_save_setting(b)])
+
+    assert response.status_code == 400 and "is not attached" in response.json()["detail"]
+    assert _saving(db, agent_id) == {a: (True, False), b: (True, False)}
+
+
 # ==================== PUBLIC API ====================
 
 
@@ -486,6 +662,31 @@ def test_public_neither_shows_nor_changes_the_read_setting(public, db, silos):
     assert _attached(db, agent_id) == [(b, True), (a, False)]
     _ok(public.update(agent_id, name="renamed"))
     assert _attached(db, agent_id) == [(b, True), (a, False)]
+
+
+@pytest.mark.parametrize("stored, sent", [(False, True), (True, False)])
+def test_public_neither_shows_nor_changes_saving(public, db, silos, stored, sent):
+    a, b = silos["a"], silos["b"]
+    agent_id = _ok(public.create(silo_ids=[a]))["agent_id"]
+    db.get(Agent, agent_id).silo_associations[0].can_save_files = stored
+    db.commit()
+    extra = {"silo_settings": [_save_setting(a, sent)], "can_save_files": sent}
+
+    response = public.update(agent_id, silo_ids=[b, a], **extra)
+    _ok(response)
+    assert "can_save_files" not in response.text
+    assert _saving(db, agent_id) == {b: (True, False), a: (True, stored)}
+    _ok(public.update(agent_id, name="renamed", **extra))
+    assert _saving(db, agent_id)[a] == (True, stored)
+    assert "can_save_files" not in public.get(agent_id).text + public.get("").text
+
+
+def test_public_create_cannot_turn_saving_on(public, db, silos):
+    a = silos["a"]
+
+    agent_id = _ok(public.create(silo_ids=[a], silo_settings=[_save_setting(a)], can_save_files=True))["agent_id"]
+
+    assert _saving(db, agent_id) == {a: (True, False)}
 
 
 # ==================== IMPORT ====================

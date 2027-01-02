@@ -261,6 +261,13 @@ async def lifespan(app: FastAPI):
             logger.warning("A2A runtime shutdown (close_runtime) failed: %s", exc, exc_info=True)
 
         try:
+            from services.agent_execution_service import wait_for_pause_deliveries
+
+            await wait_for_pause_deliveries()
+        except Exception as exc:
+            logger.warning("Waiting for output deliveries failed: %s", exc, exc_info=True)
+
+        try:
             from services.agent_cache_service import CheckpointerCacheService
             await CheckpointerCacheService.close_pool()
         except Exception as exc:

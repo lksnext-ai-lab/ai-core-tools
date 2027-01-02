@@ -72,7 +72,7 @@ Response of `GET` and of create and update (other fields not shown):
 
 #### Upgrading and rolling back the database
 
-The migrations `agsilo001` and `agsilo002` move each agent's silo to the new table `agent_silos` and drop the column `Agent.silo_id`. The backend runs them when it starts.
+The migrations `agsilo001` and `agsilo002` move each agent's silo to the new table `agent_silos` and drop the column `Agent.silo_id`. `agsilo003` then adds the column `agent_silos.can_save_files`, off for every row, so nobody gets write access by upgrading. The backend runs them when it starts.
 
 **To upgrade:**
 
@@ -132,9 +132,19 @@ The migrations `agsilo001` and `agsilo002` move each agent's silo to the new tab
 
 On Kubernetes: scale the backend to 0, run the same `alembic downgrade` commands from `/` in a one-off pod with the **new** image and the backend's environment variables, then deploy the old image.
 
-This rollback loses every silo after the first, the "get files" settings, **all API keys** (they are deactivated and must be issued again), the A2A client connections and the admin action log. **Blocked Apps become usable again**, because v0.6.1 cannot block Apps: write down which ones are blocked before you start.
+This rollback loses every silo after the first, the "get files" and "save files" settings, **all API keys** (they are deactivated and must be issued again), the A2A client connections and the admin action log. **Blocked Apps become usable again**, because v0.6.1 cannot block Apps: write down which ones are blocked before you start.
 
-If you come from a development build made just before this change, run `alembic downgrade apikeyhash002` instead of both. You then lose only the silos after the first and the "get files" settings.
+If you come from a development build made just before this change, run `alembic downgrade apikeyhash002` instead of both. You then lose only the silos after the first and the "get files" and "save files" settings.
+
+**Files that agents saved without indexing** have the status `not_indexed`. An older image does not know that status: if you re-index such a file there, its status changes for good. Do not re-index those files after a rollback. The `agsilo003` downgrade prints the agents and silos that had "save files" on.
+
+#### Database connections when agents save files
+
+Files that agents save are indexed by background threads, on top of the uploads that people and API clients make. Both use the database pool. The estimated worst case with the default settings is 28 connections per backend process, out of a pool of 30 (`DB_POOL_SIZE` 20 + `DB_MAX_OVERFLOW` 10). **This has not been measured.** If you enable saving for busy agents, watch the pool, and raise `DB_MAX_OVERFLOW` or lower `REPOSITORY_UPLOAD_MAX_CONCURRENCY` if needed.
+
+#### Files left as "Indexing has not finished"
+
+A file saved by an agent shows this message until it is indexed. Files still waiting when the backend restarts keep it for good. An editor must open the repository and re-index each of them.
 
 #### Repository and silo content
 
@@ -175,6 +185,11 @@ Search results show the old folder name until the folder is renamed again in the
 
 ### Added
 
+- **Agents can save files to a repository** (`save_file_to_repository`): an editor can allow it for each attached silo that belongs to a repository ("Save files to the repository", off by default). The agent can then save a file the user uploaded or the agent generated into `agent-output/<agent id>-<agent name>/`. It never replaces a file. **Anyone who can use the agent can then add files to that repository**, including marketplace users, API clients and external channels. Read [the risks](docs/guides/chat-bot/kb-agents.md#saving-files-to-a-repository) before you turn it on.
+  - Code scripts (`.py`, `.php`, `.rb` and similar) are allowed. Somebody could download a harmful one from the repository and run it.
+  - Executables, installers, disk images, shell and Windows scripts, documents with macros, HTML, SVG, XML, JavaScript and files without an extension are refused.
+- **"Not indexed" documents**: a file saved by an agent whose type cannot be indexed (for example `.xlsx`, `.csv`, `.png`, `.mp4`) is stored with the status `not_indexed`. It can be downloaded, moved and deleted, but not searched or re-indexed. Uploads by people and API clients accept the same types as before.
+- **The repository page shows the indexing status** of documents: not indexed, pending or failed.
 - **Several silos per agent**: an agent searches each attached silo with its own search tool. The search limit per turn (`rag_max_retrieval_calls`) is shared by all of them. "Get files from the repository" can be turned on or off per silo (on by default, also for existing agents).
 - **Knowledge tab** in the agent form: silos and their order, search settings, fixed filters and chat filters.
 - **Import and export of several silos**, with a way to choose a silo for each one the App does not have. See [App Export and Import](docs/guides/app-export-import.md#agent-export-and-import).
@@ -186,6 +201,12 @@ Search results show the old folder name until the folder is renamed again in the
 - **`get_repository_file` covers every attached repository** that has "get files" on. Fixed filters limit searches, not which files can be fetched.
 - **Imports of agents carry on after a silo fails**: silos that cannot be found or created are reported and the others are attached. An override import keeps the agent's fixed filters and attaches no silo if they cannot be applied to all the silos of the file. A full App import with errors keeps the App and what was imported.
 - **`langchain-postgres` is pinned to `0.0.17`**.
+- **Repository downloads are always attachments**: the internal and public download endpoints answer `Content-Type: application/octet-stream`, `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. Before, the public API guessed the content type from the file. API clients that rely on that type must use the file name.
+- **Some agent names are reserved**: an agent cannot be created as, or renamed to, the name of a platform tool (such as `save_file_to_repository`, `get_repository_file`, `download_url_to_workspace`, `Read`, `Write` or `Bash`) or a name ending in `_repl`. Existing agents keep their name. An import renames such an agent and warns; importing the same file again, also with override, creates another copy.
+- **`download_url_to_workspace` never replaces a file**: a used name gets a number.
+- **Approval pauses deliver files**: files produced before a run pauses for approval are added to the conversation. In streaming they are listed in `done.files`.
+- **Uploads of a first message are kept while an approval is pending**, for agents that can save files.
+- **A cancelled agent stream gets time to clean up**: on a disconnect or a run timeout, the request waits up to 30 s.
 
 ### Security
 
@@ -198,6 +219,7 @@ Search results show the old folder name until the folder is renamed again in the
 ### Fixed
 
 - **Reindexing a document in a Qdrant silo no longer removes it from search**: since v0.5.0, the new chunks were deleted together with the old ones. Documents reindexed in Qdrant silos with an affected version need to be reindexed again. PGVector silos were not affected.
+- **OpenAI-compatible API**: requests without streaming failed for every agent. Files sent in a request are now removed when it ends.
 - **"Test against agent"** now shows up in the silo playground.
 - **Saving an agent in the form keeps fixed filters that someone else changed in the meantime**, unless you changed the filters too. An incomplete fixed filter is now an error instead of being dropped.
 - **"Test connection" no longer blocks the backend** for other users while the provider answers.

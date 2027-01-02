@@ -422,6 +422,7 @@ async def create_or_update_agent(
     agent_dict = {
         'agent_id': agent_id,
         'app_id': app_id,
+        'changed_by_user_id': int(auth_context.identity.id),
         'name': agent_data.name,
         'description': agent_data.description,
         'system_prompt': agent_data.system_prompt,

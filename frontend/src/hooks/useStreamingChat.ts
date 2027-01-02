@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { StreamEvent, ActiveTool, HitlPendingApproval, HitlResume } from '../types/streaming';
 import { getStreamingMessage } from '../i18n/streaming';
 import { randomId } from '../utils/randomId';
@@ -47,6 +47,8 @@ interface StreamResult {
   conversationId: number | null;
   sessionId: string | null;
   files: Array<{ file_id: string; filename: string; file_type: string }>;
+  /** A paused turn ended before its files were delivered: list them again later. */
+  filesPending: boolean;
   elapsedMs: number;
   /** Set when the turn paused for human approval (nothing to commit yet). */
   pendingApproval: HitlPendingApproval | null;
@@ -60,11 +62,21 @@ export class StreamingChatError extends Error {
   /** Conversation the failed turn ran in (known once the `metadata` event arrived): it exists server-side. */
   readonly conversationId: number | null;
 
-  constructor(message: string, elapsedMs: number, cause?: unknown, conversationId: number | null = null) {
+  /** The run had paused for approval: its files are still being delivered. */
+  readonly filesPending: boolean;
+
+  constructor(
+    message: string,
+    elapsedMs: number,
+    cause?: unknown,
+    conversationId: number | null = null,
+    filesPending = false,
+  ) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = 'StreamingChatError';
     this.elapsedMs = elapsedMs;
     this.conversationId = conversationId;
+    this.filesPending = filesPending;
   }
 }
 
@@ -96,7 +108,7 @@ interface UseStreamingChatReturn {
   readonly streamError: string | null;
   /** Human-in-the-loop approval the conversation is waiting for. */
   readonly pendingApproval: HitlPendingApproval | null;
-  readonly setPendingApproval: (approval: HitlPendingApproval | null) => void;
+  readonly setPendingApproval: Dispatch<SetStateAction<HitlPendingApproval | null>>;
   readonly codeOutputLines: string[];
   readonly isCodeRunning: boolean;
   readonly toolExecutionHistory: ToolExecutionRecord[];
@@ -303,6 +315,7 @@ export function useStreamingChat(streamFn: StreamFn): UseStreamingChatReturn {
       let sessionId: string | null = null;
       let finalResponse: string | Record<string, unknown> = '';
       let finalFiles: Array<{ file_id: string; filename: string; file_type: string }> = [];
+      let filesPending = false;
       let elapsedMs = 0;
       let approval: HitlPendingApproval | null = null;
       let errorMessage: string | null = null;
@@ -478,8 +491,10 @@ export function useStreamingChat(streamFn: StreamFn): UseStreamingChatReturn {
                   files?: Array<{ file_id: string; filename: string; file_type: string }>;
                   conversation_id?: number;
                   turn?: ChatTurnInfo | null;
+                  files_pending?: boolean;
                 };
                 receivedDone = true;
+                filesPending = doneData.files_pending === true;
                 turn = doneData.turn ?? null;
                 finalResponse = doneData.response ?? contentRef.current;
                 finalFiles = doneData.files ?? [];
@@ -524,7 +539,9 @@ export function useStreamingChat(streamFn: StreamFn): UseStreamingChatReturn {
         } else {
           const errMsg = err instanceof Error ? err.message : 'Streaming failed';
           setStreamError(errMsg);
-          throw new StreamingChatError(errMsg, getElapsedMs(), err, conversationId);
+          throw new StreamingChatError(
+            errMsg, getElapsedMs(), err, conversationId, approval !== null && !receivedDone,
+          );
         }
       } finally {
         elapsedMs = getElapsedMs();
@@ -551,6 +568,8 @@ export function useStreamingChat(streamFn: StreamFn): UseStreamingChatReturn {
         conversationId,
         sessionId,
         files: finalFiles,
+        // Also pending when the stream stopped between the pause and `done`.
+        filesPending: filesPending || (approval !== null && !receivedDone),
         elapsedMs,
         pendingApproval: approval,
         turn,

@@ -1,5 +1,6 @@
 from langchain.messages import HumanMessage, SystemMessage, AnyMessage
 from langchain.agents import create_agent as create_langchain_agent, AgentState
+from langchain.agents.middleware import HumanInTheLoopMiddleware
 from utils.schema_utils import sanitize_identifier, ensure_json_schema_types
 from models.agent import Agent, DEFAULT_AGENT_TEMPERATURE, DEFAULT_MEMORY_SUMMARIZE_THRESHOLD
 from models.silo import Silo
@@ -169,6 +170,7 @@ class AttachedSilo(NamedTuple):
     silo: Any
     fixed_filters: Any  # the agent's ``rag_fixed_filters``, read together with the silo
     can_get_files: bool = True
+    can_save_files: bool = False
 
 
 def load_agent_silos(agent_id: int) -> Dict[int, List[AttachedSilo]]:
@@ -183,7 +185,9 @@ def load_agent_silos(agent_id: int) -> Dict[int, List[AttachedSilo]]:
         rows = AgentExecutionRepository.get_silo_associations_of_agent_tree(db, agent_id)
         for association, fixed_filters in rows:
             silos.setdefault(association.agent_id, []).append(
-                AttachedSilo(association.silo, fixed_filters, association.can_get_files)
+                AttachedSilo(
+                    association.silo, fixed_filters, association.can_get_files, association.can_save_files
+                )
             )
     return silos
 
@@ -528,7 +532,8 @@ async def create_agent(
             mandatory (``InternalChatSessionError`` otherwise — never the ``"default"``
             session). The ORM ``agent`` is never mutated. ``None`` keeps the legacy path.
         conversation_id: Optional id of the conversation of this turn (a server-side turn fact). Used
-            only to scope A2A continuity (remote context ids); ``None`` disables continuity.
+            only to scope A2A continuity (remote context ids) and the files ``save_file_to_repository``
+            may save; ``None`` disables continuity.
 
     Caching rule (AD-5 #7): the LLM, graph, tools and skill snapshots are built on every
     call and nothing is cached per ``agent_id`` today. Any future per-agent cache MUST
@@ -763,7 +768,7 @@ async def create_agent(
 
     # Base tools — always available for every agent
     if working_dir:
-        tools.append(create_download_url_tool(working_dir))
+        tools.append(create_download_url_tool(working_dir, getattr(sandbox_handle, "remote_output_names", None)))
 
     if surface.silos:
         # Off the event loop: building the tools samples distinct metadata values (synchronous DB work).
@@ -776,6 +781,34 @@ async def create_agent(
         repository_file_tool = build_repository_file_tool(surface.silos, working_dir, sandbox_handle)
         if repository_file_tool is not None:
             tools.append(repository_file_tool)
+
+    # Writing into those repositories, where "save files" is on. Root agents only: agents used as tools and OCR
+    # agents are built elsewhere or excluded here, and the service does not check it.
+    save_tool = None
+    if (
+        working_dir
+        and not surface.is_chat
+        and getattr(agent, "type", None) != "ocr_agent"
+        and any(attached.can_save_files for attached in surface.silos)
+    ):
+        from tools.repository_save_tool import build_repository_save_tool
+
+        save_tool = await build_repository_save_tool(
+            agent_id=agent.agent_id,
+            app_id=agent.app_id,
+            user_context=user_context,
+            conversation_id=conversation_id,
+            working_dir=working_dir,
+            sandbox_handle=sandbox_handle,
+            has_code_interpreter=bool(code_interpreter_enabled),
+            turn_upload_ids=[
+                str(f["file_id"]) for f in (attached_files or []) if f.get("uploaded_this_turn") and f.get("file_id")
+            ],
+        )
+        if save_tool is not None:
+            _free_tool_name(tools, save_tool.name, agent.agent_id, middleware)
+            _tag_tool(save_tool, "BUILTIN")
+            tools.append(save_tool)
 
     # Add temp silo retrievers (e.g. playground media/file uploads)
     has_temp_retrievers = False
@@ -970,6 +1003,8 @@ async def create_agent(
             logger.info(f"MCP tools loaded successfully: {len(mcp_tools)} tools")
             _prepare_mcp_tools(mcp_tools)
             mcp_tools = _drop_a2a_name_collisions(mcp_tools, a2a_names, agent.agent_id)
+            if save_tool is not None:
+                mcp_tools = _drop_a2a_name_collisions(mcp_tools, {save_tool.name}, agent.agent_id, "platform")
             if mcp_tools:
                 for tool in mcp_tools:
                     _tag_tool(tool, "MCP")
@@ -1276,10 +1311,12 @@ def _add_a2a_tools(
     return {t.name for t in a2a_tools}
 
 
-def _drop_a2a_name_collisions(mcp_tools: List[Any], a2a_names: set, agent_id: int) -> List[Any]:
-    """Drop external MCP tools named like an A2A tool (deterministic: A2A wins).
+def _drop_a2a_name_collisions(
+    mcp_tools: List[Any], a2a_names: set, agent_id: int, owner: str = "A2A"
+) -> List[Any]:
+    """Drop external MCP tools named like an A2A or ``owner`` tool (deterministic: a remote server never wins).
 
-    One WARNING with the agent id and the colliding A2A tool names (platform-controlled); the remote MCP
+    One WARNING with the agent id and the colliding names (platform-controlled); the remote MCP
     tool names are never logged.
     """
     if not a2a_names:
@@ -1287,12 +1324,36 @@ def _drop_a2a_name_collisions(mcp_tools: List[Any], a2a_names: set, agent_id: in
     kept = [t for t in mcp_tools if getattr(t, "name", None) not in a2a_names]
     if len(kept) != len(mcp_tools):
         logger.warning(
-            "a2a.client.tools dropped %s MCP tool(s) named like A2A tool(s) %s agent_id=%s",
+            "a2a.client.tools dropped %s MCP tool(s) named like %s tool(s) %s agent_id=%s",
             len(mcp_tools) - len(kept),
+            owner,
             sorted(n for n in a2a_names if any(getattr(t, "name", None) == n for t in mcp_tools)),
             agent_id,
         )
     return kept
+
+
+def _free_tool_name(tools: List[Any], name: str, agent_id: int, middleware: Sequence[Any]) -> None:
+    """Rename an earlier tool (an agent used as a tool is named after it) holding a platform tool's name.
+
+    Two tools of one name would leave the model, the approval rules and the tool node pointing at either. The
+    platform tool keeps the name and its approval rule; the renamed one is gated by the same rule, so that it
+    never loses an approval it had under that name.
+    """
+    taken = {t.name for t in tools if isinstance(t, BaseTool)} | {name}
+    for tool in tools:
+        if not isinstance(tool, BaseTool) or tool.name != name:
+            continue
+        new_name = next(
+            candidate for candidate in (f"{name}_{index}" for index in range(2, len(tools) + 3))
+            if candidate not in taken
+        )
+        logger.warning("Agent %s: a tool named %s is offered as %s", agent_id, name, new_name)
+        tool.name = new_name
+        taken.add(new_name)
+        for hitl in middleware:
+            if isinstance(hitl, HumanInTheLoopMiddleware) and name in hitl.interrupt_on:
+                hitl.interrupt_on[new_name] = hitl.interrupt_on[name]
 
 
 def _tag_tool(tool: Any, tool_type: str, **extra: Any) -> None:

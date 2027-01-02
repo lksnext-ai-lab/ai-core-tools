@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from services.agent_execution_service import PauseDelivery
 from langchain_core.messages import AIMessage, AIMessageChunk
 
 from models.hitl_approval import ApprovalChannel
@@ -63,6 +65,8 @@ async def _run(ctx, chain, *, turn_config=None, hook=None, hitl=False, redact=Fa
     es._begin_sandbox_turn = MagicMock(return_value=False)
     es._end_sandbox_turn = MagicMock()
     es._reject_in_place = AsyncMock()
+    es._deliver_pause_outputs = AsyncMock()
+    es._await_pause_delivery = AsyncMock(return_value=PauseDelivery())
 
     async def _finalize(c, raw, db, **kw):
         order.append("finalize")

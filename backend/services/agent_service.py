@@ -17,6 +17,7 @@ from tools.vector_stores.metadata_filters import (
 )
 from utils import a2a_config
 from utils.logger import get_logger
+from utils.platform_tool_names import is_platform_tool_name, platform_name_message
 from types import SimpleNamespace
 import json
 
@@ -323,6 +324,7 @@ class AgentService:
                 vector_db_type=silo.vector_db_type,
                 has_repository=bool(silo.repository),
                 can_get_files=association.can_get_files,
+                can_save_files=association.can_save_files,
                 metadata_definition={"fields": parser.fields} if declares_fields else None,
             ))
         return attached
@@ -617,6 +619,10 @@ class AgentService:
             # Concurrent saves of one agent run one after the other, each on the latest silos and filters.
             AgentRepository.lock_for_update(db, agent)
         previous_name = agent.name if agent else None
+        # Only for a new name: an agent that already has such a name stays editable.
+        new_name = agent_data.get('name')
+        if new_name != previous_name and is_platform_tool_name(new_name):
+            raise AgentConfigError(platform_name_message(new_name))
 
         if not agent:
             # Enforce per-app agent limit before creation (SaaS mode only)
@@ -631,6 +637,7 @@ class AgentService:
             else:
                 agent = Agent()
 
+        saving_before = {a.silo_id for a in agent.silo_associations if a.can_save_files}
         requested_silo_ids = agent_data.get('silo_ids')  # None = unchanged
         silo_settings = agent_data.get('silo_settings') or []
         if isinstance(agent, OCRAgent) and (requested_silo_ids or silo_settings):
@@ -643,7 +650,7 @@ class AgentService:
         self._validate_referenced_resource_ids(db, agent_data, None if is_new_agent else agent)
 
         silo_ids = agent.silo_ids if requested_silo_ids is None else requested_silo_ids
-        self._validate_silo_settings(db, silo_settings, silo_ids)
+        self._validate_silo_settings(db, silo_settings, silo_ids, agent_data.get('app_id'))
         self.validate_fixed_filters(db, agent, agent_data, silo_ids)
 
         # Validate exposed_chat_filters against the union of metadata fields available
@@ -686,6 +693,14 @@ class AgentService:
             agent = AgentRepository.update(db, agent)
         else:
             agent = AgentRepository.create(db, agent)
+
+        # Write access to a repository: record who changed it, ids only.
+        saving_after = {a.silo_id for a in agent.silo_associations if a.can_save_files}
+        for silo_id in sorted(saving_before ^ saving_after):
+            logger.info(
+                "Agent silo can_save_files changed: user_id=%s agent_id=%s silo_id=%s can_save_files=%s",
+                agent_data.get('changed_by_user_id'), agent.agent_id, silo_id, silo_id in saving_after,
+            )
 
         if previous_name and previous_name != agent.name:
             # Approval rules name an agent used as a tool by its tool name.
@@ -789,17 +804,26 @@ class AgentService:
             )
 
     @staticmethod
-    def _validate_silo_settings(db: Session, settings: List[Dict[str, Any]], silo_ids: List[int]) -> None:
-        """Settings are only accepted for silos attached after the change that belong to a repository."""
+    def _validate_silo_settings(
+        db: Session, settings: List[Dict[str, Any]], silo_ids: List[int], app_id: int
+    ) -> None:
+        """Settings are only accepted for silos of the App attached after the change.
+
+        The silo must also belong to a repository, except to turn "save files" off, which is always possible.
+        """
         if not settings:
             return
+        attached = SiloRepository.filter_visible_ids_of_app(set(silo_ids), app_id, db)
         for setting in settings:
-            if setting['silo_id'] not in silo_ids:
+            if setting['silo_id'] not in attached:
                 raise AgentConfigError(f"silo_settings: silo {setting['silo_id']} is not attached to this agent")
-        with_repository = SiloRepository.get_ids_with_repository([s['silo_id'] for s in settings], db)
-        for setting in settings:
-            if setting['silo_id'] not in with_repository:
-                raise AgentConfigError(f"silo_settings: silo {setting['silo_id']} has no repository")
+        needing = [
+            s['silo_id'] for s in settings if 'can_get_files' in s or s.get('can_save_files') is not False
+        ]
+        with_repository = SiloRepository.get_ids_with_repository(needing, db)
+        for silo_id in needing:
+            if silo_id not in with_repository:
+                raise AgentConfigError(f"silo_settings: silo {silo_id} has no repository")
 
     @staticmethod
     def validate_fixed_filters(db: Session, agent: Agent, data: dict, silo_ids: List[int]) -> None:
@@ -876,11 +900,13 @@ class AgentService:
             agent.app_id = data['app_id']
         if data.get('silo_ids') is not None:
             agent.set_silo_ids(data['silo_ids'])
-        settings = {s['silo_id']: s['can_get_files'] for s in data.get('silo_settings') or []}
+        settings = {s['silo_id']: s for s in data.get('silo_settings') or []}
         if settings:
             for association in agent.silo_associations:
-                if association.silo_id in settings:
-                    association.can_get_files = settings[association.silo_id]
+                setting = settings.get(association.silo_id, {})
+                for name in ('can_get_files', 'can_save_files'):
+                    if name in setting:  # Omitted = unchanged
+                        setattr(association, name, setting[name])
         # Handle has_memory field - can be boolean from API or 'on' from form
         has_memory_value = data.get('has_memory')
         if isinstance(has_memory_value, bool):

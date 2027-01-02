@@ -56,3 +56,6 @@ export const agentToolName = (agentName: string): string => {
   if (!/^[a-zA-Z_]/.test(name)) name = `id_${name}`;
   return name;
 };
+
+/** Name of the platform tool that saves files to a repository (backend/tools/repository_save_tool.py). */
+export const SAVE_FILE_TOOL_NAME = 'save_file_to_repository';

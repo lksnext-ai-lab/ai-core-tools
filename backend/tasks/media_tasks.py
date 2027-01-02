@@ -10,7 +10,7 @@ from models.ai_service import AIService
 from models.embedding_service import EmbeddingService
 from utils.logger import get_logger
 from utils.provider_errors import ProviderError, classify_provider_error
-from utils.repository_files import audio_companion
+from utils.repository_files import audio_companion, move_new_file, staging_directory
 from utils.service_lifecycle import (
     SERVICE_KIND_AI,
     SERVICE_KIND_EMBEDDING,
@@ -179,8 +179,8 @@ def process_media_task_sync(media_id: int):
                 "file that contains speech."
             )
 
-        created_files.append(audio_companion(media.file_path))  # before: a failed extraction leaves a part
         audio_path = _extract_audio(media.file_path, os.path.dirname(media.file_path))
+        created_files.append(audio_path)
         logger.info(f"Extracted audio for media {media_id}: {audio_path}")
         
         # Step 3: Transcribe
@@ -370,6 +370,9 @@ def _discard_silo_media_files(media: Media) -> None:
 def _download_youtube(url: str, media_id: int, output_dir: str) -> str:
     """
     Download YouTube video using yt-dlp
+
+    yt-dlp writes in a private directory, so it never adopts or replaces a file that is already in
+    ``output_dir``. The video is then published under a free name whose extracted-audio name is free too.
     
     Args:
         url: YouTube URL
@@ -380,35 +383,41 @@ def _download_youtube(url: str, media_id: int, output_dir: str) -> str:
         Path to downloaded video file
     """
     os.makedirs(output_dir, exist_ok=True)
-    
-    output_path = os.path.join(output_dir, f"{media_id}.%(ext)s")
-    
-    ydl_opts = {
-        'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
-        'outtmpl': output_path,
-        'quiet': False,
-        'no_warnings': False,
-        'merge_output_format': 'mp4',
-    }
-    
-    try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-            filename = ydl.prepare_filename(info)
-            
-            # yt-dlp may add .mp4 extension
-            actual_path = filename
-            if not os.path.exists(actual_path):
-                # Try with .mp4 extension
-                actual_path = os.path.join(output_dir, f"{media_id}.mp4")
-            
-            logger.info(f"Downloaded YouTube video to: {actual_path}")
-            return actual_path
 
-    except Exception as e:
-        raw = str(e)
-        logger.error(f"Error downloading YouTube video: {raw}")
-        raise ValueError(_youtube_download_error_message(raw)) from e
+    with staging_directory(output_dir, "download") as private:
+        ydl_opts = {
+            'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+            'outtmpl': os.path.join(private, f"{media_id}.%(ext)s"),
+            'quiet': False,
+            'no_warnings': False,
+            'merge_output_format': 'mp4',
+        }
+
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                downloaded = ydl.prepare_filename(info)
+        except Exception as e:
+            raw = str(e)
+            logger.error(f"Error downloading YouTube video: {raw}")
+            raise ValueError(_youtube_download_error_message(raw)) from e
+
+        # yt-dlp may add .mp4 extension
+        if not os.path.exists(downloaded):
+            downloaded = os.path.join(private, f"{media_id}.mp4")
+        if not os.path.exists(downloaded):
+            raise ValueError("Could not download the YouTube video: no file was produced")
+
+        name = move_new_file(
+            downloaded,
+            output_dir,
+            os.path.basename(downloaded),
+            is_taken=lambda candidate: os.path.lexists(os.path.join(output_dir, audio_companion(candidate))),
+        )
+
+    actual_path = os.path.join(output_dir, name)
+    logger.info(f"Downloaded YouTube video to: {actual_path}")
+    return actual_path
 
 
 def _youtube_download_error_message(raw: str) -> str:
@@ -503,7 +512,7 @@ def _extract_audio(video_path: str, output_dir: str) -> str:
         Path to normalized audio file (WAV, 16kHz, mono)
     """
     # Named after the media file (not the id), so move and delete find it when the file name has a suffix.
-    audio_path = os.path.join(output_dir, audio_companion(os.path.basename(video_path)))
+    audio_name = audio_companion(os.path.basename(video_path))
     
     try:
         # Load audio from video
@@ -513,8 +522,12 @@ def _extract_audio(video_path: str, output_dir: str) -> str:
         audio = audio.set_channels(1)  # Mono
         audio = audio.set_frame_rate(16000)  # 16kHz
         
-        # Export as WAV
-        audio.export(audio_path, format='wav')
+        # Export as WAV, in a private directory: a file that already has the name is never replaced
+        with staging_directory(output_dir, "audio") as private:
+            staged = os.path.join(private, audio_name)
+            audio.export(staged, format='wav')
+            name = move_new_file(staged, output_dir, audio_name)
+        audio_path = os.path.join(output_dir, name)
         
         logger.info(f"Extracted and normalized audio to: {audio_path}")
         return audio_path

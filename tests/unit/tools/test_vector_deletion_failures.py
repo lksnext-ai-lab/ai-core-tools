@@ -70,3 +70,32 @@ class TestPGVector:
 
         with pytest.raises(OperationalError):
             pgvector(down).delete_documents("silo_1", ids=ONE_RESOURCE)
+
+
+class TestMetadataOfAMissingCollection:
+    """Moving a file or folder has nothing to update there; a store that cannot be reached still raises."""
+
+    def test_qdrant_collection_that_was_never_created(self):
+        store = qdrant(QdrantClient(":memory:"))
+
+        assert store.update_documents_metadata("silo_1", ONE_RESOURCE, {"name": "a"}) == 0
+
+    @pytest.mark.parametrize("exists", [True, ConnectionError("still down")])
+    def test_qdrant_failure_that_is_not_a_missing_collection(self, exists):
+        client = MagicMock()
+        client.scroll.side_effect = ConnectionError("down")
+        client.collection_exists.side_effect = [exists]
+
+        with pytest.raises(ConnectionError):
+            qdrant(client).update_documents_metadata("silo_1", ONE_RESOURCE, {"name": "a"})
+
+    def test_pgvector_tables_that_were_never_created(self):
+        missing = ProgrammingError("UPDATE", {}, SimpleNamespace(pgcode="42P01"))
+
+        assert pgvector(missing).update_documents_metadata("silo_1", ONE_RESOURCE, {"name": "a"}) == 0
+
+    def test_pgvector_unreachable_database(self):
+        down = OperationalError("UPDATE", {}, SimpleNamespace(pgcode="08006"))
+
+        with pytest.raises(OperationalError):
+            pgvector(down).update_documents_metadata("silo_1", ONE_RESOURCE, {"name": "a"})
