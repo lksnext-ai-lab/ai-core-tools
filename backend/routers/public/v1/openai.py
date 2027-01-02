@@ -2,6 +2,7 @@ import base64
 import hashlib
 import io
 import mimetypes
+import re
 import time
 import uuid
 import json
@@ -37,6 +38,8 @@ from .schemas_openai import (
 
 logger = get_logger(__name__)
 openai_router = APIRouter()
+
+_FILE_LINK = re.compile(r"!?\[(?:📎 )?([^\]]*)\]\(file://([^)]*)\)")
 
 
 def _compute_system_fingerprint(agent_id: int, service_id) -> str:
@@ -386,6 +389,10 @@ async def chat_completions(
         else:
             history_texts.append(f"{msg.role}: {msg_text}")
             
+    # Every file here came with this request: this service instance knows no others.
+    for file_ref in file_references:
+        file_ref.uploaded_this_turn = True
+
     # Now construct the structured formatting
     formatted_message = ""
     if history_texts:
@@ -468,6 +475,7 @@ async def chat_completions(
             finally:
                 # Release request session; get_db teardown is too late for streaming.
                 db.close()
+                await file_service.cleanup_ephemeral_refs(file_references)
 
         return StreamingResponse(
             _stream_with_cleanup(),
@@ -476,18 +484,21 @@ async def chat_completions(
         )
         
     else:
-        execution_service = AgentExecutionService(db)
-        result = await execution_service.execute_agent_chat_with_file_refs(
-            agent_id=agent_id,
-            message=formatted_message,
-            file_references=file_references,
-            search_params=None,
-            user_context=user_context,
-            conversation_id=None,
-            db=db,
-            channel=ApprovalChannel.OPENAI_COMPAT,
-        )
-        
+        execution_service = AgentExecutionService()
+        try:
+            result = await execution_service.execute_agent_chat_with_file_refs(
+                agent_id=agent_id,
+                message=formatted_message,
+                file_references=file_references,
+                search_params=None,
+                user_context=user_context,
+                conversation_id=None,
+                db=db,
+                channel=ApprovalChannel.OPENAI_COMPAT,
+            )
+        finally:
+            await file_service.cleanup_ephemeral_refs(file_references)
+
         response_text = result.get("response", "")
         if isinstance(response_text, dict):
             # Structured output from output_parser: must be valid JSON, not Python repr
@@ -501,6 +512,9 @@ async def chat_completions(
             response_text = " ".join(text_parts)
         elif not isinstance(response_text, str):
             response_text = str(response_text)
+        # Files the turn produced are linked by internal ids, which mean nothing to these clients: keep the name.
+        made = {f["file_id"] for f in result.get("files_data") or []}
+        response_text = _FILE_LINK.sub(lambda link: link[1] if link[2] in made else link[0], response_text)
             
         usage_data = result.get("metadata", {}).get("usage", {})
         prompt_tokens = usage_data.get("prompt_tokens", 0) if isinstance(usage_data, dict) else 0

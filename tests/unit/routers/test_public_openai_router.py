@@ -45,7 +45,7 @@ def _mock_agent_service(mocker, has_memory=False, agent_id=1, output_parser_id=N
 
 
 def _mock_execution_service(mocker, result=None):
-    mock_cls = mocker.patch.object(openai_module, "AgentExecutionService")
+    mock_cls = mocker.patch.object(openai_module, "AgentExecutionService", autospec=True)
     svc = mock_cls.return_value
     if result is None:
         result = {
@@ -57,7 +57,7 @@ def _mock_execution_service(mocker, result=None):
     return svc
 
 def _mock_file_management_service(mocker):
-    mock_cls = mocker.patch.object(openai_module, "FileManagementService")
+    mock_cls = mocker.patch.object(openai_module, "FileManagementService", autospec=True)
     svc = mock_cls.return_value
     file_ref_mock = MagicMock()
     file_ref_mock.file_id = "mocked-file-id"
